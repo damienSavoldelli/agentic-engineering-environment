@@ -1,0 +1,11 @@
+# Architectural decision records
+
+ADRs capture accepted repository decisions, not runtime delivery claims. Add the
+next numbered ADR for a consequential change; mark superseded records and link
+the replacement rather than silently rewriting history.
+
+- [0001: Separate harnesses, methodologies and core policy](0001-component-boundaries.md)
+- [0002: Progressive adoption and scoped qualification](0002-adoption-and-evidence.md)
+- [0003: Local execution, public evidence and human-controlled Git](0003-trust-and-governance.md)
+
+Each record states status, context, decision and consequences.
