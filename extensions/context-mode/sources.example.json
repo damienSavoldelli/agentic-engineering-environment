@@ -1,0 +1,22 @@
+{
+  "status": "template; not indexed",
+  "approvedRoot": "<AUTHORIZED_PROJECT_ROOT>",
+  "sources": [
+    {
+      "path": "<APPROVED_RELATIVE_SOURCE_PATH>",
+      "revision": "<SOURCE_REVISION>",
+      "sha256": "<SOURCE_SHA256>",
+      "label": "<SOURCE_NAME>@<SOURCE_REVISION>-<SOURCE_SHA256>"
+    }
+  ],
+  "storage": "private owner-reviewed local runtime; never track raw index/database",
+  "consultation": {
+    "tools": [
+      "ctx_search",
+      "ctx_stats"
+    ],
+    "source": "explicit selected versioned label",
+    "scope": "worktree"
+  },
+  "ingestion": "separate explicit owner-controlled session; approved local path/content only; no URLs"
+}

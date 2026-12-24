@@ -1,17 +1,23 @@
-# Security boundaries
+# Security and authorization boundaries
 
-Status: Implemented policy; no automated enforcement claim.
+Status: Portable policy and disabled declaration template implemented. No portable
+privileged launcher or native permission enforcement qualification is claimed.
+
+The [OPT-01 policy](opt-01-policy.md) retains the source engineering decisions while
+excluding machine-specific installations, allowlists, paths and credentials. Its
+[configuration declaration](configuration-policy.example.json) records intended
+restrictions; no runtime consumes it or grants permissions from it.
 
 | Boundary | Required treatment |
 | --- | --- |
-| Public repository | Curated, sanitized content only; review changes and new files |
-| Local runtime state | Private untracked storage; explicit retention and deletion policy before integration |
-| External content and tool output | Untrusted data; inspect before execution or import |
-| Harness execution | Preserve native permissions, sandboxing and approvals |
-| Provider or external service | Document data flow, credentials, cost and authorization before use |
-| Optional extension | Declare prerequisites, permissions and removal behavior |
+| Business authorization | Explicit mission scope controls permissible actions; a technical permission is never approval of intent |
+| Native execution | Preserve sandbox, permissions, approvals, hooks and owner-selected models/effort |
+| Public repository | Curated sanitized content; no sessions, raw telemetry, databases, private configuration or credentials |
+| External code | Owner-reviewed trust, version and license; no automatic instruction execution |
+| Human Git control | Feature branches and authorized actions; no direct main push, automatic merge or bypass |
+| Optional telemetry/extensions | Separate explicit activation, private storage and known limitations |
 
-Never weaken controls for convenience or log credentials to produce evidence.
-The ignore file is a convenience, not a secret detector. A future module must define
-what it reads, writes and transmits, and how its owner removes retained data.
-See [reporting policy](../SECURITY.md) for sensitive disclosures.
+The ignore file is a convenience, not a secret detector. A module must state what
+it reads, writes and transmits, retention and removal. Sensitive disclosures follow
+[SECURITY.md](../SECURITY.md); integration evidence is in
+[OPT and telemetry qualification](../qualification/opt-telemetry.md).

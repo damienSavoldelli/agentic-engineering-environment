@@ -1,17 +1,18 @@
 # Orchestration and execution harnesses
 
-Status: Planned runtime orchestration and integrations.
+[Native operation](../../orchestration/native/README.md) uses harness features and
+minimal contracts without a runner. [Programmatic operation](../../orchestration/programmatic/README.md)
+uses the imported deterministic engine for direct/sequential/parallel/hybrid plans,
+1–3 concurrent missions, timeouts, deadline, cancellation, bounded corrections,
+persistent journals and selective evidence-based resume.
 
-Native coordination uses a harness's own delegation and execution features.
-Programmatic coordination uses explicit local programs. Neither exists as an AEE
-runtime yet. Codex and Claude Code are initial integration targets; the top-level
-agent instruction files are navigation and repository policy only.
+[Codex](../../integrations/harnesses/codex/README.md) and
+[Claude Code](../../integrations/harnesses/claude-code/README.md) own execution and
+native permissions. The runner owns transitions, not methodology, business authority
+or model selection. [AIDD](../../integrations/methodologies/aidd/README.md) is optional.
+Native configuration may contact its provider; local-first is not network isolation.
 
-For each implemented orchestration path, document supported harness version, task
-ownership, handoff artifacts, concurrency, cancellation, failure recovery, evidence
-and resource limits. Preserve native sandboxing, approvals and permissions. Do not
-assume that similarly named features across harnesses have equivalent semantics.
-
-Delegate only with a demonstrated benefit and respect mission limits. Independent
-review, when required, must remain independent of the authoring work. No automatic
-provider, model or reasoning-effort switching is authorized by these boundaries.
+Independent checks receive the same candidate hashes and no peer report in supplied
+context. Their shared filesystem is not immutable or an enforcement boundary.
+Fresh context and restrictive prompts preserve intent, not proven access isolation.
+See [reused evidence and limitations](../../qualification/orchestration.md).

@@ -1,20 +1,27 @@
 # Installation and configuration
 
-Status: Foundation only. No AEE runtime installer or configuration schema exists.
+Use the checkout directly; no AEE installer, npm dependency installation or global
+configuration change is needed. The runner and telemetry utility use Node.js 22+.
+Foundation checks use Python 3.8+; integration configuration checks use Python 3.11+
+for standard-library TOML parsing. Only Darwin arm64 was exercised in this integration.
 
-Use a local checkout for reading documentation and preparing scoped changes. The
-optional foundation check requires Python 3.8+ with no additional packages:
+1. Start with [native mission contracts](../../orchestration/native/README.md).
+2. If useful, use [the runner](../../orchestration/programmatic/README.md). Live
+   execution requires installed Codex/Claude CLIs, native subscription authentication,
+   owner-selected models/effort and explicit launch authorization. Versions may change;
+   historical native qualification is not a guarantee for every installed version.
+3. For AIDD missions, the owner supplies reviewed external AIDD resources. The
+   [mapping](../../integrations/methodologies/aidd/README.md) installs none. Absence blocks
+   AIDD-required missions, while framework-free missions remain possible.
+4. Review dormant [harness templates](../../integrations/harnesses/README.md) before
+   deliberate project-local registration; preserve stricter existing native controls.
+5. Activate [telemetry](../../observability/telemetry/README.md), [RTK](../../extensions/rtk/README.md)
+   or [Context Mode](../../extensions/context-mode/README.md) separately, only when authorized.
 
-```sh
-python3 scripts/check-foundation.py
-git diff --check
-```
+No credentials belong in this repository. Journals and outputs use ignored local
+storage; choose private retention/permissions before use. Context Mode has its own
+external Node >=24.15.0 requirement and Elastic-2.0 license. No third-party implementation
+is bundled. See [provenance](../../qualification/provenance.json).
 
-Run from the repository root. These commands do not install integrations, use paid
-APIs or change global settings. No credentials are required. No package manager
-or bootstrap command is prescribed before dependencies are known.
-
-Future component instructions must cover supported OS/harness versions, prerequisites,
-project-local configuration, credential sourcing, permissions, data storage, network
-and cost behavior, verification and removal. Examples must use fictional values;
-never commit a real `.env` or private configuration. Install only selected modules.
+Local non-LLM checks are listed in [scripts](../../scripts/README.md). Do not invoke
+live examples or rerun prior laboratory campaigns as installation checks.

@@ -1,17 +1,19 @@
 # Repository scripts
 
-Status: One implemented local structural check; installation and maintenance planned.
+- `python3 scripts/check-foundation.py`: read-only KIT-01A structural contract,
+  original license and concise agent entry points. Python 3.8+ standard library.
+- `python3 scripts/check-integration.py`: read-only local links, portable JSON/TOML,
+  provenance target hashes and opt-in/configuration invariants. Python 3.11+.
+- `python3 scripts/candidate.py freeze|verify`: Git-aware file/hash manifest for
+  independent controls over uncommitted changes. Excludes only its own manifest and
+  the explicitly named closure/verdict records; these exclusions are recorded.
+- `node scripts/telemetry-context.cjs ...`: explicit private declaration/report
+  entry point; see [prerequisites and authorization](../observability/telemetry/README.md).
 
-Run `python3 scripts/check-foundation.py` from a checkout. It requires Python 3.8+
-and its standard library, reads repository content, performs no network calls and
-writes no repository files. A nonzero exit means a structural invariant failed.
-It checks required artifacts, local file links in the declared foundation Markdown,
-concise agent entry points,
-the preserved license and absence of GitHub workflow files. It does not validate
-runtime behavior, detect all secrets, verify Markdown anchors or parse CI semantics.
+Checks/freezing make no network calls, install nothing and call no LLM. They do not
+detect every secret or qualify native permissions, effective model/effort or cost.
+The candidate tool writes only its curated manifest when explicitly frozen.
 
-Future install, upgrade, diagnostic and uninstall scripts belong here once real
-components exist. They must document prerequisites and side effects, scope writes
-to the project by default, preserve user configuration, describe rollback and require
-explicit authorization for global, paid or irreversible operations. No placeholder
-installer or maintenance command is provided.
+The runner's [CLI](../orchestration/programmatic/README.md) launches real native
+missions only when authorized; it is not an installation check. No privileged
+launcher, global installer or upgrade/uninstall automation is supplied.

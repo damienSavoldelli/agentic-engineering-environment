@@ -1,10 +1,10 @@
-# Tests
+# Integration checks
 
-Status: Runtime tests planned; foundation validation lives in
-[scripts/check-foundation.py](../scripts/check-foundation.py).
+`node --test tests/integration.test.mjs` exercises packaging, the portable synthetic
+plan with in-process fixtures, and runner/harness/methodology separation. It invokes
+no real CLI, LLM or prior lab suite. Telemetry packaging has its own already-recorded
+[3-test result](../qualification/opt-telemetry.md); rerun only when that scope changes.
 
-There is no runtime to test in KIT-01A. Add focused behavioral tests beside future
-components or here when cross-component behavior exists. Document fixtures and
-prerequisites, make failures actionable and use sanitized inputs. External lab tests
-are not copied or rerun for this foundation. Evidence belongs in `qualification/`,
-not in raw runtime output checked into this directory.
+`python3 scripts/check-integration.py` checks local links, JSON/TOML templates and
+provenance hashes. See [KIT-01B evidence](../qualification/kit-01b.md) for commands,
+results and limitations. Do not equate packaging success with native qualification.

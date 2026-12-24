@@ -1,10 +1,11 @@
 # Orchestration
 
-Status: Planned runtime capability.
+Status: Imported programmatic engine plus reusable direct/native contracts.
 
-- [Native orchestration](native/README.md) uses features supplied by an execution harness.
-- [Programmatic orchestration](programmatic/README.md) uses explicit local programs.
+- [Direct/native](native/README.md): scoped roles and independent gates without a runner.
+- [Programmatic](programmatic/README.md): direct, sequential, parallel and hybrid
+  plans, bounded execution, persistent journals, selective invalidation and resume.
 
-Coordination policy belongs here; harness syntax belongs in harness integrations;
-methodology-specific sequencing belongs in methodology integrations. No scheduler,
-subagent runtime or cross-harness protocol is implemented in KIT-01A.
+Harness execution and permissions remain in harness integrations. Methodology
+sequencing/artifacts remain in methodology integrations. The imported engine's
+historical qualification and remaining limits are [recorded separately](../qualification/orchestration.md).

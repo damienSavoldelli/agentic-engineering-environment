@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "authorization": "Owner confirmed ownership and Apache-2.0 redistribution authorization for selected original engineering assets during KIT-01B; third-party code excluded.",
+  "sourcePathPolicy": "Identifiers are relative to named source roots. Qualification run-directory suffix is redacted; exact bytes are pinned by SHA-256. Working-file hashes control over repository revisions when assets are uncommitted.",
+  "components": [
+    {
+      "id": "ORCH-03/04-engine",
+      "source": "native-orchestration",
+      "revision": null,
+      "license": "Apache-2.0 via owner authorization",
+      "sources": [
+        {
+          "path": "src/orchestrator.js",
+          "sha256": "2c00f591a60809ca1ff66ddc29d465f6dfdcb323a9a676baefecacf031d990be"
+        },
+        {
+          "path": "src/adapters.js",
+          "sha256": "42f6fe9b0bc78f82153377657364da8a1507265127e4c4cc5ffa271c212ce001"
+        },
+        {
+          "path": "src/cli.js",
+          "sha256": "a7d26b0b1d0bb882a51551a6e8ca35f778cf417b71046e289b471bb4c0ebb522"
+        },
+        {
+          "path": "examples/aidd.json",
+          "sha256": "a53b0715d3622d95ffa533332296f787df84610ecf090fe6ff86dde7855937a3"
+        },
+        {
+          "path": "examples/mission.md",
+          "sha256": "65f6d9ef3793f280aacbdba5bf710aa7d2df5b349a66b010c230af458ba60cae"
+        },
+        {
+          "path": "examples/evidence.md",
+          "sha256": "71ab396a6754dc02983efa91ea2028a57b265c336095203211842e28abf68475"
+        },
+        {
+          "path": "qualification/orch-04/REPORT.md",
+          "sha256": "d9c694b556ffcdb1b073aa8f89c0bf1467a55f31f2b83defad5a2fedda4bcf54"
+        },
+        {
+          "path": "qualification/orch-04/targeted-tests.tap",
+          "sha256": "f69920f308b83a9ee86c9873681560dee7b362486b975931f2b0148cf3be75b6"
+        },
+        {
+          "path": "qualification/<qualification-run>/codex/runner-report.json",
+          "sha256": "77a54359b3b48bf5396f64a8d53918df236f184c3bcc5eecdd32357510aa6c66"
+        },
+        {
+          "path": "qualification/<qualification-run>/codex/resume-report.json",
+          "sha256": "77a54359b3b48bf5396f64a8d53918df236f184c3bcc5eecdd32357510aa6c66"
+        },
+        {
+          "path": "qualification/<qualification-run>/claude/runner-report.json",
+          "sha256": "2afec22b9401fef9611b2da683451373f22cd7aa5d3b617e1ac3914023182812"
+        },
+        {
+          "path": "qualification/<qualification-run>/claude/resume-report.json",
+          "sha256": "2afec22b9401fef9611b2da683451373f22cd7aa5d3b617e1ac3914023182812"
+        },
+        {
+          "path": "qualification/<qualification-run>/deterministic-results.json",
+          "sha256": "e4ccc67e1ca049dba30bf8c8fef707692ae19a6c620f8c61146cd545890b225f"
+        }
+      ],
+      "targets": [
+        {
+          "path": "orchestration/programmatic/src/orchestrator.js",
+          "sha256": "e5f1e07408b9dc025cc7ae9eb8f1353ab5698427719f0eb9be956bf441f6b276"
+        },
+        {
+          "path": "orchestration/programmatic/src/cli.js",
+          "sha256": "a7d26b0b1d0bb882a51551a6e8ca35f778cf417b71046e289b471bb4c0ebb522"
+        },
+        {
+          "path": "integrations/harnesses/native-adapters.js",
+          "sha256": "42f6fe9b0bc78f82153377657364da8a1507265127e4c4cc5ffa271c212ce001"
+        }
+      ],
+      "transformation": "Engine retained except one instruction sentence removing unconditional AIDD reference. CLI and adapters byte-identical; adapters relocated behind a re-export. Contracts adapted to synthetic relative inputs and private outputs. Raw qualification artifacts not copied. Source repository has no commit; exact working files pinned by hash."
+    },
+    {
+      "id": "profiles-and-context",
+      "source": "pea-tracker",
+      "revision": "8e597120b9606f48adac8919bd353cd8673d40c6",
+      "license": "Apache-2.0 via owner authorization",
+      "sources": [
+        {
+          "path": "AGENTS.md",
+          "sha256": "14f0829fbd5a1806c54e91c3dfe876bfe5a094ece8400c78b1be7753796f8182"
+        },
+        {
+          "path": ".codex/agents/aidd-orchestrator-explorer.toml",
+          "sha256": "755993072d9388b536fd7f06b925571846f431a95c0db6bb150d02828ec96e56"
+        },
+        {
+          "path": ".codex/agents/aidd-orchestrator-executor.toml",
+          "sha256": "1fd5f02d084a59e24479885a5ca456e6607856f773b102b4d4ecc50e4de47ec3"
+        },
+        {
+          "path": ".codex/agents/aidd-orchestrator-validator.toml",
+          "sha256": "be6600e9320e790c2fed0007dbc307be0755c5b236f80e84e3cfd5a03131f229"
+        },
+        {
+          "path": ".codex/agents/aidd-orchestrator-reviewer.toml",
+          "sha256": "0afa43fb5dffc687dca3ebdc73d4f04307ac0bbb0c6bcf43f28af25137297c85"
+        }
+      ],
+      "targets": [
+        {
+          "path": "agents/explorer.md",
+          "sha256": "c1a85e49469fad1508e41d2b5b226ec1b468e34d4c3bf1e179b15f3b2187594c"
+        },
+        {
+          "path": "agents/executor.md",
+          "sha256": "733b3711c6696e6a8412588be5daffd697a304ae136ecdfa7cb6b6ce611a8f70"
+        },
+        {
+          "path": "agents/validator.md",
+          "sha256": "772201d4f2e0df2fdd12d7b6a13c2600a408cd3d8946609a76a473691751da7b"
+        },
+        {
+          "path": "agents/reviewer.md",
+          "sha256": "fcb0f4f4bc13b306db881a5032d559dcdcb6be9502638c9c9de73daf2c6e2cad"
+        },
+        {
+          "path": "core/policies/delegation.md",
+          "sha256": "ce4b58cc06dd34f7ec997d558375e23cf66771913661424764019efcbc762e3d"
+        }
+      ],
+      "transformation": "Owner-original profiles and scoped context/delegation decisions adapted to generic roles; all project, machine and financial specifics excluded. Source repository general license PolyForm-Noncommercial-1.0.0; owner expressly grants Apache-2.0 for selected original assets."
+    },
+    {
+      "id": "telemetry-and-OPT-policy",
+      "source": "pea-tracker",
+      "revision": "8e597120b9606f48adac8919bd353cd8673d40c6",
+      "license": "Apache-2.0 via owner authorization",
+      "sources": [
+        {
+          "path": "scripts/telemetry-context.cjs",
+          "sha256": "e7b5c6f8c4aaf47bbcdee206537d555bea460feb1dbb99e3a3400348bd392072"
+        },
+        {
+          "path": "aidd_docs/tasks/2026_12/2026_12_23_opt02-opt03-telemetry/qualification.md",
+          "sha256": "3ef99e6b285a6e9c9005da5c75aefa8c9e9058a565be325af4528e522fb5d5b5"
+        }
+      ],
+      "targets": [
+        {
+          "path": "scripts/telemetry-context.cjs",
+          "sha256": "fdaec54b401b8f0b3c07ed2f180de54d1c4d88e9ac6ca83ec52549e8147e3304"
+        },
+        {
+          "path": "security/opt-01-policy.md",
+          "sha256": "15832da0a0a9147ed5c3997cc8c9481b5c680e8696de4cc693703e1c3fbe7cd9"
+        }
+      ],
+      "transformation": "Attribution body retained; explicit external helper selection and private --store added. Generic policy adapted; privileged launcher/allowlists not copied. Existing six synthetic tests and prospective six-of-eight attribution reused. External AIDD helpers are not bundled."
+    },
+    {
+      "id": "RTK-policy",
+      "source": "rtk",
+      "revision": "99b459e0a400db3864f58269106fe2ce5c2124c9",
+      "license": "Apache-2.0 via owner authorization",
+      "sources": [
+        {
+          "path": "RTK_POLICY.md",
+          "sha256": "2ea36c6f93bc483144ff63c4e899d928c1c7e665e3425d80f25444c156c920cd"
+        },
+        {
+          "path": "tests/qualification.test.cjs",
+          "sha256": "ec5e923afd247db706f177a821fcb6504c3b6b4e73a65431b542062c1570270e"
+        },
+        {
+          "path": ".rtk/filters.toml",
+          "sha256": "ced1b8832a4eb7ec17205eb2b2084810db5fbbbef4d5e00a0f7aa1a7d22abc11"
+        }
+      ],
+      "targets": [
+        {
+          "path": "extensions/rtk/README.md",
+          "sha256": "a2707b670c886681597064b81a3e5da735241eb5f7bca0409c4a26ce36235559"
+        },
+        {
+          "path": "extensions/rtk/policy.example.json",
+          "sha256": "aeb454cd73d75a2a88ce6923644ef9d378817d004d5cdadaae223dc4b9a92f71"
+        }
+      ],
+      "transformation": "Original generic evidence policy adapted and dormant advisory template added. RTK 1.4.0 Apache-2.0 remains externally installed; no RTK code/boilerplate or filter transformations bundled."
+    },
+    {
+      "id": "Context-Mode-observations",
+      "source": "context-mode",
+      "revision": "21d9811215ca881029cc86310cd7b3aef1cec4e2",
+      "license": "Apache-2.0 via owner authorization",
+      "sources": [
+        {
+          "path": "qualification/tools.json",
+          "sha256": "2fa7b173adaec2dcc593b2ff53a295b0799f2eb11523a6c3a2b5c8c6789144b4"
+        },
+        {
+          "path": "qualification/results-normalized.jsonl",
+          "sha256": "ca467e90ec59268c1c885fd3768a4e0a37368d48b496f0d206aefb4ba9909a5c"
+        },
+        {
+          "path": "qualification/cm03-results.jsonl",
+          "sha256": "006bacf4e1cb22ab267ac64274fb9f6aea4c7a313b9a392a88cab7def85c77ee"
+        },
+        {
+          "path": "qualification/cm03.py",
+          "sha256": "4216364ac732797144946ba844842e1bf013c3670523c3a76839677a66c20a54"
+        },
+        {
+          "path": "qualification/cm05_prepare.py",
+          "sha256": "6b39b76b2ec23e6444ad2f1e657d77972658e2cf369ac6a9fb75014330113a73"
+        }
+      ],
+      "targets": [
+        {
+          "path": "extensions/context-mode/README.md",
+          "sha256": "c6fdd0ec2b05769f3d41b830415be87da546df49d1768e51ba319f3696f5c96e"
+        },
+        {
+          "path": "extensions/context-mode/codex.example.toml",
+          "sha256": "28f76d160c8b129720c989b50a9718803e661fe23518c2b66cdd2943ee0e1f20"
+        },
+        {
+          "path": "extensions/context-mode/claude.mcp.example.json",
+          "sha256": "8434f570f12e992fa7ffaafd664d71766c3e715117057b8986fab8f9a16f25bb"
+        },
+        {
+          "path": "extensions/context-mode/claude.permissions.example.json",
+          "sha256": "188cf3e0e6efc0bd3d1e084c815121b07e11cacd92bf95c4e647bc1604cbecca"
+        },
+        {
+          "path": "extensions/context-mode/sources.example.json",
+          "sha256": "9bd34133fd267a41ffdbe953deeb935e9cd5f93919bf5414e4d37672777bdf0a"
+        }
+      ],
+      "transformation": "Curated owner-original observations only; read-only consultation recipes/templates. Context Mode 2.2.24 Elastic-2.0 remains external; no package code, raw probe records, databases or sessions copied."
+    }
+  ],
+  "externalDependencies": [
+    {
+      "name": "RTK",
+      "observedVersion": "1.4.0",
+      "observedLicense": "Apache-2.0",
+      "bundled": false
+    },
+    {
+      "name": "Context Mode",
+      "observedVersion": "2.2.24",
+      "observedLicense": "Elastic-2.0",
+      "bundled": false
+    },
+    {
+      "name": "AIDD telemetry helpers",
+      "observedVersion": null,
+      "observedLicense": null,
+      "bundled": false,
+      "requirement": "Owner must review installed license, integrity and the documented helper interface before opt-in declaration; no blanket version compatibility claim."
+    }
+  ]
+}

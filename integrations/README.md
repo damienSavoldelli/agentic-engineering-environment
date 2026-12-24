@@ -1,9 +1,7 @@
 # Integrations
 
-Status: Planned runtime integrations.
-
-[Execution harnesses](harnesses/README.md) supply execution mechanics.
-[Methodologies](methodologies/README.md) supply engineering workflows and artifacts.
-Neither category implies the other. Integration records must state upstream source,
-version, license, local changes, prerequisites, permission/data/cost boundaries,
-configuration scope, removal procedure and evidence before claiming compatibility.
+[Harnesses](harnesses/README.md) execute native sessions; [methodologies](methodologies/README.md)
+organize work and artifacts. Neither implies the other. Codex/Claude adapters and
+AIDD contracts are integrated with scoped prior evidence, not blanket qualification.
+[Provenance](../qualification/provenance.json) records selected sources, hashes,
+licensing and transformations. Optional extensions remain separately activated.

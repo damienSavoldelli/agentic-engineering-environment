@@ -1,0 +1,31 @@
+{
+  "status": "experimental",
+  "enabled": false,
+  "activation": "explicit-per-command",
+  "externalVersionObserved": "1.4.0",
+  "enforcement": "advisory; no interception hook installed",
+  "eligibleOutput": [
+    "authorized bulky local tests",
+    "authorized bulky local source searches"
+  ],
+  "requiresTransformationQualification": true,
+  "excludedOperations": [
+    "sensitive or mutating Git operations",
+    "remote operations",
+    "credentials",
+    "deployments",
+    "unqualified transformations"
+  ],
+  "evidence": {
+    "filteredOutput": "summary",
+    "recoverBeforeRerun": true,
+    "preserve": [
+      "exact values",
+      "exit status",
+      "failure diagnostics"
+    ],
+    "rawStorage": "private owner-reviewed runtime storage"
+  },
+  "authorization": "native permission is not business authorization",
+  "quotaSavings": "unknown; never infer from token or byte reduction"
+}

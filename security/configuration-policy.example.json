@@ -1,0 +1,17 @@
+{
+  "enabled": false,
+  "status": "advisory mission declaration; no runtime consumer",
+  "business_authorization_reference": null,
+  "authorized_operations": [],
+  "authorized_repository": null,
+  "authorized_feature_branch": null,
+  "preserve_native_permissions_sandbox_and_approvals": true,
+  "preserve_applicable_hooks": true,
+  "direct_main_push": false,
+  "automatic_merge": false,
+  "automatic_model_or_effort_changes": false,
+  "paid_api_usage": false,
+  "global_configuration_changes": false,
+  "private_runtime_directory": ".aee/",
+  "publish_raw_execution_data": false
+}

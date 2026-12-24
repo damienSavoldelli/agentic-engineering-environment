@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "context-mode": {
+      "command": "<OWNER_SELECTED_NODE_BINARY>",
+      "args": [
+        "<EXTERNAL_CONTEXT_MODE_CLI>",
+        "server",
+        "--agent",
+        "claude-code"
+      ],
+      "env": {
+        "HOME": "<PRIVATE_RUNTIME_HOME>",
+        "XDG_CONFIG_HOME": "<PRIVATE_CONFIG_DIR>",
+        "XDG_DATA_HOME": "<PRIVATE_DATA_DIR>",
+        "XDG_CACHE_HOME": "<PRIVATE_CACHE_DIR>",
+        "TMPDIR": "<PRIVATE_TEMP_DIR>"
+      }
+    }
+  }
+}

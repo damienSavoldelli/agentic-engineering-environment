@@ -1,43 +1,49 @@
 # Agentic Engineering Environment (AEE)
 
-AEE is a modular environment for AI-native software engineering, agent orchestration,
-context engineering, quality engineering, security, governance, observability and
-resource optimization. It is a public open-source project under the
-[Apache License 2.0](LICENSE).
+AEE is a modular, provider-, harness- and methodology-agnostic environment for
+AI-native engineering, orchestration, context, quality, security, governance,
+observability and resource optimization. Apache License 2.0; local-first,
+evidence-driven, cost-aware and progressively adoptable.
 
-AEE is provider-, harness- and methodology-agnostic, modular, secure by design,
-evidence-driven, cost-aware, local-first and progressively adoptable.
+## Current capabilities
 
-## Current status
+| Component | Implementation and qualification scope |
+| --- | --- |
+| Core | Shared lifecycle, minimal mission/evidence contracts, proportional delegation and context policy |
+| Orchestration | Imported ORCH-03/04 engine: direct, sequential, parallel and hybrid plans, bounded execution, persistent journals, selective invalidation and resume |
+| Harnesses | Native Codex and Claude Code subscription adapters; reusable dormant role templates |
+| Methodology | Optional external AIDD Frame / Deliver / Check mapping and synthetic example |
+| Agents | Explorer, Executor, independent Validator and Reviewer profiles; native operation needs no runner |
+| Security/governance | Portable OPT policy and advisory templates; native controls and human Git authority preserved |
+| Observability | Opt-in prospective telemetry attribution utility; partial attribution, unknowns retained |
+| Extensions | Experimental external RTK and Context Mode recipes; disabled by default |
 
-KIT-01A establishes repository structure, policies, documentation and templates.
-There is no installed runtime, working adapter or qualified runtime capability yet.
-Codex and Claude Code are the initial execution harness targets; AIDD is the initial
-methodology target. Their integration belongs to KIT-01B. Mistral Vibe, OpenCode,
-alternative methodologies and operation without an external methodology remain
-future candidates, with no implementation commitment.
+Implemented means present for its stated scope. Qualified means named checks passed
+for a defined version/environment, not blanket maturity. Experimental means usable
+for evaluation with explicit limits; planned means unavailable. [KIT-01B evidence](qualification/kit-01b.md)
+separates reused qualifications from new packaging checks. The 23 ORCH-03 simulated
+tests, 8 ORCH-04 deterministic tests and both successful read-only native adapter
+qualifications are reused, not repeated. No live AIDD end-to-end qualification,
+complete native permission/model/effort verification or causal quota saving is claimed.
 
-| Status | Meaning | Current scope |
-| --- | --- | --- |
-| Implemented | Present and usable within its stated scope | Foundation documents, templates and local structural check |
-| Qualified | Passed named checks for a defined version and environment, with evidence | Foundation structural checks only; see [evidence](qualification/kit-01a.md) |
-| Experimental | Implemented for evaluation, without qualification claims | None |
-| Planned | Intended or candidate work; unavailable | Runtime components and integrations |
+## Use progressively
 
-Qualification is scoped evidence, not a blanket maturity label. External laboratory
-results do not qualify this repository's future integrations automatically.
+Start with [direct/native contracts](orchestration/native/README.md), then opt into
+[the runner](orchestration/programmatic/README.md) only when useful. Node.js 22+ runs
+the dependency-free engine; no npm install is needed. Native launches require explicit
+authorization and configured subscription CLIs. Owner alone selects models and effort.
+RTK/Context Mode and telemetry are independent opt-ins; no global installation occurs.
 
-## Start here
+For deterministic local integration checks without model calls:
 
-- [Documentation index](docs/README.md) and [architecture](docs/architecture.md)
-- [Installation and configuration](docs/guides/installation-configuration.md)
-- [Usage and methodology](docs/guides/usage-methodology.md)
-- [Contributing](CONTRIBUTING.md), [security](SECURITY.md) and [roadmap](ROADMAP.md)
-- [French documentation entry point](docs/fr/README.md)
+```sh
+python3 scripts/check-foundation.py
+python3 scripts/check-integration.py
+node --test tests/integration.test.mjs
+```
 
-For this foundation, the only executable check is local and uses Python's standard
-library: `python3 scripts/check-foundation.py`. It installs nothing and makes no
-network calls. There is no AEE installer yet.
-
-Agent entry points are [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md).
-Human guides are read on demand, not mandatory agent startup context.
+[Installation/configuration](docs/guides/installation-configuration.md),
+[documentation index](docs/README.md), [architecture](docs/architecture.md),
+[French entry point](docs/fr/README.md), [contributing](CONTRIBUTING.md),
+[security](SECURITY.md), [third-party policy](THIRD_PARTY.md) and [roadmap](ROADMAP.md).
+Agent entry points: [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md); human guides stay on demand.

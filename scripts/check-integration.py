@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Read-only integration artifact checks; no native processes or network."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tomllib
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def repository_files():
+    output = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT)
+    return sorted({ROOT / p.decode() for p in output.split(b"\0") if p})
+
+
+def main():
+    errors = []
+    files = repository_files()
+    public = {source.resolve() for source in files}
+    for name in ("observability/telemetry/README.md", "observability/telemetry/activation.example.json"):
+        if (ROOT / name).resolve() not in public:
+            errors.append("Required public integration artifact is ignored/missing: " + name)
+    links = templates = 0
+    for source in files:
+        if not source.is_file():
+            errors.append("Missing repository artifact: " + source.relative_to(ROOT).as_posix())
+            continue
+        content = source.read_text(encoding="utf-8")
+        if source.suffix == ".json":
+            json.loads(content)
+            templates += 1
+        elif source.suffix == ".toml":
+            tomllib.loads(content)
+            templates += 1
+        if source.suffix != ".md":
+            continue
+        for destination in re.findall(r"\[[^\]\n]*\]\(([^)\s]+)\)", content):
+            parsed = urlsplit(destination.strip("<>"))
+            if parsed.scheme or parsed.netloc or not parsed.path:
+                continue
+            target = (source.parent / unquote(parsed.path)).resolve()
+            if (not target.is_relative_to(ROOT) or not target.exists()
+                    or (target.is_file() and target not in public)):
+                errors.append("Broken/escaping/unpackaged local link: {} -> {}".format(source.relative_to(ROOT), destination))
+            links += 1
+    provenance = json.loads((ROOT / "qualification/provenance.json").read_text())
+    for component in provenance["components"]:
+        for item in component["targets"]:
+            digest = hashlib.sha256((ROOT / item["path"]).read_bytes()).hexdigest()
+            if digest != item["sha256"]:
+                errors.append("Provenance target changed: " + item["path"])
+    codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
+    server = codex["mcp_servers"]["context-mode"]
+    if server["enabled"] is not False or set(server["enabled_tools"]) != {"ctx_search", "ctx_stats"}:
+        errors.append("Context Mode must remain disabled and consultation-only")
+    rtk = json.loads((ROOT / "extensions/rtk/policy.example.json").read_text())
+    if rtk["enabled"] is not False:
+        errors.append("RTK must remain disabled")
+    for source in (ROOT / "integrations/harnesses/codex/profiles").glob("*.toml"):
+        role = tomllib.loads(source.read_text())
+        if "model" in role or "model_reasoning_effort" in role:
+            errors.append("Role template selects owner-controlled model/effort: " + source.name)
+    if errors:
+        print("\n".join("FAIL: " + error for error in errors))
+        return 1
+    print(f"PASS: {len(files)} artifacts, {links} local Markdown links, {templates} JSON/TOML files; provenance hashes and dormant-extension/model-selection invariants.")
+    print("Scope: packaging and contracts only; no native permission/runtime qualification.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

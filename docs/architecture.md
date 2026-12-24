@@ -1,8 +1,8 @@
 # Architecture overview
 
-AEE separates engineering intent and policy from execution mechanics. Components
-are directories with explicit ownership of concerns, not a dependency graph of
-implemented services. KIT-01A defines no adapter protocol or runtime abstraction.
+AEE separates engineering intent and policy from execution mechanics. Directories
+have explicit ownership of concerns. KIT-01B imports the existing engine and
+concrete native adapters without a speculative universal abstraction.
 
 | Boundary | Responsibility | Location |
 | --- | --- | --- |
@@ -27,8 +27,9 @@ programs, with their permission and evidence boundaries documented at integratio
 Profiles express intent; harness-specific syntax belongs in harness integrations.
 
 Codex and Claude Code are initial harness targets. AIDD is an initial methodology
-target. All are currently planned integrations. Future alternatives and use without
-an external methodology must remain possible without speculative adapter APIs.
+target. Their concrete adapters and optional workflow mapping are integrated. Core
+and runner do not require AIDD; framework-free missions are explicit contracts.
+Future alternatives remain unimplemented without speculative adapter APIs.
 
 Local-first means local execution is the default design direction, not a claim
 that a harness never contacts its provider. Each future module must disclose network,
@@ -37,4 +38,9 @@ per module; optional extensions must not become core prerequisites implicitly.
 
 Raw execution state stays outside tracked content. Only curated, sanitized evidence
 enters qualification records. Runtime implementation and qualification are separate
-states; see the [README status definitions](../README.md#current-status).
+states; see the [README status definitions](../README.md#current-capabilities).
+
+KIT-01B implementation: runner under `orchestration/programmatic/src/`; native
+adapters under `integrations/harnesses/`; optional telemetry under `observability/`
+and `scripts/`; dormant external extensions under `extensions/`. See
+[provenance](../qualification/provenance.json) and [integration evidence](../qualification/kit-01b.md).

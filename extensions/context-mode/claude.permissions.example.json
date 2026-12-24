@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [],
+    "ask": [
+      "mcp__context-mode__ctx_search",
+      "mcp__context-mode__ctx_stats"
+    ],
+    "deny": [
+      "mcp__context-mode__ctx_execute",
+      "mcp__context-mode__ctx_batch",
+      "mcp__context-mode__ctx_index",
+      "mcp__context-mode__ctx_resume",
+      "mcp__context-mode__ctx_doctor",
+      "mcp__context-mode__ctx_upgrade",
+      "mcp__context-mode__ctx_purge"
+    ]
+  }
+}

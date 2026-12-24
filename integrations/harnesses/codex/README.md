@@ -1,9 +1,18 @@
-# Codex integration
+# Codex
 
-Status: Planned for KIT-01B.
+Status: Native subscription adapter integrated; historical read-only success and
+resume reused, not repeated. Native permission and effective model/effort verification
+remain incomplete; exposed AIDD names did not qualify actual workflow execution.
 
-The repository-level [AGENTS.md](../../../AGENTS.md) is a concise instruction entry
-point, not a qualified runtime integration. Future integration must document actual
-Codex version, supported native orchestration, project-local configuration, sandbox
-and approval behavior, installation/removal and evidence. No global settings or
-automatic model/reasoning-effort selection are supplied.
+The shared adapter probes `codex login status` for ChatGPT subscription auth, then
+uses `codex exec --output-schema ... --output-last-message ... -` with stdin input.
+No shell, model/effort overrides, sandbox flags or permission bypasses are added.
+The caller's cwd/environment and native project configuration remain applicable.
+
+`profiles/*.toml` adapt the source role instruction format, without model or effort
+fields. They are dormant templates, not an automatically registered role catalog.
+For direct use, provide the corresponding [Markdown profile](../../../agents/README.md)
+and native mission contract. For native custom roles, map templates explicitly
+using the installed Codex version's supported project-local configuration; registration
+and permission enforcement have not been qualified here. Do not overwrite existing
+configuration or install global hooks. [AGENTS.md](../../../AGENTS.md) stays concise.

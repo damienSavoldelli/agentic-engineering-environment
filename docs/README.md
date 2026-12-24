@@ -1,9 +1,7 @@
 # Documentation index
 
 English is authoritative for repository policies and architecture. French user
-navigation starts at [fr/README.md](fr/README.md). Guides describe the foundation
-and define where operational instructions will be extended after integration;
-they do not advertise working runtime features.
+navigation starts at [fr/README.md](fr/README.md). Guides describe the integrated scope and preserve explicit qualification limits.
 
 | Topic | Entry point |
 | --- | --- |

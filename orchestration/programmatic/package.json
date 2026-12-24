@@ -1,0 +1,9 @@
+{
+  "name": "aee-native-orchestration",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  }
+}
