@@ -32,5 +32,8 @@ interruption, conserver `.aee` en privé, inspecter manifeste et historique, res
 manuellement un instantané complet, puis valider. Les empreintes détectent des
 modifications mais ne constituent pas une signature de distribution.
 
-AEE prépare KIT-02 ; aucune qualification de production, de sécurité native complète
-ou d'économie causale de quota n'est annoncée. Voir la [matrice](../compatibility.md).
+KIT-02 établit une première adoption locale et une qualification comportementale
+partielle ; les missions complètes de développement et les autres qualifications
+restent à réaliser. Aucune qualification de production, de sécurité native complète
+ou d'économie causale de quota n'est annoncée. Voir la [matrice](../compatibility.md)
+et le [bilan d'adoption](../../qualification/README.md#kit-02-initial-real-world-adoption).

@@ -26,6 +26,12 @@ tests, 8 ORCH-04 deterministic tests and both successful read-only native adapte
 qualifications are reused, not repeated. No live AIDD end-to-end qualification,
 complete native permission/model/effort verification or causal quota saving is claimed.
 
+[Initial real-world adoption](qualification/README.md#kit-02-initial-real-world-adoption)
+established successful local installation and preservation of native configurations.
+Behavioral qualification is partial; complete development workflows, effective AIDD
+skills, reliable mission/agent telemetry attribution and comparative efficiency
+remain to be qualified. Reported resource readings demonstrate no causal savings.
+
 ## Use progressively
 
 Start with [direct/native contracts](orchestration/native/README.md), then opt into

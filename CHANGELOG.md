@@ -6,6 +6,10 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- KIT-02C: documentary consolidation of KIT-02A local adoption and KIT-02B partial
+  behavioral qualification, reported resource observations and remaining qualifications.
+  Deferred Shared Runtime & Framework Integration research direction; no architecture
+  approval or implementation change. Release candidate status is unchanged.
 - KIT-01C: offline project-local installation, declarative configuration, plans,
   validation/status, hash-preserving update, uninstall and rollback history.
 - Deterministic lifecycle regressions and CI, explicit distribution inventory,
