@@ -25,9 +25,10 @@ Do not create a CODEOWNERS file with invented maintainers; add actual owners lat
 
 ## CI strategy
 
-The foundation has a dependency-free local structural check, no GitHub workflow.
-When authorized, wire that check into CI with minimum read-only repository permissions
-and a reviewed, pinned runner/action setup. Evaluate untrusted pull request content
+KIT-01C supplies the `deterministic` GitHub Actions job on Ubuntu with
+`contents: read`, commit-pinned checkout/setup-node actions, runner Python and Node 22.
+It runs structure, links, configuration/provenance, packaging and lifecycle tests.
+Remote execution has not been observed in this mission. Evaluate untrusted pull request content
 without privileged tokens; never execute it in a privileged target-branch context.
 Do not use secrets for public contribution checks.
 

@@ -2,7 +2,21 @@
 
 User-facing changes are recorded here. No release has been published.
 
-## Unreleased
+## 0.1.0-rc.1 — development candidate (unpublished)
+
+### Added
+
+- KIT-01C: offline project-local installation, declarative configuration, plans,
+  validation/status, hash-preserving update, uninstall and rollback history.
+- Deterministic lifecycle regressions and CI, explicit distribution inventory,
+  compatibility/release checklist and English/French adoption and maintenance guides.
+
+### Limitations
+
+- No automatic native registration, dependency activation, signed packaging or
+  transactional crash recovery. No production qualification or demonstrated quota savings.
+
+## Prior development work
 
 ### Added
 

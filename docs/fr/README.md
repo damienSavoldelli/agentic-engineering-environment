@@ -6,13 +6,12 @@ méthodologie AIDD optionnelle et une attribution de télémétrie facultative. 
 Context Mode restent expérimentaux, externes et désactivés par défaut. Les preuves
 antérieures sont réutilisées dans leur périmètre, sans qualification native complète.
 
+- [Installation et configuration](installation-configuration.md)
+- [Utilisation et méthodologie](utilisation.md)
+- [Maintenance et dépannage](operations.md)
 - [État du projet (anglais)](../../README.md)
-- [Index des guides (anglais)](../README.md)
-- [Installation et configuration (anglais)](../guides/installation-configuration.md)
-- [Utilisation et méthodologie (anglais)](../guides/usage-methodology.md)
-- [Dépannage et mises à niveau (anglais)](../guides/operations.md)
+- [Index technique (anglais)](../README.md)
 
-L'anglais fait référence pour les politiques et l'architecture. Ajouter les guides
-français progressivement selon les besoins, avec les mêmes noms relatifs sous
-`docs/`, la source anglaise et la révision traduite. En cas de divergence, signaler
-le retard et renvoyer vers la source. Ne pas dupliquer automatiquement l'ensemble.
+Guides alignés sur `0.1.0-rc.1`. L'anglais fait référence pour les politiques et
+l'architecture ; signaler toute divergence avant usage. Les équivalents français
+couvrent les parcours principaux sans dupliquer tous les documents de composants.

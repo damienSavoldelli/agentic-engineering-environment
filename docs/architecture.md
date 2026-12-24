@@ -16,7 +16,7 @@ concrete native adapters without a speculative universal abstraction.
 | Governance | Review, decision and repository administration policy | `governance/` |
 | Observability and AI FinOps | Sanitized measurement and resource accounting | `observability/` |
 | Extensions | Optional capabilities with explicit prerequisites | `extensions/` |
-| Operations | Repository checks, future installation and maintenance scripts | `scripts/` |
+| Operations | Offline project-local lifecycle, distribution inventory and repository checks | `scripts/` |
 | Learning and verification | Sanitized examples, tests and scoped qualification evidence | `examples/`, `tests/`, `qualification/` |
 | Human documentation | Guides, decisions and selective translations | `docs/` |
 
@@ -44,3 +44,8 @@ KIT-01B implementation: runner under `orchestration/programmatic/src/`; native
 adapters under `integrations/harnesses/`; optional telemetry under `observability/`
 and `scripts/`; dormant external extensions under `extensions/`. See
 [provenance](../qualification/provenance.json) and [integration evidence](../qualification/kit-01b.md).
+
+KIT-01C distribution: `scripts/aee.py` copies the explicit `distribution/files.json`
+inventory into a private project-local `.aee/kit/`. Declarative configuration and
+hash manifests govern its lifecycle; no native settings are registered or modified.
+The kit remains separate from harness execution and optional methodology resources.

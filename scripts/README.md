@@ -1,5 +1,8 @@
 # Repository scripts
 
+- `python3 scripts/aee.py install|update|validate|status|version|uninstall|rollback`: offline
+  project-local lifecycle; see the [configuration guide](../docs/guides/installation-configuration.md).
+- `python3 scripts/check-distribution.py`: exact public inventory and release metadata.
 - `python3 scripts/check-foundation.py`: read-only KIT-01A structural contract,
   original license and concise agent entry points. Python 3.8+ standard library.
 - `python3 scripts/check-integration.py`: read-only local links, portable JSON/TOML,
@@ -15,5 +18,4 @@ detect every secret or qualify native permissions, effective model/effort or cos
 The candidate tool writes only its curated manifest when explicitly frozen.
 
 The runner's [CLI](../orchestration/programmatic/README.md) launches real native
-missions only when authorized; it is not an installation check. No privileged
-launcher, global installer or upgrade/uninstall automation is supplied.
+missions only when authorized; it is not an installation check. No privileged launcher or global installer is supplied.

@@ -34,6 +34,21 @@ the dependency-free engine; no npm install is needed. Native launches require ex
 authorization and configured subscription CLIs. Owner alone selects models and effort.
 RTK/Context Mode and telemetry are independent opt-ins; no global installation occurs.
 
+Install from a reviewed source checkout into a new or existing project:
+
+```sh
+python3 scripts/aee.py install --project ../demo --dry-run
+python3 scripts/aee.py install --project ../demo
+python3 scripts/aee.py validate --project ../demo
+```
+
+Python 3.11+ is required. Only `.aee/` is managed; existing project instructions
+and native settings remain intact. Add `--interactive` or supply `--config` for
+configuration. Defaults require no external framework and disable all optional
+integrations. See [lifecycle operations](docs/guides/operations.md),
+[compatibility](docs/compatibility.md) and [release checklist](docs/release-checklist.md).
+Version `0.1.0-rc.1` prepares the initial v0.1.0 development release; unpublished.
+
 For deterministic local integration checks without model calls:
 
 ```sh
