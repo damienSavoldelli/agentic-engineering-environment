@@ -1,0 +1,50 @@
+# Local secrets and private configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+secrets/
+private/
+*.local
+*.local.*
+.aws/
+
+# Agent/session state and raw runtime data (not shared instructions)
+.aee/
+.claude/
+.codex/
+sessions/
+telemetry/
+logs/
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Generated dependencies, caches, reports and machine metadata
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.cache/
+coverage/
+dist/
+build/
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Qualification records are curated Markdown; raw outputs stay local
+qualification/raw/
