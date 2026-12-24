@@ -7,8 +7,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = "qualification/kit-01b-candidate.json"
-EXCLUDED = (MANIFEST, "qualification/kit-01b.md", "qualification/kit-01b-validation.md", "qualification/kit-01b-review.md")
+MANIFEST = "qualification/kit-01c-candidate.json"
+EXCLUDED = (MANIFEST, "qualification/kit-01c.md", "qualification/kit-01c-validation.md", "qualification/kit-01c-review.md")
 
 
 def snapshot():
@@ -29,7 +29,7 @@ def main():
         raise ValueError("usage: python3 scripts/candidate.py freeze|verify")
     files = snapshot()
     if sys.argv[1] == "freeze":
-        value = {"scope": "KIT-01B stable candidate; closure/verdict records excluded to avoid self-reference", "excludedRecords": list(EXCLUDED), "files": files}
+        value = {"scope": "KIT-01C stable candidate; closure/verdict records excluded to avoid self-reference", "excludedRecords": list(EXCLUDED), "files": files}
         (ROOT / MANIFEST).write_text(json.dumps(value, indent=2) + "\n")
     else:
         value = json.loads((ROOT / MANIFEST).read_text())

@@ -13,6 +13,8 @@ navigation starts at [fr/README.md](fr/README.md). Guides describe the integrate
 | Security and quality engineering | [Guide](guides/security-quality.md) |
 | Observability and AI FinOps | [Guide](guides/observability-finops.md) |
 | Troubleshooting, upgrades and maintenance | [Guide](guides/operations.md) |
+| Compatibility and known limitations | [Matrix](compatibility.md) |
+| Release and maintainer workflow | [Checklist](release-checklist.md) |
 | Contributor workflow | [Contributing](../CONTRIBUTING.md) |
 | Governance and proposed branch protections | [Governance](../governance/README.md) |
 | Licensing and attribution | [Third-party policy](../THIRD_PARTY.md) |

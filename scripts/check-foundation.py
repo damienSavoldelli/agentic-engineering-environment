@@ -73,16 +73,12 @@ def main():
         if source.is_file() and len(source.read_text(encoding="utf-8").splitlines()) > maximum:
             errors.append("Agent entry point exceeds {} lines: {}".format(maximum, name))
 
-    workflows = ROOT / ".github/workflows"
-    if workflows.exists() and any(p.is_file() for p in workflows.rglob("*")):
-        errors.append("KIT-01A expects documented CI strategy, without workflow files")
-
     if errors:
         for error in errors:
             print("FAIL: " + error, file=sys.stderr)
         return 1
     print("PASS: {} required artifacts; {} local Markdown file links; original LICENSE; "
-          "concise agent entry points; no workflow files.".format(len(REQUIRED), links_checked))
+          "concise agent entry points.".format(len(REQUIRED), links_checked))
     print("Scope: foundation structure only; no runtime, secret detection or remote checks.")
     return 0
 

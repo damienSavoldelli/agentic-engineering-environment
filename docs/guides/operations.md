@@ -1,22 +1,52 @@
 # Troubleshooting, upgrades and maintenance
 
-For structural/link/license problems, use [local checks](../../scripts/README.md)
-and fix the affected contract or file. Never update the license baseline to conceal
-an unintended change. Review untracked files as well as tracked diffs.
+Use the installer from a retained, reviewed source checkout or its installed copy
+(`python3 ../demo/.aee/kit/scripts/aee.py ...`). Keep that checkout through uninstall.
+There is no self-download, remote version lookup or automatic migration.
 
-For execution failures, inspect the runner's consolidated report and private journal.
-[Runner recovery](../../orchestration/programmatic/README.md) covers stale locks,
-corrupt/truncated journals, partial side effects and explicit resume. A missing native
-CLI/auth/AIDD prerequisite blocks the affected mission; do not install or change
-provider/model/settings automatically. Never delete a journal to evade budgets.
+```sh
+python3 scripts/aee.py status --project ../demo
+python3 scripts/aee.py validate --project ../demo
+python3 scripts/aee.py update --project ../demo --dry-run
+python3 scripts/aee.py update --project ../demo
+python3 scripts/aee.py rollback --project ../demo --dry-run
+python3 scripts/aee.py rollback --project ../demo
+python3 scripts/aee.py uninstall --project ../demo --dry-run
+python3 scripts/aee.py uninstall --project ../demo
+```
 
-Telemetry needs explicit private paths and trusted external helper interfaces for
-declarations; read-only reporting does not ingest missing native rows. See its
-[guide](../../observability/telemetry/README.md). Empty output does not prove zero use.
-Extensions are disabled by default; remove only deliberately added project-local
-entries and stop their servers. Data deletion needs owner authorization.
+Update uses the invoking kit's VERSION and inventory, preserves installed configuration
+unless `--config` is supplied, checks hashes and retains the prior managed files. Obtain
+and review a new source distribution separately before updating. Repeated installation
+with identical bytes/configuration is a no-op and retains the previous rollback point.
+Rollback restores the preceding completed mutation, including configuration and version;
+a second rollback toggles back. Uninstall removes only unchanged managed files. It keeps
+unrelated files, empty directories, the private-tree ignore rule, manifest and history; rollback can restore an
+uninstall. Full private-history deletion is a separate manual owner action after checking
+for unrelated files. There is no purge command.
 
-No release migration, upgrade/uninstall automation or global lifecycle script is
-provided. Future distribution must preserve user configuration, declare side effects,
-review external versions/licenses and define backup, rollback and post-upgrade checks.
-KIT-01C is not started by this mission.
+## Diagnostics and failure recovery
+
+| Symptom | Action |
+| --- | --- |
+| Invalid configuration | Use exactly the keys and types in the [reference](installation-configuration.md); booleans are JSON booleans |
+| Managed file changed/missing | Preserve edits externally and restore reviewed bytes before retrying; no force option |
+| Existing unmanaged `.aee` | Keep it, explicitly relocate it, or choose another project |
+| Symlink or destination collision | Inspect it; the installer refuses symlinked managed paths and never follows them for writes |
+| Missing CLI/auth/AIDD | Supply separately authorized prerequisites; installation does not diagnose native authentication |
+| Provenance/link failure | Run [checks](../../scripts/README.md); do not rewrite license/hash baselines to conceal changes |
+| Interrupted write or disk failure | Stop mutations, preserve the entire `.aee` privately, inspect its manifest and `history/`; manually restore a complete reviewed snapshot before validation |
+
+Lifecycle operations are single-process, trusted-local-user operations. Do not run them
+concurrently, from a source being edited, or while another process changes managed paths.
+There is no whole-tree transactional crash recovery, concurrency lock, signed manifest,
+malicious-local-user protection or multi-generation history selection UI. Snapshots detect
+ordinary corruption but do not authenticate distributions. Check the source's provenance.
+Keep enough disk space for the kit and a complete snapshot per changed operation.
+
+For execution failures, use the runner's [recovery guide](../../orchestration/programmatic/README.md)
+and private journal; never delete a journal to evade budgets. Telemetry attribution requires
+explicit trusted external helpers and private paths. Empty reports do not prove zero use.
+Extensions remain disabled until separately configured; uninstall does not remove manually
+registered native hooks, profiles or external tools. Revert those through reviewed native
+configuration changes, preserving existing project settings and private data.
