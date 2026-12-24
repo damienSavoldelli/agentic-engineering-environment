@@ -12,7 +12,8 @@ French user documentation is welcome under `docs/fr/`; follow its translation po
    importing unrelated assets or changing global configuration.
 3. Check behavior appropriate to the change. For foundation changes, run
    `python3 scripts/check-foundation.py` and `git diff --check`, then review new
-   files and evidence for confidentiality. These checks do not qualify runtimes.
+   files and evidence for confidentiality. For integrated code/templates, also run the affected targeted checks listed in
+   [scripts](scripts/README.md). Do not repeat historical lab campaigns.
 4. When authorized, commit using English Conventional Commits, for example
    `docs: clarify evidence retention`. Open a pull request with scope, evidence,
    limitations, risks, licensing impact and rollback guidance when relevant.

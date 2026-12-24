@@ -2,15 +2,14 @@
 
 ## Scope and support
 
-AEE currently has a repository foundation only. No runtime release or supported
-runtime version exists. Security reports concerning tracked foundation content are
-welcome; a release-specific support matrix will accompany future releases.
+AEE integrates a local orchestration engine, native adapters and optional utilities.
+No runtime release or supported-version matrix exists yet. Security reports on the
+tracked components are welcome; integration checks do not qualify native permissions.
 
 ## Reporting a vulnerability
 
 Use the repository's private vulnerability reporting option in GitHub's Security
-section if it is enabled. Its availability has not been configured or verified in
-KIT-01A. If unavailable, open a public issue asking for a private reporting channel
+section if it is enabled. Its availability has not been configured or verified by these missions. If unavailable, open a public issue asking for a private reporting channel
 without vulnerability details, secrets, logs or exploit material. Maintainers must
 establish a private channel before receiving sensitive details. No response-time
 or coordinated disclosure deadline is promised at this stage.
@@ -30,4 +29,4 @@ instructions automatically. No automatic model/reasoning-effort changes, paid AP
 usage or global configuration changes are authorized by repository defaults.
 
 See [security boundaries](security/README.md) and
-[operations guidance](docs/guides/security-quality.md) for the future integration gate.
+[operations guidance](docs/guides/security-quality.md) for integration boundaries and controls.

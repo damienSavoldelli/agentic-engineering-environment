@@ -1,0 +1,14 @@
+# Dormant project-local snippet; replace placeholders before explicit activation.
+# Merge with existing configuration; preserve any stricter native settings.
+[mcp_servers.context-mode]
+enabled = false
+command = "<OWNER_SELECTED_NODE_BINARY>"
+args = ["<EXTERNAL_CONTEXT_MODE_CLI>", "server", "--agent", "codex"]
+enabled_tools = ["ctx_search", "ctx_stats"]
+
+[mcp_servers.context-mode.env]
+HOME = "<PRIVATE_RUNTIME_HOME>"
+XDG_CONFIG_HOME = "<PRIVATE_CONFIG_DIR>"
+XDG_DATA_HOME = "<PRIVATE_DATA_DIR>"
+XDG_CACHE_HOME = "<PRIVATE_CACHE_DIR>"
+TMPDIR = "<PRIVATE_TEMP_DIR>"

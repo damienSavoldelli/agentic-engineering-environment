@@ -1,6 +1,7 @@
 # Security and quality engineering
 
-Status: Policies and foundation structural checks implemented; runtime controls planned.
+Status: Policies, imported runtime and targeted integration checks implemented; native
+permission enforcement remains incompletely qualified.
 
 Before sharing changes, review tracked and new content for credentials, personal
 paths, session identifiers, private configurations, raw telemetry, runtime databases
@@ -14,7 +15,7 @@ changes. Record the version, environment, commands and scope. Report unsupported
 cases and failed checks explicitly. Do not infer security or performance from a
 structural pass, and preserve mandatory independent controls when applicable.
 
-KIT-01B's integration gate must include provenance/license review, confidentiality
+Every integration gate includes provenance/license review, confidentiality
 review, native permission preservation, documented local configuration and targeted
 integration evidence. Preserve source repositories. Do not reopen prior campaigns
 without a concrete integration need. Sensitive findings follow [SECURITY.md](../../SECURITY.md).

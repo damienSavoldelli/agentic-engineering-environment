@@ -48,3 +48,13 @@ build/
 
 # Qualification records are curated Markdown; raw outputs stay local
 qualification/raw/
+
+# Private orchestration journals and telemetry sidecars
+.orchestration/
+bindings/
+
+# Curated public telemetry documentation; all other content stays private
+!observability/telemetry/
+observability/telemetry/*
+!observability/telemetry/README.md
+!observability/telemetry/activation.example.json

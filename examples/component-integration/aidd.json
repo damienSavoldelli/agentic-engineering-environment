@@ -1,0 +1,85 @@
+{
+  "concurrency": 2,
+  "deadlineMs": 1200000,
+  "timeoutMs": 300000,
+  "correction": {
+    "deliver": "deliver",
+    "checks": [
+      "validator",
+      "reviewer"
+    ],
+    "maxCycles": 1
+  },
+  "missions": [
+    {
+      "id": "deliver",
+      "adapter": "codex",
+      "dependsOn": [],
+      "inputs": [
+        "examples/component-integration/frame.md",
+        "examples/component-integration/evidence.md",
+        "qualification/orchestration.md",
+        "orchestration/programmatic/README.md",
+        "orchestration/native/README.md",
+        "integrations/methodologies/aidd/README.md",
+        "core/policies/delegation.md",
+        "agents/executor.md"
+      ],
+      "outputs": [
+        ".aee/demo/deliver.md"
+      ],
+      "prompt": "Use the existing AIDD Deliver methodology and the declared role profile. Frame is complete; write .aee/demo/deliver.md meeting frame.md. Do not repeat discovery. Use correctionFeedback only when supplied. Use only the necessary declared inputs; unavailable required AIDD resources requires blocked. No agents, remote operations, paid API, settings or model/effort changes.",
+      "acceptance": [
+        "Every Frame acceptance criterion is met with supplied evidence."
+      ]
+    },
+    {
+      "id": "validator",
+      "adapter": "codex",
+      "dependsOn": [
+        "deliver"
+      ],
+      "inputs": [
+        "examples/component-integration/frame.md",
+        "examples/component-integration/evidence.md",
+        "qualification/orchestration.md",
+        "orchestration/programmatic/README.md",
+        "orchestration/native/README.md",
+        "integrations/methodologies/aidd/README.md",
+        "core/policies/delegation.md",
+        "agents/validator.md"
+      ],
+      "outputs": [
+        ".aee/demo/validator.md"
+      ],
+      "prompt": "Use the existing AIDD Check methodology and the declared role profile. Independently inspect the candidateEvidence identified by the runner against frame.md. Record the exact candidate hashes. Change no candidate or input. Read no peer check report, including prior cycles; unmet criteria or missing evidence requires blocked. Use only the necessary declared inputs; unavailable required AIDD resources requires blocked. No agents, remote operations, paid API, settings or model/effort changes.",
+      "acceptance": [
+        "Explicit independent verdict with relevant candidate hashes and evidence; no unresolved required changes."
+      ]
+    },
+    {
+      "id": "reviewer",
+      "adapter": "codex",
+      "dependsOn": [
+        "deliver"
+      ],
+      "inputs": [
+        "examples/component-integration/frame.md",
+        "examples/component-integration/evidence.md",
+        "qualification/orchestration.md",
+        "orchestration/programmatic/README.md",
+        "orchestration/native/README.md",
+        "integrations/methodologies/aidd/README.md",
+        "core/policies/delegation.md",
+        "agents/reviewer.md"
+      ],
+      "outputs": [
+        ".aee/demo/reviewer.md"
+      ],
+      "prompt": "Use the existing AIDD Check methodology and the declared role profile. Independently inspect the candidateEvidence identified by the runner against frame.md. Record the exact candidate hashes. Change no candidate or input. Read no peer check report, including prior cycles; unmet criteria or missing evidence requires blocked. Use only the necessary declared inputs; unavailable required AIDD resources requires blocked. No agents, remote operations, paid API, settings or model/effort changes.",
+      "acceptance": [
+        "Explicit independent verdict with relevant candidate hashes and evidence; no unresolved required changes."
+      ]
+    }
+  ]
+}

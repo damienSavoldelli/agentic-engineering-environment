@@ -1,0 +1,12 @@
+{
+  "enabled": false,
+  "status": "advisory activation record; not loaded by the script",
+  "native_helper_directory": null,
+  "declaration_store": ".aee/telemetry/context-bindings.jsonl",
+  "native_ledger": null,
+  "codex_rollouts": [],
+  "collection_authorized": false,
+  "publish_raw_output": false,
+  "automatic_ingestion": false,
+  "automatic_child_inheritance": false
+}

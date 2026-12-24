@@ -1,12 +1,15 @@
 # Qualification evidence
 
-Track curated records with scope, component revision, environment, commands,
-outcomes, limitations and reviewer status. Use the [evidence template](../templates/evidence/record.md).
-Exclude raw telemetry, runtime databases, session identifiers and confidential context.
+- [KIT-01A](kit-01a.md): historical foundation structural checks.
+- [KIT-01B](kit-01b.md): integration checks, independent controls and limitations.
+- [ORCH reuse](orchestration.md): 23 simulated tests, 8 deterministic tests and both
+  native read-only adapter qualifications; no reruns.
+- [OPT/telemetry](opt-telemetry.md): portable policy, prospective partial attribution
+  and new packaging-only tests.
+- [Experimental extensions](extensions.md): scoped RTK/Context Mode observations.
+- [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
-- [KIT-01A foundation checks](kit-01a.md): structural/documentation scope only.
-
-A successful check is evidence for its stated scope. It does not establish harness,
-methodology, orchestration, security-control or performance qualification. No mandatory
-independent review is substituted by the implementer's self-check. Runtime evidence
-must be assessed against the integrated version during later work.
+Only curated summaries are tracked. A pass establishes its stated scope, not runtime,
+security, performance or global interoperability maturity. Raw journals, telemetry,
+local/session identifiers and runtime databases remain private. Independent gates
+must inspect the same frozen candidate; author self-check is not independent review.

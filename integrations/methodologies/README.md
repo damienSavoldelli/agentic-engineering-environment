@@ -1,9 +1,6 @@
 # Methodology integrations
 
-Status: Planned.
-
-[AIDD](aidd/README.md) is the initial target. Methodology-specific mission phases,
-artifacts and conventions belong here; execution tool syntax belongs in harness
-integrations. AEE's core lifecycle does not require an external framework. Alternative
-frameworks and framework-free operation remain future candidates, with no executable
-compatibility claim or abstraction introduced for them.
+[AIDD](aidd/README.md) supplies the initial reusable Frame / Deliver / Check mapping
+and example contracts. The external framework is optional; core contracts and
+native adapters do not depend on it. Alternative methodologies remain candidates;
+no speculative framework API or future integration is implemented.

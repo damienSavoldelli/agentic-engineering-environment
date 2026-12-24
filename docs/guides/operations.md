@@ -1,21 +1,22 @@
 # Troubleshooting, upgrades and maintenance
 
-Status: Foundation operations only; component lifecycle scripts planned.
+For structural/link/license problems, use [local checks](../../scripts/README.md)
+and fix the affected contract or file. Never update the license baseline to conceal
+an unintended change. Review untracked files as well as tracked diffs.
 
-If the foundation check reports a missing artifact, restore the intended file or
-review whether a deliberate architecture change requires updating the contract.
-For a broken relative link, resolve it from the containing Markdown file and fix
-its target. A license mismatch requires investigation; do not replace the baseline
-hash to conceal a license change. Run the check again after a correction.
+For execution failures, inspect the runner's consolidated report and private journal.
+[Runner recovery](../../orchestration/programmatic/README.md) covers stale locks,
+corrupt/truncated journals, partial side effects and explicit resume. A missing native
+CLI/auth/AIDD prerequisite blocks the affected mission; do not install or change
+provider/model/settings automatically. Never delete a journal to evade budgets.
 
-Use `git status --short` and `git diff --check` to inspect the working tree; review
-untracked files too. If a branch operation is blocked by sandboxing, use the normal
-approval mechanism instead of bypassing controls. These checks do not diagnose
-Codex, Claude Code or AIDD runtimes, which are not integrated yet.
+Telemetry needs explicit private paths and trusted external helper interfaces for
+declarations; read-only reporting does not ingest missing native rows. See its
+[guide](../../observability/telemetry/README.md). Empty output does not prove zero use.
+Extensions are disabled by default; remove only deliberately added project-local
+entries and stop their servers. Data deletion needs owner authorization.
 
-There is no AEE upgrade/uninstall command or release migration path at this stage.
-Future upgrades must identify source/target versions, compatibility, configuration
-migration, backup, rollback and post-upgrade checks. Installation and removal must
-preserve user-owned data and state their side effects before execution. Remove
-private runtime data according to a documented retention policy, never automatically
-as part of a structural repository check.
+No release migration, upgrade/uninstall automation or global lifecycle script is
+provided. Future distribution must preserve user configuration, declare side effects,
+review external versions/licenses and define backup, rollback and post-upgrade checks.
+KIT-01C is not started by this mission.
