@@ -6,6 +6,10 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07: native quota acquisition for budget admission: Codex app-server
+  `account/rateLimits/read` snapshots, Claude Code status line conversion, labelled
+  manual fallback, owner-restricted snapshot sources with dated exceptions, and
+  refusal on reached limits, passed resets or provider capacity below later reserves.
 - INT-07: Claude Code attribution from native AIDD session declarations (`--native-bindings`,
   read-only): declared/unattributed/unknown/ambiguous states, parent-session subagent
   roles, normalized per-field measured sums, and explicit quota/cost separation.
