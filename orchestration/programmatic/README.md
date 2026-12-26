@@ -11,6 +11,12 @@ The imported engine is in `src/orchestrator.js`; the CLI is `src/cli.js`. Harnes
 mechanics live in `integrations/harnesses/`. Core scheduling has no required external
 methodology. Backend resolution and execution identity extend the existing adapter
 boundary; scheduling, correction limits and result validation are retained.
+INT-06C extracts shared contract/result validation, correction decisions and evidence
+logic into [core modules](../../core/README.md#reusable-mission-rules-int-06c).
+The runner consumes those rules while retaining backend validation, scheduling,
+journal persistence/recovery, lifecycle and telemetry. Its `validatePlan` and
+`validateResult` exports remain available. No Effect implementation, engine
+selection mechanism or additional orchestrator is introduced.
 
 A plan declares `concurrency` (1–3), positive `deadlineMs` and `timeoutMs` (each at
 most 2147483647), and nonempty `missions`. Each mission declares `id`, `adapter`

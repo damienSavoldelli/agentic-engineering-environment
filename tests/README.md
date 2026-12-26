@@ -34,3 +34,25 @@ private sanitized projections, journal recovery, evidence reuse, duplicate
 prevention, reconciliation, retry and cancellation intent using synthetic adapters.
 No provider, daemon or native CLI is launched. See
 [INT-06B.4 evidence](../qualification/int06b4.md).
+
+## INT-06C: Policy and engine separation
+
+Recorded local checks on Node.js 22.14.0: 22 passing synthetic tests, using only
+temporary workspaces and injected adapters. Commands:
+
+```sh
+node --test tests/mission-policy.test.mjs tests/integration.test.mjs
+node --test --test-name-pattern='legacy and explicit|unknown and malformed|SDK absence|backend changes invalidate|workspace-scoped|effective Paseo configuration|candidate tampering|provider session binding' tests/paseo.test.mjs
+node --test --test-name-pattern='runner|lifecycle preserves' tests/session-lifecycle.test.mjs
+node --test --test-name-pattern='runner|uncertain execution|cancellation remains' tests/observability.test.mjs
+```
+
+The new 5-test shared-boundary suite covers independent gates, strict results,
+bounded correction decisions, descendant invalidation, native key compatibility,
+declared-input/backend/dependency invalidation, path containment, corrupt evidence,
+candidate tampering and correction-budget persistence across restart. The other
+17 selected tests cover existing runner/backend, journal, lifecycle, native guard
+and telemetry behavior. Unaffected adapter, permission, ledger and metrics unit
+tests were not rerun. No native session, daemon, authentication investigation,
+remote operation, Effect dependency or durable workflow qualification is included;
+INT-06B reservations remain unchanged.

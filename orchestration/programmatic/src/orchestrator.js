@@ -3,70 +3,21 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveAdapter, executionBackend, resultSchema, validateExecution } from './adapters.js';
+import { validateMissionPlan, validateResult, nextCorrection } from '../../../core/mission-policy.mjs';
+export { validateResult } from '../../../core/mission-policy.mjs';
+import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { correlation, metricEvent, observation, opaque } from '../../../observability/metrics.mjs';
 import { performance } from 'node:perf_hooks';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
-const exact = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
-const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string' && item.length > 0) && new Set(value).size === value.length;
-const positive = value => Number.isSafeInteger(value) && value > 0;
-
+// Keep the public runner validation entry point and backend guards.
 export function validatePlan(plan) {
-  if (!exact(plan, ['missions', 'concurrency', 'deadlineMs', 'timeoutMs', 'correction']) || !Array.isArray(plan.missions) || !plan.missions.length ||
-      (!positive(plan.concurrency) || plan.concurrency > 3) || !positive(plan.deadlineMs) || !positive(plan.timeoutMs) || plan.deadlineMs > 2147483647 || plan.timeoutMs > 2147483647) throw new Error('invalid plan settings');
-  const ids = new Set();
-  for (const m of plan.missions) {
-    if (!exact(m, ['id', 'adapter', 'executionBackend', 'executionConfig', 'prompt', 'acceptance', 'dependsOn', 'inputs', 'outputs']) ||
-        typeof m.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(m.id) || ids.has(m.id) || !['codex', 'claude'].includes(m.adapter) ||
-        typeof m.prompt !== 'string' || !m.prompt.trim() || !strings(m.acceptance) || !m.acceptance.length ||
-        !strings(m.dependsOn) || !strings(m.inputs) || !strings(m.outputs) || !m.outputs.length) throw new Error('invalid mission contract');
-    validateExecution(m);
-    ids.add(m.id);
-  }
+  validateMissionPlan(plan);
+  plan.missions.forEach(validateExecution);
   const paseoAgents = plan.missions.filter(m => executionBackend(m) === 'paseo').map(m => m.executionConfig.agentId);
   if (new Set(paseoAgents).size !== paseoAgents.length) throw new Error('Paseo missions require distinct owner-provisioned agents');
-  const seen = new Set(), active = new Set();
-  const visit = id => {
-    if (active.has(id)) throw new Error('dependency cycle');
-    if (seen.has(id)) return;
-    const m = plan.missions.find(item => item.id === id);
-    if (!m) throw new Error('unknown dependency');
-    active.add(id); m.dependsOn.forEach(visit); active.delete(id); seen.add(id);
-  };
-  ids.forEach(visit);
-  // Separate output ownership keeps journal evidence meaningful across concurrent missions.
-  const outputs = plan.missions.flatMap(m => m.outputs);
-  if (new Set(outputs).size !== outputs.length) throw new Error('missions must own distinct output paths');
-  if (plan.correction !== undefined) {
-    const c = plan.correction;
-    if (!exact(c, ['deliver', 'checks', 'maxCycles']) || !ids.has(c.deliver) || !strings(c.checks) || !c.checks.length || !Number.isSafeInteger(c.maxCycles) || c.maxCycles < 0) throw new Error('invalid correction policy');
-    const reaches = (id, ancestor) => plan.missions.find(m => m.id === id).dependsOn.some(dep => dep === ancestor || reaches(dep, ancestor));
-    if (c.checks.some(id => !ids.has(id) || id === c.deliver || !plan.missions.find(m => m.id === id).dependsOn.includes(c.deliver))) throw new Error('checks must directly depend on deliver');
-    if (c.checks.some(id => c.checks.some(peer => peer !== id && reaches(id, peer)))) throw new Error('checks must be independent');
-  }
   return plan;
-}
-
-export function validateResult(result, mission) {
-  if (!exact(result, ['status', 'summary', 'evidence']) || Object.keys(result).length !== 3 ||
-      !['completed', 'blocked'].includes(result.status) || typeof result.summary !== 'string' || !result.summary.trim() ||
-      !strings(result.evidence) || result.evidence.some(file => !mission.outputs.includes(file)) ||
-      (result.status === 'completed' && (result.evidence.length !== mission.outputs.length || !result.evidence.length))) throw new Error('invalid structured result');
-  return result;
-}
-
-async function safeFile(root, relative) {
-  if (typeof relative !== 'string' || !relative || path.isAbsolute(relative) || path.normalize(relative) !== relative || relative === '..' || relative.startsWith(`..${path.sep}`)) throw new Error('evidence path must be a normalized workspace-relative file');
-  const resolved = await realpath(path.join(root, relative));
-  if (!resolved.startsWith(root + path.sep)) throw new Error('evidence escapes workspace');
-  return resolved;
-}
-async function snapshot(root, files) {
-  return Promise.all(files.map(async file => ({ path: file, sha256: hash(await readFile(await safeFile(root, file))) })));
-}
-async function validEvidence(root, evidence) {
-  try { return JSON.stringify(await snapshot(root, evidence.map(e => e.path))) === JSON.stringify(evidence); } catch { return false; }
 }
 
 export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {} } = {}) {
@@ -128,10 +79,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       if (event.type === 'result') {
         const mission = plan.missions.find(m => m.id === event.id);
         if (!mission || (event.contractHash && event.contractHash !== hash(JSON.stringify(mission)))) continue;
-        validateResult(event.result, mission);
-        if (typeof event.key !== 'string' || !Array.isArray(event.evidence) ||
-            JSON.stringify(event.evidence.map(e => e.path)) !== JSON.stringify(event.result.evidence) ||
-            event.evidence.some(e => !/^[a-f0-9]{64}$/.test(e.sha256))) throw new Error('invalid journal evidence');
+        validateEvidenceRecord(event, mission);
         latest.set(event.id, event);
         unfinished.delete(event.id);
       }
@@ -146,12 +94,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     const done = new Map();
     let fatal;
     const identities = new Map();
-    const keyFor = async m => {
-      for (const id of m.dependsOn) {
-        if (!await validEvidence(cwd, done.get(id).evidence)) throw new Error(`dependency evidence changed: ${id}`);
-      }
-      return hash(JSON.stringify({ mission: m, ...(identities.has(m.id) ? { execution: identities.get(m.id) } : {}), inputs: await snapshot(cwd, m.inputs), dependencies: m.dependsOn.map(id => { const r = done.get(id); return { key: r.key, result: r.result, evidence: r.evidence }; }) }));
-    };
+    const keyFor = m => missionKey(cwd, m, done, identities.get(m.id));
     const execute = async m => {
       let execution, cancel, acceptingObservations = false;
       const measuredStart = performance.now();
@@ -229,18 +172,14 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         running.set(m.id, task);
       }
       if (running.size) { await Promise.race(running.values()); continue; }
-      const blocked = [...done.values()].filter(r => r.result.status === 'blocked');
-      const c = plan.correction;
-      if (blocked.length && c && blocked.every(r => c.checks.includes(r.id)) && c.checks.every(id => done.has(id)) && cycles < c.maxCycles) {
-        const invalidate = new Set([c.deliver]);
-        let size;
-        do { size = invalidate.size; plan.missions.forEach(m => { if (m.dependsOn.some(id => invalidate.has(id))) invalidate.add(m.id); }); } while (size !== invalidate.size);
+      const correction = nextCorrection(plan, done, cycles);
+      if (correction) {
         // Preserve check feedback while invalidating all affected results durably.
-        const feedback = c.checks.map(id => ({ id, result: done.get(id).result }));
-        await emit({ type: 'correction', cycle: ++cycles, invalidate: [...invalidate], feedback });
-        invalidate.forEach(id => { done.delete(id); latest.delete(id); });
+        cycles = correction.cycle;
+        await emit(correction);
+        correction.invalidate.forEach(id => { done.delete(id); latest.delete(id); });
         // Feedback is also supplied via the next mission prompt, including after a crash.
-        correctionFeedback = feedback;
+        correctionFeedback = correction.feedback;
         continue;
       }
       break;

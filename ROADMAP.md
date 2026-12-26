@@ -15,7 +15,8 @@
 | INT-06B.3 | Closed at validated local lifecycle scope: shared-ledger duplicate prevention and runner restart protection; remote observation, resume and cancellation unimplemented; Paseo disabled and fail-closed; [closure](qualification/int06b3.md) |
 | INT-06B.4 | Closed at validated local observability scope; 37 passing tests retained: correlated journal metrics, deterministic aggregation and explicit measured receipt boundary; automatic provider usage/quota and Paseo normalization unsupported; [closure](qualification/int06b4.md) |
 | INT-06B.5 | Documentary consolidation complete; unresolved security and operational prerequisites retained without new qualification or investigation; [reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) |
-| Remaining INT-06C–E | Planned policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle; outstanding security and operational qualification requirements remain in force |
+| INT-06C | Closed at validated local policy/evidence separation scope: reusable contracts, evidence keys/checks and bounded correction decisions consumed by the runner; 22 passing synthetic tests retained on Node.js 22.14.0; all INT-06B reservations preserved; no durable engine qualification; [scope and checks](tests/README.md#int-06c-policy-and-engine-separation) |
+| Remaining INT-06D–E | Planned optional Effect Workflow and installation/distribution/lifecycle; outstanding security and operational qualification requirements remain in force |
 | INT-07 | Planned representative real-world qualification, including native provider telemetry integration reusing OPT-02/03 mechanisms |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
@@ -40,8 +41,9 @@ Paseo authentication provenance remains unresolved and execution stays disabled
 and fail-closed. INT-06B.2 is closed at its validated local decision scope, with
 remote enforcement unqualified. INT-06B.3 is closed at its validated local lifecycle
 scope described below. INT-06B.4 is closed at its validated local observability
-scope and INT-06B.5 consolidates documentary evidence only; remaining stages and
-all unresolved operational qualifications remain planned.
+scope and INT-06B.5 consolidates documentary evidence only. INT-06C implements the
+reusable policy/evidence boundary within its focused synthetic checks; INT-06D–E
+and all unresolved operational qualifications remain planned.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
 
@@ -116,11 +118,15 @@ targeted evidence for these controls; laboratory demonstrations alone are insuff
 
 ### INT-06C — Separation of reusable AEE policies, evidence logic and orchestration engine
 
-Separate reusable AEE policies and evidence logic from the orchestration engine.
-Preserve candidate integrity, selective invalidation and bounded corrections.
-Acceptance requires reusable policy and evidence boundaries that preserve existing
-runner behavior and prepare optional workflow integration without duplicate
-orchestration.
+Closed at validated local policy/evidence separation scope: [core policy and evidence helpers](core/README.md#reusable-mission-rules-int-06c)
+are consumed by the existing runner. Contract/result validation, candidate snapshots,
+reuse keys, record validation and bounded correction decisions are reusable without
+importing a harness or engine. Scheduling, durable journal writes/replay, lifecycle
+and telemetry remain in the runner. Native execution remains independent of optional
+backends; existing public validation exports and journal key shapes are retained.
+The [22 directly affected checks](tests/README.md#int-06c-policy-and-engine-separation)
+cover the shared boundary and runner compatibility. No Effect implementation or
+live qualification is included. All INT-06B reservations remain unchanged.
 
 ### INT-06D — Optional Effect Workflow integration
 
