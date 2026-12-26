@@ -19,6 +19,9 @@
 - `python3 scripts/candidate.py freeze|verify`: Git-aware file/hash manifest for
   independent controls over uncommitted changes. Excludes only its own manifest and
   the explicitly named closure/verdict records; these exclusions are recorded.
+- `node scripts/quota-snapshot.mjs codex|claude-statusline|manual`: prints one budget
+  quota snapshot from a supported native interface or an owner file; see
+  [native quota acquisition](../orchestration/programmatic/README.md#native-quota-acquisition).
 - `node scripts/telemetry-context.cjs ...`: explicit private declaration/report/coverage
   entry point; see [prerequisites and authorization](../observability/telemetry/README.md).
 

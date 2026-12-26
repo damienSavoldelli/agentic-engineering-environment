@@ -42,6 +42,11 @@ fingerprinted closure with an explicit `closed`/`incomplete`/`blocked` status an
 concise summary; `persistClosure` writes it idempotently and atomically. It makes no
 dispatch or model call.
 
+[Quota snapshots](quota-snapshot.mjs) (INT-07) convert supported native quota
+interfaces (Codex app-server rate limits, Claude Code status line `rate_limits`) and
+owner manual readings into [budget gate](budget-gate.mjs) snapshots. Pure functions:
+no acquisition, authentication or network access; identities are dropped.
+
 The engine owns scheduling, journal locking/replay/durable writes, correction
 budget recovery, lifecycle reservation/reconciliation, cancellation and telemetry.
 It must persist a correction before invalidating results or starting the next

@@ -23,6 +23,7 @@
 - [INT-07C/D](int07cd.md): native telemetry diagnosis, mission-entry corrections and progressive adoption; operational qualification remains partial.
 - [INT-07 Claude Code](int07-claude.md): native session attribution read-only, live session reconciliation; no subagent identity, quota or cost.
 - [INT-07 context](int07-context.md): compact deterministic runner envelope, referenced shared role rules and measured serialized sizes; tokens/quota not measured.
+- [INT-07 quota](int07-quota.md): live Codex native quota acquisition driving runner admission; Claude Code limited to documented interactive status line input plus manual fallback.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,

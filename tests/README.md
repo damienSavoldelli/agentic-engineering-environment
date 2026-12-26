@@ -102,6 +102,12 @@ time reserves, invalid/stale/reset snapshots and correction allowance, owner ove
 and actual runner refusal before reservation/dispatch with journaled baseline reuse.
 Synthetic snapshots and adapters only; no quota, provider or native CLI is queried.
 
+`node --test tests/quota-snapshot.test.mjs` covers native Codex rate-limit and Claude
+status line conversion (duration-keyed windows, rounding, reached limits, identity
+removal, unreliable inputs), manual fallback labelling, provider-capacity reserves,
+passed resets, owner source restrictions and dated exceptions, and the acquisition
+command against a fake app-server driving a runner refusal. No provider is contacted.
+
 ## INT-07 deterministic mission closure
 
 `node --test tests/mission-closure.test.mjs tests/budget-gate.test.mjs` covers

@@ -153,11 +153,13 @@ enforces the deterministic [budget gate](../../core/budget-gate.mjs) before each
 new dispatch and before any execution reservation; reused evidence needs no admission.
 `budget.json` holds `policy`, an initial `baseline` snapshot, optional `closure`
 mission IDs and `snapshotCommand`: an owner-selected argument array, absolute
-executable first, printing one normalized snapshot. No quota access is built in.
+executable first, printing one normalized snapshot. The runner builds in no quota
+access; [quota-snapshot.mjs](../../scripts/quota-snapshot.mjs) is the delivered
+acquisition command (see [native quota acquisition](#native-quota-acquisition)).
 
 Snapshots declare `provider`, `capturedAt` and integer windows (`fiveHour`, `weekly`)
-with `resetsAt`: Codex supplies displayed `remainingPercent`, Claude displayed
-`usedPercent`; both normalize to used points. The policy has an absolute `deadline`,
+with `resetsAt`: manual Codex readings supply displayed `remainingPercent`, manual
+Claude and all native readings `usedPercent`; all normalize to used points. The policy has an absolute `deadline`,
 `maxSnapshotAgeMs`, `correction.maxCycles`, per-window `ceiling` and `reserve`
 points, and `timeReserveMs`, each reserving `correction`, `validation` and `closure`.
 Each phase is admitted only while consumption stays strictly below the ceiling minus
@@ -176,6 +178,39 @@ appended; original ceilings and applied overrides appear in each decision. Displ
 integer percentages have unresolved rounding; reserves should absorb one point per
 dispatch. Concurrent missions are admitted against independent snapshots without
 reserving in-flight consumption; use `concurrency: 1` or larger reserves to bound it.
+
+## Native quota acquisition
+
+Example `snapshotCommand`, all absolute owner-selected paths:
+`["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex", "--codex-bin", "$CODEX"]`.
+It starts `codex app-server` over stdio and calls the documented JSON-RPC
+`account/rateLimits/read` with Codex's own sign-in (no secret read, no API billing).
+Windows are identified by declared duration (300 min `fiveHour`, 10080 min `weekly`);
+used percentage and reset epoch are required, the account identifier is dropped and
+`capturedAt` is the receipt time. A reached-limit type, spend control or
+`ordinaryUsageAllowed: false` sets `limitReached`. Any error, timeout, unknown window
+or missing reset exits non-zero, so the runner refuses admission.
+
+Claude Code's supported quota interface is the documented status line input
+(`rate_limits.five_hour`/`seven_day`, used percentage and reset epoch), present only in
+interactive subscriber sessions after a first response and only when the owner
+registers a status line command. `claude-statusline --file F` converts a saved copy
+of that input (fractions rounded up) with the file's modification time as `capturedAt`,
+so an unrefreshed copy goes stale; AEE registers nothing and writes no such file. The Agent SDK usage request is
+marked experimental and is not used; no programmatic Claude acquisition is supported.
+`manual --file F` re-emits an owner-recorded display snapshot labelled `manual`.
+
+Native snapshots carry `source: "native"` and `usedPercent` for both providers;
+manual and legacy snapshots keep display semantics. Optional policy `snapshotSources`
+(`native`, `manual`) restricts accepted sources; absent keeps any source including
+legacy `unspecified`. An appended override `{at, snapshotSources, reason}` is the
+owner's dated fallback exception; it applies to baseline and current snapshots and
+stays in force until a later exception. Switching source mid-mission also requires
+identical reset times, so a manual fallback normally needs a new baseline (new
+workspace) under a policy accepting `manual`. Besides ceilings, every decision refuses when the
+provider reports a reached limit, a window's reset time has passed, or used points
+plus the later phases' reserves reach 100, so validation and closure capacity is
+kept in the provider window itself. Decisions record the source, used and reset.
 
 ## Deterministic mission closure
 
