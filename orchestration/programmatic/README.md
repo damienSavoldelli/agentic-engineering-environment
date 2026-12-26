@@ -1,7 +1,11 @@
 # Programmatic orchestration
 
 Status: Implemented ORCH-03/04 integration; prior qualification reused within its
-scope. Native execution uses Node.js 22+ standard library only. No package installation is required. INT-06A adds an optional Paseo SDK binding with fail-closed activation; see [current evidence and blockers](../../qualification/int06a.md).
+scope. Native execution uses Node.js 22+ standard library only. No package installation
+is required. INT-06A structural integration is accepted; its optional Paseo SDK
+binding remains operationally unqualified and fail-closed, with effective
+subscription verification transferred to INT-06B; see
+[current evidence and closure](../../qualification/int06a.md).
 
 The imported engine is in `src/orchestrator.js`; the CLI is `src/cli.js`. Harness
 mechanics live in `integrations/harnesses/`. Core scheduling has no required external
@@ -63,7 +67,8 @@ package's `node_modules`; omit it only when normal module resolution already fin
 `@getpaseo/client@0.22.4`. It is not a tracked machine-specific default. No dependency
 is installed or imported on the native path.
 
-**Execution blocker:** no built-in authoritative check of daemon-effective
+**Operational limitation (INT-06B):** preserve the existing `verifySubscription`
+guard. No built-in authoritative check of daemon-effective
 subscription authentication is available through the inspected SDK. An independent,
 trusted `verifySubscription({ client, mission, cwd, signal, timeoutMs })` must verify
 the actual daemon/agent credential route and absence of provider overrides, returning

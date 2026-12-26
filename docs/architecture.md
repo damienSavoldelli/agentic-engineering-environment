@@ -30,8 +30,10 @@ Codex and Claude Code are initial harness targets. AIDD is an initial methodolog
 target. Their concrete adapters and optional workflow mapping are integrated. Core
 and runner do not require AIDD; framework-free missions are explicit contracts.
 INT-06A adds explicit execution backend selection and an optional Paseo 0.22.4 SDK
-binding behind the existing adapter contract. Its live execution remains blocked
-without authoritative daemon subscription verification; see [current evidence](../qualification/int06a.md).
+binding behind the existing adapter contract. Its structural integration is accepted;
+operational qualification, including effective subscription verification, transfers
+to INT-06B. Operational execution remains unqualified and fail-closed with the
+`verifySubscription` guard preserved; see [closure](../qualification/int06a.md).
 Effect integration remains planned.
 
 ## Accepted integration architecture

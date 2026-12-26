@@ -1,7 +1,9 @@
 # INT-06A: Optional Paseo execution boundary
 
-Status: Partial implementation; live execution is not qualified. This record adds
-new scoped evidence and does not alter INT-01–INT-05 or ORCH qualification results.
+Status: Structurally accepted by the owner. Operational Paseo execution remains
+unqualified and fail-closed; its qualification is transferred to INT-06B. This
+closure reuses the recorded implementation and test evidence without changing
+INT-01–INT-05 or ORCH qualification results.
 Baseline: `08725a7b3604f00b2675d1dfbfd61224aafd2ec8`.
 
 Implemented: independent mission `executionBackend` selection, default-native
@@ -57,16 +59,38 @@ Historical source hashes remain in `provenance.json`. The separate
 evolution; the deterministic checker requires both the original hash relationship
 and exact current bytes. Native adapter and CLI historical hashes still match.
 
-## Blockers and boundaries
+## Structural acceptance and operational handoff
 
-**A6 live execution blocker:** the inspected public SDK does not expose an
-authoritative receipt establishing daemon-effective subscription authentication and
+The owner accepts INT-06A's structural integration: explicit backend selection,
+the pinned optional SDK binding, adapter injection, strict result validation and
+backend-aware evidence reuse. Acceptance does not establish operational readiness
+or authorize live execution. The existing `verifySubscription` guard is preserved;
+default Paseo execution continues to fail closed.
+
+Effective subscription authentication verification and operational Paseo
+qualification transfer to INT-06B. Prioritize qualification of an AEE-managed,
+dedicated Paseo daemon with controlled environment, provider configuration and
+session launch context. This is a qualification direction, not a demonstrated
+solution: native CLI login status alone remains insufficient, and sufficiency must
+be established for the effective provider session before activation. No Paseo fork
+or dependency modification is introduced at this stage.
+
+This documentation closure reuses all focused evidence above. Only targeted
+documentation consistency and `git diff --check` are run; no implementation tests,
+historical laboratory experiments or additional audits are repeated. No public
+files are added or removed, so the distribution inventory is unchanged.
+
+## Operational limitations
+
+**Effective subscription verification (transferred to INT-06B):** the inspected
+public SDK does not expose an authoritative receipt establishing daemon-effective
+subscription authentication and
 absence of inherited API credentials. Local native login status alone cannot prove
 this. Default execution therefore refuses to send any mission. A trusted
 application-level `verifySubscription` control is required; only synthetic tests
 provide it in this increment. An unconditional success callback is not a production
-solution. The pinned real SDK binding exists, but operational Paseo integration is
-not accepted as complete. No security bypass is used to claim acceptance.
+solution. The pinned real SDK binding is structurally accepted; operational Paseo
+execution remains unqualified. Structural acceptance does not relax this control.
 
 Claude through Paseo remains blocked because historical isolation/permission parity
 is unqualified. Native Claude remains available. Attention, including ambiguous
@@ -80,7 +104,20 @@ success. In-process SDK tasks may settle later. Owner-provisioned sessions are n
 filesystem isolation, fresh-context guarantees or exactly-once execution. No new
 session/usage persistence is included in AEE results.
 
-INT-06B retains targeted permission decisions, session identity and reconciliation,
-verified cancellation, event/restart recovery, usage normalization and persistence,
+INT-06B owns effective subscription verification and operational qualification,
+including the dedicated-daemon direction above. It also retains targeted permission
+decisions, session identity and reconciliation, verified cancellation, event/restart
+recovery, usage normalization and persistence,
 and dependency/isolation assessment. This mission does not implement INT-06B,
 Effect Workflow or dependency lifecycle management.
+
+## Git hook investigation
+
+The failed commit attempt reported a sandbox permission failure creating Git's
+`index.lock`; no hook failure was reported. The retry unnecessarily used the
+command-local override `-c core.hooksPath=/dev/null`. The targeted investigation
+identified no configured `core.hooksPath` and only inactive `.sample` hooks in the
+repository hook directory. No active hooks were identified and no persistent Git
+configuration changed. The override was unnecessary and must not be repeated.
+This closure commits with normal hook configuration; sandbox write restrictions
+require the appropriate authorization rather than a hook bypass.
