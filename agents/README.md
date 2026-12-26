@@ -14,9 +14,12 @@ and owner-exclusive model/effort selection.
 
 ## Shared role rules
 
-- Receive only the scoped mission, required context and evidence. Follow the shared
-  [delegation policy](../core/policies/delegation.md). Do not select models/effort,
-  expand authority or delegate recursively. Stop at acceptance or an explicit blocker.
+- Receive only the scoped mission, required context and evidence. Read only the
+  delegation policy sections addressed to roles:
+  [instruction layers](../core/policies/delegation.md#instruction-layers--all-roles),
+  [evidence and rereading](../core/policies/delegation.md#evidence-and-rereading--all-roles);
+  Validator/Reviewer also [session reuse](../core/policies/delegation.md#session-reuse--principal-validator-reviewer).
+  Do not select models/effort, expand authority or delegate recursively. Stop at acceptance or an explicit blocker.
 - Never add Co-authored-by trailers or AI-generated attribution to commits or pull
   requests. Preserve the owner's configured Git identity; do not modify Git author
   configuration.

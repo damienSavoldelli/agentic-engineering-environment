@@ -1,5 +1,10 @@
 # Proportional delegation and context
 
+Sections name their readers. The principal applies the whole policy; a delegated
+role reads only the sections addressed to it.
+
+## Delegation — principal
+
 Delegate only where independent work or a mandatory control justifies coordination
 cost. Direct execution is the default for small tasks. Do not remove independent
 Validator/Reviewer controls to reduce cost. Declare ownership, concurrency, deadline,
@@ -16,21 +21,41 @@ Use inherited context for tightly coupled work when its benefit exceeds irreleva
 or sensitive context exposure. If the harness cannot isolate context or permissions,
 state that limitation instead of claiming isolation.
 
+## Instruction layers — all roles
+
+- Global: the owner's harness configuration, loaded by the harness itself. Never copy
+  it into project or mission content.
+- Project: `AGENTS.md` and harness entry points, loaded once per session; component
+  docs only when relevant to the mission.
+- Mission: the contract states only mission-specific outcome, scope, inputs, criteria,
+  authorizations and stop rules, plus mandatory security and authority restrictions
+  where the executing harness may not load project instructions (runner instructions).
+
+A narrower layer may restrict but never relax a broader one; when layers conflict,
+the more restrictive instruction applies.
+
+## Evidence and rereading — all roles
+
 State shared instructions once and reference them where the harness reliably reads the
 target; embed them only in self-contained harness profiles. Do not repeat AEE, AIDD or
 native instructions the harness already loads. Pass evidence as path + SHA-256
 references, not repeated full reports.
-
-A targeted correction may resume the author's own session when the harness supports
-it. After correction, a check may resume the same Validator/Reviewer session only to
-re-inspect the new frozen candidate against its full assigned scope; prior findings
-guide but do not limit it. It reads no peer report and never reuses an author session. The runner starts fresh sessions.
 
 Reread documents when their fingerprint/content changed, authority is uncertain,
 contradictions matter or a new scoped instruction applies. Matching loaded content
 or revision can justify reuse. A filename, branch name or summary alone cannot.
 The principal can use structured specialist results and open detailed files only to
 resolve consequential uncertainty; independent controls still inspect the candidate.
+
+## Session reuse — principal, Validator, Reviewer
+
+A targeted correction may resume the author's own session when the harness supports
+it. After correction, a check may resume the same Validator/Reviewer session only to
+re-inspect the new frozen candidate against its full assigned scope; prior findings
+guide but do not limit it. It reads no peer report and never reuses an author session. The runner starts fresh sessions.
+Runner check envelopes reference the candidate by evidence only, without the author's summary.
+
+## Waits and closure — principal
 
 Prefer event-driven native waits when available. A timeout is not completion. Do
 not add sleep/poll loops after an event wait. Continue useful independent work and

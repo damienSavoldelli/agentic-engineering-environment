@@ -117,6 +117,7 @@
   "qualification/int07-closure-provenance.json",
   "qualification/int07-context-provenance.json",
   "qualification/int07-context.md",
+  "qualification/int07-optimization-provenance.json",
   "qualification/int07-provenance.json",
   "qualification/int07-quota.md",
   "qualification/int07-readiness.md",

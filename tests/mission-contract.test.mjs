@@ -21,7 +21,8 @@ test('envelope is deterministic and states each fact once', () => {
   assert.equal(text.split(sha('a')).length - 1, 1, 'candidate fingerprint appears once');
   assert.deepEqual(e.dependencyResults, [
     { id: 'frame', status: 'completed', summary: 'Framed', evidence: frame.evidence },
-    { id: 'deliver', status: 'completed', summary: 'Delivered', evidence: 'candidateEvidence' }]);
+    { id: 'deliver', status: 'completed', evidence: 'candidateEvidence' }]);
+  assert(!text.includes('Delivered'), 'author summary is withheld from the independent check');
   assert(!('correctionFeedback' in e));
   assert.equal(e.instructions, RUNNER_INSTRUCTIONS);
   assert.equal(e.resultSchema, NATIVE_SCHEMA_REFERENCE);
