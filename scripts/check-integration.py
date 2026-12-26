@@ -58,7 +58,8 @@ def main():
                 "orchestration/programmatic/src/cli.js"}),
                ("int07-context-provenance.json", "INT-07 context", {"orchestration/programmatic/src/orchestrator.js",
                 "agents/explorer.md", "agents/executor.md", "agents/validator.md", "agents/reviewer.md",
-                "core/policies/delegation.md"})]
+                "core/policies/delegation.md"}),
+               ("int07-observability-provenance.json", "INT-07 observability", {"scripts/telemetry-context.cjs"})]
     chain = []
     for name, label, scope in records:
         targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]

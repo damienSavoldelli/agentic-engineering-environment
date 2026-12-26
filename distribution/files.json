@@ -116,6 +116,7 @@
   "qualification/int07-closure-provenance.json",
   "qualification/int07-context-provenance.json",
   "qualification/int07-context.md",
+  "qualification/int07-observability-provenance.json",
   "qualification/int07-provenance.json",
   "qualification/int07-quota.md",
   "qualification/int07-readiness.md",
@@ -140,6 +141,7 @@
   "scripts/quota-snapshot.mjs",
   "scripts/runtime-capabilities.mjs",
   "scripts/telemetry-context.cjs",
+  "scripts/telemetry-measure.cjs",
   "security/README.md",
   "security/configuration-policy.example.json",
   "security/opt-01-policy.md",
@@ -165,5 +167,6 @@
   "tests/session-lifecycle.test.mjs",
   "tests/telemetry-claude.test.cjs",
   "tests/telemetry-coverage.test.cjs",
+  "tests/telemetry-measure.test.cjs",
   "tests/telemetry-multiday.test.cjs"
 ]

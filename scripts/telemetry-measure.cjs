@@ -1,0 +1,209 @@
+// Deterministic, read-only mission measurement over existing native AIDD evidence.
+// Reuses telemetry-context.cjs attribution; never collects, ingests, declares or calls a model.
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const ctx = require('./telemetry-context.cjs');
+
+const INTERFACE = 'aee.mission-measurement/v1';
+const FIELDS = ['input', 'cache_read', 'cache_write', 'cache_write_1h', 'output', 'reasoning'];
+const ROLES = ['main', 'subagent', 'advisor', 'unknown'];
+const validCounter = value => Number.isSafeInteger(value) && value >= 0;
+
+// Per-field sums only (fields overlap by provider semantics); null stays unavailable, never zero.
+function consumption(rows) {
+  return {
+    rows: rows.length,
+    measured: Object.fromEntries(FIELDS.map(f => [f, rows.reduce((s, r) => s + (validCounter(r[f]) ? r[f] : 0), 0)])),
+    unavailable: Object.fromEntries(FIELDS.map(f => [f, rows.filter(r => r[f] == null).length])),
+    invalid: Object.fromEntries(FIELDS.map(f => [f, rows.filter(r => r[f] != null && !validCounter(r[f])).length])),
+  };
+}
+
+// Window start: explicit, or the earliest prospective native/AEE declaration of the task.
+async function prepareWindow({ task, from, until, nativeBindings, store }) {
+  const end = ctx.instant(until);
+  if (from !== undefined) return { from, until, source: 'explicit', start: ctx.instant(from), end };
+  const times = [];
+  if (nativeBindings !== undefined) {
+    const native = await ctx.nativeSessions(nativeBindings);
+    for (const row of native.declarations) if (!row.none && row.task === task) times.push(ctx.instant(row.declared_at));
+  }
+  for (const row of await ctx.readDeclarations(store)) if (row.declared.task === task) times.push(ctx.instant(row.at));
+  const before = times.filter(t => t < end);
+  if (!before.length) throw new Error('No task declaration before --until; supply --from explicitly');
+  const start = Math.min(...before);
+  return { from: new Date(start).toISOString(), until, source: 'first-task-declaration', start, end };
+}
+
+// Inventory and integrity scan of relevant partitions; counts only, no row content retained in output.
+async function scanPartitions(ledgerDir, start, end, hash) {
+  const partitions = [], seen = new Map();
+  const integrity = { malformedLines: 0, rowsOutsideWindow: 0, exactDuplicates: 0, conflictingDuplicates: 0 };
+  const conflicted = new Set();
+  for (const date of ctx.partitionDates(start, end)) {
+    const file = path.join(ledgerDir, `${date}.jsonl`);
+    if (!fs.existsSync(file)) { partitions.push({ date, state: 'missing', rows: 0, rowsInWindow: 0 }); continue; }
+    hash.update(`partition\0${date}\0`).update(fs.readFileSync(file));
+    let rows = 0, inWindow = 0;
+    for await (const line of ctx.lines(file)) {
+      rows++;
+      let row;
+      try { row = JSON.parse(line); ctx.instant(row.at); } catch { integrity.malformedLines++; continue; }
+      if (typeof row.tool !== 'string' || typeof row.key !== 'string' || !row.key.trim()) { integrity.malformedLines++; continue; }
+      const at = ctx.instant(row.at);
+      if (at < start || at >= end) { integrity.rowsOutsideWindow++; continue; }
+      inWindow++;
+      const key = `${row.tool}\0${row.key}`, text = JSON.stringify(row);
+      if (!seen.has(key)) seen.set(key, text);
+      else if (seen.get(key) === text) integrity.exactDuplicates++;
+      else if (!conflicted.has(key)) { conflicted.add(key); integrity.conflictingDuplicates++; }
+    }
+    partitions.push({ date, state: rows ? 'present' : 'empty', rows, rowsInWindow: inWindow });
+  }
+  return { partitions, integrity, uniqueRows: seen.size };
+}
+
+function fingerprintFile(hash, label, file) {
+  if (file === undefined || !fs.existsSync(file)) return hash.update(`${label}\0absent\0`);
+  if (fs.statSync(file).isDirectory()) {
+    for (const name of fs.readdirSync(file).filter(n => n.endsWith('.jsonl')).sort()) {
+      hash.update(`${label}\0${name}\0`).update(fs.readFileSync(path.join(file, name)));
+    }
+  } else hash.update(`${label}\0`).update(fs.readFileSync(file));
+}
+
+// Existing snapshots are account-level context only; no mission quota consumption is derived.
+async function quotaContext(files, start, end) {
+  if (!files.length) return { state: 'not-supplied', missionAttribution: 'not-inferred' };
+  const { normalizeSnapshot } = await import('../core/budget-gate.mjs');
+  const snapshots = files.map(file => {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    normalizeSnapshot(value);
+    const at = Date.parse(value.capturedAt);
+    return { provider: value.provider, source: value.source, capturedAt: value.capturedAt,
+      position: at < start ? 'before-window' : at >= end ? 'at-or-after-window-end' : 'within-window',
+      windows: value.windows, ...(value.limitReached !== undefined ? { limitReached: value.limitReached } : {}) };
+  }).sort((a, b) => a.capturedAt.localeCompare(b.capturedAt) || a.provider.localeCompare(b.provider));
+  return { state: 'account-level-context', missionAttribution: 'not-inferred',
+    reason: 'concurrent account activity shares the subscription quota', snapshots };
+}
+
+async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], from, until, maxLagSeconds,
+  quotaSnapshots = [] }) {
+  if (typeof task !== 'string' || !task.trim()) throw new Error('Missing --task');
+  if (typeof ledgerDir !== 'string' || !fs.statSync(ledgerDir).isDirectory()) throw new Error('--ledger-dir must be a directory');
+  if (typeof until !== 'string') throw new Error('Missing --until (explicit for determinism)');
+  if (maxLagSeconds !== undefined && !(Number.isSafeInteger(maxLagSeconds) && maxLagSeconds >= 0)) {
+    throw new Error('--max-lag-seconds must be a non-negative integer');
+  }
+  const window = await prepareWindow({ task, from, until, nativeBindings, store });
+  if (window.start >= window.end) throw new Error('Empty or reversed interval');
+  const hash = createHash('sha256');
+  const scan = await scanPartitions(ledgerDir, window.start, window.end, hash);
+  fingerprintFile(hash, 'native-bindings', nativeBindings);
+  fingerprintFile(hash, 'store', store);
+  for (const file of [...rollouts].sort()) fingerprintFile(hash, 'rollout', file);
+  for (const file of [...quotaSnapshots].sort()) fingerprintFile(hash, 'quota', file);
+  hash.update(`task\0${task}\0window\0${window.from}\0${window.until}\0lag\0${maxLagSeconds ?? ''}`);
+
+  const missing = scan.partitions.filter(p => p.state === 'missing').map(p => p.date);
+  const gaps = [];
+  if (missing.length) gaps.push('missing-partitions');
+  const result = {
+    interface: INTERFACE, task,
+    window: { from: window.from, until: window.until, source: window.source, boundaries: 'half-open-utc' },
+    inputFingerprint: `sha256:${hash.digest('hex')}`,
+    partitions: scan.partitions,
+    integrity: { ...scan.integrity, uniqueRowsInWindow: scan.uniqueRows },
+  };
+  if (scan.integrity.malformedLines || scan.integrity.conflictingDuplicates) {
+    gaps.push(scan.integrity.malformedLines ? 'malformed-ledger-lines' : null,
+      scan.integrity.conflictingDuplicates ? 'conflicting-duplicates' : null);
+    return { ...result, status: 'refused', gaps: gaps.filter(Boolean).sort(),
+      quota: await quotaContext(quotaSnapshots, window.start, window.end), ...limitations(nativeBindings) };
+  }
+
+  const options = { ledgerDir, rollouts, declarations: store, nativeBindings, from: window.from, until: window.until,
+    skipMissingPartitions: true };
+  const rows = await ctx.report(options);
+  const coverage = await ctx.report({ ...options, coverage: true });
+  const classOf = row => {
+    const a = row.attribution;
+    if (a.state === 'declared') return a.context?.task === task ? 'mission' : 'otherTask';
+    if (a.state === 'native') return 'notEvaluated';
+    return a.state; // unattributed | unknown | ambiguous
+  };
+  const classes = { mission: 0, otherTask: 0, unattributed: 0, unknown: 0, ambiguous: 0, notEvaluated: 0 };
+  const reasons = {};
+  for (const row of rows) {
+    const c = classOf(row);
+    classes[c]++;
+    if (c === 'unknown' || c === 'ambiguous') reasons[row.attribution.reason] = (reasons[row.attribution.reason] ?? 0) + 1;
+  }
+  const mission = rows.filter(row => classOf(row) === 'mission');
+  const byTool = {};
+  for (const tool of [...new Set(mission.map(row => row.tool))].sort()) {
+    const subset = mission.filter(row => row.tool === tool);
+    byTool[tool] = { ...consumption(subset), sessions: new Set(subset.map(r => r.session_id).filter(Boolean)).size,
+      byRole: Object.fromEntries(ROLES.map(role => [role,
+        consumption(subset.filter(r => (ctx.claudeAgents.has(r.agent) ? r.agent : 'unknown') === role))])) };
+  }
+  if (classes.unknown || classes.ambiguous) gaps.push('unresolved-attribution');
+  if (classes.notEvaluated) gaps.push('attribution-not-evaluated');
+  if (coverage.sourceWithoutLedger) gaps.push('source-responses-missing-from-ledger');
+  if (mission.some(r => !ctx.claudeAgents.has(r.agent))) gaps.push('unknown-agent-role');
+
+  const lastAt = rows.length ? Math.max(...rows.map(r => ctx.instant(r.at))) : null;
+  const lagSeconds = lastAt === null ? null : Math.floor((window.end - lastAt) / 1000);
+  const freshness = { lastRowAt: lastAt === null ? null : new Date(lastAt).toISOString(), lagSeconds,
+    maxLagSeconds: maxLagSeconds ?? null,
+    state: lastAt === null ? 'no-rows' : maxLagSeconds === undefined ? 'unevaluated' : lagSeconds <= maxLagSeconds ? 'fresh' : 'stale' };
+  if (freshness.state === 'stale' || freshness.state === 'no-rows') gaps.push(`freshness-${freshness.state}`);
+
+  const incomplete = missing.length || coverage.sourceWithoutLedger || ['stale', 'no-rows'].includes(freshness.state);
+  return {
+    ...result, status: incomplete ? 'incomplete' : gaps.length ? 'measured-with-gaps' : 'measured',
+    gaps: gaps.sort(), freshness,
+    attribution: { ...classes, unresolvedReasons: Object.fromEntries(Object.entries(reasons).sort()) },
+    codexSourceJoin: rollouts.length ? { sourceResponses: coverage.sourceResponses,
+      sourceWithoutLedger: coverage.sourceWithoutLedger, ledgerWithoutSource: coverage.ledgerWithoutSource,
+      conflictingSourceResponses: coverage.conflictingSourceResponses } : 'not-supplied',
+    consumption: { scope: 'rows-attributed-to-task', total: consumption(mission), byTool },
+    quota: await quotaContext(quotaSnapshots, window.start, window.end),
+    ...limitations(nativeBindings),
+  };
+}
+
+function limitations(nativeBindings) {
+  return {
+    roleSeparation: { main: 'ledger-agent-main', subagent: 'ledger-agent-subagent', advisor: 'ledger-agent-advisor',
+      coordination: 'not-separable', subagentIdentity: 'unavailable',
+      reason: 'native rows record the role but not individual subagent identity; main rows combine direct work and coordination' },
+    claudeAttribution: nativeBindings === undefined ? 'not-evaluated' : 'native-session-bindings',
+    collectionCompleteness: 'unqualified', estimatedApiCost: 'not-computed',
+  };
+}
+
+async function main(args) {
+  const options = { rollouts: [], quotaSnapshots: [] };
+  const map = { task: 'task', 'ledger-dir': 'ledgerDir', 'native-bindings': 'nativeBindings', store: 'store',
+    from: 'from', until: 'until', 'max-lag-seconds': 'maxLagSeconds' };
+  while (args.length) {
+    const flag = args.shift(), value = args.shift();
+    if (typeof value !== 'string' || !value.trim() || value.startsWith('--')) throw new Error(`Missing ${flag}`);
+    if (flag === '--rollout') options.rollouts.push(value);
+    else if (flag === '--quota-snapshot') options.quotaSnapshots.push(value);
+    else if (flag.startsWith('--') && map[flag.slice(2)]) {
+      const key = map[flag.slice(2)];
+      if (options[key] !== undefined) throw new Error(`Duplicate ${flag}`);
+      options[key] = key === 'maxLagSeconds' ? Number(value) : value;
+    } else throw new Error(`Unknown option ${flag}`);
+  }
+  console.log(JSON.stringify(await measure(options), null, 2));
+}
+
+module.exports = { INTERFACE, measure, prepareWindow };
+if (require.main === module) main(process.argv.slice(2)).catch(error => {
+  console.error(error.message); process.exitCode = 1;
+});

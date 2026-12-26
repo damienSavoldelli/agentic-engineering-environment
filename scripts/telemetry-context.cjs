@@ -277,20 +277,31 @@ async function evidence(rollouts, from, until) {
   return found;
 }
 
-async function* ledgerLines(ledger, ledgerDir, start, end) {
-  if (ledger !== undefined) { yield* lines(ledger); return; }
-  const dayLength = 24 * 60 * 60 * 1000;
+// UTC daily partitions intersecting the half-open interval [start, end).
+function partitionDates(start, end) {
+  const dayLength = 24 * 60 * 60 * 1000, dates = [];
   for (let day = Math.floor(start / dayLength) * dayLength; day < end; day += dayLength) {
-    const date = new Date(day).toISOString().slice(0, 10);
+    dates.push(new Date(day).toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+async function* ledgerLines(ledger, ledgerDir, start, end, skipMissing = false) {
+  if (ledger !== undefined) { yield* lines(ledger); return; }
+  for (const date of partitionDates(start, end)) {
     try { yield* lines(path.join(ledgerDir, `${date}.jsonl`)); }
     catch (error) {
+      if (error.code === 'ENOENT' && skipMissing) continue;
       if (error.code === 'ENOENT') throw new Error(`Missing required UTC ledger partition: ${date}`);
       throw error;
     }
   }
 }
 
-async function report({ ledger, ledgerDir, rollouts, declarations, nativeBindings, from, until, coverage = false }) {
+// `skipMissingPartitions` is a library-only option for callers that report missing
+// partitions themselves (telemetry-measure.cjs); the CLI always fails closed.
+async function report({ ledger, ledgerDir, rollouts, declarations, nativeBindings, from, until, coverage = false,
+  skipMissingPartitions = false }) {
   if ((ledger !== undefined) === (ledgerDir !== undefined)) {
     throw new Error('Exactly one ledger input is required: --ledger or --ledger-dir');
   }
@@ -301,7 +312,7 @@ async function report({ ledger, ledgerDir, rollouts, declarations, nativeBinding
   const bindings = await readDeclarations(declarations);
   const native = nativeBindings === undefined ? null : await nativeSessions(nativeBindings);
   const seen = new Map();
-  for await (const line of ledgerLines(ledger, ledgerDir, start, end)) {
+  for await (const line of ledgerLines(ledger, ledgerDir, start, end, skipMissingPartitions)) {
     const row = JSON.parse(line);
     if (instant(row.at) < start || instant(row.at) >= end) continue;
     const key = `${row.tool}\0${requireText(row.key, 'ledger key')}`;
@@ -382,7 +393,8 @@ async function main(args) {
   } else throw new Error('Expected declare, report or coverage');
 }
 
-module.exports = { metadata, worktreeContext, declare, binding, sessionBinding, report, main };
+module.exports = { metadata, worktreeContext, declare, binding, sessionBinding, report, main,
+  instant, lines, partitionDates, readDeclarations, nativeSessions, claudeAgents };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error(error.message); process.exitCode = 1;
 });
