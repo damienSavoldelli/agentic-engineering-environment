@@ -1,8 +1,49 @@
 # Core
 
-Status: Implemented policy; no runtime engine.
+Status: Implemented policy, evidence helpers and reusable session ledger; no runtime engine.
 
 Core holds shared engineering principles and the proportional mission lifecycle.
 It must remain independent of provider, execution harness and external methodology.
 The baseline is [mission policy](policies/mission-lifecycle.md). Component-specific
 configuration belongs with its component; core does not select models or tools.
+
+The [session lifecycle ledger](session-lifecycle.md) provides local execution
+reservation, private metadata persistence and explicit reconciliation independently
+of any harness or orchestration engine.
+
+## Reusable mission rules (INT-06C)
+
+[Mission policy](mission-policy.mjs) owns the existing mission graph/contract
+validation, strict structured results and bounded correction decision.
+`validateMissionPlan(plan)` validates the shared contract; callers must additionally
+validate the selected execution backend and its configuration before execution.
+It does not establish backend availability, permissions or business authorization.
+`validateResult(result, mission)` preserves completed/blocked output ownership.
+`nextCorrection(plan, done, cycles)` returns a correction event or `null` using
+validated plans/results. It waits for all named independent gates, includes their
+feedback, and identifies Deliver and all descendants for invalidation. It never
+mutates the supplied result map or starts work.
+
+[Mission evidence](mission-evidence.mjs) owns workspace-contained snapshots,
+evidence checks, persisted result-record validation and per-mission reuse keys.
+`snapshot(root, files)` and `validEvidence(root, evidence)` require a canonical
+workspace root. `validateEvidenceRecord(record, mission)` checks the structured
+result and its ordered path/hash correspondence; actual file integrity still
+requires `validEvidence`. `missionKey(root, mission, done, identity?)` verifies
+dependency evidence and fingerprints the mission, declared inputs, dependency
+records and optional execution identity. `done` maps dependency IDs to records
+containing `key`, `result` and `evidence`. Native key serialization is unchanged;
+execution identity remains supplied by the backend boundary. Undeclared inputs
+and native configuration are not newly fingerprinted.
+
+The engine owns scheduling, journal locking/replay/durable writes, correction
+budget recovery, lifecycle reservation/reconciliation, cancellation and telemetry.
+It must persist a correction before invalidating results or starting the next
+cycle, recheck keys after execution and evidence before final completion, and
+retain backend preflight before reuse and uncertain-execution blocking before
+preflight. These helpers provide neither retries nor exactly-once side effects.
+They use only the Node.js standard library, import no harness or optional backend,
+and do not add another orchestrator. The optional [INT-06D workflow](../orchestration/effect/README.md)
+reuses these rules for one synthetic mission; graphs and corrections are rejected. All INT-06B
+[reservations](../ROADMAP.md#int-06b--security-session-management-and-observability)
+remain in force.

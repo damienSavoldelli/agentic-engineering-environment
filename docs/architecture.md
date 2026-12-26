@@ -34,7 +34,10 @@ binding behind the existing adapter contract. Its structural integration is acce
 operational qualification, including effective subscription verification, transfers
 to INT-06B. Operational execution remains unqualified and fail-closed with the
 `verifySubscription` guard preserved; see [closure](../qualification/int06a.md).
-Effect integration remains planned.
+INT-06D adds an experimental [optional Effect workflow](../orchestration/effect/README.md)
+for one synthetic mission, reusing core policy/evidence, lifecycle and telemetry.
+Each private journal store has one engine owner; native operation remains independent.
+Live Effect/backend composition and graph/correction workflows remain planned.
 
 ## Accepted integration architecture
 

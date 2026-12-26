@@ -3,7 +3,8 @@
 AEE v0.1.0 release candidate is an offline project-local kit. Use a reviewed checkout
 or extracted source archive. Python 3.11+ is required for installation and checks;
 Node.js 22+ is required only for the programmatic runner and its tests. There are
-no Python/npm packages to install, global runtime, background server or network calls.
+no required Python/npm packages, global runtime, background server or network calls.
+INT-06E adds explicitly selected global AEE sidecars and optional dependency manifests.
 See the [compatibility matrix](../compatibility.md) for measured platform scope.
 
 ## Quick start: new or existing project
@@ -32,8 +33,9 @@ public version control, for example in the runner's ignored `.orchestration/` di
 
 ## Configuration reference
 
-Use `--config requested.json` with install or update. All keys are required, additional
-keys and invalid types/values are rejected before writes:
+Use `--config requested.json` with install or update. The original seven keys are
+required; only the optional `dependencies` key may be added. Invalid keys/types/values
+are rejected before writes. Existing schema-1 configurations need no conversion:
 
 ```json
 {
@@ -54,6 +56,7 @@ keys and invalid types/values are rejected before writes:
 | `harness` | `codex`, `claude-code`, `both`; identifies intended harnesses |
 | `methodology` | `none`, `aidd`; external AIDD resources remain owner-supplied |
 | `telemetry`, `rtk`, `contextMode` | Booleans; record requested resources, never activate them |
+| `dependencies` (optional) | `none` (default), `paseo`, `effect`, `both`; prepares a private pinned package manifest only |
 
 The full kit is copied for every selection; these values are declarative, not native
 runtime settings. Changing them does not register agents, add hooks, grant permissions,
@@ -88,3 +91,97 @@ unmanaged destination collisions block all lifecycle mutations without overwriti
 Resolution options: retain the existing installation, save edits outside the kit and
 restore reviewed managed bytes, or use a separate project. There is no force overwrite.
 See [operations](operations.md) for updates, rollback, recovery and removal.
+
+## Optional global Codex and Claude Code configuration
+
+Global installation uses the same lifecycle in an isolated `.aee/` sidecar under an
+explicit harness configuration root. Both `--global-harness` and `--global-root` are
+required on every global command; `--project` cannot be combined with them. AEE never
+discovers or reads your actual home configuration automatically. Supply the actual
+root yourself only after reviewing a dry-run. For example, with disposable roots:
+
+```sh
+python3 scripts/aee.py install --global-harness codex --global-root ../codex-config --dry-run
+python3 scripts/aee.py install --global-harness codex --global-root ../codex-config
+python3 scripts/aee.py install --global-harness claude-code --global-root ../claude-config --dry-run
+python3 scripts/aee.py install --global-harness claude-code --global-root ../claude-config
+python3 scripts/aee.py update --global-harness codex --global-root ../codex-config --dry-run
+python3 scripts/aee.py rollback --global-harness codex --global-root ../codex-config --dry-run
+```
+
+The sidecar contains AEE configuration, the reviewed distribution (including OPT-01
+policy, OPT-02/03 telemetry recipes and dormant harness profiles), hashes and backups.
+Harness selection is fixed to the explicitly selected scope; mismatched existing
+selections block. No native TOML/JSON merge, instruction replacement, profile
+registration or hook installation occurs. Existing settings, credentials, permissions,
+AGENTS.md and CLAUDE.md stay byte-for-byte intact. To use the global resources, supply
+their mission/profile paths explicitly or manually add a reviewed reference in the
+native instructions. This is dormant global configuration distribution, not automatic
+harness activation. Global choices are never silently inherited by a project.
+
+Migrate a reviewed AEE selection from a project or another global sidecar using its
+`.aee` directory. This imports configuration only, into the current distribution;
+it leaves the source, native settings, private history and runtime data untouched:
+
+```sh
+python3 scripts/aee.py install --global-harness codex --global-root ../codex-config --migrate-from ../demo/.aee --dry-run
+python3 scripts/aee.py install --project ../work-project --migrate-from ../codex-config/.aee --dry-run
+```
+
+Remove `--dry-run` to apply. Migration also works with `update`; it cannot be combined
+with `--config` or `--interactive`. Source hash conflicts block migration. The global
+target's explicit harness wins; other selections, including optional AIDD and dormant
+telemetry, are retained. For arbitrary existing native configurations, migration means
+preserving them and installing the sidecar alongside them; automatic conversion of
+personal native policy is deliberately outside this implementation.
+
+## Optional pinned dependencies and runtime detection
+
+Native/offline use requires neither dependency nor Node probe. To prepare optional
+dependencies, explicitly select a manifest with install/update, or the configuration
+key. Nothing is downloaded or started:
+
+```sh
+python3 scripts/aee.py update --project ../demo --dependencies both --dry-run
+python3 scripts/aee.py update --project ../demo --dependencies both
+python3 scripts/aee.py doctor
+python3 scripts/aee.py doctor --node /path/to/selected/node --sdk-root ../demo/.aee/dependencies
+```
+
+| Selection | Exact dependencies | Activation boundary |
+| --- | --- | --- |
+| `paseo` | `@getpaseo/client@0.22.4` | SDK only; no daemon, session, authentication or permission activation; disabled/fail-closed |
+| `effect` | `effect@4.2.2`, `@effect/sql-sqlite-node@4.2.2` | Experimental synthetic workflow only; explicit engine selection |
+| `both` | All three pins | Installation never composes or selects execution/engine ownership |
+
+`doctor` runs only the selected Node executable (PATH Node when omitted), probes
+`node:sqlite.DatabaseSync` and `backup`, and optionally reads package metadata under
+the supplied SDK root. It does not import third-party packages, open a database,
+change PATH/global Node configuration, launch a CLI session or repair missing features.
+`effectRuntime` reports capabilities, not integration readiness. Node 22.14.0 lacks
+`backup`; prior synthetic success used Node 22.22.0. Select a separately supplied
+compatible executable explicitly. Metadata matches do not prove package integrity.
+
+If the owner separately authorizes fetching dependencies, review upstream licenses,
+transitive resolution and existing security reservations first. From the generated
+`.aee/dependencies/` directory, use the normal package manager explicitly:
+
+```sh
+npm install --ignore-scripts --no-audit --no-fund
+```
+
+This separate command can access the network; AEE never runs it. Keep the resulting
+lockfile and `node_modules` private, retain/review the lock for reproducible `npm ci`,
+and supply that directory as `sdkRoot` to the existing integration. Top-level versions
+are pinned; transitive versions are locked only by the owner-generated lockfile.
+No package tree or upstream code is distributed. Effect's two packages have previously
+recorded MIT licensing; Paseo licensing/security reservations remain those of the
+existing integration records, not newly qualified by this preparation command.
+Paseo remains operationally disabled and fail-closed after installation.
+
+Switching to `--dependencies none` removes only the managed manifest. Updates and
+rollback back up/restore AEE configuration and the pinned manifest, not external
+packages, lockfiles, daemons or Effect databases. Reconcile any package tree/lockfile
+with the restored manifest separately before use; reinstalling packages is never an
+automatic rollback side effect. Existing runtime state must follow the
+[Effect recovery rules](../../orchestration/effect/README.md#controlled-recovery).

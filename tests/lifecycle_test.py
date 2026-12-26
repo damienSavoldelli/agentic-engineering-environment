@@ -1,6 +1,7 @@
 """Synthetic offline lifecycle regressions; no native CLI execution."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -157,6 +158,152 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(ValueError):
             aee.apply(self.home, aee.state(self.home), dict(files, **{'kit/extra': b'replace'}), 'test')
         self.assertEqual(extra.read_text(), 'mine')
+
+    def global_cli(self, command, root, harness, *args, ok=True):
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), command,
+                                 '--global-harness', harness, '--global-root', str(root),
+                                 *map(str, args)], capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        return result
+
+    def test_global_scopes_preserve_native_configuration(self):
+        for harness, native in [('codex', 'config.toml'), ('claude-code', 'settings.json')]:
+            root = Path(self.temp.name) / harness
+            root.mkdir()
+            originals = {native: b'owner settings\n', 'AGENTS.md': b'owner policy\n',
+                         'CLAUDE.md': b'owner instructions\n', 'hooks/keep': b'owner hook\n'}
+            for name, data in originals.items():
+                p = root / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(data)
+            permissions = root.stat().st_mode
+            self.global_cli('install', root, harness, '--dry-run')
+            self.assertFalse((root / '.aee').exists())
+            self.global_cli('install', root, harness)
+            self.assertEqual(permissions, root.stat().st_mode)
+            self.assertEqual(json.loads((root / '.aee/config.json').read_text())['harness'], harness)
+            self.global_cli('update', root, harness, '--dependencies', 'both')
+            self.global_cli('validate', root, harness)
+            self.global_cli('rollback', root, harness)
+            self.global_cli('uninstall', root, harness)
+            self.global_cli('rollback', root, harness)
+            self.global_cli('validate', root, harness)
+            for name, data in originals.items():
+                self.assertEqual((root / name).read_bytes(), data)
+            (root / '.aee/config.json').write_text('owner edit')
+            for command in ['install', 'update', 'rollback', 'uninstall']:
+                self.global_cli(command, root, harness, '--dry-run', ok=False)
+
+    def test_global_requires_complete_explicit_opt_in(self):
+        self.run_cli('install', '--global-harness', 'codex', ok=False)
+        self.run_cli('install', '--global-root', Path(self.temp.name) / 'global', ok=False)
+        self.run_cli('install', '--global-harness', 'codex', '--global-root', self.project, ok=False)
+        self.assertFalse(self.project.exists())
+        root = Path(self.temp.name) / 'global'
+        self.global_cli('install', root, 'codex')
+        self.global_cli('update', root, 'claude-code', ok=False)
+
+    def test_migration_selection_only_and_source_conflict(self):
+        request = Path(self.temp.name) / 'request.json'
+        request.write_text(json.dumps(dict(aee.DEFAULT, methodology='aidd', telemetry=True)))
+        self.run_cli('install', '--config', request)
+        before = (self.home / 'manifest.json').read_bytes()
+        root = Path(self.temp.name) / 'global'
+        self.global_cli('install', root, 'codex', '--migrate-from', self.home, '--dry-run')
+        self.assertFalse(root.exists())
+        self.global_cli('install', root, 'codex', '--migrate-from', self.home)
+        selection = json.loads((root / '.aee/config.json').read_text())
+        self.assertEqual(selection['methodology'], 'aidd')
+        self.assertTrue(selection['telemetry'])
+        self.assertEqual(before, (self.home / 'manifest.json').read_bytes())
+        self.assertFalse((root / 'config.toml').exists())
+        # Reverse migration uses the same installer; AIDD remains optional.
+        other = Path(self.temp.name) / 'other'
+        self.global_cli('update', root, 'codex', '--config', request)
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), 'install',
+                                 '--project', str(other), '--migrate-from', str(root / '.aee')],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.home / 'config.json').write_text('{}')
+        self.global_cli('update', root, 'codex', '--migrate-from', self.home, ok=False)
+        self.global_cli('validate', root, 'codex')
+
+    def test_optional_pins_conflicts_rollback_and_external_tree(self):
+        self.run_cli('install')
+        self.assertFalse((self.home / 'dependencies').exists())
+        collision = self.home / 'dependencies/package.json'
+        collision.parent.mkdir()
+        collision.write_text('unmanaged owner manifest')
+        self.run_cli('update', '--dependencies', 'effect', '--dry-run', ok=False)
+        self.assertEqual(collision.read_text(), 'unmanaged owner manifest')
+        collision.unlink()
+        for selection in ['paseo', 'effect', 'both']:
+            self.run_cli('update', '--dependencies', selection, '--dry-run')
+            self.run_cli('update', '--dependencies', selection)
+            package = json.loads((self.home / 'dependencies/package.json').read_text())
+            expected = {}
+            for kind, pins in aee.PINS.items():
+                if selection in [kind, 'both']:
+                    expected.update(pins)
+            self.assertEqual(package['dependencies'], expected)
+            self.assertTrue(package['private'])
+        external = self.home / 'dependencies/node_modules/owner/data'
+        external.parent.mkdir(parents=True)
+        external.write_text('external package preserved')
+        self.run_cli('update', '--dependencies', 'none')
+        self.assertFalse((self.home / 'dependencies/package.json').exists())
+        self.run_cli('rollback')
+        self.assertTrue((self.home / 'dependencies/package.json').exists())
+        (self.home / 'dependencies/package.json').write_text('owner edit')
+        for command in ['update', 'rollback', 'uninstall', 'validate']:
+            self.run_cli(command, ok=False)
+        self.assertEqual(external.read_text(), 'external package preserved')
+
+    def test_dry_run_preflights_metadata_and_private_new_files(self):
+        self.run_cli('install', '--dependencies', 'effect')
+        if os.name == 'posix':
+            self.assertEqual(self.home.stat().st_mode & 0o777, 0o700)
+            for name in ['config.json', 'manifest.json', 'dependencies/package.json']:
+                self.assertEqual((self.home / name).stat().st_mode & 0o777, 0o600)
+            self.assertEqual((self.home / 'dependencies').stat().st_mode & 0o777, 0o700)
+        pointer = self.home / 'previous'
+        pointer.unlink()
+        pointer.mkdir()
+        self.run_cli('update', '--dependencies', 'both', '--dry-run', ok=False)
+        self.run_cli('update', '--dependencies', 'both', ok=False)
+
+    @unittest.skipUnless(__import__('shutil').which('node'), 'Node not installed')
+    def test_runtime_probe_synthetic_metadata_no_import(self):
+        sdk = Path(self.temp.name) / 'sdk'
+        for pins in aee.PINS.values():
+            for name, version in pins.items():
+                package = sdk / 'node_modules' / name
+                package.mkdir(parents=True)
+                (package / 'package.json').write_text(json.dumps(dict(name=name, version=version)))
+                (package / 'index.js').write_text('throw new Error("must never import")')
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), 'doctor',
+                                 '--sdk-root', str(sdk)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertFalse(report['paseoEnabled'])
+        self.assertTrue(all(p['matches'] for p in report['packages'].values()))
+        self.assertEqual(report['effectRuntime'], report['programmaticRuntime'] and report['sqlite'] and report['sqliteBackup'])
+        (sdk / 'node_modules/effect/package.json').write_text('{"name":"effect","version":"0.0.0"}')
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), 'doctor',
+                                 '--sdk-root', str(sdk)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(json.loads(result.stdout)['packages']['effect']['matches'])
+        self.assertFalse(self.project.exists())
+
+    def test_doctor_missing_executable_and_invalid_option_combinations(self):
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), 'doctor',
+                                 '--node', str(Path(self.temp.name) / 'missing-node')],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.run_cli('install', '--node', 'unused', ok=False)
+        self.run_cli('install', '--migrate-from', self.home, '--interactive', ok=False)
+        self.run_cli('status', '--dependencies', 'effect', ok=False)
+        self.assertFalse(self.project.exists())
 
 
 if __name__ == '__main__':

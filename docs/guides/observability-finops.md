@@ -15,3 +15,11 @@ The runner enforces concurrency, deadlines/timeouts, output bounds and correctio
 counts within its documented process/I/O limits. Token/quota/API-cost and human-time
 budgets remain advisory and unmeasured unless separately supported; no automatic
 model/effort changes, paid API fallback or billing integration exists.
+
+[Local execution metrics](../../observability/metrics.md) project the runner journal
+and lifecycle ledger into opaque per-execution groups and concise mission actions.
+They record evidence reuse, prevented duplicate attempts, retries, elapsed time,
+timeouts and cancellation intent without a second collection system. Provider
+receipts are explicit and execution-bound; native/Paseo consumption remains
+unavailable when no qualified receipt exists. Never sum orchestrator and parallel
+worker durations, overlapping token categories or subscription snapshots.

@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { orchestrate, validatePlan, validateResult } from '../orchestration/programmatic/src/orchestrator.js';
 import { resolveAdapter } from '../orchestration/programmatic/src/adapters.js';
-import { paseoAdapter, loadPaseoClient } from '../integrations/harnesses/paseo-adapter.js';
+import { paseoAdapter, loadPaseoClient, paseoRuntimeEnvironment } from '../integrations/harnesses/paseo-adapter.js';
 
 const config = { url: 'ws://127.0.0.1:48733/ws', agentId: 'synthetic-agent' };
 const mission = (id = 'deliver', extra = {}) => ({ id, adapter: 'codex', prompt: 'Synthetic only', acceptance: ['Receipt exists'], dependsOn: [], inputs: [], outputs: [`${id}.md`], ...extra });
@@ -21,6 +21,7 @@ async function temporary(t) {
 function synthetic(cwd, m = mission()) {
   const calls = [];
   const state = { id: config.agentId, provider: 'codex', cwd, workspaceId: 'synthetic-workspace', status: 'idle',
+    runtimeInfo: { provider: 'codex', sessionId: 'synthetic-provider-session' },
     pendingPermissions: [], model: 'owner-configured-model', thinkingOptionId: 'owner-configured-effort',
     options: { sandbox_mode: 'workspace-write', approval_policy: 'on-request' } };
   const daemon = { providers: { codex: { enabled: true } }, pluginsEnabled: false, tools: { enabled: false }, mcp: { injectIntoAgents: false }, metadataGeneration: { providers: [] } };
@@ -146,7 +147,7 @@ test('preflight rejects unsafe subscription, sandbox, permission, harness, works
     assert(f.calls.includes('dispose'));
   }
   const f = synthetic(cwd, mission('deliver', { adapter: 'claude' }));
-  f.state.provider = 'claude'; f.daemon.providers.claude = { enabled: true };
+  f.state.provider = 'claude'; f.state.runtimeInfo.provider = 'claude'; f.daemon.providers.claude = { enabled: true };
   f.options.run = async () => ({ stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }), stderr: '' });
   await assert.rejects(f.invoke(), /Claude permission parity/);
 });
@@ -317,4 +318,104 @@ test('snapshot identity and configuration changes during execution are rejected'
     };
     await assert.rejects(f.invoke(), /Paseo/);
   }
+});
+
+test('controlled environment preparation inherits nothing and cannot accept overlays', () => {
+  const input = { home: '/synthetic/home', paseoHome: '/synthetic/runtime', executableDirectories: ['/synthetic/bin', '/usr/bin'] };
+  const before = process.env.AEE_SYNTHETIC_INHERITANCE;
+  process.env.AEE_SYNTHETIC_INHERITANCE = 'must-not-inherit';
+  try {
+    const env = paseoRuntimeEnvironment(input);
+    assert.deepEqual(env, { HOME: input.home, PASEO_HOME: input.paseoHome, PATH: '/synthetic/bin:/usr/bin', LANG: 'C.UTF-8' });
+    assert(Object.isFrozen(env));
+    assert.throws(() => { env.OPENAI_API_KEY = 'synthetic'; }, TypeError);
+    input.executableDirectories.push('/later');
+    assert.equal(env.PATH, '/synthetic/bin:/usr/bin');
+    for (const invalid of [null, {}, { ...input, env: {} }, { ...input, model: 'not-authorized' },
+      { ...input, home: 'relative' }, { ...input, paseoHome: input.home },
+      { ...input, home: '/synthetic/../home' }, { ...input, home: '/synthetic\nhome' },
+      { ...input, executableDirectories: [] }, { ...input, executableDirectories: Array(1) },
+      ...['', '.', 'relative', '/bin:', '/bin\0', '/bin/../bin'].map(value => ({ ...input, executableDirectories: [value] }))]) {
+      assert.throws(() => paseoRuntimeEnvironment(invalid), /^Error: invalid controlled Paseo environment specification$/);
+    }
+  } finally {
+    if (before === undefined) delete process.env.AEE_SYNTHETIC_INHERITANCE;
+    else process.env.AEE_SYNTHETIC_INHERITANCE = before;
+  }
+});
+
+test('subscription verifier receives a frozen binding for the inspected agent on every preflight', async t => {
+  const cwd = await temporary(t), f = synthetic(cwd), bindings = [];
+  f.options.verifySubscription = async ({ binding, client }) => {
+    assert.equal(client, f.client);
+    assert(Object.isFrozen(binding));
+    assert(f.calls.includes('refresh'));
+    assert(!f.calls.some(c => typeof c === 'object' && 'kind' in c));
+    bindings.push(binding);
+    return true; // Synthetic verifier only, never a production authentication check.
+  };
+  const adapter = paseoAdapter(config, f.options);
+  const args = { mission: mission(), cwd, prompt: 'synthetic', timeoutMs: 500 };
+  const identity = await adapter.identity(args);
+  f.calls.length = 0;
+  await adapter(args);
+  assert.equal(bindings.length, 2);
+  assert.deepEqual(bindings[0], bindings[1]);
+  assert.deepEqual(bindings[0], { ...config, provider: 'codex', cwd, workspaceId: f.state.workspaceId,
+    providerSessionId: f.state.runtimeInfo.sessionId,
+    configuration: identity.configuration, sdkVersion: '0.22.4' });
+});
+
+test('subscription verification rejects non-true, thrown, hanging and inconsistent provenance', async t => {
+  const cwd = await temporary(t);
+  for (const outcome of [false, undefined, null, {}, 'true', 1, 'throw', 'hang']) {
+    const f = synthetic(cwd);
+    f.options.verifySubscription = async () => {
+      if (outcome === 'throw') throw new Error('synthetic-sensitive-verifier-detail');
+      if (outcome === 'hang') return new Promise(() => {});
+      return outcome;
+    };
+    await assert.rejects(f.invoke({ timeoutMs: 25 }), error => {
+      assert.match(error.message, /unverified|SDK operation failed|timeout/);
+      assert(!error.message.includes('synthetic-sensitive-verifier-detail'));
+      return true;
+    });
+    assert(!f.calls.some(c => typeof c === 'object' && ('prompt' in c || 'kind' in c)));
+    assert(f.calls.includes('dispose'));
+  }
+  for (const mutate of [f => { f.state.model = 'changed'; }, f => { f.state.workspaceId = 'changed'; },
+    f => { f.state.runtimeInfo.sessionId = 'changed'; },
+    f => { f.state.options.approval_policy = 'never'; },
+    f => { f.daemon.providers.codex.env = { OPENAI_API_KEY: 'synthetic' }; }]) {
+    const f = synthetic(cwd);
+    f.options.verifySubscription = async () => { mutate(f); return true; };
+    await assert.rejects(f.invoke(), /configuration changed|sandbox\/approval/);
+    assert(!f.calls.some(c => typeof c === 'object' && 'prompt' in c));
+    assert(f.calls.includes('dispose'));
+  }
+});
+
+test('provider session binding is mandatory and changes invalidate reuse and completion', async t => {
+  const cwd = await temporary(t);
+  for (const runtimeInfo of [undefined, {}, { provider: 'codex', sessionId: null },
+    { provider: 'codex', sessionId: ' ' }, { provider: 'claude', sessionId: 'synthetic' }]) {
+    const f = synthetic(cwd);
+    f.state.runtimeInfo = runtimeInfo;
+    let verified = false;
+    f.options.verifySubscription = async () => { verified = true; return true; };
+    await assert.rejects(f.invoke(), /provider session binding/);
+    assert.equal(verified, false);
+    assert(!f.calls.some(c => typeof c === 'object' && ('prompt' in c || 'kind' in c)));
+  }
+  const f = synthetic(cwd), adapter = paseoAdapter(config, f.options);
+  const args = { mission: mission(), cwd, prompt: 'synthetic', timeoutMs: 500 };
+  const first = await adapter.identity(args);
+  f.state.runtimeInfo.sessionId = 'synthetic-replacement-session';
+  await assert.rejects(adapter(args), /configuration changed after reuse/);
+  assert.notDeepEqual(await adapter.identity(args), first);
+  f.agent.run = async () => {
+    f.state.runtimeInfo.sessionId = 'synthetic-replaced-during-turn';
+    return { status: 'idle', error: null, final: f.state, lastMessage: JSON.stringify(completed(mission())) };
+  };
+  await assert.rejects(adapter(args), /configuration changed during execution/);
 });

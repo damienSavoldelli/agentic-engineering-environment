@@ -11,6 +11,14 @@ The imported engine is in `src/orchestrator.js`; the CLI is `src/cli.js`. Harnes
 mechanics live in `integrations/harnesses/`. Core scheduling has no required external
 methodology. Backend resolution and execution identity extend the existing adapter
 boundary; scheduling, correction limits and result validation are retained.
+INT-06C extracts shared contract/result validation, correction decisions and evidence
+logic into [core modules](../../core/README.md#reusable-mission-rules-int-06c).
+The runner consumes those rules while retaining backend validation, scheduling,
+journal persistence/recovery, lifecycle and telemetry. Its `validatePlan` and
+`validateResult` exports remain available. The separate optional [Effect workflow](../effect/README.md)
+is explicitly invoked for synthetic single-mission work. Both engines claim a
+persistent owner in the shared journal directory and reject engine switching.
+Existing legacy journals belong to this runner; native execution imports no Effect.
 
 A plan declares `concurrency` (1–3), positive `deadlineMs` and `timeoutMs` (each at
 most 2147483647), and nonempty `missions`. Each mission declares `id`, `adapter`
@@ -70,13 +78,33 @@ is installed or imported on the native path.
 **Operational limitation (INT-06B):** preserve the existing `verifySubscription`
 guard. No built-in authoritative check of daemon-effective
 subscription authentication is available through the inspected SDK. An independent,
-trusted `verifySubscription({ client, mission, cwd, signal, timeoutMs })` must verify
+trusted `verifySubscription({ client, mission, cwd, signal, timeoutMs, binding })` must verify
 the actual daemon/agent credential route and absence of provider overrides, returning
 exactly `true`. A local native CLI login query alone is insufficient. No production
 verifier ships in INT-06A; the default Paseo path therefore fails before sending
 work. Synthetic tests inject this control; their success does not qualify real
 subscription routing. Do not replace it with an unconditional approval for live use.
 The CLI has no verifier and cannot activate live Paseo execution in this increment.
+
+INT-06B.1 adds a frozen, private verification target in `binding`: endpoint, agent,
+provider, canonical working directory, workspace, provider session ID, observed
+configuration hash and SDK version. Missing/inconsistent provider session identity
+blocks verification; changing it invalidates reuse and completion. The adapter
+rechecks agent and daemon configuration after verification and supplemental local
+auth status. These observations are not an authentication receipt. Trusted
+application injection can still defeat checks; unconditional approval remains
+unsupported for production.
+
+`paseoRuntimeEnvironment({ home, paseoHome, executableDirectories })` is an
+experimental, side-effect-free preparation helper exported by the Paseo adapter.
+It returns only explicit `HOME`, `PASEO_HOME`, `PATH` and fixed locale, inherits no
+ambient environment, accepts no overlay/model/effort inputs, and rejects relative,
+non-normalized or empty path entries. POSIX only; no launcher consumes it yet.
+A future authorized launcher must use it as the entire child environment, with
+owner-reviewed paths and native settings; merging it over `process.env` defeats
+the control. It does not inspect files, permissions, executable identity or auth
+stores and cannot establish effective subscription use. The dedicated daemon
+remains a candidate; see [trust model and evidence](../../qualification/int06b1.md).
 
 Further preconditions reject daemon provider command/env/options overrides,
 auxiliary metadata providers, injected MCP, enabled plugins/tools, pending turns,
@@ -113,7 +141,8 @@ Deliver gets all check feedback; it and its descendants are invalidated, then bo
 checks run against the new candidate. Frame and unrelated valid work remain reusable.
 Zero correction cycles preserves the gates. Failures, invalid results, missing
 files, denial or timeouts stop without automatic retry; fatal errors abort peers.
-SIGINT/SIGTERM cancels active work. POSIX process groups escalate to SIGKILL after
+SIGINT/SIGTERM requests cancellation through adapter signals. Native POSIX process
+groups escalate to SIGKILL after
 250 ms; Windows descendants and detached processes are unqualified. Output is bounded
 to 1 MiB. Deadlines do not hard-preempt hashing or journal filesystem operations.
 
@@ -133,10 +162,28 @@ unrelated valid missions remain reusable. Paseo preflight also runs before reuse
 backend unavailability cannot be hidden by a cached completion. Native settings/models/tool versions
 and undeclared inputs are not automatically fingerprinted.
 
-A durable start invalidates an older completion. Interrupted missions can have
-side effects: review partial files before authorized resume. This is evidence-based
-reuse, not exactly-once execution or rollback. Do not edit the workspace concurrently.
+A durable start invalidates an older completion. The
+[session lifecycle ledger](../../core/session-lifecycle.md) reserves execution
+before submission and blocks unfinished work before adapter preflight, including
+legacy unfinished starts. Errors and interruptions remain uncertain until explicit
+exact-execution reconciliation; cancellation intent does not confirm termination.
+No automatic retry or resume of uncertain work is allowed. Interrupted missions can
+have side effects: review partial files and reconcile actual execution before any
+authorized retry. There is no supplied native or Paseo remote reconciliation probe.
+This is evidence-based reuse, not exactly-once execution or rollback. Do not edit
+the workspace concurrently.
 Verify a previous runner and its children are stopped before manually removing a
 stale lock. Corrupt/truncated journals fail closed; preserve a private copy and
 recover only a reviewed complete prefix. Do not delete journals or edit correction
 policies to evade exhausted budgets. See [reused evidence](../../qualification/orchestration.md).
+
+## Local execution metrics
+
+INT-06B.4 attaches allowlisted correlation and monotonic elapsed measurements to
+existing journal events. New private journal directories use 0700. Existing
+permissions and trusted parents remain the host's responsibility. The strict result
+schema and lifecycle guarantees are unchanged. Optional trusted `roles` labels and
+execution-bound async `observe(receipt)` adapter callbacks support explicit measured
+receipts; await callbacks before returning. Delivered native/Paseo adapters do not
+supply usage/quota receipts. [Metrics documentation](../../observability/metrics.md)
+describes read-only summaries, unavailable fields, deduplication and recovery.

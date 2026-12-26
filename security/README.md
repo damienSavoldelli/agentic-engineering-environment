@@ -3,6 +3,11 @@
 Status: Portable policy and disabled declaration template implemented. No portable
 privileged launcher or native permission enforcement qualification is claimed.
 
+INT-06B.2 adds [scoped runtime decisions](permissions.md) for trusted applications:
+single-use business authorization, deny precedence and sanitized records. Native
+restrictions remain authoritative. The optional Paseo binding submits checked
+denials only; automatic native approval and live behavior remain unqualified.
+
 The [OPT-01 policy](opt-01-policy.md) retains the source engineering decisions while
 excluding machine-specific installations, allowlists, paths and credentials. Its
 [configuration declaration](configuration-policy.example.json) records intended

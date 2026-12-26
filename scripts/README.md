@@ -1,7 +1,12 @@
 # Repository scripts
 
 - `python3 scripts/aee.py install|update|validate|status|version|uninstall|rollback`: offline
-  project-local lifecycle; see the [configuration guide](../docs/guides/installation-configuration.md).
+  project lifecycle and explicitly selected global AEE sidecars; `--migrate-from`
+  copies an intact AEE selection and `--dependencies` prepares exact optional pins.
+  See the [configuration guide](../docs/guides/installation-configuration.md).
+- `python3 scripts/aee.py doctor [--node <executable>] [--sdk-root <directory>]`:
+  read-only runtime capability/package metadata report. Uses the dependency-free
+  `runtime-capabilities.mjs` probe; never installs or activates packages.
 - `python3 scripts/check-distribution.py`: exact public inventory and release metadata.
 - `python3 scripts/check-foundation.py`: read-only KIT-01A structural contract,
   original license and concise agent entry points. Python 3.8+ standard library.
@@ -18,4 +23,5 @@ detect every secret or qualify native permissions, effective model/effort or cos
 The candidate tool writes only its curated manifest when explicitly frozen.
 
 The runner's [CLI](../orchestration/programmatic/README.md) launches real native
-missions only when authorized; it is not an installation check. No privileged launcher or global installer is supplied.
+missions only when authorized; it is not an installation check. No privileged launcher,
+native settings merger or automatic global activation is supplied.

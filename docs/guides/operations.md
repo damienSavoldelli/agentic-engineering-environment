@@ -3,6 +3,8 @@
 Use the installer from a retained, reviewed source checkout or its installed copy
 (`python3 ../demo/.aee/kit/scripts/aee.py ...`). Keep that checkout through uninstall.
 There is no self-download, remote version lookup or automatic migration.
+Explicit `--migrate-from` copies an intact AEE selection without moving native
+settings or runtime state; see [installation](installation-configuration.md).
 
 ```sh
 python3 scripts/aee.py status --project ../demo
@@ -43,6 +45,23 @@ There is no whole-tree transactional crash recovery, concurrency lock, signed ma
 malicious-local-user protection or multi-generation history selection UI. Snapshots detect
 ordinary corruption but do not authenticate distributions. Check the source's provenance.
 Keep enough disk space for the kit and a complete snapshot per changed operation.
+
+INT-06E global sidecars use the same commands and protections: replace `--project`
+with both `--global-harness codex|claude-code` and `--global-root <reviewed-root>`.
+No global root is inferred. All lifecycle operations, including uninstall and
+rollback, stay inside that root's `.aee/`; manually added native references require
+separate reviewed removal. New managed files and snapshot directories use 0600/0700;
+existing permissions are retained. Dry-run checks metadata destinations as well as
+managed-file conflicts before reporting a plan.
+
+Optional dependency preparation manages only `dependencies/package.json`. Backups,
+conflict detection and rollback cover that manifest, configuration and the kit.
+External `node_modules`, package locks and private execution databases are preserved
+and never installed, migrated or rolled back by AEE. Reconcile them manually with
+restored pins before reuse; package compatibility does not imply database migration
+compatibility. A Node capability or dependency mismatch requires an explicitly
+selected compatible runtime/package installation, never a global Node change or an
+implicit fallback. Preserve private execution state and unresolved work throughout.
 
 For execution failures, use the runner's [recovery guide](../../orchestration/programmatic/README.md)
 and private journal; never delete a journal to evade budgets. Telemetry attribution requires

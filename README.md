@@ -11,7 +11,10 @@ evidence-driven, cost-aware and progressively adoptable.
 | --- | --- |
 | Core | Shared lifecycle, minimal mission/evidence contracts, proportional delegation and context policy |
 | Orchestration | Imported ORCH-03/04 engine: direct, sequential, parallel and hybrid plans, bounded execution, persistent journals, selective invalidation and resume |
+| Optional durable workflow | Experimental [Effect 4.2.2 workflow](orchestration/effect/README.md): one synthetic mission, SQLite state and reconciled recovery; no live execution |
 | Harnesses | Native Codex and Claude Code subscription adapters; reusable dormant role templates |
+| Optional execution backend | Paseo 0.22.4 binding implemented; operationally inactive, unqualified and fail-closed |
+| Installation/lifecycle | Offline project installation, opt-in dormant global sidecars, selection migration, pinned dependency manifests and runtime capability detection; isolated local qualification |
 | Methodology | Optional external AIDD Frame / Deliver / Check mapping and synthetic example |
 | Agents | Explorer, Executor, independent Validator and Reviewer profiles; native operation needs no runner |
 | Security/governance | Portable OPT policy and advisory templates; native controls and human Git authority preserved |
@@ -35,15 +38,22 @@ remain to be qualified. Reported resource readings demonstrate no causal savings
 INT-01–INT-05 research and laboratory qualification inform the accepted
 [integration decision](docs/adr/0004-optional-execution-and-durable-workflows.md):
 Paseo 0.22.4 and Effect 4.2.2 are adopted for progressive, optional integration.
-INT-06A's structural integration is accepted: explicit backend selection and a
-pinned Paseo SDK binding with recorded synthetic checks. Operational qualification,
-including effective subscription verification, transfers to INT-06B; Paseo execution
-remains unqualified and fail-closed with `verifySubscription` preserved. See
-[current evidence and closure](qualification/int06a.md). Effect integration remains planned.
+INT-06A–E are consolidated at their recorded scopes: structural backend integration,
+local security/session/observability controls, shared policy/evidence contracts,
+experimental synthetic-only Effect workflow and locally validated installation
+lifecycle. INT-06E is closed with its 17 recorded isolated tests; no tests were rerun
+for closure. See the [consolidated status and reservations](qualification/README.md#int-06ae-consolidated-closure).
+Paseo remains inactive and operationally unqualified, with `verifySubscription`
+preserved and execution fail-closed. Effect remains experimental; live composition,
+graphs and corrections are unqualified. Global configuration resources stay dormant,
+and dependencies are prepared rather than installed automatically.
 AEE remains autonomous, vendor-independent and usable without Paseo, Effect or
 AIDD; the existing runner and direct/native modes remain available. See
 [qualification limits](docs/compatibility.md#int-01int-05-laboratory-qualification)
 and the [INT-06 roadmap](ROADMAP.md#int-06-progressive-integration).
+INT-07 focuses on real-world adoption, native telemetry integration through existing
+OPT-02/03 mechanisms and measured optimization; no efficiency or quota saving is
+established by INT-06 closure.
 
 ## Use progressively
 
@@ -51,7 +61,8 @@ Start with [direct/native contracts](orchestration/native/README.md), then opt i
 [the runner](orchestration/programmatic/README.md) only when useful. Node.js 22+ runs
 the dependency-free engine; no npm install is needed. Native launches require explicit
 authorization and configured subscription CLIs. Owner alone selects models and effort.
-RTK/Context Mode and telemetry are independent opt-ins; no global installation occurs.
+RTK/Context Mode and telemetry are independent opt-ins. Global AEE sidecars require
+explicit harness/root selection; native global settings are preserved.
 
 Install from a reviewed source checkout into a new or existing project:
 

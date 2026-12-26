@@ -24,3 +24,22 @@ dependency audit concerns remain unresolved. No package or daemon is required by
 native execution. [Runner configuration](../../orchestration/programmatic/README.md#optional-paseo-execution)
 and [qualification limits](../../qualification/int06a.md) describe the subscription
 verification blocker, owner-provisioned agents and unqualified live behavior.
+
+INT-06B.2 adds an optional [Paseo denial binding](paseo-permissions.js) to the
+harness-independent [permission decisions](../../security/permissions.md). It
+inspects the bound pending tool request and submits denials only. No execution
+adapter, native settings or subscription guard changes; see
+[supported scope and SDK limitations](../../qualification/int06b2.md).
+
+INT-06B.3 adds a [harness-independent session ledger](../../core/session-lifecycle.md),
+used by the runner to reserve execution and block uncertain retries. Existing native
+and Paseo adapters and permission helpers are unchanged. Cancellation is recorded as
+intent; no Paseo remote lifecycle binding or termination guarantee is added.
+
+INT-06B.4 adds an optional execution-bound `observe(receipt)` callback to the
+programmatic adapter invocation. Trusted integrations may await it to persist
+allowlisted measured metadata in the existing journal. No result-schema or
+permission change is introduced. Native timeout errors now carry a fixed timeout
+code. Delivered adapters do not assume usage/quota fields or provider response
+identities; optional Paseo normalization remains unsupported by the qualified
+pinned contract. See [receipt semantics](../../observability/metrics.md).

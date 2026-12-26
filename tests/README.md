@@ -14,6 +14,16 @@ defaults, existing files, conflicts, idempotency, invalid configuration, version
 update, rollback, uninstall and symlink refusal in synthetic temporary projects.
 No actual native CLI or laboratory campaign is launched.
 
+INT-06E extends that same suite with isolated Codex/Claude global sidecars, explicit
+global opt-in, byte-preserved native settings/policies/hooks, source-preserving AEE
+selection migration, AIDD selection, exact optional package pins, unmanaged/edited
+manifest conflicts, external package-tree preservation, rollback and dry-run metadata
+preflight. It checks private new-file permissions and probes only the existing Node
+runtime plus synthetic package metadata (without importing packages). Run only this
+affected suite with `python3 -m unittest discover -s tests -p lifecycle_test.py`.
+No owner global configuration, package installation or agent session is involved;
+see [INT-06E evidence](../qualification/int06e.md).
+
 `node --test tests/integration.test.mjs tests/paseo.test.mjs` runs focused INT-06A
 checks with synthetic SDK clients, auth queries, signals and temporary workspaces.
 It covers legacy/native compatibility, strict backend and injection resolution,
@@ -21,3 +31,57 @@ structured results, conservative security rejection, cleanup, selective reuse,
 legacy journals, configuration identity and independent candidate gates. No daemon,
 real CLI execution, LLM session or historical qualification suite runs. See
 [INT-06A evidence](../qualification/int06a.md).
+
+`node --test tests/session-lifecycle.test.mjs` checks stable identities, serialized
+reservations, persistence recovery, exact-execution reconciliation, uncertain and
+inconsistent observations, cancellation intent, legacy unfinished-start blocking
+and native guard preservation using private temporary files and synthetic adapters.
+See [INT-06B.3 evidence](../qualification/int06b3.md) for affected runner checks.
+
+`node --test tests/observability.test.mjs` checks deterministic correlation and
+receipt deduplication, unavailable/zero/partial values, quota/context separation,
+private sanitized projections, journal recovery, evidence reuse, duplicate
+prevention, reconciliation, retry and cancellation intent using synthetic adapters.
+No provider, daemon or native CLI is launched. See
+[INT-06B.4 evidence](../qualification/int06b4.md).
+
+## INT-06C: Policy and engine separation
+
+Recorded local checks on Node.js 22.14.0: 22 passing synthetic tests, using only
+temporary workspaces and injected adapters. Commands:
+
+```sh
+node --test tests/mission-policy.test.mjs tests/integration.test.mjs
+node --test --test-name-pattern='legacy and explicit|unknown and malformed|SDK absence|backend changes invalidate|workspace-scoped|effective Paseo configuration|candidate tampering|provider session binding' tests/paseo.test.mjs
+node --test --test-name-pattern='runner|lifecycle preserves' tests/session-lifecycle.test.mjs
+node --test --test-name-pattern='runner|uncertain execution|cancellation remains' tests/observability.test.mjs
+```
+
+The new 5-test shared-boundary suite covers independent gates, strict results,
+bounded correction decisions, descendant invalidation, native key compatibility,
+declared-input/backend/dependency invalidation, path containment, corrupt evidence,
+candidate tampering and correction-budget persistence across restart. The other
+17 selected tests cover existing runner/backend, journal, lifecycle, native guard
+and telemetry behavior. Unaffected adapter, permission, ledger and metrics unit
+tests were not rerun. No native session, daemon, authentication investigation,
+remote operation, Effect dependency or durable workflow qualification is included;
+INT-06B reservations remain unchanged.
+
+## INT-06D: Optional synthetic Effect workflow
+
+Supply `AEE_EFFECT_SDK_ROOT` pointing to an existing installation containing
+`effect@4.2.2` and `@effect/sql-sqlite-node@4.2.2`, then run:
+
+```sh
+AEE_EFFECT_SDK_ROOT="$EFFECT_INSTALLATION" "$NODE_EXECUTABLE" --test tests/effect-workflow.test.mjs
+```
+
+The executable must support `node:sqlite.backup`; recorded success used Node
+22.22.0 in Node-only mode. No dependency is installed. Without the installation
+variable, six optional integration tests skip explicitly; two dependency/ownership
+checks still run. The eight-test qualified run has no skips and uses only synthetic
+activities, temporary workspaces and a disposable child process. It covers durable
+fresh-process reuse, process death, lock ownership, exact reconciliation, receipt
+recovery without a repeated side effect, input/evidence integrity, cancellation,
+strict results and native independence. See [INT-06D evidence](../qualification/int06d.md)
+for affected native checks, runtime limitations and exclusions.
