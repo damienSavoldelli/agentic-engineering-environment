@@ -70,13 +70,33 @@ is installed or imported on the native path.
 **Operational limitation (INT-06B):** preserve the existing `verifySubscription`
 guard. No built-in authoritative check of daemon-effective
 subscription authentication is available through the inspected SDK. An independent,
-trusted `verifySubscription({ client, mission, cwd, signal, timeoutMs })` must verify
+trusted `verifySubscription({ client, mission, cwd, signal, timeoutMs, binding })` must verify
 the actual daemon/agent credential route and absence of provider overrides, returning
 exactly `true`. A local native CLI login query alone is insufficient. No production
 verifier ships in INT-06A; the default Paseo path therefore fails before sending
 work. Synthetic tests inject this control; their success does not qualify real
 subscription routing. Do not replace it with an unconditional approval for live use.
 The CLI has no verifier and cannot activate live Paseo execution in this increment.
+
+INT-06B.1 adds a frozen, private verification target in `binding`: endpoint, agent,
+provider, canonical working directory, workspace, provider session ID, observed
+configuration hash and SDK version. Missing/inconsistent provider session identity
+blocks verification; changing it invalidates reuse and completion. The adapter
+rechecks agent and daemon configuration after verification and supplemental local
+auth status. These observations are not an authentication receipt. Trusted
+application injection can still defeat checks; unconditional approval remains
+unsupported for production.
+
+`paseoRuntimeEnvironment({ home, paseoHome, executableDirectories })` is an
+experimental, side-effect-free preparation helper exported by the Paseo adapter.
+It returns only explicit `HOME`, `PASEO_HOME`, `PATH` and fixed locale, inherits no
+ambient environment, accepts no overlay/model/effort inputs, and rejects relative,
+non-normalized or empty path entries. POSIX only; no launcher consumes it yet.
+A future authorized launcher must use it as the entire child environment, with
+owner-reviewed paths and native settings; merging it over `process.env` defeats
+the control. It does not inspect files, permissions, executable identity or auth
+stores and cannot establish effective subscription use. The dedicated daemon
+remains a candidate; see [trust model and evidence](../../qualification/int06b1.md).
 
 Further preconditions reject daemon provider command/env/options overrides,
 auxiliary metadata providers, injected MCP, enabled plugins/tools, pending turns,

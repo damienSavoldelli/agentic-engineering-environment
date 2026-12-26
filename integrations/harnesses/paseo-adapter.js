@@ -10,6 +10,21 @@ const forbidden = /^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|ANTHROPIC_API_
 const diagnostic = message => Object.assign(new Error(message), { paseoDiagnostic: true });
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
+// Preparation only: no spawn, filesystem inspection, login or provenance claim.
+// A future authorized launcher must use this as the WHOLE env, never an overlay.
+export function paseoRuntimeEnvironment(input) {
+  const keys = ['home', 'paseoHome', 'executableDirectories'];
+  const absolute = value => typeof value === 'string' && value.startsWith('/') &&
+    !/[\x00-\x1f\x7f:]/.test(value) && path.posix.normalize(value) === value;
+  if (process.platform === 'win32' || !input || typeof input !== 'object' ||
+      Object.keys(input).length !== keys.length || keys.some(key => !own(input, key)) ||
+      !absolute(input.home) || !absolute(input.paseoHome) || input.home === input.paseoHome ||
+      !Array.isArray(input.executableDirectories) || !input.executableDirectories.length ||
+      !Array.from(input.executableDirectories).every(absolute)) throw diagnostic('invalid controlled Paseo environment specification');
+  return Object.freeze({ HOME: input.home, PASEO_HOME: input.paseoHome,
+    PATH: input.executableDirectories.join(':'), LANG: 'C.UTF-8' });
+}
+
 export function validatePaseoConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config) ||
       Object.keys(config).length !== 2 || !own(config, 'url') || !own(config, 'agentId') ||
@@ -37,6 +52,8 @@ function checkSnapshot(snapshot, mission, cwd, agentId) {
   if (!snapshot || snapshot.id !== agentId || snapshot.provider !== mission.adapter || snapshot.cwd !== cwd || !snapshot.workspaceId || snapshot.providerUnavailable || snapshot.archivedAt || snapshot.lastError ||
       !Array.isArray(snapshot.pendingPermissions) || snapshot.pendingPermissions.length || snapshot.requiresAttention || snapshot.attentionReason === 'permission' || snapshot.attentionReason === 'error') throw diagnostic('Paseo agent unavailable, mismatched, or requires attention');
   if (snapshot.status !== 'idle' || snapshot.activeTurn || snapshot.nextTurnPending || snapshot.waitingOn || snapshot.localWaitingOn || snapshot.backgroundWork?.count) throw diagnostic('Paseo agent is not exclusively idle; reconcile before execution');
+  if (snapshot.runtimeInfo?.provider !== mission.adapter || typeof snapshot.runtimeInfo.sessionId !== 'string' ||
+      !snapshot.runtimeInfo.sessionId.trim()) throw diagnostic('Paseo provider session binding is unavailable or inconsistent');
   // Claude permission/isolation parity was not qualified in INT-02. Do not infer it.
   if (mission.adapter !== 'codex') throw diagnostic('Paseo Claude permission parity is unqualified');
   if (!['read-only', 'workspace-write'].includes(snapshot.options?.sandbox_mode) || snapshot.options?.approval_policy !== 'on-request') throw diagnostic('Paseo native sandbox/approval configuration is not verified');
@@ -76,15 +93,11 @@ export function paseoAdapter(config, { sdkRoot, createClient, run = processRun, 
       if (daemonConfig.mcp?.injectIntoAgents !== false) throw diagnostic('Paseo agent MCP injection must be explicitly disabled');
       if (daemonConfig.pluginsEnabled !== false) throw diagnostic('Paseo plugins must be explicitly disabled');
       if (daemonConfig.tools?.enabled !== false) throw diagnostic('Paseo daemon tools must be explicitly disabled');
-      // The SDK exposes no authoritative daemon-effective authentication receipt.
-      // A caller-side CLI login alone cannot prove the daemon has no API env.
-      // Until an independently trusted runtime check is supplied, do not send work.
-      if (typeof verifySubscription !== 'function' || await wait(() => verifySubscription({ client, mission, cwd, signal, timeoutMs })) !== true) {
+      // Refuse missing verification before any agent inspection or native auth query.
+      if (typeof verifySubscription !== 'function') {
         throw diagnostic('Paseo daemon-effective subscription authentication is unverified; INT-06A execution blocked');
       }
-      // Only a read-only native auth query, never exec, login, API credentials or fallback.
-      const auth = await wait(() => run(mission.adapter, mission.adapter === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'], { cwd, signal, timeoutMs }));
-      if (mission.adapter === 'codex' ? !/Logged in using ChatGPT/i.test(auth.stdout + auth.stderr) : (() => { const s = JSON.parse(auth.stdout); return s.loggedIn !== true || s.authMethod !== 'claude.ai'; })()) throw diagnostic('Paseo subscription authentication not verified');
+      const daemonFingerprint = digest(daemonConfig);
       const agent = client.agents.ref(config.agentId);
       await wait(() => agent.refresh());
       const snapshot = agent.current();
@@ -92,11 +105,28 @@ export function paseoAdapter(config, { sdkRoot, createClient, run = processRun, 
       const workspace = client.workspaces.ref(snapshot.workspaceId);
       await wait(() => workspace.refresh());
       if (await wait(() => realpath(workspace.directory)) !== cwd) throw diagnostic('Paseo workspace does not match the authorized working directory');
-      const identityFor = state => ({ backend: 'paseo', sdkVersion: '0.22.4', configuration: digest({ config, provider, workspaceId: state.workspaceId, model: state.model,
+      const identityFor = state => ({ backend: 'paseo', sdkVersion: '0.22.4', configuration: digest({ config, provider, workspaceId: state.workspaceId,
+        providerSessionId: state.runtimeInfo.sessionId, model: state.model,
         thinkingOptionId: state.thinkingOptionId, effectiveThinkingOptionId: state.effectiveThinkingOptionId,
         mode: state.currentModeId, options: state.options, controls: { pluginsEnabled: daemonConfig.pluginsEnabled,
           toolsEnabled: daemonConfig.tools.enabled, injectIntoAgents: daemonConfig.mcp.injectIntoAgents, metadataProviders: daemonConfig.metadataGeneration?.providers ?? [] } }) });
       const identity = identityFor(snapshot);
+      // This is a private verification target, not an authentication receipt. The
+      // injected verifier must independently establish process/session provenance.
+      const binding = Object.freeze({ url: config.url, agentId: config.agentId,
+        provider: mission.adapter, cwd, workspaceId: snapshot.workspaceId,
+        providerSessionId: snapshot.runtimeInfo.sessionId,
+        configuration: identity.configuration, sdkVersion: '0.22.4' });
+      if (await wait(() => verifySubscription({ client, mission, cwd, signal, timeoutMs, binding })) !== true) {
+        throw diagnostic('Paseo daemon-effective subscription authentication is unverified; INT-06B execution blocked');
+      }
+      // Supplemental caller-side status only; never evidence of worker auth.
+      const auth = await wait(() => run(mission.adapter, mission.adapter === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'], { cwd, signal, timeoutMs }));
+      if (mission.adapter === 'codex' ? !/Logged in using ChatGPT/i.test(auth.stdout + auth.stderr) : (() => { const s = JSON.parse(auth.stdout); return s.loggedIn !== true || s.authMethod !== 'claude.ai'; })()) throw diagnostic('Paseo subscription authentication not verified');
+      await wait(() => agent.refresh());
+      checkSnapshot(agent.current(), mission, cwd, config.agentId);
+      if (digest((await wait(() => client.config.get())).config) !== daemonFingerprint ||
+          JSON.stringify(identityFor(agent.current())) !== JSON.stringify(identity)) throw diagnostic('Paseo configuration changed during subscription verification');
       if (!action) return identity;
       if (expected && JSON.stringify(identity) !== JSON.stringify(expected)) throw diagnostic('Paseo configuration changed after reuse identity was established');
       unsubscribe = agent.subscribe(() => {

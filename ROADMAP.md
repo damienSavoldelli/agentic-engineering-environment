@@ -10,7 +10,8 @@
 | KIT-02C | Documentary consolidation of initial adoption; no extension of runtime qualification |
 | INT-01–INT-05 | Research and laboratory qualification consolidated; INT-05 architectural decisions accepted in ADR 0004; historical laboratory scope preserved |
 | INT-06A | Structurally accepted: explicit backend selection, optional pinned Paseo binding and recorded synthetic checks; operational qualification transferred to INT-06B; execution remains fail-closed; [evidence](qualification/int06a.md) |
-| INT-06B–E | Planned security/sessions/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
+| INT-06B.1 | Closed, partially qualified: controlled environment preparation and verifier/session binding implemented; 21 synthetic tests and 8 disposable experimental tests recorded; operational authentication provenance unresolved; [closure](qualification/int06b1.md) |
+| Remaining INT-06B–E | Planned security/sessions/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
 | INT-07 | Planned representative real-world qualification |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
@@ -30,8 +31,9 @@ remaining limits are not new research missions.
 of architectural decisions and required safeguards. The
 [compatibility record](docs/compatibility.md#int-01int-05-laboratory-qualification)
 separates validated laboratory behavior from integration risks. INT-06A is
-structurally accepted; operational Paseo qualification belongs to INT-06B and
-execution remains unqualified and fail-closed. Later stages below remain planned.
+structurally accepted; INT-06B.1 is closed as partially qualified. Operational
+Paseo authentication provenance remains unresolved and execution stays disabled
+and fail-closed. Remaining stages below remain planned.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
 
@@ -53,6 +55,15 @@ session launch context. Do not assume this approach is sufficient until
 demonstrated for the effective provider session; local native CLI login alone is
 insufficient. Preserve fail-closed behavior and the `verifySubscription` guard.
 No Paseo fork or dependency modification is introduced at this stage.
+
+INT-06B.1 is closed as partially qualified. Deterministic environment preparation
+and private verifier/session binding are implemented; the 21 passing synthetic
+tests, 8 passing disposable experimental tests and both containment failure records
+are preserved. Operational authentication provenance remains unresolved. Paseo
+0.22.4 remains adopted as an optional backend, operationally disabled and
+fail-closed; native execution is independent. The containment failures are local
+profile/execution-environment limitations, not a Paseo incompatibility. Activation
+remains NO-GO. See [closure and reservations](qualification/int06b1.md).
 
 Provide targeted programmatic permission approval and denial. Define session
 identity, reconciliation before restart, cancellation and event-driven waiting.
