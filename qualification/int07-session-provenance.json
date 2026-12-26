@@ -1,0 +1,17 @@
+{
+  "mission": "INT-07 session lifecycle automation",
+  "baseline": "8082c82d54649d3dae1ccec79584fd756ff065fe",
+  "scope": "Lock owner metadata, optional mandatory-gate refusal and CLI session commands (status, wait, recover) over the existing journal. Historical hashes remain unchanged. No external implementation imported.",
+  "targets": [
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "cc8c0184b77739b12a3a6b18ce6838c9984b5c7513b77e3eba607bf33fa5d7a2",
+      "sha256": "1bd4aad13d3b2feb6aa18dd994973b11138be721ab421174a48a04cbd749bcd0"
+    },
+    {
+      "path": "orchestration/programmatic/src/cli.js",
+      "previousSha256": "ce461be602baf37841d04e6f39f613328aa0e7141e261236d1d4f1f4f616961a",
+      "sha256": "0c047fa9fb78f9149366ac2a477582d9ba3bece9444ad62dac5da0bd4a94d21a"
+    }
+  ]
+}

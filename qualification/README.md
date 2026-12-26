@@ -22,8 +22,9 @@
 - [INT-07 observability/readiness](int07-readiness.md): bounded post-consent ingestion, coverage diagnostics and prepared benchmark; full telemetry and comparable quota measurements remain open.
 - [INT-07C/D](int07cd.md): native telemetry diagnosis, mission-entry corrections and progressive adoption; operational qualification remains partial.
 - [INT-07 Claude Code](int07-claude.md): native session attribution read-only, live session reconciliation; no subagent identity, quota or cost.
-- [INT-07 context](int07-context.md): compact deterministic runner envelope, referenced shared role rules and measured serialized sizes; tokens/quota not measured.
+- [INT-07 context](int07-context.md): compact deterministic runner envelope, referenced shared role rules, role-addressed policy sections, instruction layers and measured serialized sizes; tokens/quota not measured.
 - [INT-07 Claude quota configuration](int07-claude-quota.md): live Claude Code status line capture configured by `aee.py claude-quota`, read by the snapshot command and the budget gate.
+- [INT-07 session](int07-session.md): derived session states, event-driven waiting, dead-owner lock recovery and mandatory-gate refusal with synthetic adapters; no native session qualified.
 - [INT-07 quota](int07-quota.md): live Codex native quota acquisition driving runner admission; Claude Code limited to documented interactive status line input plus manual fallback.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 

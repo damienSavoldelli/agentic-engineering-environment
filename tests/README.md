@@ -38,6 +38,12 @@ inconsistent observations, cancellation intent, legacy unfinished-start blocking
 and native guard preservation using private temporary files and synthetic adapters.
 See [INT-06B.3 evidence](../qualification/int06b3.md) for affected runner checks.
 
+`node --test tests/session-automation.test.mjs` checks derived session states and
+next actions, mandatory-gate refusal, event-driven waiting and timeout, live/foreign/
+unparsable lock refusal, dead-owner recovery with and without outstanding executions,
+and that recovery never resumes uncertain work. Synthetic in-process adapters and a
+short-lived local Node process (for a provably dead pid) only; no native CLI or LLM.
+
 `node --test tests/observability.test.mjs` checks deterministic correlation and
 receipt deduplication, unavailable/zero/partial values, quota/context separation,
 private sanitized projections, journal recovery, evidence reuse, duplicate

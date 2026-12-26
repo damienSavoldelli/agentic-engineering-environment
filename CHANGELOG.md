@@ -11,6 +11,11 @@ User-facing changes are recorded here. No release has been published.
   interactive enable/preview/decline/skip, private backup and exact restoration,
   refusal of custom status line conflicts unless `--replace-existing`, and a private
   atomic store re-dated only by new readings, read by `quota-snapshot.mjs claude --store`.
+- INT-07: session lifecycle automation in the programmatic runner: explicit derived
+  session states with one next action each (`status`), event-driven waiting on journal
+  changes with a bounded liveness heartbeat (`wait`), same-host dead-owner lock recovery
+  that never resumes work and marks outstanding executions `unknown` only after owner
+  attestation (`recover`), and `--require-gates` refusing plans without independent gates.
 - INT-07: native quota acquisition for budget admission: Codex app-server
   `account/rateLimits/read` snapshots, Claude Code status line conversion, labelled
   manual fallback, owner-restricted snapshot sources with dated exceptions, and
@@ -18,6 +23,10 @@ User-facing changes are recorded here. No release has been published.
 - INT-07: Claude Code attribution from native AIDD session declarations (`--native-bindings`,
   read-only): declared/unattributed/unknown/ambiguous states, parent-session subagent
   roles, normalized per-field measured sums, and explicit quota/cost separation.
+- INT-07: role-addressed delegation policy sections, global/project/mission instruction
+  layers, and check envelopes that reference the candidate by evidence only (no author
+  summary). Roles read 11–24% fewer policy and role-rule bytes in full net terms; native envelopes 2.3% smaller in
+  bytes versus the previous contract; tokens and quota unmeasured.
 - INT-07: compact deterministic runner mission envelope (each fact once, candidate by
   reference, schema only when not natively enforced), shared role rules referenced
   once, session-reuse/evidence-reference policy and a Git attribution rule for all
