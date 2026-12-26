@@ -170,3 +170,30 @@ entry-gate behavior in a representative real mission; complete authorized native
 development and programmatic missions; actual Claude Code/AIDD operational evidence;
 and comparable quality/time/quota measurements. All INT-06 security/lifecycle/Effect
 reservations remain within their recorded scopes. This mission starts no successor.
+
+## Independent closure — scoped delivery passed
+
+Both fresh-context gates inspected delivery commit
+`3bcbbcf91b8f353cc18cb170fc9470a915a203e7`; its `git archive` SHA-256 is
+`10884b64981ae751b15852bd05dab449be2c15ff71d4998f75f9c03d5af6ada0`.
+This closure appends verdict metadata only; it is not part of the reviewed delivery
+and changes no contract, procedure, diagnosis or acceptance criterion.
+
+| Independent gate | Verdict and evidence | Limits |
+| --- | --- | --- |
+| Validator | PASS C1, C2, C3 and D at scoped delivery; reproduced archive identity, structural/distribution/whitespace checks and 28 temporary-root CLI operations; no required corrections | C1 observations reused from sanitized evidence; no private telemetry reread or live qualification |
+| Reviewer | PASS; no findings; inspected frozen diff, contracts and lifecycle implementation; passed structural/distribution/whitespace checks; bounded source/metadata reads confirmed SessionStart-only ingestion, consent, nine events after cursor, absent partition and native corrective command | No ingestion, recovery, live native mission or Claude operational qualification |
+
+Neither gate read its peer report; neither changed files. Fresh contexts reduce
+inherited reasoning but share filesystem/tool access; no permission isolation is
+claimed. Both inspected the same frozen candidate. No correction cycle was needed.
+Final closure metadata received author whitespace/confidentiality review only;
+the independent verdicts apply to the identified delivery, not to their own summary.
+
+Observed coordination: three child-agent launches (one read-only diagnosis and
+two independent gates), one diagnostic locator follow-up, two gates run in parallel.
+The Validator repeated the targeted 28-operation exercise for independence; the
+Reviewer reused that exercise and checked relevant sources. No historical runtime
+suite was rerun. Current mission token/quota snapshots and attributable usage are
+unavailable; no measured coordination saving, quota saving or duration claim follows.
+Git publication is authorized on this feature branch; merge remains human-controlled.
