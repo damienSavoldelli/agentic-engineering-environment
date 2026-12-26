@@ -88,6 +88,13 @@ power-loss qualification or quota-savings measurement is claimed. Evidence valid
 and correction policy remain with the existing runner. Effect Workflow is untouched.
 See [qualification](../qualification/int06b3.md).
 
+## Lock owner metadata (INT-07)
+
+The lock file now records the opening process id and host. It lets the runner's
+[session automation](../orchestration/programmatic/README.md#session-automation) prove a
+same-host owner dead; it is not evidence that the owner's children or remote work
+stopped. State transitions and reconciliation rules are unchanged.
+
 ## INT-06B.4 observation metadata
 
 New persisted rows also contain an allowlisted `telemetry` object with fixed
