@@ -15,7 +15,7 @@ User-facing changes are recorded here. No release has been published.
   roles, normalized per-field measured sums, and explicit quota/cost separation.
 - INT-07: role-addressed delegation policy sections, global/project/mission instruction
   layers, and check envelopes that reference the candidate by evidence only (no author
-  summary). Roles read 17–37% fewer policy and role-rule bytes net; native envelopes 2.3% smaller in
+  summary). Roles read 11–24% fewer policy and role-rule bytes in full net terms; native envelopes 2.3% smaller in
   bytes versus the previous contract; tokens and quota unmeasured.
 - INT-07: compact deterministic runner mission envelope (each fact once, candidate by
   reference, schema only when not natively enforced), shared role rules referenced
