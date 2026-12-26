@@ -198,6 +198,18 @@ registers a status line command. `claude-statusline --file F` converts a saved c
 of that input (fractions rounded up) with the file's modification time as `capturedAt`,
 so an unrefreshed copy goes stale; AEE registers nothing and writes no such file. The Agent SDK usage request is
 marked experimental and is not used; no programmatic Claude acquisition is supported.
+
+`python3 scripts/aee.py claude-quota enable --yes` (or `--interactive`) registers the
+AEE capture command as the owner's Claude Code `statusLine`, after preview and consent;
+it refuses an existing custom status line unless `--replace-existing`, backs up the
+settings file privately and `disable --yes` restores the previous value. The capture
+(`quota-snapshot.mjs claude-capture`) keeps only the converted snapshot in a private
+(0700/0600) store, written atomically and only when the reading carries new
+information (higher usage or a newer window): unchanged or lower renders, for example
+from another idle session, never re-date it. Use
+`["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"]` as
+`snapshotCommand`; it returns the stored `capturedAt`, so `maxSnapshotAgeMs` refuses
+stale captures (`--max-age-seconds` refuses them at acquisition too).
 `manual --file F` re-emits an owner-recorded display snapshot labelled `manual`.
 
 Native snapshots carry `source: "native"` and `usedPercent` for both providers;

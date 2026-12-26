@@ -107,6 +107,13 @@ status line conversion (duration-keyed windows, rounding, reached limits, identi
 removal, unreliable inputs), manual fallback labelling, provider-capacity reserves,
 passed resets, owner source restrictions and dated exceptions, and the acquisition
 command against a fake app-server driving a runner refusal. No provider is contacted.
+It also covers the Claude store update rule and the status line capture/read modes
+(private atomic writes, identity removal, no re-dating, staleness and permission refusal).
+
+`python3 -m unittest discover -s tests -p claude_quota_test.py` covers `aee.py claude-quota`
+on temporary Claude directories: consent, preview, idempotent enable, exact restoration,
+unrelated-setting preservation, custom/owner-changed conflicts, interactive choices,
+decline, symlink/invalid settings refusal and concurrent native writes.
 
 ## INT-07 deterministic mission closure
 
