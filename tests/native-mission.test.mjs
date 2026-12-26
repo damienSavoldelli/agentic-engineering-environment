@@ -88,6 +88,16 @@ test('overrides are append-only owner records', async () => {
   assert.equal((await admit(f.mission, 'execution', { now: T0 + 21 * 60000 })).admit, true);
 });
 
+test('closure without any recorded admission stays incomplete', async () => {
+  const f = await fixture();
+  await begin(f.mission, f.budget, { now: T0 });
+  await recordGate(f.mission, { role: 'validator', verdict: 'pass', candidate: 'c1' });
+  await recordGate(f.mission, { role: 'reviewer', verdict: 'pass', candidate: 'c1' });
+  const c = await close(f.mission, { candidate: 'c1', snapshot: null });
+  assert.equal(c.status, 'incomplete');
+  assert.deepEqual(c.reasons, ['no budget admission recorded']);
+});
+
 test('closure requires every declared gate on the same frozen candidate and is deterministic', async () => {
   const f = await fixture();
   await begin(f.mission, f.budget, { task: 'SYNTH', now: T0 });
@@ -105,7 +115,8 @@ test('closure requires every declared gate on the same frozen candidate and is d
   assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 20, used: 27, delta: 7 });
   assert.equal(c.quota.missionAttribution, 'not-inferred');
   assert.deepEqual(c.measurement, { schema: 'aee.mission-measurement/v1', status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc' });
-  assert.deepEqual({ admitted: c.budget.admitted, refused: c.budget.refused, enforced: c.budget.enforced }, { admitted: 1, refused: 0, enforced: true });
+  assert.deepEqual({ admitted: c.budget.admitted, refused: c.budget.refused, enforced: c.budget.enforced, enforcement: c.budget.enforcement },
+    { admitted: 1, refused: 0, enforced: false, enforcement: 'advisory' }, 'recorded decisions never claim enforcement');
   const again = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement, now: T0 + 40 * 60000 });
   assert.equal(again.fingerprint, c.fingerprint, 'same evidence, same fingerprint');
   assert.equal(JSON.parse(await readFile(path.join(f.mission, 'closure.json'), 'utf8')).fingerprint, c.fingerprint);
@@ -125,14 +136,20 @@ test('hook: no mission passes through, refusals and errors block with exit 2', a
   assert.equal(blocked.code, 2);
   assert.match(blocked.message, /refused execution: fiveHour: execution budget exhausted/);
   assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'reviewer' } }, { now: T0 + 21 * 60000 })).code, 0, 'review maps to validation');
+  assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'executor', description: 'review fix' } }, { now: T0 + 21 * 60000 })).code, 2, 'description cannot select the validation threshold');
   await recordGate(f.mission, { role: 'validator', verdict: 'pass', candidate: 'c1' });
   await recordGate(f.mission, { role: 'reviewer', verdict: 'pass', candidate: 'c1' });
   await f.set(claude(21, 25));
   await admit(f.mission, 'closure', { now: T0 + 22 * 60000 });
-  assert.equal((await close(f.mission, { candidate: 'c1', snapshot: null })).status, 'closed');
+  const closed = await close(f.mission, { candidate: 'c1', snapshot: null });
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.budget.enforcement, 'hook-subagent-launch-only');
   assert.equal((await hook(f.mission, { tool_input: { subagent_type: 'executor' } }, { now: T0 + 22 * 60000 })).code, 0, 'closed mission passes through');
   await chmod(f.mission, 0o755);
   assert.match((await hook(f.mission, { tool_input: {} })).message, /fail closed/);
+  await chmod(f.mission, 0o000);
+  assert.equal((await hook(f.mission, { tool_input: {} })).code, 2, 'unreadable state fails closed');
+  await chmod(f.mission, 0o700);
 });
 
 test('CLI exit codes and symlinked state directories are refused', async () => {
@@ -155,6 +172,11 @@ test('CLI exit codes and symlinked state directories are refused', async () => {
     child.stdin.end(JSON.stringify({ tool_name: 'Agent', tool_input: { subagent_type: 'executor' } }));
   });
   assert.equal(hookRun.code, 2);
+  const noDir = await new Promise(resolve => {
+    const child = execFile(process.execPath, [CLI, 'hook'], error => resolve(error?.code ?? 0));
+    child.stdin.end('{}');
+  });
+  assert.equal(noDir, 2, 'hook misconfiguration fails closed');
   assert.match(hookRun.stderr, /AEE budget admission refused/);
   assert.equal((await run(['close', '--dir', f.mission, '--candidate', 'c1', '--no-quota'])).code, 3);
   const link = path.join(f.dir, 'link');

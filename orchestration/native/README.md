@@ -63,13 +63,17 @@ or non-native (when `snapshotSources` restricts) snapshots, provider resets, an
 expired deadline or an exhausted correction allowance all refuse. Acquisition errors
 are recorded as refusals. Wait for native subagent completion events; do not poll.
 
-Closure is `closed` only when every declared gate passed on the same candidate and
-the last admission was not refused; `blocked` on a blocked gate or a final refusal;
+Closure is `closed` only when at least one admission was recorded, every declared
+gate passed on the same candidate and the last admission was not refused; `blocked` on a blocked gate or a final refusal;
 otherwise `incomplete`. Verdicts on other candidates are ignored and reported. It
 adds account-level quota movement since the baseline (`missionAttribution:
 not-inferred`, concurrent sessions included) and, from a supplied measurement, only
 its schema, status, gaps and input fingerprint. Identical evidence yields the same
-fingerprint. Example budget, with absolute owner-selected paths:
+fingerprint. `budget.enforced` is always `false` and `budget.enforcement` is
+`advisory`, or `hook-subagent-launch-only` when hook decisions were recorded: a
+recorded decision is evidence, not proof that anything was blocked. A truncated
+`decisions.jsonl` line (crash mid-write) makes later commands fail until the owner
+removes it; the hook then refuses launches (fail safe). Example budget, with absolute owner-selected paths:
 
 ```json
 { "policy": { "deadline": "2026-12-27T01:00:00Z", "maxSnapshotAgeMs": 900000, "snapshotSources": ["native"],
@@ -86,7 +90,7 @@ uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
 
 | Control | Codex native | Claude Code native |
 | --- | --- | --- |
-| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); not live-qualified |
+| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); not live-qualified; the phase follows the model-selected subagent type (advisory) |
 | Admission at other boundaries (checks, correction, closure, direct work) | Advisory (`admit`) | Advisory (`admit`) |
 | Stop on refusal | Advisory | Blocked subagent launch only; the main session can continue direct work |
 | Deadline / correction allowance | Decided by `admit`, advisory | Same; hook applies execution/validation thresholds |

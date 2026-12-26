@@ -101,7 +101,7 @@ export async function override(dir, policy) {
 }
 
 // One admission decision at a native boundary; every decision is recorded, including refusals.
-export async function admit(dir, phase, { now, snapshot } = {}) {
+export async function admit(dir, phase, { now, snapshot, via = 'command' } = {}) {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
   const mission = await readMission(dir);
   const prior = await lines(files(dir).decisions);
@@ -110,7 +110,7 @@ export async function admit(dir, phase, { now, snapshot } = {}) {
   if (current === undefined) ({ snapshot: current, error: acquisitionError } = await acquire(mission.snapshotCommand));
   const decision = admitDispatch({ policy: mission.policy, phase, baseline: mission.baseline, current, now: now ?? Date.now(), correctionsUsed });
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
-  await append(files(dir).decisions, { type: 'budget', id: 'native', decision });
+  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision });
   return decision;
 }
 
@@ -166,9 +166,10 @@ export async function close(dir, { candidate, snapshot, measurement = null, now 
   const measured = measurement ? { schema: measurement.schema ?? null, status: measurement.status ?? null, gaps: measurement.gaps ?? [],
     inputFingerprint: measurement.inputFingerprint ?? null } : { status: 'not-supplied' };
   const status = verdicts.some(v => v.verdict === 'blocked') || (lastDecision && !lastDecision.admit) ? 'blocked'
-    : verdicts.every(v => v.verdict === 'pass') ? 'closed' : 'incomplete';
+    : verdicts.every(v => v.verdict === 'pass') && decisions.length ? 'closed' : 'incomplete';
   const body = { version: VERSION, task: mission.task, status, reasons: [...reasons].sort(), candidate, gates: verdicts,
-    budget: { ...budget, correctionsUsed: decisions.filter(d => d.decision.phase === 'correction' && d.decision.admit).length },
+    // Recorded decisions are not proof of enforcement: only hook decisions blocked anything natively.
+    budget: { ...budget, enforced: false, enforcement: decisions.some(d => d.via === 'hook') ? 'hook-subagent-launch-only' : 'advisory', correctionsUsed: decisions.filter(d => d.decision.phase === 'correction' && d.decision.admit).length },
     quota, measurement: measured, prerequisites: mission.prerequisites,
     limitations: ['Native admission is enforced only where a registered native hook calls it; otherwise it is advisory.',
       'Quota movement is account-level and includes concurrent sessions; it is not mission attribution.',
@@ -190,15 +191,18 @@ export async function status(dir, { now = Date.now() } = {}) {
 // Claude Code PreToolUse adapter for subagent launches. Exit 2 blocks the tool call natively.
 // No active mission (none begun, or closed) in the directory: pass through outside AEE missions.
 export async function hook(dir, input, { now } = {}) {
-  if (!await lstat(files(dir).mission).then(() => true, () => false)) return { code: 0, message: '' };
-  const tool = input?.tool_input ?? {};
-  const kind = `${tool.subagent_type ?? ''} ${tool.description ?? ''}`.toLowerCase();
-  const phase = /\b(validator|reviewer|validation|review)\b/.test(kind) ? 'validation' : 'execution';
+  // Only a missing mission passes through; any other inspection error fails closed.
+  try { await lstat(files(dir).mission); } catch (error) {
+    if (error.code === 'ENOENT') return { code: 0, message: '' };
+    return { code: 2, message: `AEE budget admission unavailable (${error.code ?? error.message}); delegation refused (fail closed).` };
+  }
+  // Phase from the subagent type only (model-selected, so advisory): validator/reviewer -> validation.
+  const phase = ['validator', 'reviewer'].includes(String(input?.tool_input?.subagent_type ?? '').toLowerCase()) ? 'validation' : 'execution';
   try {
     await privateDir(dir, false);
     const closed = await readFile(files(dir).closure, 'utf8').then(text => JSON.parse(text).status === 'closed', () => false);
     if (closed) return { code: 0, message: '' };
-    const decision = await admit(dir, phase, { now });
+    const decision = await admit(dir, phase, { now, via: 'hook' });
     return decision.admit ? { code: 0, message: '' }
       : { code: 2, message: `AEE budget admission refused ${phase}: ${decision.reasons.join('; ')}. Stop new delegation; report to the owner.` };
   } catch (error) {
@@ -228,8 +232,9 @@ function options(args) {
 }
 
 async function main([command, ...rest]) {
-  const o = options(rest);
-  if (!o.dir) throw new Error(USAGE);
+  let o;
+  try { o = options(rest); } catch (error) { if (command === 'hook') { process.stderr.write(`${error.message}; delegation refused (fail closed).\n`); return 2; } throw error; }
+  if (!o.dir) { if (command === 'hook') { process.stderr.write('AEE hook requires --dir; delegation refused (fail closed).\n'); return 2; } throw new Error(USAGE); }
   const dir = path.resolve(o.dir);
   const json = async file => JSON.parse(await readFile(file, 'utf8'));
   const print = value => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -252,7 +257,7 @@ async function main([command, ...rest]) {
     for await (const chunk of process.stdin) data += chunk;
     let input;
     try { input = JSON.parse(data); } catch { input = {}; }
-    const { code, message } = await hook(dir, input);
+    const { code, message } = await hook(dir, input).catch(error => ({ code: 2, message: `AEE hook error (${error.message}); delegation refused (fail closed).` }));
     if (message) process.stderr.write(`${message}\n`);
     return code;
   }

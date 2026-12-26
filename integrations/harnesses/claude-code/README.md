@@ -27,10 +27,13 @@ Direct Claude Code missions use the [native lifecycle](../../../orchestration/na
 ## Optional budget admission hook
 
 Claude Code blocks a tool call when a `PreToolUse` command hook exits 2. `mission.mjs
-hook` admits each subagent launch (`validation` when the subagent type or description
-names a validator/reviewer, otherwise `execution`), records the decision and exits 2
-on refusal or when admission is unavailable for an active mission (fail closed). It
-passes through when the directory holds no mission or a `closed` closure. Only after
+hook` admits each subagent launch (`validation` when the subagent type is
+`validator` or `reviewer`, otherwise `execution`; the type is model-selected, so the
+phase choice is advisory), records the decision and exits 2 on refusal, unreadable
+state, missing `--dir` or any helper error for an active mission (fail closed). It
+passes through only when the directory holds no `mission.json` or a `closed` closure.
+A missing Node.js executable or script path makes the command itself fail with a
+non-blocking exit code (fail open); verify the command once after registration. Only after
 explicit owner authorization, add it to the project-local, untracked
 `.claude/settings.local.json` (merge with existing hooks; never global settings):
 
