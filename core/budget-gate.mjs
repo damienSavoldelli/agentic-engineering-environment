@@ -1,0 +1,95 @@
+// Deterministic dispatch admission for quota windows, deadlines and corrections.
+// Pure decisions only: snapshots are supplied by owner-selected native mechanisms.
+const WINDOWS = ['fiveHour', 'weekly'];
+export const PHASES = ['execution', 'correction', 'validation', 'closure'];
+// Later mandatory phases whose capacity each phase must leave untouched.
+const LATER = { execution: ['correction', 'validation', 'closure'], correction: ['validation', 'closure'], validation: ['closure'], closure: [] };
+const RESERVED = ['correction', 'validation', 'closure'];
+const object = value => value && typeof value === 'object' && !Array.isArray(value);
+const exact = (value, keys, optional = []) => object(value) && keys.every(k => Object.hasOwn(value, k)) && Object.keys(value).every(k => keys.includes(k) || optional.includes(k));
+const points = value => Number.isSafeInteger(value) && value >= 0;
+const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : NaN;
+const sum = (reserve, phases) => phases.reduce((total, p) => total + reserve[p], 0);
+
+function validReserve(reserve) {
+  return exact(reserve, RESERVED) && RESERVED.every(p => points(reserve[p]));
+}
+
+export function validateBudgetPolicy(policy) {
+  if (!exact(policy, ['deadline', 'timeReserveMs', 'maxSnapshotAgeMs', 'correction', 'windows'], ['overrides']) ||
+      !Number.isFinite(time(policy.deadline)) || !exact(policy.timeReserveMs, RESERVED) ||
+      !RESERVED.every(p => points(policy.timeReserveMs[p])) || !Number.isSafeInteger(policy.maxSnapshotAgeMs) || policy.maxSnapshotAgeMs <= 0 ||
+      !exact(policy.correction, ['maxCycles']) || !points(policy.correction.maxCycles) ||
+      !exact(policy.windows, Object.keys(policy.windows)) || !Object.keys(policy.windows).length ||
+      Object.keys(policy.windows).some(w => !WINDOWS.includes(w))) throw new Error('invalid budget policy');
+  for (const window of Object.values(policy.windows)) {
+    if (!exact(window, ['ceiling', 'reserve']) || !points(window.ceiling) || !validReserve(window.reserve) ||
+        sum(window.reserve, RESERVED) >= window.ceiling) throw new Error('invalid budget window: reserves must leave execution capacity');
+  }
+  // Overrides are an append-only owner record; historical ceilings stay in the policy.
+  let previous = -Infinity;
+  for (const o of policy.overrides ?? []) {
+    if (!exact(o, ['at', 'window', 'ceiling', 'reason'], ['reserve']) || !Object.hasOwn(policy.windows, o.window) || !points(o.ceiling) ||
+        typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous) || (o.reserve !== undefined && !validReserve(o.reserve)) ||
+        sum(o.reserve ?? policy.windows[o.window].reserve, RESERVED) >= o.ceiling) throw new Error('invalid budget override: dated reason and execution capacity required');
+    previous = time(o.at);
+  }
+  if (policy.correction.maxCycles === 0 && (policy.timeReserveMs.correction || Object.values(policy.windows).some(w => w.reserve.correction))) {
+    throw new Error('invalid budget policy: correction reserve without correction allowance');
+  }
+  return policy;
+}
+
+// Codex displays remaining percentage; Claude displays used percentage. Both become used points.
+export function normalizeSnapshot(snapshot) {
+  if (!exact(snapshot, ['provider', 'capturedAt', 'windows']) || !['codex', 'claude'].includes(snapshot.provider) ||
+      !Number.isFinite(time(snapshot.capturedAt)) || !object(snapshot.windows)) throw new Error('invalid quota snapshot');
+  const field = snapshot.provider === 'codex' ? 'remainingPercent' : 'usedPercent';
+  const windows = {};
+  for (const [name, w] of Object.entries(snapshot.windows)) {
+    if (!WINDOWS.includes(name) || !exact(w, [field, 'resetsAt']) || !points(w[field]) || w[field] > 100 || !Number.isFinite(time(w.resetsAt))) {
+      throw new Error(`invalid quota snapshot: ${snapshot.provider} requires integer ${field} and resetsAt`);
+    }
+    windows[name] = { used: field === 'remainingPercent' ? 100 - w[field] : w[field], resetsAt: new Date(time(w.resetsAt)).toISOString() };
+  }
+  return { provider: snapshot.provider, capturedAt: new Date(time(snapshot.capturedAt)).toISOString(), windows };
+}
+
+function effective(policy, name, now) {
+  const base = policy.windows[name];
+  const applied = (policy.overrides ?? []).filter(o => o.window === name && time(o.at) <= now);
+  const last = applied.at(-1);
+  return { originalCeiling: base.ceiling, ceiling: last ? last.ceiling : base.ceiling,
+    reserve: applied.reduce((reserve, o) => o.reserve ?? reserve, base.reserve), overrides: applied.map(o => ({ at: o.at, ceiling: o.ceiling, reason: o.reason })) };
+}
+
+// Admit iff every configured window, the deadline and the correction allowance permit `phase`.
+export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0 }) {
+  validateBudgetPolicy(policy);
+  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed)) throw new Error('invalid admission request');
+  const reasons = [], windows = {};
+  let start, snapshot;
+  try { start = normalizeSnapshot(baseline); } catch { reasons.push('missing or invalid baseline snapshot'); }
+  try { snapshot = normalizeSnapshot(current); } catch { reasons.push('missing or invalid current snapshot'); }
+  if (start && snapshot) {
+    const taken = time(snapshot.capturedAt);
+    if (snapshot.provider !== start.provider) reasons.push('snapshot provider changed');
+    if (taken < time(start.capturedAt) || taken > now) reasons.push('snapshot clock invalid');
+    else if (now - taken > policy.maxSnapshotAgeMs) reasons.push('stale snapshot');
+    for (const name of Object.keys(policy.windows)) {
+      const before = start.windows[name], after = snapshot.windows[name];
+      if (!before || !after) { reasons.push(`${name}: window missing from snapshot`); continue; }
+      if (before.resetsAt !== after.resetsAt || after.used < before.used) { reasons.push(`${name}: unexpected reset`); continue; }
+      const limit = effective(policy, name, now);
+      const consumed = after.used - before.used;
+      // Strict comparison: an integer display at the threshold means the phase budget is exhausted.
+      const threshold = limit.ceiling - sum(limit.reserve, LATER[phase]);
+      windows[name] = { consumed, threshold, ...limit };
+      if (!(consumed < threshold)) reasons.push(`${name}: ${phase} budget exhausted (${consumed}/${threshold})`);
+    }
+  }
+  const deadline = time(policy.deadline) - sum(policy.timeReserveMs, LATER[phase]);
+  if (!(now < deadline)) reasons.push(`${phase} deadline expired`);
+  if (phase === 'correction' && !(correctionsUsed < policy.correction.maxCycles)) reasons.push('correction allowance exhausted');
+  return { admit: reasons.length === 0, phase, reasons, windows, deadline: new Date(deadline).toISOString(), at: new Date(now).toISOString() };
+}

@@ -146,6 +146,34 @@ groups escalate to SIGKILL after
 250 ms; Windows descendants and detached processes are unqualified. Output is bounded
 to 1 MiB. Deadlines do not hard-preempt hashing or journal filesystem operations.
 
+## Budget admission
+
+`orchestrate(plan, { budget })` or `node src/cli.js plan.json --budget budget.json`
+enforces the deterministic [budget gate](../../core/budget-gate.mjs) before each
+new dispatch and before any execution reservation; reused evidence needs no admission.
+`budget.json` holds `policy`, an initial `baseline` snapshot, optional `closure`
+mission IDs and `snapshotCommand`: an owner-selected argument array, absolute
+executable first, printing one normalized snapshot. No quota access is built in.
+
+Snapshots declare `provider`, `capturedAt` and integer windows (`fiveHour`, `weekly`)
+with `resetsAt`: Codex supplies displayed `remainingPercent`, Claude displayed
+`usedPercent`; both normalize to used points. The policy has an absolute `deadline`,
+`maxSnapshotAgeMs`, `correction.maxCycles`, per-window `ceiling` and `reserve`
+points, and `timeReserveMs`, each reserving `correction`, `validation` and `closure`.
+Each phase is admitted only while consumption stays strictly below the ceiling minus
+later reserves, and before the deadline minus later time reserves: execution leaves
+correction, validation and closure capacity; correction leaves validation and closure;
+validation leaves closure. Checks are validation; Deliver after a correction is
+correction; other missions are execution unless listed in `closure`.
+
+Refusal records a `budget` journal event, stops new dispatch and fails the run
+with reason `budget`; missing, invalid, stale or future snapshots, provider changes,
+resets or decreases, expired deadlines and exhausted corrections all refuse. The
+first baseline is journaled and reused on resume. Owner `overrides`
+(`at`, `window`, `ceiling`, nonempty `reason`, optional `reserve`) are append-only;
+original ceilings and applied overrides appear in each decision. Displayed integer
+percentages have unresolved rounding; reserves should absorb one point per dispatch.
+
 ## Journal, selective invalidation and recovery
 
 The default private `.orchestration/journal.jsonl` persists starts, outcomes,

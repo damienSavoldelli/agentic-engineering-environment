@@ -25,7 +25,8 @@
 - Context: fresh or inherited, with reason and host limitations:
 - Acceptance criteria and mandatory independent controls:
 - Owned outputs and candidate/evidence identifiers:
-- Concurrency, deadline, correction and cancellation/stopping rules:
+- Concurrency, deadline, correction and cancellation/stopping rules (runner budget
+  admission: [budget gate](../../core/budget-gate.mjs); owner overrides need reasons):
 - Git/remote, data, cost and other business authorizations:
 - Structured result and limitations:
 

@@ -8,6 +8,7 @@ export { validateResult } from '../../../core/mission-policy.mjs';
 import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { claimEngine } from '../../../core/engine-ownership.mjs';
+import { admitDispatch, validateBudgetPolicy } from '../../../core/budget-gate.mjs';
 import { correlation, metricEvent, observation, opaque } from '../../../observability/metrics.mjs';
 import { performance } from 'node:perf_hooks';
 
@@ -21,8 +22,14 @@ export function validatePlan(plan) {
   return plan;
 }
 
-export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {} } = {}) {
+export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {}, budget } = {}) {
   validatePlan(plan);
+  // Optional deterministic admission: the owner supplies policy, baseline and a native snapshot reader.
+  if (budget !== undefined) {
+    if (!budget || typeof budget.snapshot !== 'function' || (budget.closure !== undefined && (!Array.isArray(budget.closure) ||
+        budget.closure.some(id => !plan.missions.some(m => m.id === id) || plan.correction?.deliver === id || plan.correction?.checks.includes(id))))) throw new Error('invalid budget options');
+    validateBudgetPolicy(budget.policy);
+  }
   for (const [id, role] of Object.entries(roles)) {
     if (!plan.missions.some(m => m.id === id) || !['executor', 'explorer', 'reviewer', 'validator', 'unspecified'].includes(role)) throw new Error('invalid telemetry role');
   }
@@ -47,7 +54,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
   const runId = randomUUID();
   const latest = new Map();
   const unfinished = new Set();
-  let cycles = 0, correctionFeedback = [];
+  let cycles = 0, correctionFeedback = [], budgetBaseline;
   const running = new Map();
   let writes = Promise.resolve();
   const journalPath = path.join(directory, 'journal.jsonl');
@@ -78,6 +85,8 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       if (event.workspace !== cwd && event.planHash !== planHash) continue;
       if (event.type === 'correction' && (event.policyHash === policyHash || event.planHash === planHash)) { cycles = event.cycle; correctionFeedback = event.feedback; event.invalidate.forEach(id => latest.delete(id)); }
       if (event.type === 'start') { latest.delete(event.id); unfinished.add(event.id); }
+      // The first recorded baseline survives restarts so resumed runs cannot reset consumption.
+      if (event.type === 'budget-baseline' && event.planHash === planHash && event.workspace === cwd) budgetBaseline ??= event.baseline;
       if (event.type === 'result') {
         const mission = plan.missions.find(m => m.id === event.id);
         if (!mission || (event.contractHash && event.contractHash !== hash(JSON.stringify(mission)))) continue;
@@ -93,6 +102,20 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     await writeFile(schemaPath, JSON.stringify(resultSchema));
     timer = setTimeout(() => control.abort(Object.assign(new Error('execution deadline exceeded'), { code: 'AEE_TIMEOUT' })), plan.deadlineMs);
     await emit({ type: 'run-start' });
+    if (budget && budgetBaseline === undefined && budget.baseline !== undefined) {
+      budgetBaseline = budget.baseline;
+      await emit({ type: 'budget-baseline', baseline: budgetBaseline });
+    }
+    const phaseOf = m => budget.closure?.includes(m.id) ? 'closure' : plan.correction?.checks.includes(m.id) ? 'validation'
+      : plan.correction?.deliver === m.id && cycles > 0 ? 'correction' : 'execution';
+    const admit = async m => {
+      let current;
+      try { current = await budget.snapshot({ signal: control.signal }); } catch { current = undefined; }
+      const phase = phaseOf(m);
+      const decision = admitDispatch({ policy: budget.policy, phase, baseline: budgetBaseline, current, correctionsUsed: Math.max(0, cycles - 1) });
+      await emit({ type: 'budget', id: m.id, decision }, contextFor(m));
+      if (!decision.admit) throw Object.assign(new Error(`budget refused ${phase}: ${decision.reasons.join('; ')}`), { code: 'AEE_BUDGET' });
+    };
     const done = new Map();
     let fatal;
     const identities = new Map();
@@ -121,6 +144,8 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           await emit({ type: 'reuse', id: m.id, key }, contextFor(m));
           return;
         }
+        // Admission precedes reservation: a refused dispatch leaves no execution to reconcile.
+        if (budget) await admit(m);
         execution = await lifecycle.reserve({ missionId, executionKey: hash(JSON.stringify({ key, cycles, predecessor: previous?.executionId ?? null })),
           providerSessionId: executionBackend(m) === 'paseo' && typeof adapter.identity === 'function'
             ? hash(JSON.stringify(identities.get(m.id))) : null });
@@ -154,7 +179,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         latest.set(m.id, record); done.set(m.id, record);
       } catch (error) {
         acceptingObservations = false;
-        const reason = error.code === 'AEE_TIMEOUT' || control.signal.reason?.code === 'AEE_TIMEOUT' ? 'timeout' : control.signal.aborted ? 'cancel-requested' : 'failure';
+        const reason = error.code === 'AEE_BUDGET' ? 'budget' : error.code === 'AEE_TIMEOUT' || control.signal.reason?.code === 'AEE_TIMEOUT' ? 'timeout' : control.signal.aborted ? 'cancel-requested' : 'failure';
         if (execution) await lifecycle.interrupt(execution.executionId, control.signal.aborted);
         fatal ||= { id: m.id, message: error.message };
         control.abort(error);

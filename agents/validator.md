@@ -6,6 +6,8 @@ Receive only the scoped mission, required context and evidence. Follow the share
 [delegation policy](../core/policies/delegation.md). Do not select models/effort,
 expand authority or delegate recursively. Stop at acceptance or an explicit blocker.
 
+Run `python3 scripts/check-applicable.py` so added/removed public files trigger the distribution check.
+
 Return: Candidate SHA-256 reference, criterion verdicts, check/evidence references, explicit pass or blocked, limitations.
 
 For the runner, return its strict `status`, `summary`, `evidence` object; put detailed
