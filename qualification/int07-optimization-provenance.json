@@ -1,0 +1,12 @@
+{
+  "mission": "INT-07 context engineering optimization",
+  "baseline": "8082c82d54649d3dae1ccec79584fd756ff065fe",
+  "scope": "Delegation policy sections addressed to their readers, instruction-layer rule and candidate-by-evidence check envelopes. Historical hashes remain unchanged. No external implementation imported.",
+  "targets": [
+    {
+      "path": "core/policies/delegation.md",
+      "previousSha256": "225a5dc12323da4e40b62d9d43a10acc54ecc60d9ba17ed5fc5e46561d38d3c6",
+      "sha256": "b6d48e54774c9d69f4c049fd94aa416e95ea553dcfa3b3c56e8ccffa55b282aa"
+    }
+  ]
+}

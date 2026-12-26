@@ -9,7 +9,8 @@
   `runtime-capabilities.mjs` probe; never installs or activates packages.
 - `python3 scripts/check-distribution.py`: exact public inventory and release metadata.
 - `node scripts/measure-contracts.mjs`: deterministic serialized byte/character sizes of
-  representative runner envelopes, legacy versus current; no tokens or model calls.
+  representative runner envelopes (legacy, previous, current) and role-addressed
+  delegation policy bytes; no tokens or model calls.
 - `python3 scripts/check-applicable.py [base-ref]`: runs the distribution check whenever
   files are added/removed against the base (default `main`) or the inventory changed.
 - `python3 scripts/check-foundation.py`: read-only KIT-01A structural contract,
