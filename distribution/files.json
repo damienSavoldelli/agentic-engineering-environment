@@ -27,6 +27,7 @@
   "docs/adr/0001-component-boundaries.md",
   "docs/adr/0002-adoption-and-evidence.md",
   "docs/adr/0003-trust-and-governance.md",
+  "docs/adr/0004-optional-execution-and-durable-workflows.md",
   "docs/adr/README.md",
   "docs/architecture.md",
   "docs/compatibility.md",
