@@ -8,7 +8,7 @@ export { validateResult } from '../../../core/mission-policy.mjs';
 import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { claimEngine } from '../../../core/engine-ownership.mjs';
-import { admitDispatch, validateBudgetPolicy } from '../../../core/budget-gate.mjs';
+import { admitDispatch, validateBudgetPolicy, normalizeSnapshot, assertPolicyContinuation } from '../../../core/budget-gate.mjs';
 import { correlation, metricEvent, observation, opaque } from '../../../observability/metrics.mjs';
 import { performance } from 'node:perf_hooks';
 
@@ -29,6 +29,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     if (!budget || typeof budget.snapshot !== 'function' || (budget.closure !== undefined && (!Array.isArray(budget.closure) ||
         budget.closure.some(id => !plan.missions.some(m => m.id === id) || plan.correction?.deliver === id || plan.correction?.checks.includes(id))))) throw new Error('invalid budget options');
     validateBudgetPolicy(budget.policy);
+    if (budget.baseline !== undefined) normalizeSnapshot(budget.baseline);
   }
   for (const [id, role] of Object.entries(roles)) {
     if (!plan.missions.some(m => m.id === id) || !['executor', 'explorer', 'reviewer', 'validator', 'unspecified'].includes(role)) throw new Error('invalid telemetry role');
@@ -54,7 +55,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
   const runId = randomUUID();
   const latest = new Map();
   const unfinished = new Set();
-  let cycles = 0, correctionFeedback = [], budgetBaseline;
+  let cycles = 0, correctionFeedback = [], budgetBaseline, budgetPolicy;
   const running = new Map();
   let writes = Promise.resolve();
   const journalPath = path.join(directory, 'journal.jsonl');
@@ -85,8 +86,9 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       if (event.workspace !== cwd && event.planHash !== planHash) continue;
       if (event.type === 'correction' && (event.policyHash === policyHash || event.planHash === planHash)) { cycles = event.cycle; correctionFeedback = event.feedback; event.invalidate.forEach(id => latest.delete(id)); }
       if (event.type === 'start') { latest.delete(event.id); unfinished.add(event.id); }
-      // The first recorded baseline survives restarts so resumed runs cannot reset consumption.
-      if (event.type === 'budget-baseline' && event.planHash === planHash && event.workspace === cwd) budgetBaseline ??= event.baseline;
+      // The first baseline and latest policy are workspace-scoped: plan edits cannot reset consumption or ceilings.
+      if (event.type === 'budget-baseline' && event.workspace === cwd) { budgetBaseline ??= event.baseline; budgetPolicy = event.policy; }
+      if (event.type === 'budget-policy' && event.workspace === cwd) budgetPolicy = event.policy;
       if (event.type === 'result') {
         const mission = plan.missions.find(m => m.id === event.id);
         if (!mission || (event.contractHash && event.contractHash !== hash(JSON.stringify(mission)))) continue;
@@ -102,9 +104,13 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     await writeFile(schemaPath, JSON.stringify(resultSchema));
     timer = setTimeout(() => control.abort(Object.assign(new Error('execution deadline exceeded'), { code: 'AEE_TIMEOUT' })), plan.deadlineMs);
     await emit({ type: 'run-start' });
-    if (budget && budgetBaseline === undefined && budget.baseline !== undefined) {
+    if (budget && budgetBaseline !== undefined) {
+      if (budget.baseline !== undefined && JSON.stringify(budget.baseline) !== JSON.stringify(budgetBaseline)) throw new Error('budget baseline differs from the journaled baseline');
+      assertPolicyContinuation(budgetPolicy, budget.policy);
+      if (JSON.stringify(budgetPolicy) !== JSON.stringify(budget.policy)) await emit({ type: 'budget-policy', policy: budget.policy });
+    } else if (budget && budget.baseline !== undefined) {
       budgetBaseline = budget.baseline;
-      await emit({ type: 'budget-baseline', baseline: budgetBaseline });
+      await emit({ type: 'budget-baseline', baseline: budgetBaseline, policy: budget.policy });
     }
     const phaseOf = m => budget.closure?.includes(m.id) ? 'closure' : plan.correction?.checks.includes(m.id) ? 'validation'
       : plan.correction?.deliver === m.id && cycles > 0 ? 'correction' : 'execution';

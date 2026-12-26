@@ -82,6 +82,11 @@ test('owner overrides keep historical ceilings and require dated reasons', () =>
     { at: at(10), window: 'fiveHour', ceiling: 1, reason: 'x', reserve: { correction: 0, validation: 1, closure: 0 } }]) {
     assert.throws(() => validateBudgetPolicy(policy({ overrides: [invalid] })), /invalid budget override/);
   }
+  // Later overrides are checked against the reserve in effect, not the base reserve.
+  for (const invalid of [[{ at: at(10), window: 'fiveHour', ceiling: 10, reason: 'x', reserve: { correction: 3, validation: 3, closure: 3 } },
+    { at: at(11), window: 'fiveHour', ceiling: 8, reason: 'y' }]]) {
+    assert.throws(() => validateBudgetPolicy(policy({ overrides: invalid })), /invalid budget override/);
+  }
   assert.throws(() => validateBudgetPolicy(policy({ correction: { maxCycles: 0 }, timeReserveMs: { correction: 1, validation: 0, closure: 0 } })), /correction reserve/);
 });
 
@@ -112,9 +117,15 @@ test('runner enforces admission before reservation and dispatch, and journals de
   assert.equal(journal.filter(e => e.type === 'start' && e.id === 'validator').length, 0, 'no execution reserved for a refused dispatch');
   assert.equal(journal.find(e => e.type === 'failure').telemetry.reason, 'budget');
 
-  // Resume: reused evidence needs no admission and the journaled baseline is not replaced.
-  const resumed = await orchestrate(plan(), { cwd, adapters: { codex: codexAdapter },
-    budget: { policy: live, baseline: snap(52), snapshot: async () => snap(52) } });
+  // Resume: reused evidence needs no admission; plan edits cannot reset the journaled baseline or policy.
+  const edited = { ...plan(), deadlineMs: 10001 };
+  await assert.rejects(orchestrate(edited, { cwd, adapters: { codex: codexAdapter },
+    budget: { policy: live, baseline: snap(52), snapshot: async () => snap(52) } }), /baseline differs/);
+  const raised = { ...live, windows: { ...live.windows, fiveHour: { ceiling: 10, reserve: zero } } };
+  await assert.rejects(orchestrate(edited, { cwd, adapters: { codex: codexAdapter },
+    budget: { policy: raised, snapshot: async () => snap(52) } }), /append.*override/);
+  const resumed = await orchestrate(edited, { cwd, adapters: { codex: codexAdapter },
+    budget: { policy: live, snapshot: async () => snap(52) } });
   assert.equal(resumed.status, 'failed');
   assert.deepEqual(dispatched, ['deliver']);
   const after = (await readFile(path.join(cwd, '.orchestration/journal.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
@@ -128,4 +139,7 @@ test('runner enforces admission before reservation and dispatch, and journals de
   assert.equal(completed.status, 'completed');
   assert.deepEqual(dispatched, ['deliver', 'validator']);
   await assert.rejects(orchestrate(plan(), { cwd, budget: { policy: live } }), /invalid budget options/);
+  await assert.rejects(orchestrate(plan(), { cwd, budget: { policy: live, baseline: codex(0, 101), snapshot: async () => snap(52) } }), /invalid quota snapshot/);
+  await assert.rejects(orchestrate(plan(), { cwd, adapters: { codex: codexAdapter }, budget: { policy: live, snapshot: async () => snap(52) } }), /append.*override/,
+    'dropping a recorded override is not an append');
 });

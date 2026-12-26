@@ -28,16 +28,29 @@ export function validateBudgetPolicy(policy) {
   }
   // Overrides are an append-only owner record; historical ceilings stay in the policy.
   let previous = -Infinity;
+  const reserves = Object.fromEntries(Object.entries(policy.windows).map(([name, w]) => [name, w.reserve]));
   for (const o of policy.overrides ?? []) {
     if (!exact(o, ['at', 'window', 'ceiling', 'reason'], ['reserve']) || !Object.hasOwn(policy.windows, o.window) || !points(o.ceiling) ||
         typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous) || (o.reserve !== undefined && !validReserve(o.reserve)) ||
-        sum(o.reserve ?? policy.windows[o.window].reserve, RESERVED) >= o.ceiling) throw new Error('invalid budget override: dated reason and execution capacity required');
+        sum(o.reserve ?? reserves[o.window], RESERVED) >= o.ceiling) throw new Error('invalid budget override: dated reason and execution capacity required');
+    // Validate against the reserve actually in effect after earlier overrides.
+    reserves[o.window] = o.reserve ?? reserves[o.window];
     previous = time(o.at);
   }
   if (policy.correction.maxCycles === 0 && (policy.timeReserveMs.correction || Object.values(policy.windows).some(w => w.reserve.correction))) {
     throw new Error('invalid budget policy: correction reserve without correction allowance');
   }
   return policy;
+}
+
+// Resumed runs may only append overrides; the base policy and earlier overrides are history.
+export function assertPolicyContinuation(recorded, policy) {
+  const { overrides: before = [], ...base } = recorded;
+  const { overrides: after = [], ...next } = policy;
+  if (JSON.stringify(base) !== JSON.stringify(next) || before.length > after.length ||
+      before.some((o, i) => JSON.stringify(o) !== JSON.stringify(after[i]))) {
+    throw new Error('budget policy changed; record an appended owner override instead');
+  }
 }
 
 // Codex displays remaining percentage; Claude displays used percentage. Both become used points.

@@ -169,10 +169,13 @@ correction; other missions are execution unless listed in `closure`.
 Refusal records a `budget` journal event, stops new dispatch and fails the run
 with reason `budget`; missing, invalid, stale or future snapshots, provider changes,
 resets or decreases, expired deadlines and exhausted corrections all refuse. The
-first baseline is journaled and reused on resume. Owner `overrides`
-(`at`, `window`, `ceiling`, nonempty `reason`, optional `reserve`) are append-only;
-original ceilings and applied overrides appear in each decision. Displayed integer
-percentages have unresolved rounding; reserves should absorb one point per dispatch.
+first baseline and the policy are journaled per workspace; on resume, even after plan
+edits, a different baseline or changed base policy is rejected. Owner `overrides`
+(`at`, `window`, `ceiling`, nonempty `reason`, optional `reserve`) may only be
+appended; original ceilings and applied overrides appear in each decision. Displayed
+integer percentages have unresolved rounding; reserves should absorb one point per
+dispatch. Concurrent missions are admitted against independent snapshots without
+reserving in-flight consumption; use `concurrency: 1` or larger reserves to bound it.
 
 ## Journal, selective invalidation and recovery
 
