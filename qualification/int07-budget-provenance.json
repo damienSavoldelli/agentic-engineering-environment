@@ -1,0 +1,22 @@
+{
+  "mission": "INT-07 budget admission",
+  "baseline": "b6a35e72ab69d2a50ccbde6489a28c859b73a5ab",
+  "scope": "Deterministic budget admission in the existing runner dispatch path and applicable distribution-check selection. Historical hashes remain unchanged. No external implementation imported.",
+  "targets": [
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "9a70c71d4dcca823c45ec9ee9b7f8eb381834983ada4026365a41abc8e6d070d",
+      "sha256": "91100c450f2b1ee04ff2ad828f9d0f0d925f294202a8e9ec328922fefa3e602d"
+    },
+    {
+      "path": "orchestration/programmatic/src/cli.js",
+      "previousSha256": "a7d26b0b1d0bb882a51551a6e8ca35f778cf417b71046e289b471bb4c0ebb522",
+      "sha256": "62c9df125c0a58008751e5988359e62dc408acc7bd595252374853c313e5bc7e"
+    },
+    {
+      "path": "agents/validator.md",
+      "previousSha256": "772201d4f2e0df2fdd12d7b6a13c2600a408cd3d8946609a76a473691751da7b",
+      "sha256": "13684637f9b738a59831013dd35e6c788bbcca1f0195bebc7493de6dd74faac2"
+    }
+  ]
+}

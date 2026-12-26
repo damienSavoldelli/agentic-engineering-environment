@@ -93,3 +93,11 @@ for the existing native-ledger report's aggregate coverage mode: missing joins,
 UTC boundaries, deduplication/conflicts, counter availability and unknown task
 attribution. It checks read-only behavior and preserves the default report result.
 No native helper, consent, ingestion, provider or historical campaign is invoked.
+
+## INT-07 budget admission
+
+`node --test tests/budget-gate.test.mjs` runs six deterministic cases: provider
+normalization, the observed B overrun (validation refused at 8/8), phase reserves and
+time reserves, invalid/stale/reset snapshots and correction allowance, owner overrides,
+and actual runner refusal before reservation/dispatch with journaled baseline reuse.
+Synthetic snapshots and adapters only; no quota, provider or native CLI is queried.

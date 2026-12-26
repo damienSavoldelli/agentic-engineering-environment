@@ -8,6 +8,8 @@
   read-only runtime capability/package metadata report. Uses the dependency-free
   `runtime-capabilities.mjs` probe; never installs or activates packages.
 - `python3 scripts/check-distribution.py`: exact public inventory and release metadata.
+- `python3 scripts/check-applicable.py [base-ref]`: runs the distribution check whenever
+  files are added/removed against the base (default `main`) or the inventory changed.
 - `python3 scripts/check-foundation.py`: read-only KIT-01A structural contract,
   original license and concise agent entry points. Python 3.8+ standard library.
 - `python3 scripts/check-integration.py`: read-only local links, portable JSON/TOML,

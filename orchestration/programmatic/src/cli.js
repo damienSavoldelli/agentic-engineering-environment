@@ -1,14 +1,28 @@
 import { readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { orchestrate } from './orchestrator.js';
+
+// Budget file: { policy, baseline?, closure?, snapshotCommand: [absolute executable, ...args] }.
+// The owner-selected command prints one normalized snapshot; no quota access is built in.
+async function loadBudget(file) {
+  const { snapshotCommand, ...budget } = JSON.parse(await readFile(file, 'utf8'));
+  if (!Array.isArray(snapshotCommand) || !snapshotCommand.length || !snapshotCommand.every(a => typeof a === 'string') || !snapshotCommand[0].startsWith('/')) {
+    throw new Error('budget snapshotCommand must be an argument array with an absolute executable');
+  }
+  return { ...budget, snapshot: async ({ signal }) =>
+    JSON.parse((await promisify(execFile)(snapshotCommand[0], snapshotCommand.slice(1), { signal, timeout: 30000, maxBuffer: 1 << 20 })).stdout) };
+}
 
 const controller = new AbortController();
 const interrupt = () => controller.abort(new Error('interrupted'));
 process.on('SIGINT', interrupt);
 process.on('SIGTERM', interrupt);
 try {
-  if (process.argv.length !== 3) throw new Error('usage: node src/cli.js <plan.json> (runs in current working directory)');
-  const plan = JSON.parse(await readFile(process.argv[2], 'utf8'));
-  const report = await orchestrate(plan, { signal: controller.signal });
+  const args = process.argv.slice(2);
+  if (!(args.length === 1 || (args.length === 3 && args[1] === '--budget'))) throw new Error('usage: node src/cli.js <plan.json> [--budget <budget.json>] (runs in current working directory)');
+  const plan = JSON.parse(await readFile(args[0], 'utf8'));
+  const report = await orchestrate(plan, { signal: controller.signal, ...(args[2] ? { budget: await loadBudget(args[2]) } : {}) });
   console.log(JSON.stringify(report, null, 2));
   process.exitCode = report.status === 'completed' ? 0 : report.status === 'interrupted' ? 130 : 1;
 } catch (error) {

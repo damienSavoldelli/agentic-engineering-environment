@@ -48,29 +48,33 @@ def main():
                 errors.append("Broken/escaping/unpackaged local link: {} -> {}".format(source.relative_to(ROOT), destination))
             links += 1
     provenance = json.loads((ROOT / "qualification/provenance.json").read_text())
-    evolution = json.loads((ROOT / "qualification/int06a-provenance.json").read_text())
-    evolved = {item["path"]: item for item in evolution["targets"]}
-    if len(evolved) != len(evolution["targets"]) or set(evolved) != {"orchestration/programmatic/src/orchestrator.js"}:
-        errors.append("Unexpected INT-06A provenance evolution scope")
-    telemetry_evolution = json.loads((ROOT / "qualification/int07-provenance.json").read_text())
-    telemetry_targets = {item["path"]: item for item in telemetry_evolution["targets"]}
-    if len(telemetry_targets) != len(telemetry_evolution["targets"]) or set(telemetry_targets) != {"scripts/telemetry-context.cjs"}:
-        errors.append("Unexpected INT-07 provenance evolution scope")
-    evolved.update(telemetry_targets)
+    # Evolution records apply in order; each may only change its declared scope.
+    records = [("int06a-provenance.json", "INT-06A", {"orchestration/programmatic/src/orchestrator.js"}),
+               ("int07-provenance.json", "INT-07", {"scripts/telemetry-context.cjs"}),
+               ("int07-budget-provenance.json", "INT-07 budget", {"orchestration/programmatic/src/orchestrator.js",
+                "orchestration/programmatic/src/cli.js", "agents/validator.md"})]
+    chain = []
+    for name, label, scope in records:
+        targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]
+        evolved = {item["path"]: item for item in targets}
+        if len(evolved) != len(targets) or set(evolved) != scope:
+            errors.append("Unexpected " + label + " provenance evolution scope")
+        chain.append(evolved)
     used_evolution = set()
     for component in provenance["components"]:
         for item in component["targets"]:
             digest = hashlib.sha256((ROOT / item["path"]).read_bytes()).hexdigest()
             expected = item["sha256"]
-            if item["path"] in evolved:
-                update = evolved[item["path"]]
-                if update["previousSha256"] != expected:
-                    errors.append("Historical provenance mismatch: " + item["path"])
-                expected = update["sha256"]
-                used_evolution.add(item["path"])
+            for evolved in chain:
+                if item["path"] in evolved:
+                    update = evolved[item["path"]]
+                    if update["previousSha256"] != expected:
+                        errors.append("Historical provenance mismatch: " + item["path"])
+                    expected = update["sha256"]
+                    used_evolution.add(item["path"])
             if digest != expected:
                 errors.append("Provenance target changed: " + item["path"])
-    if used_evolution != set(evolved):
+    if used_evolution != set().union(*chain):
         errors.append("Orphan provenance evolution target")
     codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
     server = codex["mcp_servers"]["context-mode"]

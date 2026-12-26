@@ -8,7 +8,7 @@ const amount = value => typeof value === 'number' && Number.isFinite(value) && v
 const utc = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT.*Z$/.test(value) && Number.isFinite(Date.parse(value));
 const count = value => value === null || (Number.isSafeInteger(value) && value >= 0);
 const counters = ['input', 'output', 'cached', 'reasoning'];
-const types = ['run-start', 'run-stop', 'start', 'result', 'failure', 'reuse', 'duplicate-prevented', 'retry', 'correction', 'observation'];
+const types = ['run-start', 'run-stop', 'start', 'result', 'failure', 'reuse', 'duplicate-prevented', 'retry', 'correction', 'observation', 'budget-baseline', 'budget-policy', 'budget'];
 const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const roles = ['orchestrator', 'executor', 'explorer', 'reviewer', 'validator', 'unspecified'];
 export function correlation({ runId, missionId = null, executionId = null, harness = 'runner', backend = 'local', role = 'orchestrator' }) {
@@ -40,7 +40,7 @@ export function observation(value) {
 }
 
 export function metricEvent(context, type, { durationMs = null, reason = null, observation: receipt = null } = {}) {
-  if (!types.includes(type) || !count(durationMs) || ![null, 'failure', 'timeout', 'cancel-requested', 'reconciliation-required'].includes(reason)) throw new Error('invalid metric event');
+  if (!types.includes(type) || !count(durationMs) || ![null, 'failure', 'timeout', 'cancel-requested', 'reconciliation-required', 'budget'].includes(reason)) throw new Error('invalid metric event');
   return { version: 1, context, type, durationMs, reason, observation: receipt };
 }
 
