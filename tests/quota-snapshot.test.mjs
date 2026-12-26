@@ -7,7 +7,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { admitDispatch, normalizeSnapshot, validateBudgetPolicy } from '../core/budget-gate.mjs';
-import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot } from '../core/quota-snapshot.mjs';
+import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeStoreUpdate } from '../core/quota-snapshot.mjs';
+import { readFile, stat } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { orchestrate } from '../orchestration/programmatic/src/orchestrator.js';
 
 const run = promisify(execFile);
@@ -160,4 +162,61 @@ test('acquisition command prints a native snapshot, fails closed, and drives run
   assert.equal(report.status, 'failed');
   assert.match(report.error.message, /budget refused execution: fiveHour: execution provider capacity exhausted \(97% used, 4 reserved\)/);
   assert.deepEqual(dispatched, []);
+});
+
+const claudeSnap = (used5, reset5 = 120, capturedMin = 0, weekly = true) => fromClaudeStatusline({ rate_limits: {
+  five_hour: { used_percentage: used5, resets_at: sec(reset5) }, ...(weekly ? { seven_day: { used_percentage: 9, resets_at: sec(5000) } } : {}) } }, T0 + capturedMin * 60000);
+
+test('claude store accepts only new information: unchanged, lower or older readings never re-date it', () => {
+  const stored = claudeSnap(40);
+  assert.equal(claudeStoreUpdate(null, stored), true);
+  assert.equal(claudeStoreUpdate(stored, claudeSnap(40, 120, 5)), false, 'unchanged reading keeps the old capture time');
+  assert.equal(claudeStoreUpdate(stored, claudeSnap(39.2, 120, 5)), false, 'stale lower render from another session');
+  assert.equal(claudeStoreUpdate(stored, claudeSnap(41, 120, 5)), true);
+  assert.equal(claudeStoreUpdate(stored, claudeSnap(2, 420, 5)), true, 'new window after reset');
+  assert.equal(claudeStoreUpdate(claudeSnap(2, 420), claudeSnap(60, 120, 5)), false, 'previous window is older');
+  assert.equal(claudeStoreUpdate(stored, claudeSnap(41, 120, 5, false)), false, 'fewer windows never replace');
+});
+
+const capture = (store, input) => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, [SCRIPT, 'claude-capture', '--store', store]);
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  child.on('error', reject);
+  child.on('close', code => resolve({ code, out: out.trim() }));
+  child.stdin.end(input);
+});
+
+test('status line capture stores a private normalized snapshot atomically; reading keeps capture time and checks freshness', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-claude-store-'));
+  const store = path.join(dir, 'claude.json');
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  const payload = used => JSON.stringify({ session_id: 'synthetic-session', transcript_path: '/private/transcript', model: { id: 'x' },
+    rate_limits: { five_hour: { used_percentage: used, resets_at: reset }, seven_day: { used_percentage: 3, resets_at: reset + 86400 } } });
+  try {
+    assert.deepEqual(await capture(store, 'not json'), { code: 0, out: 'quota: unavailable' });
+    await assert.rejects(stat(store), { code: 'ENOENT' });
+    assert.deepEqual(await capture(store, payload(10.5)), { code: 0, out: 'quota 5h 11% · 7d 3%' });
+    assert.equal((await stat(store)).mode & 0o777, 0o600);
+    const first = await readFile(store, 'utf8');
+    for (const secret of ['synthetic-session', 'transcript', 'model']) assert.ok(!first.includes(secret), secret);
+    await new Promise(r => setTimeout(r, 20));
+    await capture(store, payload(10.5));
+    await capture(store, payload(9));
+    assert.equal(await readFile(store, 'utf8'), first, 'no refresh on unchanged or lower readings');
+    const { stdout } = await run(process.execPath, [SCRIPT, 'claude', '--store', store, '--max-age-seconds', '60']);
+    assert.deepEqual(JSON.parse(stdout), JSON.parse(first));
+    const old = JSON.parse(first);
+    old.capturedAt = new Date(Date.now() - 120000).toISOString();
+    await writeFile(store, JSON.stringify(old));
+    await assert.rejects(run(process.execPath, [SCRIPT, 'claude', '--store', store, '--max-age-seconds', '60']), /stale/);
+    assert.equal(JSON.parse((await run(process.execPath, [SCRIPT, 'claude', '--store', store])).stdout).capturedAt, old.capturedAt);
+    await chmod(store, 0o644);
+    await assert.rejects(run(process.execPath, [SCRIPT, 'claude', '--store', store]), /private/);
+    await rm(store);
+    await assert.rejects(run(process.execPath, [SCRIPT, 'claude', '--store', store]), /no claude capture stored yet/);
+    await writeFile(store, JSON.stringify({ ...old, source: 'manual' }), { mode: 0o600 });
+    await assert.rejects(run(process.execPath, [SCRIPT, 'claude', '--store', store]), /native claude snapshot required/);
+    await assert.rejects(run(process.execPath, [SCRIPT, 'claude-capture', '--store', 'relative.json']), /usage/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

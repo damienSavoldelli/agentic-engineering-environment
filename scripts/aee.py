@@ -2,6 +2,7 @@
 """Offline AEE lifecycle; global sidecars require explicit scope and root."""
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -188,9 +189,80 @@ def doctor(node, sdk_root):
     print(json.dumps(report, indent=2))
 
 
+def quota_service():
+    spec = importlib.util.spec_from_file_location('claude_quota', ROOT / 'scripts/claude_quota.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+QUOTA_ACTIONS = ['status', 'preview', 'enable', 'disable', 'decline']
+
+
+def claude_quota(args):
+    """Parsing/presentation only; decisions belong to the claude_quota service."""
+    service = quota_service()
+    paths = service.Paths(args.claude_dir or service.default_claude_dir())
+    node = args.node or (Path(shutil.which('node')) if shutil.which('node') else None)
+    if not node or not node.is_absolute():
+        raise ValueError("Absolute Node executable required (--node)")
+    script = ROOT / 'scripts/quota-snapshot.mjs'
+    action = args.action or ('configure' if args.interactive else 'status')
+    if action == 'configure':
+        return quota_menu(service, paths, node, script, args)
+    if action in ['enable', 'disable', 'decline'] and not args.yes:
+        raise ValueError("Consent required: rerun with --yes to " + action + " (preview shows the change)")
+    if action == 'status':
+        result = service.inspect(paths, node, script, args.max_age_seconds)
+    elif action == 'preview':
+        result = service.plan_enable(paths, node, script, args.replace_existing)
+    elif action == 'enable':
+        result = service.enable(paths, node, script, args.replace_existing)
+    elif action == 'disable':
+        result = service.disable(paths)
+    else:
+        result = service.decline(paths)
+    print(json.dumps(result, indent=2))
+
+
+def quota_menu(service, paths, node, script, args):
+    info = service.inspect(paths, node, script, args.max_age_seconds)
+    print(f"Claude Code status line: {info['statusLine']}{' (AEE, up to date)' if info['upToDate'] else ''}"
+          f"{'; previously declined' if info['declined'] else ''}")
+    if info['hooksDisabled']:
+        print("Note: disableAllHooks is set; Claude Code will not run status line commands.")
+    while True:
+        choice = input('Quota monitoring: [e]nable, [p]review, [d]ecline, [s]kip: ').strip().lower()[:1]
+        if choice in ['p', 'e']:
+            try:
+                plan = service.plan_enable(paths, node, script, args.replace_existing)
+            except service.Conflict as conflict:
+                print('Conflict: ' + str(conflict))
+                continue
+        if choice == 'p':
+            print(json.dumps(dict(plan, settings=str(paths.settings), store=str(paths.store)), indent=2))
+        elif choice == 'e':
+            if input(f"Modify statusLine in {paths.settings} (backup kept)? Type yes: ").strip() != 'yes':
+                print('No change made.')
+                return
+            print(json.dumps(service.enable(paths, node, script, args.replace_existing), indent=2))
+            return
+        elif choice == 'd':
+            print(json.dumps(service.decline(paths), indent=2))
+            return
+        elif choice == 's':
+            print('Skipped; nothing recorded.')
+            return
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['install', 'update', 'validate', 'status', 'version', 'uninstall', 'rollback', 'doctor'])
+    parser.add_argument('command', choices=['install', 'update', 'validate', 'status', 'version', 'uninstall', 'rollback', 'doctor', 'claude-quota'])
+    parser.add_argument('action', nargs='?', choices=QUOTA_ACTIONS, help='claude-quota only')
+    parser.add_argument('--claude-dir', type=Path, help='claude-quota: Claude Code configuration directory')
+    parser.add_argument('--yes', action='store_true', help='claude-quota: explicit consent for enable/disable/decline')
+    parser.add_argument('--replace-existing', action='store_true', help='claude-quota: back up and replace a custom statusLine')
+    parser.add_argument('--max-age-seconds', type=int, default=300, help='claude-quota status: freshness threshold')
     parser.add_argument('--project', type=Path)
     parser.add_argument('--global-harness', choices=['codex', 'claude-code'])
     parser.add_argument('--global-root', type=Path)
@@ -202,6 +274,20 @@ def main():
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
+    quota_only = args.claude_dir or args.yes or args.replace_existing or args.action
+    if args.command == 'claude-quota':
+        if args.project or args.global_root or args.global_harness or args.config or args.migrate_from or args.dependencies or args.dry_run or args.sdk_root:
+            raise ValueError("claude-quota accepts only an action, --claude-dir, --node, --yes, --replace-existing, --max-age-seconds and --interactive")
+        if args.interactive and args.action:
+            raise ValueError("--interactive replaces the action")
+        if args.max_age_seconds <= 0:
+            raise ValueError("--max-age-seconds must be positive")
+        if args.node and not args.node.is_absolute():
+            raise ValueError("--node must be absolute")
+        claude_quota(args)
+        return
+    if quota_only:
+        raise ValueError("Quota options require claude-quota")
     if bool(args.global_harness) != bool(args.global_root) or (args.global_harness and args.project):
         raise ValueError("Global lifecycle requires --global-harness and --global-root, without --project")
     if (args.node or args.sdk_root) and args.command != 'doctor':
@@ -305,6 +391,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+    except (ValueError, OSError, KeyError, TypeError, EOFError, subprocess.TimeoutExpired) as error:
         print('ERROR: ' + str(error), file=sys.stderr)
         sys.exit(1)
