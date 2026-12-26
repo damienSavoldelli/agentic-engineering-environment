@@ -69,6 +69,7 @@
   "integrations/harnesses/codex/profiles/validator.toml",
   "integrations/harnesses/native-adapters.js",
   "integrations/harnesses/package.json",
+  "integrations/harnesses/paseo-adapter.js",
   "integrations/methodologies/README.md",
   "integrations/methodologies/aidd/README.md",
   "observability/README.md",
@@ -84,6 +85,8 @@
   "orchestration/programmatic/src/orchestrator.js",
   "qualification/README.md",
   "qualification/extensions.md",
+  "qualification/int06a-provenance.json",
+  "qualification/int06a.md",
   "qualification/kit-01a.md",
   "qualification/kit-01b-candidate.json",
   "qualification/kit-01b-review.md",
@@ -108,5 +111,6 @@
   "templates/missions/native.md",
   "tests/README.md",
   "tests/integration.test.mjs",
-  "tests/lifecycle_test.py"
+  "tests/lifecycle_test.py",
+  "tests/paseo.test.mjs"
 ]

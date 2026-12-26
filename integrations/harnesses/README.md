@@ -11,4 +11,16 @@ No dependency is installed. No provider, model or reasoning effort is selected.
 The runner's adapters reject known API credentials/provider overrides and fail closed
 on unrecognized authentication. This is not a comprehensive inspection of native
 configuration or proof of native permission enforcement. No live sessions are
-launched by local integration checks. Future harnesses remain unimplemented.
+launched by local integration checks.
+
+INT-06A adds [the optional Paseo 0.22.4 binding](paseo-adapter.js), separate from
+native mechanics and optional methodologies. Structural integration is accepted;
+operational qualification transfers to INT-06B and execution remains unqualified
+and fail-closed with `verifySubscription` preserved. It uses exact interfaces read
+from the existing INT-02 installation and scripts, without copying third-party
+implementation.
+The installed package declares Apache-2.0; it is external and unbundled. Historical
+dependency audit concerns remain unresolved. No package or daemon is required by
+native execution. [Runner configuration](../../orchestration/programmatic/README.md#optional-paseo-execution)
+and [qualification limits](../../qualification/int06a.md) describe the subscription
+verification blocker, owner-provisioned agents and unqualified live behavior.

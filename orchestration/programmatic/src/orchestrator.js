@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, open, realpath, mkdtemp, rm } from 'node:fs
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
-import { nativeAdapter, resultSchema } from './adapters.js';
+import { resolveAdapter, executionBackend, resultSchema, validateExecution } from './adapters.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const exact = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
@@ -14,12 +14,15 @@ export function validatePlan(plan) {
       (!positive(plan.concurrency) || plan.concurrency > 3) || !positive(plan.deadlineMs) || !positive(plan.timeoutMs) || plan.deadlineMs > 2147483647 || plan.timeoutMs > 2147483647) throw new Error('invalid plan settings');
   const ids = new Set();
   for (const m of plan.missions) {
-    if (!exact(m, ['id', 'adapter', 'prompt', 'acceptance', 'dependsOn', 'inputs', 'outputs']) ||
+    if (!exact(m, ['id', 'adapter', 'executionBackend', 'executionConfig', 'prompt', 'acceptance', 'dependsOn', 'inputs', 'outputs']) ||
         typeof m.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(m.id) || ids.has(m.id) || !['codex', 'claude'].includes(m.adapter) ||
         typeof m.prompt !== 'string' || !m.prompt.trim() || !strings(m.acceptance) || !m.acceptance.length ||
         !strings(m.dependsOn) || !strings(m.inputs) || !strings(m.outputs) || !m.outputs.length) throw new Error('invalid mission contract');
+    validateExecution(m);
     ids.add(m.id);
   }
+  const paseoAgents = plan.missions.filter(m => executionBackend(m) === 'paseo').map(m => m.executionConfig.agentId);
+  if (new Set(paseoAgents).size !== paseoAgents.length) throw new Error('Paseo missions require distinct owner-provisioned agents');
   const seen = new Set(), active = new Set();
   const visit = id => {
     if (active.has(id)) throw new Error('dependency cycle');
@@ -63,8 +66,9 @@ async function validEvidence(root, evidence) {
   try { return JSON.stringify(await snapshot(root, evidence.map(e => e.path))) === JSON.stringify(evidence); } catch { return false; }
 }
 
-export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {} } = {}) {
+export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {} } = {}) {
   validatePlan(plan);
+  const resolvedAdapters = new Map(plan.missions.map(m => [m.id, resolveAdapter(m, { adapters, paseo, validate: validateResult })]));
   cwd = await realpath(cwd);
   // Validate declared paths before any CLI is launched, including missing output files.
   for (const m of plan.missions) for (const file of [...m.inputs, ...m.outputs]) {
@@ -126,15 +130,20 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     await emit({ type: 'run-start' });
     const done = new Map();
     let fatal;
+    const identities = new Map();
     const keyFor = async m => {
       for (const id of m.dependsOn) {
         if (!await validEvidence(cwd, done.get(id).evidence)) throw new Error(`dependency evidence changed: ${id}`);
       }
-      return hash(JSON.stringify({ mission: m, inputs: await snapshot(cwd, m.inputs), dependencies: m.dependsOn.map(id => { const r = done.get(id); return { key: r.key, result: r.result, evidence: r.evidence }; }) }));
+      return hash(JSON.stringify({ mission: m, ...(identities.has(m.id) ? { execution: identities.get(m.id) } : {}), inputs: await snapshot(cwd, m.inputs), dependencies: m.dependsOn.map(id => { const r = done.get(id); return { key: r.key, result: r.result, evidence: r.evidence }; }) }));
     };
     const execute = async m => {
       try {
         if (control.signal.aborted) throw control.signal.reason;
+        const started = Date.now();
+        const adapter = resolvedAdapters.get(m.id);
+        if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, signal: control.signal, timeoutMs: plan.timeoutMs }));
+        else if (executionBackend(m) === 'paseo') identities.set(m.id, { backend: 'paseo', sdkVersion: '0.22.4', configuration: m.executionConfig });
         const key = await keyFor(m);
         const cached = latest.get(m.id);
         if (cached?.key === key && cached.result.status === 'completed' && await validEvidence(cwd, cached.evidence)) {
@@ -151,8 +160,9 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           ...(plan.correction?.checks.includes(m.id) ? { candidateEvidence: done.get(plan.correction.deliver).evidence } : {}),
           dependencyResults: m.dependsOn.map(id => ({ id, result: done.get(id).result, evidence: done.get(id).evidence })), correctionFeedback: feedback,
           instructions: 'Perform this mission using the existing native configuration and any methodology explicitly required by the mission. Do not spawn or delegate additional agent sessions. Do not select or change model or reasoning effort. Do not bypass approvals or change permissions. No remote operations, publication, push, paid API, or fallback. Return only the specified structured result. Completed requires all declared output files. Report blocked if acceptance cannot be met.', resultSchema });
-        const adapter = adapters[m.adapter] || nativeAdapter(m.adapter);
-        const result = validateResult(await adapter({ mission: m, prompt, cwd, signal: control.signal, timeoutMs: plan.timeoutMs, schemaPath, outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) }), m);
+        const remaining = typeof adapter.identity === 'function' ? plan.timeoutMs - (Date.now() - started) : plan.timeoutMs;
+        if (remaining <= 0) throw new Error('mission timeout during execution preflight');
+        const result = validateResult(await adapter({ mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath, outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) }), m);
         if (control.signal.aborted) throw control.signal.reason;
         if (key !== await keyFor(m)) throw new Error('mission inputs changed during execution');
         const evidence = await snapshot(cwd, result.evidence);

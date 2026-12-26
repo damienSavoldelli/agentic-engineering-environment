@@ -1,17 +1,23 @@
 # Programmatic orchestration
 
 Status: Implemented ORCH-03/04 integration; prior qualification reused within its
-scope. Node.js 22+ standard library only. No package installation is required.
+scope. Native execution uses Node.js 22+ standard library only. No package installation
+is required. INT-06A structural integration is accepted; its optional Paseo SDK
+binding remains operationally unqualified and fail-closed, with effective
+subscription verification transferred to INT-06B; see
+[current evidence and closure](../../qualification/int06a.md).
 
 The imported engine is in `src/orchestrator.js`; the CLI is `src/cli.js`. Harness
-mechanics live in `integrations/harnesses/native-adapters.js`. Core scheduling has
-no required external methodology. The only engine change removes the unconditional
-AIDD wording from the mission envelope; the scheduling/resume algorithm is retained.
+mechanics live in `integrations/harnesses/`. Core scheduling has no required external
+methodology. Backend resolution and execution identity extend the existing adapter
+boundary; scheduling, correction limits and result validation are retained.
 
 A plan declares `concurrency` (1–3), positive `deadlineMs` and `timeoutMs` (each at
 most 2147483647), and nonempty `missions`. Each mission declares `id`, `adapter`
 (`codex` or `claude`), `prompt`, nonempty `acceptance`, `dependsOn`, `inputs` and
-nonempty `outputs`. Unknown fields, dependency cycles and duplicate output owners
+nonempty `outputs`. Optional `executionBackend` is `native` (also the legacy default)
+or `paseo`; it is independent of the Codex/Claude `adapter`. Explicit null, unknown
+values and invalid injected adapters fail without fallback. Unknown fields, dependency cycles and duplicate output owners
 fail validation. Use normalized workspace-relative file paths. Output parent
 directories must exist. Inputs are immutable during execution; edit targets belong
 in outputs. Declare all acceptance-relevant linked content/configuration as inputs.
@@ -46,6 +52,54 @@ Strict mission results are exactly `status` (`completed` or `blocked`), nonempty
 `summary`, and `evidence` (declared output paths). Completed requires every output;
 blocked may cite a subset. Existence/schema checks do not prove semantic acceptance.
 
+## Optional Paseo execution
+
+A Paseo mission additionally requires `executionConfig` containing exactly `url`
+and `agentId`. The URL must explicitly name `ws://127.0.0.1:<port>/ws` without
+credentials. `agentId` binds an existing owner-provisioned idle agent; each mission
+must use a distinct agent. Keep actual bindings in private plans. Native missions
+reject `executionConfig`. The integration never creates agents, chooses models or
+effort, changes native settings, approves permissions, or starts a daemon.
+
+Programmatic callers may supply `paseo: { sdkRoot, verifySubscription }` to
+`orchestrate`. `sdkRoot` is the directory containing the explicitly installed local
+package's `node_modules`; omit it only when normal module resolution already finds
+`@getpaseo/client@0.22.4`. It is not a tracked machine-specific default. No dependency
+is installed or imported on the native path.
+
+**Operational limitation (INT-06B):** preserve the existing `verifySubscription`
+guard. No built-in authoritative check of daemon-effective
+subscription authentication is available through the inspected SDK. An independent,
+trusted `verifySubscription({ client, mission, cwd, signal, timeoutMs })` must verify
+the actual daemon/agent credential route and absence of provider overrides, returning
+exactly `true`. A local native CLI login query alone is insufficient. No production
+verifier ships in INT-06A; the default Paseo path therefore fails before sending
+work. Synthetic tests inject this control; their success does not qualify real
+subscription routing. Do not replace it with an unconditional approval for live use.
+The CLI has no verifier and cannot activate live Paseo execution in this increment.
+
+Further preconditions reject daemon provider command/env/options overrides,
+auxiliary metadata providers, injected MCP, enabled plugins/tools, pending turns,
+background work and ambiguous permissions. Codex requires observed `read-only` or
+`workspace-write` sandbox and `on-request` approval policy. Claude through Paseo
+remains blocked because its permission parity is unqualified. Existing native
+Claude execution is unaffected. The owner provisions mission-scoped sessions and
+reviews their context; this integration does not establish filesystem isolation.
+
+The adapter uses the pinned SDK's agent/workspace handles, refresh, subscription,
+run and close/dispose facilities. Idle alone never establishes completion:
+`lastMessage` must be a complete JSON AEE result and pass the original
+`validateResult()`, then the runner snapshots declared evidence. Attention,
+permissions, refusals, malformed output, cancellation, timeout or cleanup failure
+fail closed. Client disconnection does **not** establish remote termination.
+Reconcile side effects and session state manually before retry; no automatic remote
+stop, resume or permission response is issued.
+
+For synthetic tests, existing `adapters.codex` / `adapters.claude` overrides apply
+only to native execution; `adapters.paseo` explicitly overrides Paseo. An own property
+that is null, undefined or not a function is rejected. Trusted injection can replace
+execution and security checks and belongs in test/application code, never plans.
+
 ## Independent gates and stopping
 
 `correction` declares a Deliver ID, named independent checks and `maxCycles`.
@@ -71,7 +125,12 @@ and must never be published. An exclusive lock prevents concurrent journal users
 Rerunning an unchanged plan reuses completed results only when contracts, declared
 input hashes, dependency keys and output hashes match. Changed contracts/inputs
 invalidate affected work; scheduling-only changes can retain valid results.
-Legacy records reuse only their exact plan. Native settings/models/tool versions
+Workspace-less legacy records reuse only their exact plan; workspace-scoped native
+records retain their original per-mission reuse keys. Paseo keys add backend/version
+and hashes of the binding and observed relevant configuration. Switching backend
+or configuration invalidates that mission and dependencies flowing from it, while
+unrelated valid missions remain reusable. Paseo preflight also runs before reuse;
+backend unavailability cannot be hidden by a cached completion. Native settings/models/tool versions
 and undeclared inputs are not automatically fingerprinted.
 
 A durable start invalidates an older completion. Interrupted missions can have

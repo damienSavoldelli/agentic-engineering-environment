@@ -13,3 +13,11 @@ results and limitations. Do not equate packaging success with native qualificati
 defaults, existing files, conflicts, idempotency, invalid configuration, version/config
 update, rollback, uninstall and symlink refusal in synthetic temporary projects.
 No actual native CLI or laboratory campaign is launched.
+
+`node --test tests/integration.test.mjs tests/paseo.test.mjs` runs focused INT-06A
+checks with synthetic SDK clients, auth queries, signals and temporary workspaces.
+It covers legacy/native compatibility, strict backend and injection resolution,
+structured results, conservative security rejection, cleanup, selective reuse,
+legacy journals, configuration identity and independent candidate gates. No daemon,
+real CLI execution, LLM session or historical qualification suite runs. See
+[INT-06A evidence](../qualification/int06a.md).
