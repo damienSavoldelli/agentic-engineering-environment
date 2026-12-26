@@ -25,6 +25,31 @@ and [provenance](../qualification/provenance.json) for precise reused scopes.
 The [KIT-02 adoption record](../qualification/README.md#kit-02-initial-real-world-adoption)
 separates reported outcomes, resource observations and remaining qualifications.
 
+## INT-01–INT-05 laboratory qualification
+
+The following records the validated closure summary supplied for this documentation
+mission, without repeating research or experiments. Versions identify the evaluated
+targets, not currently installed AEE dependencies. These are laboratory observations;
+Paseo and Effect integration into AEE remains planned. This summary adds no new
+environment, command-level evidence or qualification beyond the supplied results;
+historical evidence is preserved.
+
+| Evaluated target | Demonstrated laboratory behavior | Limits and integration implications |
+| --- | --- | --- |
+| Paseo 0.22.4 | Codex and Claude Code execution using subscription authentication; independent Codex review and deterministic validation; SDK session creation, idempotency, events, targeted permission denial/approval and Codex session recovery | Dependency audit reported 17 vulnerabilities; remediation and applicability remain to assess. Claude isolation and permission parity remain unqualified. Usage information may disappear after daemon restart. |
+| Effect 4.2.2 | Sequential and parallel activities, SQLite persistence, idempotency, crash recovery, durable signals, cancellation and failure persistence, without LLM execution | Workflow and cluster APIs are marked unstable. External side-effect reconciliation and failed-activity retry semantics require targeted integration controls. |
+| VirtusLab Orca 0.2.3 | Functional execution and workflow recovery | Implicit auxiliary LLM calls, Git lifecycle side effects and permission limitations make direct adoption unsuitable at this stage. Reference only. |
+| T3 Code platform 0.1.17 | Deterministic durable workflow qualification passed | Codex execution blocked on approval and timed out. Programmatic approval handling was not demonstrated. Deferred. |
+
+No causal subscription quota savings or production readiness have been established.
+Laboratory permission and recovery demonstrations do not establish AEE integration
+parity or complete native security qualification. Decisions are recorded in
+[ADR 0004](adr/0004-optional-execution-and-durable-workflows.md); the
+[roadmap](../ROADMAP.md#int-06-progressive-integration) defines planned integration
+and subsequent real-world qualification.
+
+## Remaining qualification limits
+
 Known limits include incomplete native permissions/model/effort verification, advisory
 quota and human-time budgets, partial telemetry attribution, manual native registration,
 no dependency activation or automatic instruction merge, and single-process lifecycle

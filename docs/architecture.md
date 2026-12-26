@@ -29,7 +29,21 @@ Profiles express intent; harness-specific syntax belongs in harness integrations
 Codex and Claude Code are initial harness targets. AIDD is an initial methodology
 target. Their concrete adapters and optional workflow mapping are integrated. Core
 and runner do not require AIDD; framework-free missions are explicit contracts.
-Future alternatives remain unimplemented without speculative adapter APIs.
+Paseo and Effect integrations remain planned; the existing adapter injection
+interface is the starting point for execution integration.
+
+## Accepted integration architecture (planned)
+
+[ADR 0004](adr/0004-optional-execution-and-durable-workflows.md) records the
+INT-01–INT-05 decisions, ownership boundaries and execution safeguards. It retains
+AEE governance and native capabilities while allowing an optional Paseo execution
+backend and optional Effect durable workflow engine. AIDD remains a separate,
+optional methodology. These decisions do not change the implemented KIT runtime.
+Implementation stages and acceptance boundaries are in the
+[INT-06 roadmap](../ROADMAP.md#int-06-progressive-integration); laboratory results
+and their limits are in [compatibility](compatibility.md#int-01int-05-laboratory-qualification).
+
+## Existing implementation
 
 Local-first means local execution is the default design direction, not a claim
 that a harness never contacts its provider. Each future module must disclose network,
