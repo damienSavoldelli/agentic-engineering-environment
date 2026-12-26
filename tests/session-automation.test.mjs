@@ -73,6 +73,9 @@ test('event-driven wait returns when the active run stops, and times out determi
   assert.equal(report.closure.status, 'closed');
   assert.equal(waited.waited, 'stopped');
   assert.equal(waited.state, 'closed');
+  // A deadline reached after the run stopped reports the stop, not a timeout.
+  const late = await waitForSession({ cwd, timeoutMs: 1, livenessMs: 60000 });
+  assert.deepEqual([late.waited, late.state], ['stopped', 'closed']);
   const controller = new AbortController();
   controller.abort(new Error('owner stop'));
   await assert.rejects(waitForSession({ cwd, signal: controller.signal }), /owner stop/);
@@ -102,6 +105,10 @@ test('abandoned locks of a dead owner are recovered; outstanding work needs atte
   await lifecycle.close();
   const owner = JSON.stringify({ pid: await deadPid(), host: os.hostname() });
   await writeFile(path.join(directory, 'lock'), owner);
+  await writeFile(path.join(directory, 'lifecycle', 'lock'), JSON.stringify({ pid: await deadPid(), host: os.hostname() }));
+  const mismatch = await recoverSession({ cwd, stoppedConfirmed: true });
+  assert.match(mismatch.reason, /same dead owner/);
+  await access(path.join(directory, 'lock'));
   await writeFile(path.join(directory, 'lifecycle', 'lock'), owner);
   const abandoned = await inspectSession({ cwd });
   assert.equal(abandoned.state, 'abandoned');

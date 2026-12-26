@@ -35,3 +35,7 @@ pre-existing environment skips. `check-integration`, `check-distribution`,
 - Recovery writes no journal record; its JSON output is the only receipt.
 - No automatic reconciliation, resume, retry, prompt approval or remote stop exists.
 - Effect workflow locks and other journal directories are not covered.
+- Independent review (one cycle) blocked on a stale-lock re-check race and a
+  status read-order race; both were corrected with lock re-proof, owner matching and
+  lock-first reads. Race windows are fixed by ordering, not reproduced in tests.
+- Untested: `blocked`/`incomplete`/truncated states and CLI argument/exit parsing.

@@ -264,7 +264,9 @@ a lifecycle lock without a journal lock remain unverified. A reused pid reads as
 state; a heartbeat (default 30 s) covers owners killed without any file event. Exit 0
 means `closed`, 3 timeout (default one hour), 1 any other stop. `recover` acts only on
 `abandoned`: it atomically moves aside the exact stale journal lock, holds a fresh one,
-removes the same dead owner's (or a legacy empty) lifecycle lock and releases. Native
+re-proves the owner dead on the exact content, removes the lifecycle lock only when it
+names the same dead pid and host (or is legacy-empty) and releases. A lock changed
+meanwhile is restored without replacing a new lock, or kept aside and reported. Native
 children are detached process groups and can outlive a killed runner; with outstanding
 executions recovery therefore refuses unless the owner attests with
 `--stopped-confirmed` that the runner and its children stopped. Those executions then

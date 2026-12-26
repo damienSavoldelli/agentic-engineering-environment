@@ -2,7 +2,7 @@
 // Read-only inspection, event-driven waiting and conservative abandoned-lock recovery.
 // It never dispatches, resumes or retries work, answers prompts or changes permissions.
 import { watch } from 'node:fs';
-import { open, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { link, open, readFile, realpath, rename, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -55,9 +55,11 @@ function outstanding(sessionRows, journalRows, cwd) {
 export async function inspectSession({ cwd = process.cwd(), journalDir = '.orchestration' } = {}) {
   cwd = await realpath(cwd);
   const directory = path.resolve(cwd, journalDir);
-  const journal = await text(path.join(directory, 'journal.jsonl'));
+  // Locks first: the runner writes run-stop and closure before releasing its lock, so a
+  // released lock observed here guarantees the later reads see that run's final records.
   const lock = liveness(await text(path.join(directory, 'lock')));
   const lifecycleLock = liveness(await text(path.join(directory, 'lifecycle', 'lock')));
+  const journal = await text(path.join(directory, 'journal.jsonl'));
   const sessions = await text(path.join(directory, 'lifecycle', 'sessions.jsonl'));
   const closureText = await text(path.join(directory, 'closure', 'latest.json'));
   const report = (state, details = {}) => ({ state, next: sessionStates[state], lock, ...details });
@@ -100,7 +102,9 @@ export async function waitForSession({ cwd = process.cwd(), journalDir = '.orche
     }).catch(error => finish(error)); };
     const abort = () => finish(signal.reason ?? new Error('interrupted'));
     const deadline = setTimeout(() => { checking.then(async () => {
-      if (!settled) finish(null, { ...await inspectSession({ cwd, journalDir }), waited: 'timeout' });
+      if (settled) return;
+      const status = await inspectSession({ cwd, journalDir });
+      finish(null, { ...status, waited: status.state === 'active' ? 'timeout' : 'stopped' });
     }).catch(error => finish(error)); }, timeoutMs);
     const heartbeat = setInterval(check, livenessMs);
     if (signal?.aborted) return abort();
@@ -118,7 +122,9 @@ async function takeStale(lockPath, expected) {
   const aside = `${lockPath}.stale-${randomUUID()}`;
   await rename(lockPath, aside);
   if (await text(aside) !== expected) {
-    await rename(aside, lockPath).catch(() => {});
+    // link never replaces a lock created meanwhile; on failure the aside file is kept.
+    try { await link(aside, lockPath); await unlink(aside); }
+    catch { throw new Error(`lock changed during recovery; preserved at ${path.basename(aside)}`); }
     throw new Error('lock changed during recovery; inspect again');
   }
   await rm(aside);
@@ -137,9 +143,13 @@ export async function recoverSession({ cwd = process.cwd(), journalDir = '.orche
   const lifecycleLockPath = path.join(directory, 'lifecycle', 'lock');
   const stale = await text(lockPath);
   const lifecycleStale = await text(lifecycleLockPath);
-  // A lifecycle lock must belong to the same dead owner (or be legacy-empty) to be removed.
-  if (lifecycleStale !== undefined && lifecycleStale !== '' && liveness(lifecycleStale) !== 'dead') {
-    return { recovered: false, reason: 'lifecycle lock owner not verified dead', ...status };
+  // Re-prove death on the exact content to be removed: a new owner may have locked since inspection.
+  if (liveness(stale) !== 'dead') return { recovered: false, reason: 'journal lock owner changed; inspect again', ...status };
+  // A lifecycle lock must belong to the same dead owner (pid and host) or be legacy-empty.
+  const owner = content => { const { pid, host } = JSON.parse(content); return JSON.stringify({ pid, host }); };
+  if (lifecycleStale !== undefined && lifecycleStale !== '' &&
+      (liveness(lifecycleStale) !== 'dead' || owner(lifecycleStale) !== owner(stale))) {
+    return { recovered: false, reason: 'lifecycle lock owner not verified as the same dead owner', ...status };
   }
   await takeStale(lockPath, stale);
   let mine;
