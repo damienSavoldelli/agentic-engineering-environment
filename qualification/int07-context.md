@@ -90,3 +90,6 @@ file grows to 3,756 bytes for the principal (headings and layer rule). Previous 
 size is `wc -c` at 8082c82; current per-role sizes are computed by the script. Bytes
 are serialized size only: tokens and subscription quota were not measured, and no
 quota saving is claimed. Role section scoping is an instruction, not an enforced read limit.
+Net of the 289-byte growth of `agents/README.md` (1,399 → 1,688), which every role
+also reads, role policy reading falls 36.7% (Explorer/Executor, 2,702 → 1,709) and
+17.4% (Validator/Reviewer, 2,702 → 2,232).
