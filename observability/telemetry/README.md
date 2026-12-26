@@ -121,6 +121,24 @@ Neither consent nor a successful empty ingest proves complete measurement.
 
 ## Window coverage without another collector
 
+Both `report` and `coverage` require exactly one ledger input: `--ledger FILE`
+for the existing single-file mode, or `--ledger-dir DIRECTORY` for native daily
+partitions named `YYYY-MM-DD.jsonl`. For example:
+
+```sh
+node scripts/telemetry-context.cjs report --ledger-dir "$NATIVE_LEDGER_DIR" --rollout "$ROOT_ROLLOUT" --store "$PRIVATE_DECLARATIONS" --from 2026-12-24T10:00:00Z --until 2026-12-27T00:00:00Z
+node scripts/telemetry-context.cjs coverage --ledger-dir "$NATIVE_LEDGER_DIR" --rollout "$ROOT_ROLLOUT" --store "$PRIVATE_DECLARATIONS" --from 2026-12-24T10:00:00Z --until 2026-12-27T00:00:00Z
+```
+
+Directory mode reads every UTC date intersecting `[from, until)`. An exclusive
+midnight end does not require that next day's partition. Rows are still filtered
+by their event timestamps, including the start and excluding the end, and duplicate
+tool/response keys are reconciled across partitions. Conflicting duplicates fail
+closed. A missing required partition fails explicitly with its UTC date. An
+existing empty partition is valid and supplies no rows for that day; it does not
+prove complete collection or zero consumption. Inputs are never changed. Keep
+all supplied files stable during the read; no atomic multi-file snapshot is claimed.
+
 The existing report was ledger-driven: emitted source responses absent from the
 ledger produced no output. This demonstrated stale-ingestion failure mode now has
 an explicit read-only diagnostic in the same utility:

@@ -142,5 +142,6 @@
   "tests/paseo.test.mjs",
   "tests/permissions.test.mjs",
   "tests/session-lifecycle.test.mjs",
-  "tests/telemetry-coverage.test.cjs"
+  "tests/telemetry-coverage.test.cjs",
+  "tests/telemetry-multiday.test.cjs"
 ]

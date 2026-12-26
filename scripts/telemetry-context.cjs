@@ -182,13 +182,30 @@ async function evidence(rollouts, from, until) {
   return found;
 }
 
-async function report({ ledger, rollouts, declarations, from, until, coverage = false }) {
+async function* ledgerLines(ledger, ledgerDir, start, end) {
+  if (ledger !== undefined) { yield* lines(ledger); return; }
+  const dayLength = 24 * 60 * 60 * 1000;
+  for (let day = Math.floor(start / dayLength) * dayLength; day < end; day += dayLength) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    try { yield* lines(path.join(ledgerDir, `${date}.jsonl`)); }
+    catch (error) {
+      if (error.code === 'ENOENT') throw new Error(`Missing required UTC ledger partition: ${date}`);
+      throw error;
+    }
+  }
+}
+
+async function report({ ledger, ledgerDir, rollouts, declarations, from, until, coverage = false }) {
+  if ((ledger !== undefined) === (ledgerDir !== undefined)) {
+    throw new Error('Exactly one ledger input is required: --ledger or --ledger-dir');
+  }
+  requireText(ledger !== undefined ? ledger : ledgerDir, ledger !== undefined ? '--ledger' : '--ledger-dir');
   const start = instant(from), end = instant(until);
   if (start >= end) throw new Error('Empty or reversed interval');
   const facts = await evidence(rollouts, start, end);
   const bindings = await readDeclarations(declarations);
   const seen = new Map();
-  for await (const line of lines(ledger)) {
+  for await (const line of ledgerLines(ledger, ledgerDir, start, end)) {
     const row = JSON.parse(line);
     if (instant(row.at) < start || instant(row.at) >= end) continue;
     const key = `${row.tool}\0${requireText(row.key, 'ledger key')}`;
@@ -237,7 +254,7 @@ async function report({ ledger, rollouts, declarations, from, until, coverage = 
 
 async function main(args) {
   const command = args.shift(), options = {}, rollouts = [];
-  const allowed = new Set(['rollout', 'task', 'worktree', 'store', 'ledger', 'from', 'until']);
+  const allowed = new Set(['rollout', 'task', 'worktree', 'store', 'ledger', 'ledger-dir', 'from', 'until']);
   while (args.length) {
     const flag = args.shift();
     if (!flag.startsWith('--') || !allowed.has(flag.slice(2))) throw new Error(`Unknown option ${flag}`);
@@ -253,8 +270,8 @@ async function main(args) {
     const result = await declare({ ...options, rollout: rollouts[0], store });
     console.log(JSON.stringify({ state: 'declared', thread_id: result.thread_id, at: result.at }));
   } else if (command === 'report' || command === 'coverage') {
-    requireText(options.ledger, '--ledger');
-    const result = await report({ ...options, rollouts, declarations: store, coverage: command === 'coverage' });
+    const result = await report({ ...options, ledgerDir: options['ledger-dir'],
+      rollouts, declarations: store, coverage: command === 'coverage' });
     if (command === 'coverage') console.log(JSON.stringify(result));
     else for (const row of result) console.log(JSON.stringify(row));
   } else throw new Error('Expected declare, report or coverage');
