@@ -2,12 +2,13 @@
 // Prints one budget-gate quota snapshot on stdout for the runner's owner-selected `snapshotCommand`.
 // Supported native interfaces only; failure exits non-zero so admission refuses. No identity is printed.
 import { spawn } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot } from '../core/quota-snapshot.mjs';
+import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeStoreUpdate, storedClaudeSnapshot } from '../core/quota-snapshot.mjs';
 
 const TIMEOUT_MS = 20000;
-const USAGE = 'usage: quota-snapshot.mjs codex [--codex-bin ABSOLUTE_PATH] | claude-statusline --file STATUSLINE.json | manual --file SNAPSHOT.json';
+const USAGE = 'usage: quota-snapshot.mjs codex [--codex-bin ABSOLUTE_PATH] | claude --store STORE.json [--max-age-seconds N] | claude-statusline --file STATUSLINE.json | manual --file SNAPSHOT.json | claude-capture --store ABSOLUTE_STORE.json';
+const LOCK_STALE_MS = 10000;
 let active;
 // The runner's timeout or interruption terminates this process: never leave the app-server behind.
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { active?.kill('SIGKILL'); process.exit(1); });
@@ -53,6 +54,49 @@ function readCodex(bin) {
   });
 }
 
+// Private store access: a regular, owner-only file, never followed through a symbolic link.
+async function readStore(file) {
+  let info;
+  try { info = await lstat(file); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  if (!info.isFile()) throw new Error('claude quota store must be a regular file');
+  if (info.mode & 0o077) throw new Error('claude quota store must be private (mode 0600)');
+  return storedClaudeSnapshot(JSON.parse(await readFile(file, 'utf8')));
+}
+
+async function lock(file) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { return await open(`${file}.lock`, 'wx', 0o600); } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const { mtimeMs } = await stat(`${file}.lock`).catch(() => ({ mtimeMs: 0 }));
+      if (Date.now() - mtimeMs < LOCK_STALE_MS) return null; // another session is writing: skip this render
+      await unlink(`${file}.lock`).catch(() => {});
+    }
+  }
+  return null;
+}
+
+// Status line command: convert stdin, store only the normalized snapshot atomically when it carries
+// new information, and print a short display line. Display failures never block the Claude session.
+async function capture(file, input) {
+  let observed;
+  try { observed = fromClaudeStatusline(JSON.parse(input), Date.now()); } catch { return 'quota: unavailable'; }
+  const held = await lock(file);
+  if (held) {
+    try {
+      if (claudeStoreUpdate(await readStore(file), observed)) {
+        const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+        const handle = await open(temp, 'wx', 0o600);
+        try { await handle.writeFile(`${JSON.stringify(observed)}\n`); await handle.sync(); } finally { await handle.close(); }
+        await rename(temp, file).catch(async error => { await unlink(temp).catch(() => {}); throw error; });
+      }
+    } finally { await held.close(); await unlink(`${file}.lock`).catch(() => {}); }
+  }
+  const label = { fiveHour: '5h', weekly: '7d' };
+  return `quota ${Object.entries(observed.windows).map(([n, w]) => `${label[n]} ${w.usedPercent}%`).join(' · ')}`;
+}
+
+const stdin = async () => { let data = ''; for await (const chunk of process.stdin) data += chunk; return data; };
+
 async function main(args) {
   const [mode, flag, value, ...rest] = args;
   if (mode === 'codex' && (flag === undefined || (flag === '--codex-bin' && value && path.isAbsolute(value) && !rest.length))) {
@@ -64,12 +108,25 @@ async function main(args) {
     const { mtimeMs } = await stat(value);
     return fromClaudeStatusline(JSON.parse(await readFile(value, 'utf8')), Math.floor(mtimeMs));
   }
+  if (mode === 'claude-capture' && flag === '--store' && value && path.isAbsolute(value) && !rest.length) {
+    try { return await capture(value, await stdin()); } catch { return 'quota: store error'; }
+  }
+  // Stored captures keep their own capture time: reading never refreshes a stale measurement.
+  if (mode === 'claude' && flag === '--store' && value && (!rest.length || (rest.length === 2 && rest[0] === '--max-age-seconds' && /^[1-9][0-9]*$/.test(rest[1])))) {
+    const snapshot = await readStore(value);
+    if (!snapshot) throw new Error('unreliable quota measurement: no claude capture stored yet (subscriber response with AEE status line required)');
+    const age = Date.now() - Date.parse(snapshot.capturedAt);
+    if (age < 0) throw new Error('unreliable quota measurement: claude capture time is in the future');
+    if (rest.length && age > Number(rest[1]) * 1000) throw new Error(`unreliable quota measurement: claude capture is stale (${Math.round(age / 1000)}s old)`);
+    return snapshot;
+  }
   if (mode === 'manual' && flag === '--file' && value && !rest.length) return manualSnapshot(JSON.parse(await readFile(value, 'utf8')));
   throw new Error(USAGE);
 }
 
 try {
-  process.stdout.write(`${JSON.stringify(await main(process.argv.slice(2)))}\n`);
+  const result = await main(process.argv.slice(2));
+  process.stdout.write(`${typeof result === 'string' ? result : JSON.stringify(result)}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 1;

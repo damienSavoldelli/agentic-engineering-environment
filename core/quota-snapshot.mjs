@@ -64,3 +64,30 @@ export function manualSnapshot(snapshot) {
   normalizeSnapshot(manual);
   return manual;
 }
+
+const sameWindows = (a, b) => JSON.stringify(Object.keys(a).sort()) === JSON.stringify(Object.keys(b).sort());
+
+// Decides whether a status line observation may replace the stored Claude snapshot. A store write
+// re-dates the measurement, so only new information qualifies: an unchanged reading never refreshes
+// a stale capture, and a lower or older reading (another session's stale render) never replaces it.
+export function claudeStoreUpdate(stored, observed) {
+  if (!stored) return true;
+  if (!sameWindows(stored.windows, observed.windows)) return Date.parse(observed.capturedAt) > Date.parse(stored.capturedAt) && Object.keys(observed.windows).length >= Object.keys(stored.windows).length;
+  let newer = false;
+  for (const [name, w] of Object.entries(observed.windows)) {
+    const before = stored.windows[name];
+    const reset = Date.parse(w.resetsAt) - Date.parse(before.resetsAt);
+    if (reset < 0) return false;
+    if (reset > 0) { newer = true; continue; }
+    if (w.usedPercent < before.usedPercent) return false;
+    if (w.usedPercent > before.usedPercent) newer = true;
+  }
+  return newer;
+}
+
+// Validates a stored Claude snapshot exactly as written by the status line capture.
+export function storedClaudeSnapshot(value) {
+  if (!object(value) || value.provider !== 'claude' || value.source !== 'native') throw new Error('invalid claude quota store: native claude snapshot required');
+  normalizeSnapshot(value);
+  return value;
+}

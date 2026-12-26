@@ -6,6 +6,11 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07: `aee.py claude-quota` configures Claude Code quota capture through the
+  documented status line: status/preview/enable/disable/decline with `--yes` consent,
+  interactive enable/preview/decline/skip, private backup and exact restoration,
+  refusal of custom status line conflicts unless `--replace-existing`, and a private
+  atomic store re-dated only by new readings, read by `quota-snapshot.mjs claude --store`.
 - INT-07: session lifecycle automation in the programmatic runner: explicit derived
   session states with one next action each (`status`), event-driven waiting on journal
   changes with a bounded liveness heartbeat (`wait`), same-host dead-owner lock recovery
