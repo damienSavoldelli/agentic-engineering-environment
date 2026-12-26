@@ -73,7 +73,7 @@
         },
         {
           "path": "integrations/harnesses/native-adapters.js",
-          "sha256": "42f6fe9b0bc78f82153377657364da8a1507265127e4c4cc5ffa271c212ce001"
+          "sha256": "ee6f1867803ae60e2d83f6311d65b4142c71a53ddaccb7c83f851d39c651bd2f"
         }
       ],
       "transformation": "Engine retained except one instruction sentence removing unconditional AIDD reference. CLI and adapters byte-identical; adapters relocated behind a re-export. Contracts adapted to synthetic relative inputs and private outputs. Raw qualification artifacts not copied. Source repository has no commit; exact working files pinned by hash."
