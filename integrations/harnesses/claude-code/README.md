@@ -16,3 +16,31 @@ settings are supplied: existing native controls apply and remain unqualified as
 access enforcement. Direct scoped missions may use the generic profiles instead.
 [CLAUDE.md](../../../CLAUDE.md) links to the shared repository policy; no global
 configuration, hook or automatic role installation is provided.
+
+## Native mission lifecycle
+
+Direct Claude Code missions use the [native lifecycle](../../../orchestration/native/README.md#native-mission-lifecycle):
+`aidd telemetry task NAME` for prospective attribution when consented, then
+`mission.mjs begin|admit|gate|close` with the status line quota store as
+`snapshotCommand`. Without the hook below, every admission is advisory.
+
+## Optional budget admission hook
+
+Claude Code blocks a tool call when a `PreToolUse` command hook exits 2. `mission.mjs
+hook` admits each subagent launch (`validation` when the subagent type or description
+names a validator/reviewer, otherwise `execution`), records the decision and exits 2
+on refusal or when admission is unavailable for an active mission (fail closed). It
+passes through when the directory holds no mission or a `closed` closure. Only after
+explicit owner authorization, add it to the project-local, untracked
+`.claude/settings.local.json` (merge with existing hooks; never global settings):
+
+```json
+{ "hooks": { "PreToolUse": [ { "matcher": "Agent|Task", "hooks": [ { "type": "command",
+  "command": "node \"$CLAUDE_PROJECT_DIR\"/orchestration/native/mission.mjs hook --dir \"$CLAUDE_PROJECT_DIR\"/.aee/native/current" } ] } ] } }
+```
+
+Then `begin --dir .aee/native/current` per mission (move or remove the directory
+after closure to start the next one). AEE registers nothing. The hook covers subagent launches only: direct
+work in the main session, correction phase selection and in-flight interruption
+stay advisory. Its decision logic is tested with synthetic hook input; registration
+against a live Claude Code session has not been qualified.

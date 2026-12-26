@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, readFile, stat, chmod, symlink, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { admit, begin, close, hook, override, recordGate, status } from '../orchestration/native/mission.mjs';
+
+const CLI = fileURLToPath(new URL('../orchestration/native/mission.mjs', import.meta.url));
+const T0 = Date.parse('2026-12-26T20:00:00Z');
+const at = minutes => new Date(T0 + minutes * 60000).toISOString();
+const RESET = { fiveHour: at(300), weekly: at(10000) };
+const zero = { correction: 0, validation: 0, closure: 0 };
+const policy = { deadline: at(60), timeReserveMs: zero, maxSnapshotAgeMs: 600000, correction: { maxCycles: 1 },
+  windows: { fiveHour: { ceiling: 10, reserve: { correction: 2, validation: 2, closure: 1 } } } };
+const claude = (minute, used) => ({ provider: 'claude', source: 'native', capturedAt: at(minute),
+  windows: { fiveHour: { usedPercent: used, resetsAt: RESET.fiveHour }, weekly: { usedPercent: 5, resetsAt: RESET.weekly } } });
+
+// Synthetic snapshot command: prints the content of a file the test controls (no native CLI).
+async function fixture() {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-native-'));
+  const snap = path.join(dir, 'snapshot.json');
+  const reader = path.join(dir, 'reader.mjs');
+  await writeFile(reader, "import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync(process.argv[2], 'utf8'));\n");
+  const budget = { policy, snapshotCommand: [process.execPath, reader, snap] };
+  const set = s => writeFile(snap, JSON.stringify(s));
+  await set(claude(0, 20));
+  return { dir, mission: path.join(dir, 'mission'), budget, set, snap };
+}
+
+test('begin acquires the baseline into private state and refuses a restart', async () => {
+  const f = await fixture();
+  const record = await begin(f.mission, f.budget, { task: 'SYNTH', telemetry: { status: 'declared', reason: 'native task binding' }, now: T0 });
+  assert.equal(record.baseline.windows.fiveHour.usedPercent, 20);
+  assert.deepEqual(record.prerequisites.telemetry, { status: 'declared', reason: 'native task binding' });
+  assert.equal((await stat(f.mission)).mode & 0o777, 0o700);
+  assert.equal((await stat(path.join(f.mission, 'mission.json'))).mode & 0o777, 0o600);
+  await assert.rejects(begin(f.mission, f.budget), /already begun/);
+  await assert.rejects(begin(path.join(f.dir, 'bad'), { ...f.budget, snapshotCommand: ['relative'] }), /absolute executable/);
+  await assert.rejects(begin(path.join(f.dir, 'bad2'), f.budget, { gates: ['author'] }), /gates must be/);
+});
+
+test('begin blocks when the baseline snapshot is unavailable', async () => {
+  const f = await fixture();
+  await rm(f.snap);
+  await assert.rejects(begin(f.mission, f.budget, { now: T0 }), /blocked: baseline quota snapshot unavailable/);
+  await assert.rejects(stat(path.join(f.mission, 'mission.json')), /ENOENT/);
+});
+
+test('admission reuses the budget gate per phase and records every decision', async () => {
+  const f = await fixture();
+  await begin(f.mission, f.budget, { now: T0 });
+  await f.set(claude(10, 24));
+  assert.equal((await admit(f.mission, 'execution', { now: T0 + 11 * 60000 })).admit, true);
+  await f.set(claude(20, 25));
+  const refused = await admit(f.mission, 'execution', { now: T0 + 21 * 60000 });
+  assert.equal(refused.admit, false);
+  assert.match(refused.reasons.join(), /fiveHour: execution budget exhausted \(5\/5\)/);
+  assert.equal((await admit(f.mission, 'validation', { now: T0 + 21 * 60000 })).admit, true, 'validation reserve stays available');
+  assert.equal((await admit(f.mission, 'correction', { now: T0 + 21 * 60000 })).admit, true);
+  assert.match((await admit(f.mission, 'correction', { now: T0 + 21 * 60000 })).reasons.join(), /correction allowance exhausted/);
+  await assert.rejects(admit(f.mission, 'deploy'), /phase must be/);
+  assert.equal((await status(f.mission, { now: T0 + 22 * 60000 })).admissions, 5);
+});
+
+test('acquisition failure, stale captures and the deadline refuse admission', async () => {
+  const f = await fixture();
+  await begin(f.mission, f.budget, { now: T0 });
+  await writeFile(f.snap, 'not json');
+  const failed = await admit(f.mission, 'execution', { now: T0 + 60000 });
+  assert.equal(failed.admit, false);
+  assert.match(failed.reasons.join(), /missing or invalid current snapshot.*acquisition:/);
+  await f.set(claude(1, 21));
+  assert.match((await admit(f.mission, 'execution', { now: T0 + 30 * 60000 })).reasons.join(), /stale snapshot/);
+  await f.set(claude(59, 21));
+  assert.match((await admit(f.mission, 'closure', { now: T0 + 60 * 60000 })).reasons.join(), /closure deadline expired/);
+});
+
+test('overrides are append-only owner records', async () => {
+  const f = await fixture();
+  await begin(f.mission, f.budget, { now: T0 });
+  await assert.rejects(override(f.mission, { ...policy, deadline: at(90) }), /policy changed/);
+  const raised = { ...policy, overrides: [{ at: at(5), window: 'fiveHour', ceiling: 14, reason: 'owner raised ceiling' }] };
+  await override(f.mission, raised);
+  await f.set(claude(20, 26));
+  assert.equal((await admit(f.mission, 'execution', { now: T0 + 21 * 60000 })).admit, true);
+});
+
+test('closure requires every declared gate on the same frozen candidate and is deterministic', async () => {
+  const f = await fixture();
+  await begin(f.mission, f.budget, { task: 'SYNTH', now: T0 });
+  await f.set(claude(10, 22));
+  await admit(f.mission, 'execution', { now: T0 + 11 * 60000 });
+  await recordGate(f.mission, { role: 'validator', verdict: 'pass', candidate: 'old' });
+  await recordGate(f.mission, { role: 'validator', verdict: 'pass', candidate: 'c1' });
+  let c = await close(f.mission, { candidate: 'c1', snapshot: null });
+  assert.equal(c.status, 'incomplete');
+  assert.deepEqual(c.reasons, ['reviewer: missing', 'verdicts on other candidates ignored: validator']);
+  await recordGate(f.mission, { role: 'reviewer', verdict: 'pass', candidate: 'c1' });
+  const measurement = { schema: 'aee.mission-measurement/v1', status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc', private: 'dropped' };
+  c = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement, now: T0 + 31 * 60000 });
+  assert.equal(c.status, 'closed');
+  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 20, used: 27, delta: 7 });
+  assert.equal(c.quota.missionAttribution, 'not-inferred');
+  assert.deepEqual(c.measurement, { schema: 'aee.mission-measurement/v1', status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc' });
+  assert.deepEqual({ admitted: c.budget.admitted, refused: c.budget.refused, enforced: c.budget.enforced }, { admitted: 1, refused: 0, enforced: true });
+  const again = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement, now: T0 + 40 * 60000 });
+  assert.equal(again.fingerprint, c.fingerprint, 'same evidence, same fingerprint');
+  assert.equal(JSON.parse(await readFile(path.join(f.mission, 'closure.json'), 'utf8')).fingerprint, c.fingerprint);
+  await recordGate(f.mission, { role: 'reviewer', verdict: 'blocked', candidate: 'c1' });
+  assert.equal((await close(f.mission, { candidate: 'c1', snapshot: null })).status, 'blocked');
+  await assert.rejects(recordGate(f.mission, { role: 'author', verdict: 'pass', candidate: 'c1' }), /gate requires/);
+});
+
+test('hook: no mission passes through, refusals and errors block with exit 2', async () => {
+  const f = await fixture();
+  assert.deepEqual(await hook(f.mission, { tool_name: 'Agent', tool_input: {} }), { code: 0, message: '' });
+  await begin(f.mission, f.budget, { now: T0 });
+  await f.set(claude(10, 24));
+  assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'executor' } }, { now: T0 + 11 * 60000 })).code, 0);
+  await f.set(claude(20, 25));
+  const blocked = await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'executor' } }, { now: T0 + 21 * 60000 });
+  assert.equal(blocked.code, 2);
+  assert.match(blocked.message, /refused execution: fiveHour: execution budget exhausted/);
+  assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'reviewer' } }, { now: T0 + 21 * 60000 })).code, 0, 'review maps to validation');
+  await recordGate(f.mission, { role: 'validator', verdict: 'pass', candidate: 'c1' });
+  await recordGate(f.mission, { role: 'reviewer', verdict: 'pass', candidate: 'c1' });
+  await f.set(claude(21, 25));
+  await admit(f.mission, 'closure', { now: T0 + 22 * 60000 });
+  assert.equal((await close(f.mission, { candidate: 'c1', snapshot: null })).status, 'closed');
+  assert.equal((await hook(f.mission, { tool_input: { subagent_type: 'executor' } }, { now: T0 + 22 * 60000 })).code, 0, 'closed mission passes through');
+  await chmod(f.mission, 0o755);
+  assert.match((await hook(f.mission, { tool_input: {} })).message, /fail closed/);
+});
+
+test('CLI exit codes and symlinked state directories are refused', async () => {
+  const f = await fixture();
+  const run = args => promisify(execFile)(process.execPath, [CLI, ...args]).then(r => ({ code: 0, ...r }), e => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }));
+  const budgetFile = path.join(f.dir, 'budget.json');
+  // Real clock: give the synthetic capture a current timestamp and a future deadline.
+  const now = Date.now();
+  const live = { ...policy, deadline: new Date(now + 3600000).toISOString() };
+  const snap = used => ({ ...claude(0, used), capturedAt: new Date(Date.now()).toISOString(),
+    windows: { fiveHour: { usedPercent: used, resetsAt: new Date(now + 7200000).toISOString() } } });
+  await writeFile(budgetFile, JSON.stringify({ ...f.budget, policy: live }));
+  await f.set(snap(10));
+  assert.equal((await run(['begin', '--dir', f.mission, '--budget', budgetFile, '--task', 'SYNTH'])).code, 0);
+  assert.equal((await run(['admit', '--dir', f.mission, '--phase', 'execution'])).code, 0);
+  await f.set(snap(30));
+  assert.equal((await run(['admit', '--dir', f.mission, '--phase', 'execution'])).code, 3);
+  const hookRun = await new Promise(resolve => {
+    const child = execFile(process.execPath, [CLI, 'hook', '--dir', f.mission], (error, _out, stderr) => resolve({ code: error?.code ?? 0, stderr }));
+    child.stdin.end(JSON.stringify({ tool_name: 'Agent', tool_input: { subagent_type: 'executor' } }));
+  });
+  assert.equal(hookRun.code, 2);
+  assert.match(hookRun.stderr, /AEE budget admission refused/);
+  assert.equal((await run(['close', '--dir', f.mission, '--candidate', 'c1', '--no-quota'])).code, 3);
+  const link = path.join(f.dir, 'link');
+  await symlink(f.mission, link);
+  assert.match((await run(['status', '--dir', link])).stderr, /real directory/);
+});

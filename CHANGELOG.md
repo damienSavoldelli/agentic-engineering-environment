@@ -6,6 +6,13 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07: native mission lifecycle (`orchestration/native/mission.mjs`) for direct
+  Codex/Claude Code sessions: `begin` (budget validation, native baseline, recorded
+  prerequisites), `admit` (budget gate per phase, recorded refusals), `gate`,
+  append-only `override`, `status` and fingerprinted `close` (gates on one frozen
+  candidate, account-level quota movement, optional mission measurement summary),
+  plus an opt-in, unregistered Claude Code `PreToolUse` hook adapter that blocks
+  refused subagent launches. Codex and non-hook boundaries remain advisory.
 - INT-07: `aee.py claude-quota` configures Claude Code quota capture through the
   documented status line: status/preview/enable/disable/decline with `--yes` consent,
   interactive enable/preview/decline/skip, private backup and exact restoration,

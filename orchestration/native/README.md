@@ -1,6 +1,9 @@
 # Direct and native multi-agent operation
 
-Status: Reusable contracts/profiles integrated. No runner required.
+Status: Reusable contracts/profiles integrated. Native lifecycle helper
+([mission.mjs](mission.mjs)) implemented and tested with synthetic snapshots; the
+Claude Code hook adapter is opt-in and not qualified against a live registration.
+No runner required.
 
 A direct native Codex or Claude Code mission can use the
 [native mission contract](../../templates/missions/native.md) and a scoped
@@ -28,3 +31,72 @@ available. Owner alone selects models/effort. Preserve human Git authority.
 The [programmatic runner](../programmatic/README.md) is optional for persistent
 journals, deterministic transitions and executable time/concurrency/correction bounds.
 A native/manual contract's budgets are advisory unless its host enforces them.
+
+## Native mission lifecycle
+
+[mission.mjs](mission.mjs) records one native mission in a private state directory
+(0700/0600, never a symbolic link; `.aee/` is untracked). It reuses the
+[budget gate](../../core/budget-gate.mjs), the runner's budget file format
+(`policy`, `snapshotCommand`, optional `baseline`), the delivered
+[quota snapshot commands](../programmatic/README.md#native-quota-acquisition),
+the closure [budget summary](../../core/mission-closure.mjs) and, when supplied, a
+[mission measurement](../../observability/telemetry/README.md#mission-measurement-interface).
+It makes no model call, dispatch or network access beyond the owner-selected
+snapshot command, and never changes models, effort, permissions or configuration.
+
+| Step | Command (`node orchestration/native/mission.mjs …`, all with `--dir DIR`) | Effect |
+| --- | --- | --- |
+| Entry | `aidd telemetry task NAME` (Claude Code) or the [Codex declaration](../../observability/telemetry/README.md#external-prerequisites-and-explicit-activation), when available and authorized | Prospective attribution only |
+| Begin | `begin --budget B.json --task NAME [--gates validator,reviewer] [--telemetry declared\|unavailable\|not-authorized --telemetry-reason TEXT]` | Validates policy, acquires the baseline (unavailable → `blocked`, exit 1), records prerequisites; refuses a restart |
+| Boundary | `admit --phase execution\|correction\|validation\|closure` | Budget gate decision on a fresh snapshot, appended to `decisions.jsonl`; exit 0 admitted, 3 refused |
+| Candidate | `python3 scripts/candidate.py freeze` or a commit | Same frozen identifier for every gate |
+| Gates | `gate --role validator\|reviewer --verdict pass\|fail\|blocked --candidate ID` | Records each independent verdict |
+| Override | `override --policy P.json` | Owner overrides, appended only |
+| Status | `status` | Deadline remaining, last decision, recent gates |
+| Close | `close --candidate ID [--measurement M.json] [--no-quota]` | Fingerprinted `closure.json`; exit 0 only when `closed` |
+
+Admission covers the phase being started: `execution` before delegated or long
+work, `validation` before independent checks, `correction` before the single
+bounded correction (it consumes the `correction.maxCycles` allowance), `closure`
+before closing. A refusal means stop new work and report; missing, invalid, stale
+or non-native (when `snapshotSources` restricts) snapshots, provider resets, an
+expired deadline or an exhausted correction allowance all refuse. Acquisition errors
+are recorded as refusals. Wait for native subagent completion events; do not poll.
+
+Closure is `closed` only when every declared gate passed on the same candidate and
+the last admission was not refused; `blocked` on a blocked gate or a final refusal;
+otherwise `incomplete`. Verdicts on other candidates are ignored and reported. It
+adds account-level quota movement since the baseline (`missionAttribution:
+not-inferred`, concurrent sessions included) and, from a supplied measurement, only
+its schema, status, gaps and input fingerprint. Identical evidence yields the same
+fingerprint. Example budget, with absolute owner-selected paths:
+
+```json
+{ "policy": { "deadline": "2026-12-27T01:00:00Z", "maxSnapshotAgeMs": 900000, "snapshotSources": ["native"],
+    "timeReserveMs": { "correction": 300000, "validation": 300000, "closure": 120000 }, "correction": { "maxCycles": 1 },
+    "windows": { "fiveHour": { "ceiling": 25, "reserve": { "correction": 4, "validation": 5, "closure": 1 } } } },
+  "snapshotCommand": ["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"] }
+```
+
+Claude Code snapshots refresh only when the status line renders (interactive
+subscriber session, after a response); size `maxSnapshotAgeMs` accordingly. Codex
+uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
+
+## Enforcement boundaries
+
+| Control | Codex native | Claude Code native |
+| --- | --- | --- |
+| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); not live-qualified |
+| Admission at other boundaries (checks, correction, closure, direct work) | Advisory (`admit`) | Advisory (`admit`) |
+| Stop on refusal | Advisory | Blocked subagent launch only; the main session can continue direct work |
+| Deadline / correction allowance | Decided by `admit`, advisory | Same; hook applies execution/validation thresholds |
+| Quota snapshot | Native app-server read | Native status line capture; no programmatic read |
+| Independent gates | Native fresh contexts; recorded verdicts | Same; subagent identity unavailable in telemetry |
+| Telemetry declaration / measurement | Existing declaration and measurement utilities | Native `aidd telemetry task`; `telemetry-measure.cjs` after authorized ingestion |
+| Permissions, model, effort | Native, unchanged | Native, unchanged |
+
+Unsupported: in-flight interruption of a running subagent on budget, exact mission
+quota attribution, coordination-cost separation, per-subagent usage in Claude Code,
+mid-turn snapshot refresh in Claude Code, and any Codex hook enforcement (no
+supported hook interface was qualified). Concurrent `admit` calls each use their
+own snapshot without reserving in-flight consumption, as in the runner.

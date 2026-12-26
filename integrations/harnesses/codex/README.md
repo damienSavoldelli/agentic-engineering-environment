@@ -16,3 +16,7 @@ and native mission contract. For native custom roles, map templates explicitly
 using the installed Codex version's supported project-local configuration; registration
 and permission enforcement have not been qualified here. Do not overwrite existing
 configuration or install global hooks. [AGENTS.md](../../../AGENTS.md) stays concise.
+
+Direct Codex missions use the [native lifecycle](../../../orchestration/native/README.md#native-mission-lifecycle)
+with `quota-snapshot.mjs codex` as `snapshotCommand`. No Codex hook enforcement is
+supplied or qualified: `mission.mjs admit` decisions are advisory, recorded evidence.
