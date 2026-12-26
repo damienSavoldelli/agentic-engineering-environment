@@ -140,3 +140,10 @@ Synthetic adapters only; no model call generates the closure.
 envelope: single candidate fingerprint, excluded harness fields, preserved mandatory
 instructions and schema embedding only when not natively enforced. See
 [INT-07 context](../qualification/int07-context.md).
+
+`node --test tests/native-mission.test.mjs` checks the native lifecycle helper with a
+synthetic snapshot command in private temporary directories: baseline/blocked entry,
+per-phase admission and recorded refusals, acquisition failure, staleness, deadline,
+correction allowance, append-only overrides, candidate-bound closure determinism,
+Claude Code hook exit codes (pass-through, refusal, fail closed) and CLI exit codes.
+No native CLI, hook registration or model call is involved.
