@@ -1,0 +1,37 @@
+{
+  "mission": "INT-07 context and mission contract optimization",
+  "baseline": "e077b72be6e403933b40800ab0433b6d061501ad",
+  "scope": "Compact deterministic runner mission envelope, shared role rules referenced once, session-reuse and evidence-reference policy, Git attribution rule. Historical hashes remain unchanged. No external implementation imported.",
+  "targets": [
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "4bc3a87a4f857b4bdf6f13cb25377758ed49fa970c5ea6d6f2248f3526514f16",
+      "sha256": "cc8c0184b77739b12a3a6b18ce6838c9984b5c7513b77e3eba607bf33fa5d7a2"
+    },
+    {
+      "path": "agents/explorer.md",
+      "previousSha256": "c1a85e49469fad1508e41d2b5b226ec1b468e34d4c3bf1e179b15f3b2187594c",
+      "sha256": "d9dade926a0da5cf3edcbadfcc6be8259ce099dba93b157cdd001e37e41d1323"
+    },
+    {
+      "path": "agents/executor.md",
+      "previousSha256": "733b3711c6696e6a8412588be5daffd697a304ae136ecdfa7cb6b6ce611a8f70",
+      "sha256": "829be82570b97a28d49f1dcbd33f85f23a954eaaa61c0990f60be826b04df95d"
+    },
+    {
+      "path": "agents/validator.md",
+      "previousSha256": "13684637f9b738a59831013dd35e6c788bbcca1f0195bebc7493de6dd74faac2",
+      "sha256": "7a3a90b67f997d9a6507d288407c34b44c55072a99af241e6f6a6fef3f961df8"
+    },
+    {
+      "path": "agents/reviewer.md",
+      "previousSha256": "fcb0f4f4bc13b306db881a5032d559dcdcb6be9502638c9c9de73daf2c6e2cad",
+      "sha256": "1ea93365c5616d5f978e649905be6fdf50ef554e8c45881d0317cfc2b827af28"
+    },
+    {
+      "path": "core/policies/delegation.md",
+      "previousSha256": "ce4b58cc06dd34f7ec997d558375e23cf66771913661424764019efcbc762e3d",
+      "sha256": "3972308d06594f780a7bc365925dbf91b7828f8e875e2b05ab086e0daf1ea84a"
+    }
+  ]
+}
