@@ -19,6 +19,7 @@
 - [INT-06C](../tests/README.md#int-06c-policy-and-engine-separation): shared policy/evidence boundary and recorded runner compatibility checks.
 - [INT-06D](int06d.md): optional synthetic Effect workflow, durable state and reconciled recovery.
 - [INT-06E](int06e.md): closed at validated local global/project installation, selection migration, optional pinned manifest lifecycle and runtime detection scope.
+- [INT-07 observability/readiness](int07-readiness.md): bounded post-consent ingestion, coverage diagnostics and prepared benchmark; full telemetry and comparable quota measurements remain open.
 - [INT-07C/D](int07cd.md): native telemetry diagnosis, mission-entry corrections and progressive adoption; operational qualification remains partial.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 

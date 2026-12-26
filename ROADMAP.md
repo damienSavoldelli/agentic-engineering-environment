@@ -159,6 +159,13 @@ architecture or operational activation is introduced.
 
 ## INT-07: Real-world qualification
 
+[Observability/readiness delivery](qualification/int07-readiness.md) verifies one
+partial post-consent Codex capture and adds read-only missing-response coverage
+to the existing telemetry report. The [A/B/C benchmark protocol](observability/benchmark-protocol.md)
+is prepared, not executed. Full telemetry (including closure and child task
+attribution), warning impact, trusted quota snapshots, isolated arm instruction
+scopes and comparable real tasks remain acceptance blockers. No savings are claimed.
+
 INT-07C/D adds a blocker-first native mission contract and practical global/local
 adoption procedures reusing INT-06E. The native AIDD telemetry diagnosis and targeted
 checks are recorded in [INT-07C/D](qualification/int07cd.md). This does not close
@@ -183,8 +190,9 @@ receipt normalization into existing summaries. Preserve unavailable/zero and
 measured/estimated distinctions, overlapping token categories, context-window versus
 cumulative usage, and tokens versus explicitly available subscription snapshots.
 Delivered adapters do not yet provide those receipts. Comparative efficiency and
-quota savings require actual comparable evidence; this documentary assignment
-provides no implementation, test, live-session or activation authorization. All
+quota savings require actual comparable evidence; the earlier documentary
+closure granted no implementation, live-session or activation authorization. The
+current readiness record states its separate owner-authorized measurement scope. All
 outstanding security and operational prerequisites remain applicable. See the
 [INT-06B.5 reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) and
 [existing OPT evidence](qualification/opt-telemetry.md).

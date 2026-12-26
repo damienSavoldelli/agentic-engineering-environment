@@ -23,3 +23,8 @@ timeouts and cancellation intent without a second collection system. Provider
 receipts are explicit and execution-bound; native/Paseo consumption remains
 unavailable when no qualified receipt exists. Never sum orchestrator and parallel
 worker durations, overlapping token categories or subscription snapshots.
+
+For comparative subscription measurements use the
+[INT-07 protocol](../../observability/benchmark-protocol.md). It fixes arm equivalence,
+consent/capture boundaries, counter semantics, quota precision and repetition
+before execution. The campaign is prepared and remains unexecuted.

@@ -1,0 +1,12 @@
+{
+  "mission": "INT-07",
+  "baseline": "70811b41828cb7bd073dc44563b3fe21140bc243",
+  "scope": "Current AEE target evolution only; historical source and qualification hashes remain unchanged. No external implementation imported.",
+  "targets": [
+    {
+      "path": "scripts/telemetry-context.cjs",
+      "previousSha256": "fdaec54b401b8f0b3c07ed2f180de54d1c4d88e9ac6ca83ec52549e8147e3304",
+      "sha256": "c7210ff0a3d93ec3ce7afac75d4500148c733dd5818fda5f8150475bcc19336b"
+    }
+  ]
+}

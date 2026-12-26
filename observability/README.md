@@ -29,3 +29,9 @@ within its documented boundaries. Token, quota, cost and human-attention budgets
 advisory until a concrete enforcement mechanism exists. No automatic model or effort
 selection is permitted. Raw ledger, rollout and sidecar data remain private; publish
 only sanitized summaries. See [reused evidence](../qualification/opt-telemetry.md).
+
+The [INT-07 benchmark protocol](benchmark-protocol.md) defines equivalent native,
+AIDD and AIDD+AEE runs with telemetry as a primary readiness gate.
+[Current evidence](../qualification/int07-readiness.md) covers a partial post-consent
+Codex window and the existing utility's new missing-response coverage summary; it
+does not establish full mission consumption or subscription savings.

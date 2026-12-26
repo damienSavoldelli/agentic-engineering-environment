@@ -182,7 +182,7 @@ async function evidence(rollouts, from, until) {
   return found;
 }
 
-async function report({ ledger, rollouts, declarations, from, until }) {
+async function report({ ledger, rollouts, declarations, from, until, coverage = false }) {
   const start = instant(from), end = instant(until);
   if (start >= end) throw new Error('Empty or reversed interval');
   const facts = await evidence(rollouts, start, end);
@@ -197,7 +197,7 @@ async function report({ ledger, rollouts, declarations, from, until }) {
     }
     seen.set(key, row);
   }
-  return [...seen.values()].map(row => {
+  const rows = [...seen.values()].map(row => {
     if (row.tool !== 'codex') return { ...row, attribution: { state: 'native', reason: 'non-codex-unchanged' } };
     const fact = facts.get(row.key);
     let attribution;
@@ -210,6 +210,29 @@ async function report({ ledger, rollouts, declarations, from, until }) {
     return { ...row, observed: { ledger: { cwd: row.cwd, git_branch: row.git_branch, agent: row.agent },
       rollout: fact ?? null }, attribution };
   });
+  if (!coverage) return rows;
+  // A read-only reconciliation of supplied evidence, never a collection receipt.
+  const codex = rows.filter(row => row.tool === 'codex');
+  const keys = new Set(codex.map(row => row.key));
+  const attribution = { declared: 0, unknown: 0, ambiguous: 0 };
+  for (const row of codex) attribution[row.attribution.state]++;
+  const fields = ['input', 'cache_read', 'cache_write', 'output', 'reasoning'];
+  const counters = Object.fromEntries(fields.map(field => [field, {
+    valid: codex.filter(row => Number.isSafeInteger(row[field]) && row[field] >= 0).length,
+    unavailable: codex.filter(row => row[field] == null).length,
+    invalid: codex.filter(row => row[field] != null &&
+      (!Number.isSafeInteger(row[field]) || row[field] < 0)).length,
+  }]));
+  return {
+    version: 1, scope: 'supplied-codex-evidence-only', from, until,
+    sourceResponses: facts.size, ledgerResponses: codex.length,
+    sourceWithoutLedger: [...facts.keys()].filter(key => !keys.has(key)).length,
+    ledgerWithoutSource: codex.filter(row => !facts.has(row.key)).length,
+    conflictingSourceResponses: [...facts.values()].filter(fact => fact.conflict).length,
+    attribution, counters, nonCodexRows: rows.length - codex.length,
+    // Completeness of the supplied set cannot prove discovery of all threads.
+    collectionCompleteness: 'unqualified',
+  };
 }
 
 async function main(args) {
@@ -229,11 +252,12 @@ async function main(args) {
     if (rollouts.length !== 1) throw new Error('Declare requires exactly one --rollout');
     const result = await declare({ ...options, rollout: rollouts[0], store });
     console.log(JSON.stringify({ state: 'declared', thread_id: result.thread_id, at: result.at }));
-  } else if (command === 'report') {
+  } else if (command === 'report' || command === 'coverage') {
     requireText(options.ledger, '--ledger');
-    const rows = await report({ ...options, rollouts, declarations: store });
-    for (const row of rows) console.log(JSON.stringify(row));
-  } else throw new Error('Expected declare or report');
+    const result = await report({ ...options, rollouts, declarations: store, coverage: command === 'coverage' });
+    if (command === 'coverage') console.log(JSON.stringify(result));
+    else for (const row of result) console.log(JSON.stringify(row));
+  } else throw new Error('Expected declare, report or coverage');
 }
 
 module.exports = { metadata, worktreeContext, declare, binding, report, main };

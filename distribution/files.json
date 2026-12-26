@@ -80,6 +80,7 @@
   "integrations/methodologies/README.md",
   "integrations/methodologies/aidd/README.md",
   "observability/README.md",
+  "observability/benchmark-protocol.md",
   "observability/metrics.md",
   "observability/metrics.mjs",
   "observability/telemetry/README.md",
@@ -104,6 +105,8 @@
   "qualification/int06b4.md",
   "qualification/int06d.md",
   "qualification/int06e.md",
+  "qualification/int07-provenance.json",
+  "qualification/int07-readiness.md",
   "qualification/int07cd.md",
   "qualification/kit-01a.md",
   "qualification/kit-01b-candidate.json",
@@ -138,5 +141,6 @@
   "tests/observability.test.mjs",
   "tests/paseo.test.mjs",
   "tests/permissions.test.mjs",
-  "tests/session-lifecycle.test.mjs"
+  "tests/session-lifecycle.test.mjs",
+  "tests/telemetry-coverage.test.cjs"
 ]

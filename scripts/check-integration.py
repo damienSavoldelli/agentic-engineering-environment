@@ -52,6 +52,11 @@ def main():
     evolved = {item["path"]: item for item in evolution["targets"]}
     if len(evolved) != len(evolution["targets"]) or set(evolved) != {"orchestration/programmatic/src/orchestrator.js"}:
         errors.append("Unexpected INT-06A provenance evolution scope")
+    telemetry_evolution = json.loads((ROOT / "qualification/int07-provenance.json").read_text())
+    telemetry_targets = {item["path"]: item for item in telemetry_evolution["targets"]}
+    if len(telemetry_targets) != len(telemetry_evolution["targets"]) or set(telemetry_targets) != {"scripts/telemetry-context.cjs"}:
+        errors.append("Unexpected INT-07 provenance evolution scope")
+    evolved.update(telemetry_targets)
     used_evolution = set()
     for component in provenance["components"]:
         for item in component["targets"]:
@@ -66,7 +71,7 @@ def main():
             if digest != expected:
                 errors.append("Provenance target changed: " + item["path"])
     if used_evolution != set(evolved):
-        errors.append("Orphan INT-06A provenance evolution target")
+        errors.append("Orphan provenance evolution target")
     codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
     server = codex["mcp_servers"]["context-mode"]
     if server["enabled"] is not False or set(server["enabled_tools"]) != {"ctx_search", "ctx_stats"}:
