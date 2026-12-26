@@ -151,7 +151,7 @@ to 1 MiB. Deadlines do not hard-preempt hashing or journal filesystem operations
 `orchestrate(plan, { budget })` or `node src/cli.js plan.json --budget budget.json`
 enforces the deterministic [budget gate](../../core/budget-gate.mjs) before each
 new dispatch and before any execution reservation; reused evidence needs no admission.
-`budget.json` holds `policy`, an initial `baseline` snapshot, optional `closure`
+`budget.json` holds `policy`, an optional initial `baseline` snapshot, optional `closure`
 mission IDs and `snapshotCommand`: an owner-selected argument array, absolute
 executable first, printing one normalized snapshot. The runner builds in no quota
 access; [quota-snapshot.mjs](../../scripts/quota-snapshot.mjs) is the delivered
@@ -253,6 +253,35 @@ the summary on stderr and exits 0 only when closed: a completed run whose closur
 cannot be persisted now exits 1. Each new budget decision (for example a repeated
 refusal) changes the closure and adds a history record. Acceptance is attested by
 structured results, evidence hashes and gates; semantic acceptance is not re-judged.
+
+## Integrated launch (INT-07F)
+
+A plan launch (`node src/cli.js plan.json [--budget budget.json] [--require-gates]
+[--recover-abandoned]`, or `runMission(plan, options)` from `src/lifecycle.js`) runs
+the existing components as one path; no other command is needed for a normal run:
+
+1. Session admission: `status` is derived first. `active`, `locked-unverified`,
+   `abandoned` and unreconciled executions of this plan's missions refuse before any
+   lock, snapshot or dispatch (`status: refused`, `dispatched: false`, next action).
+   `--recover-abandoned` runs the existing `recover` only for a provably dead same-host
+   owner and never attests stopped children: outstanding executions still refuse
+   (`recover --stopped-confirmed` stays an explicit owner command).
+2. Budget: without a supplied or journaled `baseline`, `orchestrate` (CLI or direct
+   caller) takes one serialized snapshot at the first admission and journals it as the
+   baseline (`acquired: true`) only if that snapshot would itself be admitted; other
+   concurrent admissions snapshot after it settles. No manual capture is needed. An
+   unavailable, stale, unaccepted or incomplete snapshot journals nothing and refuses
+   admission; the next run retries. Reused evidence needs no admission or snapshot.
+3. Runner: role-specific envelopes, gates, bounded corrections, lifecycle ledger and
+   reuse are unchanged.
+4. Closure, then final `session` (state, next action) in the same report and as one
+   stderr line; exit codes are unchanged (refusal exits 1).
+5. `measurement`: journal usage availability per closure category and the run window
+   (`from`/`until`) for a separately authorized native-ledger measurement
+   ([telemetry-measure](../../observability/telemetry/README.md)); `nativeLedger.state`
+   is `not-run`. Nothing is collected, zero-filled or produced by a model call.
+
+Admission is a pre-check, not a lock: the runner's own journal lock still decides.
 
 ## Session automation
 

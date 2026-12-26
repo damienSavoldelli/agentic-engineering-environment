@@ -1,0 +1,17 @@
+{
+  "mission": "INT-07F programmatic orchestration integration",
+  "baseline": "154ccccd8fb8d55673097f9f85c4f2ee55d94202",
+  "scope": "Serialized journaled baseline acquisition at first admission and CLI launch through the integrated lifecycle (session admission, opt-in abandoned recovery, final session and measurement availability). Historical hashes remain unchanged. No external implementation imported.",
+  "targets": [
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "1bd4aad13d3b2feb6aa18dd994973b11138be721ab421174a48a04cbd749bcd0",
+      "sha256": "a7f68e7147d55ab7dca3d75290a8950a071df75db74b9e864ac024cb67d93086"
+    },
+    {
+      "path": "orchestration/programmatic/src/cli.js",
+      "previousSha256": "0c047fa9fb78f9149366ac2a477582d9ba3bece9444ad62dac5da0bd4a94d21a",
+      "sha256": "30399f602d4de5b898219bdae3b314a32b63d58ad523b84cf0d699f730ff6504"
+    }
+  ]
+}

@@ -44,6 +44,12 @@ unparsable lock refusal, dead-owner recovery with and without outstanding execut
 and that recovery never resumes uncertain work. Synthetic in-process adapters and a
 short-lived local Node process (for a provably dead pid) only; no native CLI or LLM.
 
+`node --test tests/mission-lifecycle.test.mjs` checks the integrated launch: session
+admission refusals, opt-in abandoned recovery without attestation, journaled baseline
+acquisition and refusal without a snapshot, gates to closure, reuse without admission,
+interruption, final next action, explicit measurement availability and CLI refusal.
+Synthetic adapters and snapshots only; no native CLI, quota interface or LLM.
+
 `node --test tests/observability.test.mjs` checks deterministic correlation and
 receipt deduplication, unavailable/zero/partial values, quota/context separation,
 private sanitized projections, journal recovery, evidence reuse, duplicate

@@ -6,6 +6,10 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07F: integrated programmatic launch: session admission before any lock or
+  dispatch, opt-in recovery of provably abandoned locks without attestation, journaled
+  baseline acquisition from the first admission snapshot, and a final report carrying
+  the closure, session next action and explicit measurement availability.
 - INT-07: `aee.py claude-quota` configures Claude Code quota capture through the
   documented status line: status/preview/enable/disable/decline with `--yes` consent,
   interactive enable/preview/decline/skip, private backup and exact restoration,

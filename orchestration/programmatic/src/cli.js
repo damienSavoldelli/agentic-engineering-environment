@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { orchestrate } from './orchestrator.js';
+import { runMission } from './lifecycle.js';
 import { inspectSession, waitForSession, recoverSession } from './session.js';
 
 // Budget file: { policy, baseline?, closure?, snapshotCommand: [absolute executable, ...args] }.
@@ -21,7 +21,7 @@ process.on('SIGINT', interrupt);
 process.on('SIGTERM', interrupt);
 try {
   const args = process.argv.slice(2);
-  const usage = 'usage: node src/cli.js <plan.json> [--budget <budget.json>] [--require-gates] | status | wait [--timeout-ms <n>] | recover [--stopped-confirmed] (current working directory)';
+  const usage = 'usage: node src/cli.js <plan.json> [--budget <budget.json>] [--require-gates] [--recover-abandoned] | status | wait [--timeout-ms <n>] | recover [--stopped-confirmed] (current working directory)';
   // Session commands operate on the existing private journal; none dispatches work.
   if (args[0] === 'status' && args.length === 1) {
     console.log(JSON.stringify(await inspectSession(), null, 2));
@@ -34,16 +34,20 @@ try {
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.recovered ? 0 : 1;
   } else {
+    // One launch runs the integrated lifecycle: session admission, runner, closure, final status.
+    const flags = ['--require-gates', '--recover-abandoned'];
     const options = args.slice(1);
-    const requireGates = options.includes('--require-gates');
-    const rest = options.filter(arg => arg !== '--require-gates');
-    if (!args.length || ['status', 'wait', 'recover'].includes(args[0]) || options.filter(arg => arg === '--require-gates').length > 1 ||
+    const rest = options.filter(arg => !flags.includes(arg));
+    if (!args.length || ['status', 'wait', 'recover'].includes(args[0]) || flags.some(flag => options.filter(arg => arg === flag).length > 1) ||
         !(rest.length === 0 || (rest.length === 2 && rest[0] === '--budget'))) throw new Error(usage);
     const plan = JSON.parse(await readFile(args[0], 'utf8'));
-    const report = await orchestrate(plan, { signal: controller.signal, requireGates, ...(rest[1] ? { budget: await loadBudget(rest[1]) } : {}) });
+    const report = await runMission(plan, { signal: controller.signal, requireGates: options.includes('--require-gates'),
+      recoverAbandoned: options.includes('--recover-abandoned'), ...(rest[1] ? { budget: await loadBudget(rest[1]) } : {}) });
     console.log(JSON.stringify(report, null, 2));
     // Concise human summary on stderr keeps stdout machine-readable.
     if (report.closure?.summary) process.stderr.write(await readFile(report.closure.summary, 'utf8'));
+    const final = report.status === 'refused' ? report.admission : report;
+    process.stderr.write(`Session: ${final.session.state}; next: ${final.session.next}${report.status === 'refused' ? ` (refused before dispatch: ${report.admission.reason})` : ''}\n`);
     process.exitCode = report.status === 'completed' && report.closure?.status === 'closed' ? 0 : report.status === 'interrupted' ? 130 : 1;
   }
 } catch (error) {
