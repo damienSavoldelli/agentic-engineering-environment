@@ -7,6 +7,7 @@ import { validateMissionPlan, validateResult, nextCorrection } from '../../../co
 export { validateResult } from '../../../core/mission-policy.mjs';
 import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
+import { claimEngine } from '../../../core/engine-ownership.mjs';
 import { correlation, metricEvent, observation, opaque } from '../../../observability/metrics.mjs';
 import { performance } from 'node:perf_hooks';
 
@@ -64,6 +65,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     return writes;
   };
   try {
+    await claimEngine(directory, 'programmatic');
     await lock.writeFile(JSON.stringify({ pid: process.pid, runId }));
     let history = '';
     try { history = await readFile(journalPath, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }

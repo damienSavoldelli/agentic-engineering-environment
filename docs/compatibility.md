@@ -29,8 +29,9 @@ separates reported outcomes, resource observations and remaining qualifications.
 
 The following records the validated closure summary supplied for this documentation
 mission, without repeating research or experiments. Versions identify the evaluated
-targets, not currently installed AEE dependencies. These are laboratory observations;
-Paseo and Effect integration into AEE remains planned. This summary adds no new
+targets, not currently installed AEE dependencies. These are laboratory observations.
+Subsequent integration evidence is separate: [INT-06A](../qualification/int06a.md)
+and the synthetic-only [INT-06D workflow](../qualification/int06d.md). This historical summary adds no new
 environment, command-level evidence or qualification beyond the supplied results;
 historical evidence is preserved.
 

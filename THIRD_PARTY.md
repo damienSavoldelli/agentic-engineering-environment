@@ -14,6 +14,13 @@ modifications, intended distribution and required attribution in an inventory ne
 to the component. Include transitive dependencies when dependencies are introduced.
 Local availability alone does not grant redistribution rights.
 
+INT-06D optionally loads existing external `effect@4.2.2` and
+`@effect/sql-sqlite-node@4.2.2`, both MIT per inspected installed metadata. No
+third-party code, dependency tree or lockfile is copied or distributed. These
+packages declare no runtime dependencies beyond the SQLite package’s Effect peer.
+The [component inventory and constraints](orchestration/effect/README.md) describe
+version checks and qualified scope; installation/provisioning remains outside INT-06D.
+
 Check compatibility with Apache-2.0 distribution and all upstream obligations.
 Preserve copyright, license and NOTICE content where required. Vendor license texts
 with distributed material when required; do not relabel upstream material as AEE.

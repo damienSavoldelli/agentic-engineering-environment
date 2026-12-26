@@ -16,7 +16,8 @@
 | INT-06B.4 | Closed at validated local observability scope; 37 passing tests retained: correlated journal metrics, deterministic aggregation and explicit measured receipt boundary; automatic provider usage/quota and Paseo normalization unsupported; [closure](qualification/int06b4.md) |
 | INT-06B.5 | Documentary consolidation complete; unresolved security and operational prerequisites retained without new qualification or investigation; [reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) |
 | INT-06C | Closed at validated local policy/evidence separation scope: reusable contracts, evidence keys/checks and bounded correction decisions consumed by the runner; 22 passing synthetic tests retained on Node.js 22.14.0; all INT-06B reservations preserved; no durable engine qualification; [scope and checks](tests/README.md#int-06c-policy-and-engine-separation) |
-| Remaining INT-06D–E | Planned optional Effect Workflow and installation/distribution/lifecycle; outstanding security and operational qualification requirements remain in force |
+| INT-06D | Experimental optional Effect workflow implemented and locally checked for one synthetic mission; live execution, graphs and corrections remain unqualified |
+| Remaining INT-06E | Planned optional dependency installation/distribution/lifecycle; outstanding security and operational qualification requirements remain in force |
 | INT-07 | Planned representative real-world qualification, including native provider telemetry integration reusing OPT-02/03 mechanisms |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
@@ -42,8 +43,9 @@ and fail-closed. INT-06B.2 is closed at its validated local decision scope, with
 remote enforcement unqualified. INT-06B.3 is closed at its validated local lifecycle
 scope described below. INT-06B.4 is closed at its validated local observability
 scope and INT-06B.5 consolidates documentary evidence only. INT-06C implements the
-reusable policy/evidence boundary within its focused synthetic checks; INT-06D–E
-and all unresolved operational qualifications remain planned.
+reusable policy/evidence boundary within its focused synthetic checks. INT-06D
+implements an experimental synthetic-only workflow; INT-06E and all unresolved
+operational qualifications remain planned.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
 
@@ -130,11 +132,13 @@ live qualification is included. All INT-06B reservations remain unchanged.
 
 ### INT-06D — Optional Effect Workflow integration
 
-Add an optional Effect workflow implementation using the reusable policies and
-evidence logic from INT-06C. Preserve candidate integrity, selective invalidation
-and bounded corrections. Prevent duplicate orchestration. Acceptance requires
-targeted controls for external side-effect reconciliation and failed-activity
-retries, and qualification against the selected unstable workflow/cluster APIs.
+Implemented at the smallest synthetic scope using Effect 4.2.2 and the reusable
+policy/evidence, lifecycle and telemetry modules. [Focused checks](qualification/int06d.md)
+cover SQLite persistence, process death, external receipt reconciliation, controlled
+new attempts and engine exclusion. No failed-activity reset or automatic retry is
+used. Graphs, candidate gates and correction policies are rejected; their existing
+runner guarantees are retained. Live backend composition and broader unstable API
+qualification remain outside this increment.
 
 ### INT-06E — Installation, distribution and lifecycle
 

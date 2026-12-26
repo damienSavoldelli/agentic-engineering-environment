@@ -56,3 +56,22 @@ and telemetry behavior. Unaffected adapter, permission, ledger and metrics unit
 tests were not rerun. No native session, daemon, authentication investigation,
 remote operation, Effect dependency or durable workflow qualification is included;
 INT-06B reservations remain unchanged.
+
+## INT-06D: Optional synthetic Effect workflow
+
+Supply `AEE_EFFECT_SDK_ROOT` pointing to an existing installation containing
+`effect@4.2.2` and `@effect/sql-sqlite-node@4.2.2`, then run:
+
+```sh
+AEE_EFFECT_SDK_ROOT="$EFFECT_INSTALLATION" "$NODE_EXECUTABLE" --test tests/effect-workflow.test.mjs
+```
+
+The executable must support `node:sqlite.backup`; recorded success used Node
+22.22.0 in Node-only mode. No dependency is installed. Without the installation
+variable, six optional integration tests skip explicitly; two dependency/ownership
+checks still run. The eight-test qualified run has no skips and uses only synthetic
+activities, temporary workspaces and a disposable child process. It covers durable
+fresh-process reuse, process death, lock ownership, exact reconciliation, receipt
+recovery without a repeated side effect, input/evidence integrity, cancellation,
+strict results and native independence. See [INT-06D evidence](../qualification/int06d.md)
+for affected native checks, runtime limitations and exclusions.

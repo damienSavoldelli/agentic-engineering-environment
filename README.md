@@ -11,6 +11,7 @@ evidence-driven, cost-aware and progressively adoptable.
 | --- | --- |
 | Core | Shared lifecycle, minimal mission/evidence contracts, proportional delegation and context policy |
 | Orchestration | Imported ORCH-03/04 engine: direct, sequential, parallel and hybrid plans, bounded execution, persistent journals, selective invalidation and resume |
+| Optional durable workflow | Experimental [Effect 4.2.2 workflow](orchestration/effect/README.md): one synthetic mission, SQLite state and reconciled recovery; no live execution |
 | Harnesses | Native Codex and Claude Code subscription adapters; reusable dormant role templates |
 | Methodology | Optional external AIDD Frame / Deliver / Check mapping and synthetic example |
 | Agents | Explorer, Executor, independent Validator and Reviewer profiles; native operation needs no runner |
@@ -39,7 +40,8 @@ INT-06A's structural integration is accepted: explicit backend selection and a
 pinned Paseo SDK binding with recorded synthetic checks. Operational qualification,
 including effective subscription verification, transfers to INT-06B; Paseo execution
 remains unqualified and fail-closed with `verifySubscription` preserved. See
-[current evidence and closure](qualification/int06a.md). Effect integration remains planned.
+[current evidence and closure](qualification/int06a.md). The optional
+[Effect integration](orchestration/effect/README.md) is experimental and synthetic-only.
 AEE remains autonomous, vendor-independent and usable without Paseo, Effect or
 AIDD; the existing runner and direct/native modes remain available. See
 [qualification limits](docs/compatibility.md#int-01int-05-laboratory-qualification)

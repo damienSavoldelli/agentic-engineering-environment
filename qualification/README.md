@@ -12,6 +12,7 @@
   and new packaging-only tests.
 - [Experimental extensions](extensions.md): scoped RTK/Context Mode observations.
 - [INT-06B.3](int06b3.md): local session lifecycle, reconciliation and runner restart guard.
+- [INT-06D](int06d.md): optional synthetic Effect workflow, durable state and reconciled recovery.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,

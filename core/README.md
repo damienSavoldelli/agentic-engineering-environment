@@ -43,7 +43,7 @@ cycle, recheck keys after execution and evidence before final completion, and
 retain backend preflight before reuse and uncertain-execution blocking before
 preflight. These helpers provide neither retries nor exactly-once side effects.
 They use only the Node.js standard library, import no harness or optional backend,
-and do not add another orchestrator. INT-06D remains planned; its engine must reuse
-these rules and the existing lifecycle/security boundaries. All INT-06B
+and do not add another orchestrator. The optional [INT-06D workflow](../orchestration/effect/README.md)
+reuses these rules for one synthetic mission; graphs and corrections are rejected. All INT-06B
 [reservations](../ROADMAP.md#int-06b--security-session-management-and-observability)
 remain in force.

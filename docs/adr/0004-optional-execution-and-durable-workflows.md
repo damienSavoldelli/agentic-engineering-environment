@@ -1,7 +1,9 @@
 # ADR 0004: Optional execution backend and durable workflow engine
 
 Status: Accepted for progressive integration at INT-05 closure (2026-12-26).
-Integration status: Planned; no runtime delivery or production readiness implied.
+Integration status: Progressive delivery; see [INT-06A](../../qualification/int06a.md)
+and experimental synthetic-only [INT-06D](../../qualification/int06d.md). No
+production readiness implied; the decision and historical rationale below are unchanged.
 Complements ADRs 0001–0003; does not supersede them.
 
 ## Context
