@@ -32,6 +32,15 @@ Behavioral qualification is partial; complete development workflows, effective A
 skills, reliable mission/agent telemetry attribution and comparative efficiency
 remain to be qualified. Reported resource readings demonstrate no causal savings.
 
+INT-01–INT-05 research and laboratory qualification inform the accepted
+[integration decision](docs/adr/0004-optional-execution-and-durable-workflows.md):
+Paseo 0.22.4 and Effect 4.2.2 are adopted for progressive, optional integration.
+Their AEE integrations are planned, not implemented or production-qualified.
+AEE remains autonomous, vendor-independent and usable without Paseo, Effect or
+AIDD; the existing runner and direct/native modes remain available. See
+[qualification limits](docs/compatibility.md#int-01int-05-laboratory-qualification)
+and the [INT-06 roadmap](ROADMAP.md#int-06-progressive-integration).
+
 ## Use progressively
 
 Start with [direct/native contracts](orchestration/native/README.md), then opt into
