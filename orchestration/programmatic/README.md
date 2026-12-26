@@ -198,6 +198,18 @@ registers a status line command. `claude-statusline --file F` converts a saved c
 of that input (fractions rounded up) with the file's modification time as `capturedAt`,
 so an unrefreshed copy goes stale; AEE registers nothing and writes no such file. The Agent SDK usage request is
 marked experimental and is not used; no programmatic Claude acquisition is supported.
+
+`python3 scripts/aee.py claude-quota enable --yes` (or `--interactive`) registers the
+AEE capture command as the owner's Claude Code `statusLine`, after preview and consent;
+it refuses an existing custom status line unless `--replace-existing`, backs up the
+settings file privately and `disable --yes` restores the previous value. The capture
+(`quota-snapshot.mjs claude-capture`) keeps only the converted snapshot in a private
+(0700/0600) store, written atomically and only when the reading carries new
+information (higher usage or a newer window): unchanged or lower renders, for example
+from another idle session, never re-date it. Use
+`["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"]` as
+`snapshotCommand`; it returns the stored `capturedAt`, so `maxSnapshotAgeMs` refuses
+stale captures (`--max-age-seconds` refuses them at acquisition too).
 `manual --file F` re-emits an owner-recorded display snapshot labelled `manual`.
 
 Native snapshots carry `source: "native"` and `usedPercent` for both providers;
@@ -241,6 +253,38 @@ the summary on stderr and exits 0 only when closed: a completed run whose closur
 cannot be persisted now exits 1. Each new budget decision (for example a repeated
 refusal) changes the closure and adds a history record. Acceptance is attested by
 structured results, evidence hashes and gates; semantic acceptance is not re-judged.
+
+## Session automation
+
+`node src/cli.js status | wait [--timeout-ms N] | recover [--stopped-confirmed]`
+(from the workspace) and the `session.js` exports operate on the existing private
+journal directory. None dispatches, resumes or retries work, answers permission or
+security prompts, or changes settings. `--require-gates` (option `requireGates`)
+refuses before any lock or dispatch a plan without declared independent checks; with
+gates the runner already proceeds from Deliver to every check automatically.
+
+`status` derives exactly one state and next action from locks, the lifecycle ledger,
+journal and latest closure: `idle` (launch), `active` (wait), `locked-unverified`
+(verify owner), `abandoned` (recover), `reconciliation-required` (reconcile),
+`incomplete` (rerun, reusing valid evidence), `blocked` (owner review) and `closed`
+(stop). Locks now record the owner pid and host. Only a same-host owner whose pid no
+longer exists is provably dead; foreign hosts, unparsable or legacy journal locks and
+a lifecycle lock without a journal lock remain unverified. A reused pid reads as alive
+(safe direction). Truncated metadata is never interpreted.
+
+`wait` re-inspects only on directory change events and returns at the first non-active
+state; a heartbeat (default 30 s) covers owners killed without any file event. Exit 0
+means `closed`, 3 timeout (default one hour), 1 any other stop. `recover` acts only on
+`abandoned`: it atomically moves aside the exact stale journal lock, holds a fresh one,
+re-proves the owner dead on the exact content, removes the lifecycle lock only when it
+names the same dead pid and host (or is legacy-empty) and releases. A lock changed
+meanwhile is restored without replacing a new lock, or kept aside and reported. Native
+children are detached process groups and can outlive a killed runner; with outstanding
+executions recovery therefore refuses unless the owner attests with
+`--stopped-confirmed` that the runner and its children stopped. Those executions then
+become `unknown`, never terminal, so the next run still blocks them until exact
+reconciliation. Recovery adds no journal record; orphaned child processes are not
+detected automatically.
 
 ## Journal, selective invalidation and recovery
 

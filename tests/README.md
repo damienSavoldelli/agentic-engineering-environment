@@ -38,6 +38,12 @@ inconsistent observations, cancellation intent, legacy unfinished-start blocking
 and native guard preservation using private temporary files and synthetic adapters.
 See [INT-06B.3 evidence](../qualification/int06b3.md) for affected runner checks.
 
+`node --test tests/session-automation.test.mjs` checks derived session states and
+next actions, mandatory-gate refusal, event-driven waiting and timeout, live/foreign/
+unparsable lock refusal, dead-owner recovery with and without outstanding executions,
+and that recovery never resumes uncertain work. Synthetic in-process adapters and a
+short-lived local Node process (for a provably dead pid) only; no native CLI or LLM.
+
 `node --test tests/observability.test.mjs` checks deterministic correlation and
 receipt deduplication, unavailable/zero/partial values, quota/context separation,
 private sanitized projections, journal recovery, evidence reuse, duplicate
@@ -107,6 +113,13 @@ status line conversion (duration-keyed windows, rounding, reached limits, identi
 removal, unreliable inputs), manual fallback labelling, provider-capacity reserves,
 passed resets, owner source restrictions and dated exceptions, and the acquisition
 command against a fake app-server driving a runner refusal. No provider is contacted.
+It also covers the Claude store update rule and the status line capture/read modes
+(private atomic writes, identity removal, no re-dating, staleness and permission refusal).
+
+`python3 -m unittest discover -s tests -p claude_quota_test.py` covers `aee.py claude-quota`
+on temporary Claude directories: consent, preview, idempotent enable, exact restoration,
+unrelated-setting preservation, custom/owner-changed conflicts, interactive choices,
+decline, symlink/invalid settings refusal and concurrent native writes.
 
 ## INT-07 deterministic mission closure
 

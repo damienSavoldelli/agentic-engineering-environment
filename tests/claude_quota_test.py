@@ -1,0 +1,135 @@
+"""Synthetic Claude quota status line configuration; temporary Claude directories only."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+NODE = '/usr/bin/env'  # any absolute path: configuration never executes it
+
+
+class ClaudeQuotaConfiguration(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.temp.name) / 'claude'
+        self.dir.mkdir()
+        self.settings = self.dir / 'settings.json'
+        self.settings.write_text('{"theme": "dark", "permissions": {"allow": ["Bash(ls)"]}, "hooks": {}}\n')
+        os.chmod(self.settings, 0o644)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def cli(self, *args, ok=True, stdin=''):
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), 'claude-quota', '--claude-dir', str(self.dir),
+                                 '--node', NODE, *args], capture_output=True, text=True, input=stdin)
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        return result
+
+    def value(self):
+        return json.loads(self.settings.read_text())
+
+    def test_enable_idempotent_disable_restores_and_preserves_unrelated_settings(self):
+        before = self.value()
+        self.assertEqual(json.loads(self.cli('status').stdout)['statusLine'], 'absent')
+        self.assertIn('Consent required', self.cli('enable', ok=False).stderr)
+        self.assertEqual(self.value(), before, 'no consent, no write')
+        plan = json.loads(self.cli('preview').stdout)
+        self.assertEqual(plan['action'], 'enable')
+        self.assertEqual(self.value(), before, 'preview writes nothing')
+        self.assertEqual(json.loads(self.cli('enable', '--yes').stdout)['action'], 'enable')
+        enabled = self.value()
+        self.assertIn('claude-capture --store', enabled['statusLine']['command'])
+        self.assertEqual({k: v for k, v in enabled.items() if k != 'statusLine'}, before)
+        self.assertEqual(self.settings.stat().st_mode & 0o777, 0o644, 'native file mode kept')
+        private = self.dir / 'aee-quota'
+        self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+        for item in private.iterdir():
+            self.assertEqual(item.stat().st_mode & 0o777, 0o600, item.name)
+        self.assertEqual(json.loads(self.cli('enable', '--yes').stdout)['action'], 'none')
+        status = json.loads(self.cli('status').stdout)
+        self.assertTrue(status['upToDate'])
+        self.assertFalse(status['capture']['available'])
+        (private / 'claude.json').write_text('{}')
+        self.assertEqual(json.loads(self.cli('disable', '--yes').stdout)['action'], 'restore')
+        self.assertEqual(self.value(), before)
+        self.assertFalse((private / 'claude.json').exists(), 'quota data removed on disable')
+        self.assertEqual(json.loads(self.cli('disable', '--yes').stdout)['action'], 'none')
+
+    def test_custom_status_line_conflict_refused_unless_explicitly_replaced_then_restored(self):
+        custom = {'type': 'command', 'command': 'my-statusline.sh'}
+        self.settings.write_text(json.dumps({'statusLine': custom, 'theme': 'dark'}))
+        raw = self.settings.read_bytes()
+        self.assertIn('Existing custom statusLine', self.cli('enable', '--yes', ok=False).stderr)
+        self.assertIn('Existing custom statusLine', self.cli('preview', ok=False).stderr)
+        self.assertEqual(self.settings.read_bytes(), raw)
+        self.assertEqual(json.loads(self.cli('enable', '--yes', '--replace-existing').stdout)['action'], 'replace')
+        backups = list((self.dir / 'aee-quota').glob('settings.backup-*.json'))
+        self.assertEqual([b.read_bytes() for b in backups], [raw])
+        self.cli('disable', '--yes')
+        self.assertEqual(self.value(), {'statusLine': custom, 'theme': 'dark'})
+
+    def test_owner_change_after_enable_is_an_unresolved_conflict(self):
+        self.cli('enable', '--yes')
+        changed = dict(self.value(), statusLine={'type': 'command', 'command': 'other'})
+        self.settings.write_text(json.dumps(changed))
+        self.assertIn('changed since AEE enabled', self.cli('disable', '--yes', ok=False).stderr)
+        self.assertIn('changed since AEE enabled', self.cli('enable', '--yes', ok=False).stderr)
+        self.assertEqual(self.value(), changed)
+        removed = {k: v for k, v in changed.items() if k != 'statusLine'}
+        self.settings.write_text(json.dumps(removed))
+        self.assertEqual(json.loads(self.cli('disable', '--yes').stdout)['action'], 'forget')
+        self.assertEqual(self.value(), removed, 'nothing resurrected')
+
+    def test_interactive_choices_and_decline(self):
+        before = self.settings.read_bytes()
+        self.assertIn('Skipped', self.cli('--interactive', stdin='p\ns\n').stdout)
+        self.assertIn('No change made', self.cli('--interactive', stdin='e\nno\n').stdout)
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.cli('--interactive', stdin='d\n')
+        self.assertTrue(json.loads(self.cli('status').stdout)['declined'])
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.cli('--interactive', stdin='e\nyes\n')
+        status = json.loads(self.cli('status').stdout)
+        self.assertTrue(status['upToDate'])
+        self.assertFalse(status['declined'], 'explicit enable supersedes the decline')
+        self.assertIn('--interactive replaces', self.cli('--interactive', 'status', ok=False).stderr)
+
+    def test_unsafe_native_files_refused(self):
+        target = Path(self.temp.name) / 'real.json'
+        target.write_text('{}')
+        self.settings.unlink()
+        self.settings.symlink_to(target)
+        self.assertIn('symbolic link', self.cli('enable', '--yes', ok=False).stderr)
+        self.settings.unlink()
+        self.settings.write_text('[]')
+        self.assertIn('JSON object', self.cli('enable', '--yes', ok=False).stderr)
+        self.assertIn('require claude-quota', subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), 'status', '--yes'],
+                                                            capture_output=True, text=True).stderr)
+
+    def test_created_settings_removed_and_menu_reports_conflicts(self):
+        self.settings.unlink()
+        self.cli('enable', '--yes')
+        self.cli('disable', '--yes')
+        self.assertFalse(self.settings.exists(), 'settings file created by AEE removed when empty')
+        self.settings.write_text(json.dumps({'statusLine': {'type': 'command', 'command': 'mine'}}))
+        out = self.cli('--interactive', stdin='p\ne\ns\n').stdout
+        self.assertEqual(out.count('Conflict: Existing custom statusLine'), 2)
+        self.assertIn('Skipped', out)
+
+    def test_concurrent_native_write_is_refused(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import claude_quota
+        paths = claude_quota.Paths(self.dir)
+        original, value = claude_quota.read_settings(paths)
+        self.settings.write_text('{"theme": "light"}')
+        with self.assertRaises(claude_quota.Conflict):
+            claude_quota._write_settings(paths, original, value)
+        self.assertEqual(self.value(), {'theme': 'light'})
+
+
+if __name__ == '__main__':
+    unittest.main()

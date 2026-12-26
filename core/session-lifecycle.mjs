@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 
 const states = ['running', 'unknown', 'cancel-requested', 'succeeded', 'failed', 'cancelled'];
 const terminal = state => ['succeeded', 'failed', 'cancelled'].includes(state);
@@ -34,6 +35,9 @@ export async function openSessionLifecycle(directory) {
   let lock;
   try { lock = await open(lockPath, 'wx', 0o600); }
   catch { throw new Error('session lifecycle locked; reconcile ownership before stale-lock recovery'); }
+  // Owner metadata lets a host prove a same-host owner dead; it is not evidence of child termination.
+  try { await lock.writeFile(JSON.stringify({ pid: process.pid, host: hostname() })); await lock.sync(); }
+  catch (error) { await lock.close(); await rm(lockPath); throw error; }
   let journal, closed = false, poisoned = false, queue = Promise.resolve();
   const records = new Map(), executions = new Set();
   try {
