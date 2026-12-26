@@ -101,3 +101,12 @@ normalization, the observed B overrun (validation refused at 8/8), phase reserve
 time reserves, invalid/stale/reset snapshots and correction allowance, owner overrides,
 and actual runner refusal before reservation/dispatch with journaled baseline reuse.
 Synthetic snapshots and adapters only; no quota, provider or native CLI is queried.
+
+## INT-07 deterministic mission closure
+
+`node --test tests/mission-closure.test.mjs tests/budget-gate.test.mjs` covers
+automatic runner closure from verified results and gate verdicts, idempotent rerun
+without re-dispatch, preserved history after evidence changes, blocked gates,
+failures with unreconciled execution, incomplete/stale aggregation, budget refusal
+summaries, usage separation from synthetic receipts and fail-closed persistence.
+Synthetic adapters only; no model call generates the closure.

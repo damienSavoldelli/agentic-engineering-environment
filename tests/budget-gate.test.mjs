@@ -112,6 +112,9 @@ test('runner enforces admission before reservation and dispatch, and journals de
   assert.equal(report.status, 'failed');
   assert.match(report.error.message, /budget refused validation: fiveHour: validation budget exhausted \(8\/8\)/);
   assert.deepEqual(dispatched, ['deliver'], 'the refused gate is never dispatched');
+  const closure = JSON.parse(await readFile(report.closure.record, 'utf8'));
+  assert.equal(closure.status, 'blocked');
+  assert.deepEqual([closure.budget.refused, closure.budget.lastRefusal.mission, closure.run.stopReason], [1, 'validator', 'budget']);
   const journal = (await readFile(path.join(cwd, '.orchestration/journal.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
   assert.deepEqual(journal.filter(e => e.type === 'budget').map(e => [e.id, e.decision.admit]), [['deliver', true], ['validator', false]]);
   assert.equal(journal.filter(e => e.type === 'start' && e.id === 'validator').length, 0, 'no execution reserved for a refused dispatch');

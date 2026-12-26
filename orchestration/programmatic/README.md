@@ -177,6 +177,36 @@ integer percentages have unresolved rounding; reserves should absorb one point p
 dispatch. Concurrent missions are admitted against independent snapshots without
 reserving in-flight consumption; use `concurrency: 1` or larger reserves to bound it.
 
+## Deterministic mission closure
+
+After every run the runner closes the mission with the
+[closure rules](../../core/mission-closure.mjs), without any dispatch or model call.
+Closure aggregates this run's records, rechecking evidence hashes and reuse keys,
+the independent gate verdicts on the current Deliver candidate, journaled budget
+decisions and journal usage receipts of the same plan and workspace (budget and
+usage include earlier runs of that plan, including superseded executions). Status is `closed` only when the run completed,
+every mission is completed and current and every declared gate passed; `blocked`
+when a result or gate is blocked, execution is unreconciled or the run stopped on
+budget/failure; otherwise `incomplete` (missing, stale or interrupted). Reasons are
+explicit. Plans without gates may close, with that recorded as a reason.
+
+Usage receipts are separated into `execution`, `validation` (gate missions),
+`coordination` (runner context) and `unattributed` (missions outside the plan);
+each is `unavailable` without receipts, as with the delivered adapters; the runner
+emits no runner-context receipts, so `coordination` is currently always unavailable.
+Content has no timestamps, run identifiers, local paths or free-text result summaries
+(summaries remain in the report and journal) and is fingerprinted, so identical
+evidence produces the same closure. `<journal>/closure/<fingerprint>.json` and
+`.md` are immutable history written atomically; `latest.json` is replaced
+atomically. A rerun reuses valid evidence without re-dispatch and reuses an
+identical record; a conflicting record fails closed (`report.closure.status:
+error`). Interrupted writes leave only ignored temporary files; rerun to recover.
+The report carries `closure` (status, fingerprint, reasons, files); the CLI prints
+the summary on stderr and exits 0 only when closed: a completed run whose closure
+cannot be persisted now exits 1. Each new budget decision (for example a repeated
+refusal) changes the closure and adds a history record. Acceptance is attested by
+structured results, evidence hashes and gates; semantic acceptance is not re-judged.
+
 ## Journal, selective invalidation and recovery
 
 The default private `.orchestration/journal.jsonl` persists starts, outcomes,
