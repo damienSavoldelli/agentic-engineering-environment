@@ -59,3 +59,32 @@ in the interval, not zero consumption or successful attribution.
 Remove activation by stopping explicit calls; no hooks or global settings were
 installed. Retain/delete private sidecars according to the mission's retention
 policy. Never delete or rewrite a native ledger to fix attribution.
+
+## Availability diagnosis
+
+Check layers in order with bounded, local metadata reads. Use the actual installed
+AIDD version's procedures; do not assume a hook registered for one harness fires
+in another. Diagnostic read authorization does not authorize ingestion or consent
+changes. Keep paths, identities, consent records and raw usage private.
+
+| Layer | Required evidence and failure distinction |
+| --- | --- |
+| Installation | Native AIDD CLI/helper version and supported interface; copied AEE telemetry resources are not a collector |
+| Activation | Applicable native hook/explicit ingestion entry point and selected harness; hook presence alone does not establish invocation |
+| Consent | Native project consent/configuration resolves to the actual clone identity; do not grant, repair or bypass it implicitly |
+| Ingestion | Native reader supports the observed event format and has consumed eligible events; roots/offset metadata alone is not a ledger receipt |
+| Ledger availability | Resolved native ledger directory, UTC partition/date, existing rows and covered interval; absence is unavailable, not zero |
+| Attribution | Actual-thread prospective declaration and matching response evidence; successful declaration does not create usage rows |
+
+For a missing ledger, distinguish an uninvoked hook from a reader that ran but
+produced no eligible rows. Inspect only relevant configuration, native ingestion
+code and bounded metadata before assigning ownership. If diagnosis cannot establish
+why an invocation failed, retain that uncertainty instead of blaming a provider or
+changing AEE. Reuse native ingestion under separate authorization; never replace it
+with an AEE collector, fabricate a partition or backdate declarations.
+
+At mission entry record available / unavailable / not authorized with evidence and
+the exact external action needed. If telemetry is an acceptance prerequisite,
+stop that qualification; independent authorized work can continue with the gap
+explicit. The [INT-07C/D diagnosis](../../qualification/int07cd.md) records the
+observed installed-version findings without extending earlier attribution claims.

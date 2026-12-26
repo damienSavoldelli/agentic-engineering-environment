@@ -67,6 +67,9 @@ hash conflicts. Keep requested configuration files free of credentials.
 
 ## Progressive adoption and instruction conflicts
 
+For global/local selection, minimal native references, explicit overrides and
+activation/update/rollback diagnostics, follow [progressive native adoption](native-adoption.md).
+
 1. Start a scoped direct mission using `.aee/kit/templates/missions/native.md` and a
    role from `.aee/kit/agents/`. Read only the component docs needed for the mission.
 2. For native multi-agent work, use the [native guide](../../orchestration/native/README.md).

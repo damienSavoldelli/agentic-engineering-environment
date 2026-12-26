@@ -1,5 +1,23 @@
 # Native mission contract
 
+## Entry gate — before exploration or delegation
+
+- Check supplied blockers and required operational prerequisites using the smallest
+  current evidence. Record ready / blocked / unknown, source revision and next action.
+- If a required prerequisite is blocked or unknown, stop dependent work immediately;
+  return the blocker and exact corrective action. Continue only explicitly independent
+  authorized work. Do not manufacture an implementation task to keep working.
+- For selected telemetry, check authorization, native consent, ingestion and ledger
+  availability separately. When supported and authorized, declare the actual thread's
+  task/worktree at entry using the [existing utility](../../observability/telemetry/README.md).
+  Record declared / unavailable / not authorized with reason. A declaration is
+  prospective attribution, not proof of collection; no retroactive or parent binding.
+- Select only relevant current sections. Bound reads/search output by section or line
+  range; narrow truncated reads rather than replaying a whole document. Reuse accepted
+  decisions and unchanged fingerprinted evidence within their recorded scope.
+
+## Scoped execution
+
 - Outcome and authorized scope:
 - Harness selected explicitly by owner; model/effort remain owner-controlled:
 - Role: direct / Explorer / Executor / Validator / Reviewer:
@@ -14,3 +32,6 @@
 Use [profiles](../../agents/README.md) directly in a native session or native
 multi-agent mission. The programmatic runner is optional. No field grants authority.
 Independent checks receive the same frozen candidate and no peer report.
+Entry checks do not replace applicable independent Validator/Reviewer gates. Reuse
+native AIDD entry/workflow instructions when selected; record their outcome here
+instead of duplicating them or starting a second orchestration/telemetry mechanism.

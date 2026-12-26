@@ -29,6 +29,11 @@ for unrelated files. There is no purge command.
 
 ## Diagnostics and failure recovery
 
+For activation versus installation and global/project selection diagnostics, use
+the [native adoption procedure](native-adoption.md#diagnose-before-qualification).
+For missing native daily ledgers, use the [telemetry availability diagnosis](../../observability/telemetry/README.md#availability-diagnosis)
+before attributing any consumption or changing configuration.
+
 | Symptom | Action |
 | --- | --- |
 | Invalid configuration | Use exactly the keys and types in the [reference](installation-configuration.md); booleans are JSON booleans |

@@ -8,6 +8,13 @@ A direct native Codex or Claude Code mission can use the
 agent mechanism only when independence or useful parallel work justifies it.
 Do not launch a coordinator LLM merely to apply deterministic transitions.
 
+Start with the contract's entry gate: check known blockers before broad reads or
+agent launches. Record telemetry availability and any supported, authorized
+prospective declaration at entry. Missing telemetry blocks telemetry-dependent
+qualification, while independent authorized work can continue with the limitation
+visible. Use bounded current sections and fingerprinted prior evidence; a manual
+contract records obligations but does not enforce them as runtime code.
+
 For gated work: finish Frame, deliver a frozen candidate manifest/commit, and give
 independent Validator and Reviewer fresh contexts with the same candidate and
 criteria. Keep reports separate; neither reads the other's report. Consolidate
