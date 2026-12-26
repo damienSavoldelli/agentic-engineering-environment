@@ -21,6 +21,7 @@
 - [INT-06E](int06e.md): closed at validated local global/project installation, selection migration, optional pinned manifest lifecycle and runtime detection scope.
 - [INT-07 observability/readiness](int07-readiness.md): bounded post-consent ingestion, coverage diagnostics and prepared benchmark; full telemetry and comparable quota measurements remain open.
 - [INT-07C/D](int07cd.md): native telemetry diagnosis, mission-entry corrections and progressive adoption; operational qualification remains partial.
+- [INT-07 context](int07-context.md): compact deterministic runner envelope, referenced shared role rules and measured serialized sizes; tokens/quota not measured.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,

@@ -6,6 +6,7 @@ import { resolveAdapter, executionBackend, resultSchema, validateExecution } fro
 import { validateMissionPlan, validateResult, nextCorrection } from '../../../core/mission-policy.mjs';
 export { validateResult } from '../../../core/mission-policy.mjs';
 import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
+import { buildMissionEnvelope } from '../../../core/mission-contract.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { claimEngine } from '../../../core/engine-ownership.mjs';
 import { buildClosure, budgetSummary, usageByCategory, persistClosure } from '../../../core/mission-closure.mjs';
@@ -164,10 +165,11 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id
           ? correctionFeedback : [];
-        const prompt = JSON.stringify({ mission: m, inputEvidence: await snapshot(cwd, m.inputs),
-          ...(plan.correction?.checks.includes(m.id) ? { candidateEvidence: done.get(plan.correction.deliver).evidence } : {}),
-          dependencyResults: m.dependsOn.map(id => ({ id, result: done.get(id).result, evidence: done.get(id).evidence })), correctionFeedback: feedback,
-          instructions: 'Perform this mission using the existing native configuration and any methodology explicitly required by the mission. Do not spawn or delegate additional agent sessions. Do not select or change model or reasoning effort. Do not bypass approvals or change permissions. No remote operations, publication, push, paid API, or fallback. Return only the specified structured result. Completed requires all declared output files. Report blocked if acceptance cannot be met.', resultSchema });
+        // Compact deterministic envelope; native CLIs enforce the result schema out of band.
+        const prompt = JSON.stringify(buildMissionEnvelope({ mission: m, inputEvidence: await snapshot(cwd, m.inputs),
+          dependencies: m.dependsOn.map(id => ({ id, result: done.get(id).result, evidence: done.get(id).evidence })),
+          candidateId: plan.correction?.checks.includes(m.id) ? plan.correction.deliver : undefined, correctionFeedback: feedback,
+          resultSchema: executionBackend(m) === 'native' && !Object.hasOwn(adapters, m.adapter) ? undefined : resultSchema }));
         const remaining = typeof adapter.identity === 'function' ? plan.timeoutMs - (Date.now() - started) : plan.timeoutMs;
         if (remaining <= 0) throw Object.assign(new Error('mission timeout during execution preflight'), { code: 'AEE_TIMEOUT' });
         acceptingObservations = true;

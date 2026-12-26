@@ -110,3 +110,8 @@ without re-dispatch, preserved history after evidence changes, blocked gates,
 failures with unreconciled execution, incomplete/stale aggregation, budget refusal
 summaries, usage separation from synthetic receipts and fail-closed persistence.
 Synthetic adapters only; no model call generates the closure.
+
+`node --test tests/mission-contract.test.mjs` checks the deterministic compact runner
+envelope: single candidate fingerprint, excluded harness fields, preserved mandatory
+instructions and schema embedding only when not natively enforced. See
+[INT-07 context](../qualification/int07-context.md).

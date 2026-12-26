@@ -21,3 +21,11 @@ Apply [delegation/context policy](core/policies/delegation.md) when coordinating
 
 Human references when needed: [contributing](CONTRIBUTING.md),
 [security](SECURITY.md), [architecture](docs/architecture.md).
+
+### Git attribution
+
+- Do not add Co-authored-by trailers.
+- Do not add AI-generated attribution to commits or pull requests.
+- Preserve the owner's configured Git identity.
+- Do not modify Git author configuration.
+- Apply these rules to all agents and subagents.

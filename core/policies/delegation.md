@@ -16,6 +16,16 @@ Use inherited context for tightly coupled work when its benefit exceeds irreleva
 or sensitive context exposure. If the harness cannot isolate context or permissions,
 state that limitation instead of claiming isolation.
 
+State shared instructions once and reference them where the harness reliably reads the
+target; embed them only in self-contained harness profiles. Do not repeat AEE, AIDD or
+native instructions the harness already loads. Pass evidence as path + SHA-256
+references, not repeated full reports.
+
+A targeted correction may resume the author's own session when the harness supports
+it. After correction, a check may resume the same Validator/Reviewer session only to
+re-inspect the new frozen candidate against its full assigned scope; prior findings
+guide but do not limit it. It reads no peer report and never reuses an author session. The runner starts fresh sessions.
+
 Reread documents when their fingerprint/content changed, authority is uncertain,
 contradictions matter or a new scoped instruction applies. Matching loaded content
 or revision can justify reuse. A filename, branch name or summary alone cannot.

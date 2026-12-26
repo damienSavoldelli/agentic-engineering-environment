@@ -6,6 +6,10 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07: compact deterministic runner mission envelope (each fact once, candidate by
+  reference, schema only when not natively enforced), shared role rules referenced
+  once, session-reuse/evidence-reference policy and a Git attribution rule for all
+  agents. Serialized native envelopes 16.2% smaller in bytes; tokens and quota unmeasured.
 - INT-07: deterministic mission closure in the programmatic runner: aggregated
   verified results, independent gate verdicts, budget decisions and separated usage
   receipts; explicit closed/incomplete/blocked status, fingerprinted idempotent
