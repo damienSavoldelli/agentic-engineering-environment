@@ -87,3 +87,14 @@ become stale; no atomic observation-and-submit protocol, exactly-once side effec
 power-loss qualification or quota-savings measurement is claimed. Evidence validity
 and correction policy remain with the existing runner. Effect Workflow is untouched.
 See [qualification](../qualification/int06b3.md).
+
+## INT-06B.4 observation metadata
+
+New persisted rows also contain an allowlisted `telemetry` object with fixed
+operation (`reserve`, `complete`, `interrupt`, `cancel-requested`, `reconcile`) and
+UTC timestamp. Public method return values retain the original record schema.
+Reopening validates this metadata and accepts legacy rows without it. Older ledger
+readers cannot reopen new rows; use the current implementation for recovery.
+No state transition or cancellation guarantee changes. The
+[read-only metrics projection](../observability/metrics.md) counts these operations
+separately from execution outcomes; missing legacy metadata stays unavailable.

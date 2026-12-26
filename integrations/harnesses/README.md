@@ -35,3 +35,11 @@ INT-06B.3 adds a [harness-independent session ledger](../../core/session-lifecyc
 used by the runner to reserve execution and block uncertain retries. Existing native
 and Paseo adapters and permission helpers are unchanged. Cancellation is recorded as
 intent; no Paseo remote lifecycle binding or termination guarantee is added.
+
+INT-06B.4 adds an optional execution-bound `observe(receipt)` callback to the
+programmatic adapter invocation. Trusted integrations may await it to persist
+allowlisted measured metadata in the existing journal. No result-schema or
+permission change is introduced. Native timeout errors now carry a fixed timeout
+code. Delivered adapters do not assume usage/quota fields or provider response
+identities; optional Paseo normalization remains unsupported by the qualified
+pinned contract. See [receipt semantics](../../observability/metrics.md).

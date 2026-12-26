@@ -27,3 +27,10 @@ reservations, persistence recovery, exact-execution reconciliation, uncertain an
 inconsistent observations, cancellation intent, legacy unfinished-start blocking
 and native guard preservation using private temporary files and synthetic adapters.
 See [INT-06B.3 evidence](../qualification/int06b3.md) for affected runner checks.
+
+`node --test tests/observability.test.mjs` checks deterministic correlation and
+receipt deduplication, unavailable/zero/partial values, quota/context separation,
+private sanitized projections, journal recovery, evidence reuse, duplicate
+prevention, reconciliation, retry and cancellation intent using synthetic adapters.
+No provider, daemon or native CLI is launched. See
+[INT-06B.4 evidence](../qualification/int06b4.md).

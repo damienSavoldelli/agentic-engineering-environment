@@ -42,7 +42,12 @@ export async function openSessionLifecycle(directory) {
     try { history = await readFile(journalPath, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (history && !history.endsWith('\n')) throw new Error('incomplete session metadata; manual recovery required');
     for (const line of history.split('\n').filter(Boolean)) {
-      const record = JSON.parse(line), previous = records.get(record.missionId);
+      const row = JSON.parse(line);
+      const { telemetry, ...record } = row;
+      if (telemetry !== undefined && (!exact(telemetry, ['operation', 'at']) ||
+          !['reserve', 'complete', 'interrupt', 'cancel-requested', 'reconcile'].includes(telemetry.operation) ||
+          typeof telemetry.at !== 'string' || !Number.isFinite(Date.parse(telemetry.at)))) throw new Error('invalid lifecycle telemetry');
+      const previous = records.get(record.missionId);
       if (!transition(previous, record) || (previous?.executionId !== record.executionId && executions.has(record.executionId))) {
         throw new Error('inconsistent session metadata; manual recovery required');
       }
@@ -67,9 +72,9 @@ export async function openSessionLifecycle(directory) {
     queue = task.catch(() => {});
     return task;
   };
-  const save = async record => {
+  const save = async (record, operation) => {
     if (!transition(records.get(record.missionId), record)) throw new Error('invalid session transition');
-    try { await journal.writeFile(JSON.stringify(record) + '\n'); await journal.sync(); }
+    try { await journal.writeFile(JSON.stringify({ ...record, telemetry: { operation, at: new Date().toISOString() } }) + '\n'); await journal.sync(); }
     catch { poisoned = true; throw new Error('session persistence uncertain; execution blocked'); }
     records.set(record.missionId, Object.freeze(record));
     return record;
@@ -89,21 +94,21 @@ export async function openSessionLifecycle(directory) {
         throw new Error('provider session already reserved; reconciliation required');
       }
       return save({ missionId, executionId: randomUUID(), executionKey, providerSessionId,
-        state: 'running', cancellationRequested: false });
+        state: 'running', cancellationRequested: false }, 'reserve');
     }),
     // Only a validated adapter return confirms local completion; errors never do.
     complete: executionId => serialize(() => {
       const record = current(executionId);
       if (!['running', 'cancel-requested'].includes(record.state)) throw new Error('completion requires a current execution');
-      return save({ ...record, state: 'succeeded' });
+      return save({ ...record, state: 'succeeded' }, 'complete');
     }),
     interrupt: (executionId, cancellationRequested = false) => serialize(() => {
       if (typeof cancellationRequested !== 'boolean') throw new Error('invalid cancellation flag');
       const record = current(executionId);
-      return save({ ...record, state: 'unknown', cancellationRequested: record.cancellationRequested || cancellationRequested });
+      return save({ ...record, state: 'unknown', cancellationRequested: record.cancellationRequested || cancellationRequested }, 'interrupt');
     }),
     requestCancellation: executionId => serialize(() => save({ ...current(executionId),
-      state: 'cancel-requested', cancellationRequested: true })),
+      state: 'cancel-requested', cancellationRequested: true }, 'cancel-requested')),
     // Observation is trusted host evidence for this exact execution, not a status
     // inferred from a transport timeout, daemon idle state or missing agent.
     reconcile: (executionId, observe) => serialize(async () => {
@@ -116,7 +121,7 @@ export async function openSessionLifecycle(directory) {
         states.includes(observation.state) && observation.state !== 'cancel-requested' &&
         (observation.state !== 'cancelled' || record.cancellationRequested);
       const state = matched ? observation.state : 'unknown';
-      return save({ ...record, state: state === 'running' && record.cancellationRequested ? 'cancel-requested' : state });
+      return save({ ...record, state: state === 'running' && record.cancellationRequested ? 'cancel-requested' : state }, 'reconcile');
     }),
     close: async () => {
       await queue;

@@ -13,8 +13,10 @@
 | INT-06B.1 | Closed, partially qualified: controlled environment preparation and verifier/session binding implemented; 21 synthetic tests and 8 disposable experimental tests recorded; operational authentication provenance unresolved; [closure](qualification/int06b1.md) |
 | INT-06B.2 | Closed at validated local scope: exact single-use business permission decisions and synthetically verified Paseo denial routing; remote enforcement, native approvals and atomic SDK session binding remain unqualified; [closure](qualification/int06b2.md) |
 | INT-06B.3 | Closed at validated local lifecycle scope: shared-ledger duplicate prevention and runner restart protection; remote observation, resume and cancellation unimplemented; Paseo disabled and fail-closed; [closure](qualification/int06b3.md) |
-| Remaining INT-06B–E | Planned remaining security/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
-| INT-07 | Planned representative real-world qualification |
+| INT-06B.4 | Closed at validated local observability scope; 37 passing tests retained: correlated journal metrics, deterministic aggregation and explicit measured receipt boundary; automatic provider usage/quota and Paseo normalization unsupported; [closure](qualification/int06b4.md) |
+| INT-06B.5 | Documentary consolidation complete; unresolved security and operational prerequisites retained without new qualification or investigation; [reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) |
+| Remaining INT-06C–E | Planned policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle; outstanding security and operational qualification requirements remain in force |
+| INT-07 | Planned representative real-world qualification, including native provider telemetry integration reusing OPT-02/03 mechanisms |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
 | Candidates | Mistral Vibe, OpenCode and alternative methodologies; no implementation commitment |
@@ -37,7 +39,9 @@ structurally accepted; INT-06B.1 is closed as partially qualified. Operational
 Paseo authentication provenance remains unresolved and execution stays disabled
 and fail-closed. INT-06B.2 is closed at its validated local decision scope, with
 remote enforcement unqualified. INT-06B.3 is closed at its validated local lifecycle
-scope described below; remaining stages remain planned.
+scope described below. INT-06B.4 is closed at its validated local observability
+scope and INT-06B.5 consolidates documentary evidence only; remaining stages and
+all unresolved operational qualifications remain planned.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
 
@@ -88,9 +92,25 @@ Effect Workflow is implemented. Paseo remains operationally disabled and
 fail-closed. All recorded evidence and reservations are preserved without rerunning
 tests or reopening investigations. See [closure and reservations](qualification/int06b3.md).
 
+INT-06B.4 is closed at its validated local observability scope, preserving all
+37 passing tests without rerunning them. It implements local observability using
+the existing runner journal and lifecycle ledger: opaque execution correlation, role/harness separation, elapsed
+time, reuse/prevention/retry events, and deterministic sanitized mission summaries.
+Explicit measured receipts support tokens, quota snapshots, decisions and human
+intervention events; no delivered adapter yet supplies those receipts. No quota
+savings or remote coverage is claimed. See [closure and recorded checks](qualification/int06b4.md).
+
+INT-06B.5 is consolidated as documentary evidence only. The unresolved effective
+subscription route, containment/mutation protection, native permission enforcement,
+Claude parity, exact-execution remote lifecycle evidence, provider telemetry and
+dependency/isolation requirements remain reservations, not completed capabilities.
+Paseo stays optional, operationally disabled and fail-closed. No investigation,
+experiment or operational activation is reopened by this closure. See the
+[consolidated prerequisites](qualification/int06b4.md#int-06b5-documentary-consolidation).
+
 Remote lifecycle qualification and event-driven waiting remain planned.
-Normalize and persist usage metadata separately from mission results, including
-when daemon usage data disappears. Address relevant dependency audit and isolation
+Automatic provider usage normalization and persistence when daemon data disappears
+remain unsupported. Address relevant dependency audit and isolation
 risks, including the unqualified Claude permission parity. Acceptance requires
 targeted evidence for these controls; laboratory demonstrations alone are insufficient.
 
@@ -122,6 +142,20 @@ backends do not become native installation prerequisites.
 Evaluate quality, security, reliability, subscription quotas, execution time and
 human supervision on representative missions. Record versions, environments and
 limits; no production readiness or causal quota saving is established today.
+
+Native provider telemetry integration is an INT-07 real-world qualification
+objective. Reuse existing OPT-02/03 native collection, consent, ledgers and explicit
+prospective declarations; do not introduce a competing collector or infer child
+bindings. Qualify exact response-to-mission/execution/agent correlation and safe
+receipt normalization into existing summaries. Preserve unavailable/zero and
+measured/estimated distinctions, overlapping token categories, context-window versus
+cumulative usage, and tokens versus explicitly available subscription snapshots.
+Delivered adapters do not yet provide those receipts. Comparative efficiency and
+quota savings require actual comparable evidence; this documentary assignment
+provides no implementation, test, live-session or activation authorization. All
+outstanding security and operational prerequisites remain applicable. See the
+[INT-06B.5 reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) and
+[existing OPT evidence](qualification/opt-telemetry.md).
 
 ## Shared Runtime & Framework Integration
 

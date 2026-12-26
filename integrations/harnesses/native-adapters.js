@@ -42,7 +42,7 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     child.once('close', code => {
       if (failure) kill('SIGKILL');
       cleanup();
-      if (failure) reject(new Error(failure));
+      if (failure) reject(Object.assign(new Error(failure), { code: failure === 'timeout' ? 'AEE_TIMEOUT' : 'AEE_EXECUTION_FAILED' }));
       else if (code !== 0) reject(new Error(`CLI exited with code ${code}`));
       else resolve({ stdout, stderr });
     });
@@ -66,7 +66,7 @@ export function nativeAdapter(kind, { run = processRun } = {}) {
       if (state.loggedIn !== true || state.authMethod !== 'claude.ai') throw new Error('subscription authentication not verified');
     }
     const remaining = timeoutMs - (Date.now() - started);
-    if (remaining <= 0) throw new Error('timeout');
+    if (remaining <= 0) throw Object.assign(new Error('timeout'), { code: 'AEE_TIMEOUT' });
     const execution = { ...options, timeoutMs: remaining, input: prompt };
     if (kind === 'codex') {
       await run('codex', ['exec', '--output-schema', schemaPath, '--output-last-message', outputPath, '-'], execution);

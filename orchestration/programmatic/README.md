@@ -168,3 +168,14 @@ Verify a previous runner and its children are stopped before manually removing a
 stale lock. Corrupt/truncated journals fail closed; preserve a private copy and
 recover only a reviewed complete prefix. Do not delete journals or edit correction
 policies to evade exhausted budgets. See [reused evidence](../../qualification/orchestration.md).
+
+## Local execution metrics
+
+INT-06B.4 attaches allowlisted correlation and monotonic elapsed measurements to
+existing journal events. New private journal directories use 0700. Existing
+permissions and trusted parents remain the host's responsibility. The strict result
+schema and lifecycle guarantees are unchanged. Optional trusted `roles` labels and
+execution-bound async `observe(receipt)` adapter callbacks support explicit measured
+receipts; await callbacks before returning. Delivered native/Paseo adapters do not
+supply usage/quota receipts. [Metrics documentation](../../observability/metrics.md)
+describes read-only summaries, unavailable fields, deduplication and recovery.

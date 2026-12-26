@@ -4,6 +4,8 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveAdapter, executionBackend, resultSchema, validateExecution } from './adapters.js';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
+import { correlation, metricEvent, observation, opaque } from '../../../observability/metrics.mjs';
+import { performance } from 'node:perf_hooks';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const exact = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
@@ -67,8 +69,11 @@ async function validEvidence(root, evidence) {
   try { return JSON.stringify(await snapshot(root, evidence.map(e => e.path))) === JSON.stringify(evidence); } catch { return false; }
 }
 
-export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {} } = {}) {
+export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {} } = {}) {
   validatePlan(plan);
+  for (const [id, role] of Object.entries(roles)) {
+    if (!plan.missions.some(m => m.id === id) || !['executor', 'explorer', 'reviewer', 'validator', 'unspecified'].includes(role)) throw new Error('invalid telemetry role');
+  }
   const resolvedAdapters = new Map(plan.missions.map(m => [m.id, resolveAdapter(m, { adapters, paseo, validate: validateResult })]));
   cwd = await realpath(cwd);
   // Validate declared paths before any CLI is launched, including missing output files.
@@ -76,7 +81,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     if (path.isAbsolute(file) || path.normalize(file) !== file || file === '..' || file.startsWith(`..${path.sep}`)) throw new Error('invalid declared path');
   }
   const directory = path.resolve(cwd, journalDir);
-  await mkdir(directory, { recursive: true });
+  await mkdir(directory, { recursive: true, mode: 0o700 });
   const lockPath = path.join(directory, 'lock');
   let lock;
   try { lock = await open(lockPath, 'wx', 0o600); } catch { throw new Error('journal locked; verify no runner is active before removing a stale lock'); }
@@ -94,9 +99,15 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
   const running = new Map();
   let writes = Promise.resolve();
   const journalPath = path.join(directory, 'journal.jsonl');
-  const emit = event => {
+  let telemetrySequence = 0;
+  const runStarted = performance.now();
+  const contextFor = (m, execution) => correlation({ runId, ...(m ? { missionId: hash(JSON.stringify({ cwd, id: m.id })),
+    executionId: execution?.executionId, harness: m.adapter, backend: executionBackend(m), role: Object.hasOwn(roles, m.id) ? roles[m.id] : 'unspecified' } : {}) });
+  const emit = (event, context = contextFor(), details = {}) => {
+    const telemetry = metricEvent(context, event.type, details);
+    const telemetryId = opaque(`${runId}:${telemetrySequence++}`);
     writes = writes.then(async () => {
-      await journal.writeFile(JSON.stringify({ ...event, planHash, policyHash, workspace: cwd, runId, at: new Date().toISOString() }) + '\n');
+      await journal.writeFile(JSON.stringify({ ...event, telemetryId, telemetry, planHash, policyHash, workspace: cwd, runId, at: new Date().toISOString() }) + '\n');
       await journal.sync();
     });
     return writes;
@@ -130,7 +141,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     temp = await mkdtemp(path.join(os.tmpdir(), 'native-orchestration-'));
     const schemaPath = path.join(temp, 'result-schema.json');
     await writeFile(schemaPath, JSON.stringify(resultSchema));
-    timer = setTimeout(() => control.abort(new Error('execution deadline exceeded')), plan.deadlineMs);
+    timer = setTimeout(() => control.abort(Object.assign(new Error('execution deadline exceeded'), { code: 'AEE_TIMEOUT' })), plan.deadlineMs);
     await emit({ type: 'run-start' });
     const done = new Map();
     let fatal;
@@ -142,13 +153,17 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       return hash(JSON.stringify({ mission: m, ...(identities.has(m.id) ? { execution: identities.get(m.id) } : {}), inputs: await snapshot(cwd, m.inputs), dependencies: m.dependsOn.map(id => { const r = done.get(id); return { key: r.key, result: r.result, evidence: r.evidence }; }) }));
     };
     const execute = async m => {
-      let execution, cancel;
+      let execution, cancel, acceptingObservations = false;
+      const measuredStart = performance.now();
       try {
         if (control.signal.aborted) throw control.signal.reason;
         const missionId = hash(JSON.stringify({ cwd, id: m.id }));
         const previous = lifecycle.get(missionId);
         if ((previous && !['succeeded', 'failed', 'cancelled'].includes(previous.state)) ||
-            (!previous && unfinished.has(m.id))) throw new Error('unfinished execution requires reconciliation before retry or resume');
+            (!previous && unfinished.has(m.id))) {
+          await emit({ type: 'duplicate-prevented', id: m.id }, contextFor(m));
+          throw new Error('unfinished execution requires reconciliation before retry or resume');
+        }
         const started = Date.now();
         const adapter = resolvedAdapters.get(m.id);
         if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, signal: control.signal, timeoutMs: plan.timeoutMs }));
@@ -158,16 +173,17 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         if (cached?.key === key && cached.result.status === 'completed' && await validEvidence(cwd, cached.evidence)) {
           validateResult(cached.result, m);
           done.set(m.id, cached);
-          await emit({ type: 'reuse', id: m.id, key });
+          await emit({ type: 'reuse', id: m.id, key }, contextFor(m));
           return;
         }
         execution = await lifecycle.reserve({ missionId, executionKey: hash(JSON.stringify({ key, cycles, predecessor: previous?.executionId ?? null })),
           providerSessionId: executionBackend(m) === 'paseo' && typeof adapter.identity === 'function'
             ? hash(JSON.stringify(identities.get(m.id))) : null });
+        if (previous && ['failed', 'cancelled'].includes(previous.state)) await emit({ type: 'retry', id: m.id }, contextFor(m, execution));
         cancel = () => { void lifecycle.requestCancellation(execution.executionId).catch(() => {}); };
         control.signal.addEventListener('abort', cancel, { once: true });
         if (control.signal.aborted) { cancel(); throw control.signal.reason; }
-        await emit({ type: 'start', id: m.id, key, contractHash: hash(JSON.stringify(m)) });
+        await emit({ type: 'start', id: m.id, key, contractHash: hash(JSON.stringify(m)) }, contextFor(m, execution));
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id
           ? correctionFeedback : [];
@@ -176,20 +192,30 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           dependencyResults: m.dependsOn.map(id => ({ id, result: done.get(id).result, evidence: done.get(id).evidence })), correctionFeedback: feedback,
           instructions: 'Perform this mission using the existing native configuration and any methodology explicitly required by the mission. Do not spawn or delegate additional agent sessions. Do not select or change model or reasoning effort. Do not bypass approvals or change permissions. No remote operations, publication, push, paid API, or fallback. Return only the specified structured result. Completed requires all declared output files. Report blocked if acceptance cannot be met.', resultSchema });
         const remaining = typeof adapter.identity === 'function' ? plan.timeoutMs - (Date.now() - started) : plan.timeoutMs;
-        if (remaining <= 0) throw new Error('mission timeout during execution preflight');
-        const result = validateResult(await adapter({ mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath, outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) }), m);
+        if (remaining <= 0) throw Object.assign(new Error('mission timeout during execution preflight'), { code: 'AEE_TIMEOUT' });
+        acceptingObservations = true;
+        const observe = value => {
+          if (!acceptingObservations) throw new Error('execution observation window closed');
+          return emit({ type: 'observation', id: m.id }, contextFor(m, execution), { observation: observation(value) });
+        };
+        const result = validateResult(await adapter({ observe, mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath, outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) }), m);
+        acceptingObservations = false;
         if (control.signal.aborted) throw control.signal.reason;
         if (key !== await keyFor(m)) throw new Error('mission inputs changed during execution');
         const evidence = await snapshot(cwd, result.evidence);
         const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), result, evidence };
-        await emit(record);
+        await emit(record, contextFor(m, execution), { durationMs: Math.max(0, Math.round(performance.now() - measuredStart)) });
         await lifecycle.complete(execution.executionId);
         latest.set(m.id, record); done.set(m.id, record);
       } catch (error) {
+        acceptingObservations = false;
+        const reason = error.code === 'AEE_TIMEOUT' || control.signal.reason?.code === 'AEE_TIMEOUT' ? 'timeout' : control.signal.aborted ? 'cancel-requested' : 'failure';
         if (execution) await lifecycle.interrupt(execution.executionId, control.signal.aborted);
         fatal ||= { id: m.id, message: error.message };
         control.abort(error);
-        await emit({ type: 'failure', id: m.id, message: error.message });
+        await emit({ type: 'failure', id: m.id, message: error.message }, contextFor(m, execution), {
+          durationMs: Math.max(0, Math.round(performance.now() - measuredStart)),
+          reason });
       } finally {
         if (cancel) control.signal.removeEventListener('abort', cancel);
       }
@@ -233,7 +259,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       }
     }
     const report = { status, cycles, ...(fatal ? { error: fatal } : {}), ...(control.signal.aborted ? { stopReason: control.signal.reason?.message || 'interrupted' } : {}), missions: Object.fromEntries([...done].map(([id, record]) => [id, record.result])), pending: plan.missions.filter(m => !done.has(m.id)).map(m => m.id), journal: journalPath };
-    await emit({ type: 'run-stop', report });
+    await emit({ type: 'run-stop', report }, contextFor(), { durationMs: Math.max(0, Math.round(performance.now() - runStarted)) });
     return report;
   } finally {
     control.abort(new Error('runner stopped'));

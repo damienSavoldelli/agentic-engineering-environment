@@ -1,8 +1,11 @@
 # Observability and AI FinOps
 
-Status: Implemented, opt-in telemetry attribution utility; partial inherited
-qualification. No collection is enabled by default and no automatic ingestion is
-provided. Core and orchestration do not depend on this optional AIDD-ledger utility.
+Status: Implemented local runner metrics and opt-in native-ledger attribution;
+synthetic execution-metrics qualification and partial inherited OPT qualification.
+The runner reuses its operational journal; external telemetry ingestion remains
+opt-in. Core and orchestration do not depend on the optional AIDD-ledger utility.
+See [execution metrics and explicit receipts](metrics.md) and
+[INT-06B.4 qualification](../qualification/int06b4.md).
 
 [Telemetry integration](telemetry/README.md) adapts the existing local Codex context
 attribution extension without changing its attribution algorithm. Native ledger
@@ -11,9 +14,9 @@ children do not inherit task bindings automatically.
 
 | Resource | Current treatment |
 | --- | --- |
-| Subscription quota | Unavailable; token reductions do not establish quota savings |
-| Input, cached and output tokens | Preserve supplied native-ledger fields unchanged; missing fields remain unavailable |
-| Execution time | Runner events measure orchestration time, not inference alone; telemetry report does not infer duration |
+| Subscription quota | Explicit trusted snapshots only; unavailable in delivered adapters; no savings inference |
+| Input, cached, output and reasoning tokens | Native-ledger fields preserved; runner supports explicit per-response receipts with null/partial availability |
+| Execution time | Monotonic runner and worker elapsed time; separate from inference and human time |
 | Human supervision | Not measured; optional mission records may report it separately |
 | API cost | Not computed; current native adapters require subscription authentication and reject known API credentials |
 
