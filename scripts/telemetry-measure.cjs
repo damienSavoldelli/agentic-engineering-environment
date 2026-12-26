@@ -9,6 +9,17 @@ const INTERFACE = 'aee.mission-measurement/v1';
 const FIELDS = ['input', 'cache_read', 'cache_write', 'cache_write_1h', 'output', 'reasoning'];
 const ROLES = ['main', 'subagent', 'advisor', 'unknown'];
 const validCounter = value => Number.isSafeInteger(value) && value >= 0;
+// Length-prefixed framing so distinct input sets cannot produce the same hashed byte stream.
+const frame = (hash, label, bytes = Buffer.alloc(0)) => {
+  const data = Buffer.isBuffer(bytes) ? bytes : Buffer.from(String(bytes));
+  hash.update(`${Buffer.byteLength(label)}:${label}${data.length}:`).update(data);
+};
+// Native ledger `agent` first; Codex rows lacking it fall back to supplied rollout evidence.
+function roleOf(row) {
+  if (ctx.claudeAgents.has(row.agent)) return row.agent;
+  const kind = row.tool === 'codex' ? row.observed?.rollout?.agent?.kind : undefined;
+  return kind === 'main' ? 'main' : kind === 'child' || kind === 'subagent' ? 'subagent' : 'unknown';
+}
 
 // Per-field sums only (fields overlap by provider semantics); null stays unavailable, never zero.
 function consumption(rows) {
@@ -44,7 +55,7 @@ async function scanPartitions(ledgerDir, start, end, hash) {
   for (const date of ctx.partitionDates(start, end)) {
     const file = path.join(ledgerDir, `${date}.jsonl`);
     if (!fs.existsSync(file)) { partitions.push({ date, state: 'missing', rows: 0, rowsInWindow: 0 }); continue; }
-    hash.update(`partition\0${date}\0`).update(fs.readFileSync(file));
+    frame(hash, `partition/${date}`, fs.readFileSync(file));
     let rows = 0, inWindow = 0;
     for await (const line of ctx.lines(file)) {
       rows++;
@@ -65,12 +76,12 @@ async function scanPartitions(ledgerDir, start, end, hash) {
 }
 
 function fingerprintFile(hash, label, file) {
-  if (file === undefined || !fs.existsSync(file)) return hash.update(`${label}\0absent\0`);
+  if (file === undefined || !fs.existsSync(file)) return frame(hash, `${label}/absent`);
   if (fs.statSync(file).isDirectory()) {
     for (const name of fs.readdirSync(file).filter(n => n.endsWith('.jsonl')).sort()) {
-      hash.update(`${label}\0${name}\0`).update(fs.readFileSync(path.join(file, name)));
+      frame(hash, `${label}/${name}`, fs.readFileSync(path.join(file, name)));
     }
-  } else hash.update(`${label}\0`).update(fs.readFileSync(file));
+  } else frame(hash, label, fs.readFileSync(file));
 }
 
 // Existing snapshots are account-level context only; no mission quota consumption is derived.
@@ -81,7 +92,7 @@ async function quotaContext(files, start, end) {
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
     normalizeSnapshot(value);
     const at = Date.parse(value.capturedAt);
-    return { provider: value.provider, source: value.source, capturedAt: value.capturedAt,
+    return { provider: value.provider, source: value.source, capturedAt: new Date(at).toISOString(),
       position: at < start ? 'before-window' : at >= end ? 'at-or-after-window-end' : 'within-window',
       windows: value.windows, ...(value.limitReached !== undefined ? { limitReached: value.limitReached } : {}) };
   }).sort((a, b) => a.capturedAt.localeCompare(b.capturedAt) || a.provider.localeCompare(b.provider));
@@ -105,7 +116,9 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   fingerprintFile(hash, 'store', store);
   for (const file of [...rollouts].sort()) fingerprintFile(hash, 'rollout', file);
   for (const file of [...quotaSnapshots].sort()) fingerprintFile(hash, 'quota', file);
-  hash.update(`task\0${task}\0window\0${window.from}\0${window.until}\0lag\0${maxLagSeconds ?? ''}`);
+  for (const [label, value] of [['task', task], ['from', window.from], ['until', window.until], ['lag', maxLagSeconds ?? '']]) {
+    frame(hash, label, value);
+  }
 
   const missing = scan.partitions.filter(p => p.state === 'missing').map(p => p.date);
   const gaps = [];
@@ -147,21 +160,27 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
     const subset = mission.filter(row => row.tool === tool);
     byTool[tool] = { ...consumption(subset), sessions: new Set(subset.map(r => r.session_id).filter(Boolean)).size,
       byRole: Object.fromEntries(ROLES.map(role => [role,
-        consumption(subset.filter(r => (ctx.claudeAgents.has(r.agent) ? r.agent : 'unknown') === role))])) };
+        consumption(subset.filter(r => roleOf(r) === role))])) };
   }
   if (classes.unknown || classes.ambiguous) gaps.push('unresolved-attribution');
   if (classes.notEvaluated) gaps.push('attribution-not-evaluated');
   if (coverage.sourceWithoutLedger) gaps.push('source-responses-missing-from-ledger');
-  if (mission.some(r => !ctx.claudeAgents.has(r.agent))) gaps.push('unknown-agent-role');
+  if (mission.some(r => roleOf(r) === 'unknown')) gaps.push('unknown-agent-role');
+  const total = consumption(mission);
+  const invalidCounters = Object.values(total.invalid).some(Boolean);
+  if (invalidCounters) gaps.push('invalid-counters');
 
-  const lastAt = rows.length ? Math.max(...rows.map(r => ctx.instant(r.at))) : null;
+  const latest = subset => subset.length ? Math.max(...subset.map(r => ctx.instant(r.at))) : null;
+  const iso = ms => ms === null ? null : new Date(ms).toISOString();
+  const lastAt = latest(mission), ledgerLastAt = latest(rows);
   const lagSeconds = lastAt === null ? null : Math.floor((window.end - lastAt) / 1000);
-  const freshness = { lastRowAt: lastAt === null ? null : new Date(lastAt).toISOString(), lagSeconds,
+  const freshness = { scope: 'mission-rows', lastRowAt: iso(lastAt), ledgerLastRowAt: iso(ledgerLastAt), lagSeconds,
     maxLagSeconds: maxLagSeconds ?? null,
     state: lastAt === null ? 'no-rows' : maxLagSeconds === undefined ? 'unevaluated' : lagSeconds <= maxLagSeconds ? 'fresh' : 'stale' };
   if (freshness.state === 'stale' || freshness.state === 'no-rows') gaps.push(`freshness-${freshness.state}`);
 
-  const incomplete = missing.length || coverage.sourceWithoutLedger || ['stale', 'no-rows'].includes(freshness.state);
+  const incomplete = missing.length || coverage.sourceWithoutLedger || invalidCounters ||
+    ['stale', 'no-rows'].includes(freshness.state);
   return {
     ...result, status: incomplete ? 'incomplete' : gaps.length ? 'measured-with-gaps' : 'measured',
     gaps: gaps.sort(), freshness,
@@ -169,7 +188,7 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
     codexSourceJoin: rollouts.length ? { sourceResponses: coverage.sourceResponses,
       sourceWithoutLedger: coverage.sourceWithoutLedger, ledgerWithoutSource: coverage.ledgerWithoutSource,
       conflictingSourceResponses: coverage.conflictingSourceResponses } : 'not-supplied',
-    consumption: { scope: 'rows-attributed-to-task', total: consumption(mission), byTool },
+    consumption: { scope: 'rows-attributed-to-task', total, byTool },
     quota: await quotaContext(quotaSnapshots, window.start, window.end),
     ...limitations(nativeBindings),
   };
@@ -182,6 +201,7 @@ function limitations(nativeBindings) {
       reason: 'native rows record the role but not individual subagent identity; main rows combine direct work and coordination' },
     claudeAttribution: nativeBindings === undefined ? 'not-evaluated' : 'native-session-bindings',
     collectionCompleteness: 'unqualified', estimatedApiCost: 'not-computed',
+    inputStability: 'partitions are read twice (scan, then attribution); keep inputs stable during measurement',
   };
 }
 
@@ -203,7 +223,7 @@ async function main(args) {
   console.log(JSON.stringify(await measure(options), null, 2));
 }
 
-module.exports = { INTERFACE, measure, prepareWindow };
+module.exports = { INTERFACE, measure, prepareWindow, roleOf };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error(error.message); process.exitCode = 1;
 });

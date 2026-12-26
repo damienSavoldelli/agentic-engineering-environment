@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { measure, INTERFACE } = require('../scripts/telemetry-measure.cjs');
+const { measure, INTERFACE, roleOf } = require('../scripts/telemetry-measure.cjs');
 
 const cli = path.resolve(__dirname, '../scripts/telemetry-measure.cjs');
 const encode = values => values.map(value => JSON.stringify(value) + '\n').join('');
@@ -147,4 +147,23 @@ test('refuses undetermined windows and invalid options', async () => {
     assert.notEqual(bad.status, 0);
     assert.equal(bad.stdout, '');
   });
+});
+
+test('invalid mission counters are a gap and make the measurement incomplete', async () => {
+  const files = { '2026-12-27.jsonl': encode([row('bad', '2026-12-27T01:00:00Z', { input: -5, output: '7' })]) };
+  await fixture(async options => {
+    const result = await measure({ ...options, from: '2026-12-27T00:00:00Z' });
+    assert.equal(result.status, 'incomplete');
+    assert.ok(result.gaps.includes('invalid-counters'));
+    assert.deepEqual([result.consumption.total.invalid.input, result.consumption.total.invalid.output], [1, 1]);
+    assert.equal(result.freshness.scope, 'mission-rows');
+  }, { files });
+});
+
+test('roles come from the native ledger agent, with Codex rollout evidence as fallback', () => {
+  assert.equal(roleOf({ tool: 'codex', agent: 'subagent' }), 'subagent');
+  assert.equal(roleOf({ tool: 'codex', observed: { rollout: { agent: { kind: 'main' } } } }), 'main');
+  assert.equal(roleOf({ tool: 'codex', observed: { rollout: { agent: { kind: 'child' } } } }), 'subagent');
+  assert.equal(roleOf({ tool: 'codex', observed: { rollout: null } }), 'unknown');
+  assert.equal(roleOf({ tool: 'claude-code', agent: 'coordinator' }), 'unknown');
 });

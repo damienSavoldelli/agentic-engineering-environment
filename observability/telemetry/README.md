@@ -224,9 +224,12 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
   and conflicting duplicates. Malformed or conflicting input returns `refused` without consumption.
 - Attribution: rows are `mission`, `otherTask`, `unattributed`, `unknown`, `ambiguous`
   or `notEvaluated`, with unresolved reasons. Only `mission` rows are consumed.
-- Roles: per tool, by native ledger `agent` (`main`, `subagent`, `advisor`, `unknown`).
+- Roles: per tool, by native ledger `agent` (`main`, `subagent`, `advisor`, `unknown`);
+  Codex rows without it fall back to supplied rollout evidence.
   Coordination is `not-separable` and subagent identity `unavailable`; none is invented.
-- Freshness: last row time and lag to `until`; `stale`/`no-rows` make it `incomplete`.
+- Counters: invalid mission counters add `invalid-counters` and make it `incomplete`.
+- Freshness: last mission row time and lag to `until` (ledger-wide last row reported
+  separately); `stale`/`no-rows` make it `incomplete`.
   Without `--max-lag-seconds` freshness is `unevaluated`.
 - Quota: supplied budget-gate snapshots are validated and positioned relative to the
   window as account-level context; `missionAttribution` is always `not-inferred`.
@@ -234,6 +237,8 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
   `inputFingerprint` hashes every supplied input; equal inputs give byte-identical output.
   `collectionCompleteness` remains `unqualified` and `estimatedApiCost` `not-computed`.
 
-Output contains counts, the task label and timestamps only — no session identity,
+AIDD writes no partition for an idle day, so a missing partition cannot be told
+apart from lost evidence and keeps the result `incomplete`. Partitions are read
+twice; keep inputs stable during measurement. Output contains counts, the task label and timestamps only — no session identity,
 path, branch or model — but stays private by default. Native ingestion must have run
 after final usage (`aidd telemetry ingest`, separately authorized) for rows to exist.
