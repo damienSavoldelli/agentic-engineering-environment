@@ -35,7 +35,9 @@ remain to be qualified. Reported resource readings demonstrate no causal savings
 INT-01–INT-05 research and laboratory qualification inform the accepted
 [integration decision](docs/adr/0004-optional-execution-and-durable-workflows.md):
 Paseo 0.22.4 and Effect 4.2.2 are adopted for progressive, optional integration.
-Their AEE integrations are planned, not implemented or production-qualified.
+INT-06A provides explicit backend selection and a pinned Paseo SDK binding with
+synthetic checks; live subscription verification remains blocked. [Current evidence](qualification/int06a.md)
+does not establish live qualification. Effect integration remains planned.
 AEE remains autonomous, vendor-independent and usable without Paseo, Effect or
 AIDD; the existing runner and direct/native modes remain available. See
 [qualification limits](docs/compatibility.md#int-01int-05-laboratory-qualification)

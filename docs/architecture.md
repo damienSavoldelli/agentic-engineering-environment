@@ -29,16 +29,19 @@ Profiles express intent; harness-specific syntax belongs in harness integrations
 Codex and Claude Code are initial harness targets. AIDD is an initial methodology
 target. Their concrete adapters and optional workflow mapping are integrated. Core
 and runner do not require AIDD; framework-free missions are explicit contracts.
-Paseo and Effect integrations remain planned; the existing adapter injection
-interface is the starting point for execution integration.
+INT-06A adds explicit execution backend selection and an optional Paseo 0.22.4 SDK
+binding behind the existing adapter contract. Its live execution remains blocked
+without authoritative daemon subscription verification; see [current evidence](../qualification/int06a.md).
+Effect integration remains planned.
 
-## Accepted integration architecture (planned)
+## Accepted integration architecture
 
 [ADR 0004](adr/0004-optional-execution-and-durable-workflows.md) records the
 INT-01–INT-05 decisions, ownership boundaries and execution safeguards. It retains
 AEE governance and native capabilities while allowing an optional Paseo execution
 backend and optional Effect durable workflow engine. AIDD remains a separate,
-optional methodology. These decisions do not change the implemented KIT runtime.
+optional methodology. INT-06A implements backend resolution and evidence identity
+without changing the orchestration engine ownership or quality gates.
 Implementation stages and acceptance boundaries are in the
 [INT-06 roadmap](../ROADMAP.md#int-06-progressive-integration); laboratory results
 and their limits are in [compatibility](compatibility.md#int-01int-05-laboratory-qualification).

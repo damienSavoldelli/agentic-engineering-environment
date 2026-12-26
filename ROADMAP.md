@@ -8,8 +8,9 @@
 | KIT-02A | Successful first real-world local adoption with native configurations preserved; see qualification record |
 | KIT-02B | Partial real-world behavioral qualification; engineering implementation stopped at unresolved project-specific operational prerequisites |
 | KIT-02C | Documentary consolidation of initial adoption; no extension of runtime qualification |
-| INT-01–INT-05 | Research and laboratory qualification consolidated; INT-05 architectural decisions accepted in ADR 0004; no AEE Paseo/Effect integration delivered |
-| INT-06A–E | Planned progressive integration: Paseo adapter, security/sessions/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
+| INT-01–INT-05 | Research and laboratory qualification consolidated; INT-05 architectural decisions accepted in ADR 0004; historical laboratory scope preserved |
+| INT-06A | Partial implementation: explicit backend selection, optional pinned Paseo binding and synthetic checks; live subscription verification and Claude permission parity blocked; [evidence](qualification/int06a.md) |
+| INT-06B–E | Planned security/sessions/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
 | INT-07 | Planned representative real-world qualification |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
@@ -28,8 +29,8 @@ remaining limits are not new research missions.
 [ADR 0004](docs/adr/0004-optional-execution-and-durable-workflows.md) is the source
 of architectural decisions and required safeguards. The
 [compatibility record](docs/compatibility.md#int-01int-05-laboratory-qualification)
-separates validated laboratory behavior from integration risks. All stages below
-are planned, not implemented. Shared installation research below remains deferred
+separates validated laboratory behavior from integration risks. INT-06A is partially implemented with explicit blockers; later stages below
+remain planned. Shared installation research below remains deferred
 and is not a prerequisite for this integration roadmap.
 
 ### INT-06A — Paseo adapter

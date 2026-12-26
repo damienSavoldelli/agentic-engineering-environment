@@ -1,0 +1,12 @@
+{
+  "mission": "INT-06A",
+  "baseline": "08725a7b3604f00b2675d1dfbfd61224aafd2ec8",
+  "scope": "Current target evolution only; historical source and qualification hashes remain unchanged.",
+  "targets": [
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "e5f1e07408b9dc025cc7ae9eb8f1353ab5698427719f0eb9be956bf441f6b276",
+      "sha256": "2855785d776cd2224f6376ace4e7ad7b32aff0d87e2aa761f553b754744146c2"
+    }
+  ]
+}
