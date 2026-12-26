@@ -61,7 +61,8 @@ def main():
                 "core/policies/delegation.md"}),
                ("int07-session-provenance.json", "INT-07 session", {"orchestration/programmatic/src/orchestrator.js",
                 "orchestration/programmatic/src/cli.js"}),
-               ("int07-optimization-provenance.json", "INT-07 optimization", {"core/policies/delegation.md"})]
+               ("int07-optimization-provenance.json", "INT-07 optimization", {"core/policies/delegation.md"}),
+               ("int07-observability-provenance.json", "INT-07 observability", {"scripts/telemetry-context.cjs"})]
     chain = []
     for name, label, scope in records:
         targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]

@@ -201,3 +201,44 @@ Codex fields gain the same `measured` sums. `subscriptionQuota` is `unavailable`
 and `estimatedApiCost` is `not-computed`: ledger tokens are neither. Native `foldUsage`
 and ledger-key deduplication prevent double counting; conflicting duplicates fail.
 See the [INT-07 Claude Code qualification](../../qualification/int07-claude.md).
+
+## Mission measurement interface
+
+[telemetry-measure.cjs](../../scripts/telemetry-measure.cjs) turns the same native
+evidence into one deterministic, read-only mission measurement
+(`aee.mission-measurement/v1`) for later lifecycle and closure integration. It
+reuses `report`/`coverage`; it does not ingest, declare, collect or call a model.
+
+```sh
+node scripts/telemetry-measure.cjs --task "$TASK" --ledger-dir "$NATIVE_LEDGER_DIR" --native-bindings "$NATIVE_BINDINGS_DIR" --until 2026-12-27T12:00:00Z [--from ISO] [--store FILE] [--rollout FILE]... [--max-lag-seconds N] [--quota-snapshot FILE]...
+```
+
+Library: `require('scripts/telemetry-measure.cjs').measure({ task, ledgerDir,
+nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
+
+- Window: `--until` is always explicit (no clock read). Without `--from`, the start is
+  the earliest prospective native or AEE declaration of the task (`window.source`).
+- Partitions: every UTC date intersecting the window is listed as present, empty or
+  missing. Missing partitions make the result `incomplete`; available ones are still measured.
+- Integrity: malformed lines, rows outside the window, exact duplicates (deduplicated)
+  and conflicting duplicates. Malformed or conflicting input returns `refused` without consumption.
+- Attribution: rows are `mission`, `otherTask`, `unattributed`, `unknown`, `ambiguous`
+  or `notEvaluated`, with unresolved reasons. Only `mission` rows are consumed.
+- Roles: per tool, by native ledger `agent` (`main`, `subagent`, `advisor`, `unknown`);
+  Codex rows without it fall back to supplied rollout evidence.
+  Coordination is `not-separable` and subagent identity `unavailable`; none is invented.
+- Counters: invalid mission counters add `invalid-counters` and make it `incomplete`.
+- Freshness: last mission row time and lag to `until` (ledger-wide last row reported
+  separately); `stale`/`no-rows` make it `incomplete`.
+  Without `--max-lag-seconds` freshness is `unevaluated`.
+- Quota: supplied budget-gate snapshots are validated and positioned relative to the
+  window as account-level context; `missionAttribution` is always `not-inferred`.
+- Status: `measured`, `measured-with-gaps`, `incomplete` or `refused`, with sorted `gaps`.
+  `inputFingerprint` hashes every supplied input; equal inputs give byte-identical output.
+  `collectionCompleteness` remains `unqualified` and `estimatedApiCost` `not-computed`.
+
+AIDD writes no partition for an idle day, so a missing partition cannot be told
+apart from lost evidence and keeps the result `incomplete`. Partitions are read
+twice; keep inputs stable during measurement. Output contains counts, the task label and timestamps only — no session identity,
+path, branch or model — but stays private by default. Native ingestion must have run
+after final usage (`aidd telemetry ingest`, separately authorized) for rows to exist.
