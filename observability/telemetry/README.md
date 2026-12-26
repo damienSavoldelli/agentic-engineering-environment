@@ -88,3 +88,64 @@ the exact external action needed. If telemetry is an acceptance prerequisite,
 stop that qualification; independent authorized work can continue with the gap
 explicit. The [INT-07C/D diagnosis](../../qualification/int07cd.md) records the
 observed installed-version findings without extending earlier attribution claims.
+
+## Native consent and post-usage verification (AIDD 5.9.0)
+
+From the intended checkout, `aidd telemetry status` is the read-only entry check.
+The owner can run `aidd telemetry on` interactively and confirm, or explicitly
+approve `aidd telemetry on --yes` for non-interactive use. Do not enable it from a
+diagnostic authorization. Consent applies to this clone and its linked worktrees,
+not all clones. It writes the clone-specific `aidd.telemetry` Git-local token and
+an interval in the private native `ledger/consents.jsonl`; it is not committed.
+Pre-consent calls are excluded. Identity choice is separate: `--anonymous` can
+refuse an already configured identity; never remove a global identity implicitly.
+
+Default storage is `$HOME/.config/aidd/telemetry/`, including UTC daily ledger
+partitions, consent/root/cursor metadata and bindings. Resolution precedence is
+`AIDD_TELEMETRY_DIR`, then `AIDD_USER_CONFIG_DIR/telemetry`, then
+`XDG_CONFIG_HOME/aidd/telemetry`, then the default. These local private files can
+contain paths, session/repository identities, task labels, model/version and token
+counters. Anonymous person labeling does not remove those identifiers. Native source
+transcripts remain private; no raw transcript export is needed for qualification.
+`aidd telemetry off` stops future measurement but retains previous data. A machine-wide
+forget operation has broader impact and is not a clone-specific rollback procedure.
+
+After owner consent, declare native work using `aidd telemetry task <name>` when
+selected, and retain the actual-thread AEE declaration for Codex. In the inspected
+version the native command can bind a branch while reporting no Claude session;
+that is not proof of Codex session attribution. Each child needs its own supported
+prospective binding. After recorded usage, explicitly authorized
+`aidd telemetry ingest --quiet` must exit successfully and produce matching eligible
+rows. Native `aidd telemetry report` also triggers ingestion; it is not read-only.
+Neither consent nor a successful empty ingest proves complete measurement.
+
+## Window coverage without another collector
+
+The existing report was ledger-driven: emitted source responses absent from the
+ledger produced no output. This demonstrated stale-ingestion failure mode now has
+an explicit read-only diagnostic in the same utility:
+
+```sh
+node scripts/telemetry-context.cjs coverage --ledger "$NATIVE_LEDGER" --rollout "$ROOT_ROLLOUT" --rollout "$CHILD_ROLLOUT" --store "$PRIVATE_DECLARATIONS" --from 2026-12-26T10:00:00Z --until 2026-12-26T11:00:00Z
+```
+
+`report` output remains unchanged. `coverage` emits aggregate counts only: supplied
+Codex source/ledger responses, missing joins in both directions, conflicting source
+identities, declared/unknown/ambiguous task attribution and valid/unavailable/invalid
+native counter fields. Zero is valid; null/missing is unavailable. It reuses the
+same evidence parser, boundaries and duplicate handling without an additional
+coverage scan, and neither collects nor adds ledger rows or totals. Keep inputs stable during
+reporting; no atomic multi-file snapshot is claimed. Native conflicting duplicate
+rows still fail closed. All supplied ledger rows in the interval are considered;
+unrelated sessions appear as ledger-without-source, so provide matching scoped
+private inputs or interpret them separately. Non-Codex rows are counted separately,
+not qualified by the Codex source join.
+
+This diagnoses coverage of supplied inputs, not discovery of every thread, counter
+arithmetic correctness or complete native collection. The summary therefore always
+marks collection completeness unqualified. Unknown task attribution and automatic
+native helper threads must not be hidden. For repeatable snapshots, predeclare all
+eligible threads, freeze `[from, until)` and private inputs, ingest after final usage
+and reconcile again after closure where authorized. See the
+[benchmark protocol](../benchmark-protocol.md) and
+[INT-07 readiness evidence](../../qualification/int07-readiness.md).

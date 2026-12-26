@@ -85,3 +85,11 @@ fresh-process reuse, process death, lock ownership, exact reconciliation, receip
 recovery without a repeated side effect, input/evidence integrity, cancellation,
 strict results and native independence. See [INT-06D evidence](../qualification/int06d.md)
 for affected native checks, runtime limitations and exclusions.
+
+## INT-07 window coverage
+
+`node --test tests/telemetry-coverage.test.cjs` runs five new deterministic cases
+for the existing native-ledger report's aggregate coverage mode: missing joins,
+UTC boundaries, deduplication/conflicts, counter availability and unknown task
+attribution. It checks read-only behavior and preserves the default report result.
+No native helper, consent, ingestion, provider or historical campaign is invoked.

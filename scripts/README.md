@@ -15,7 +15,7 @@
 - `python3 scripts/candidate.py freeze|verify`: Git-aware file/hash manifest for
   independent controls over uncommitted changes. Excludes only its own manifest and
   the explicitly named closure/verdict records; these exclusions are recorded.
-- `node scripts/telemetry-context.cjs ...`: explicit private declaration/report
+- `node scripts/telemetry-context.cjs ...`: explicit private declaration/report/coverage
   entry point; see [prerequisites and authorization](../observability/telemetry/README.md).
 
 Checks/freezing make no network calls, install nothing and call no LLM. They do not
