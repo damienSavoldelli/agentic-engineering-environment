@@ -23,8 +23,8 @@ references, not repeated full reports.
 
 A targeted correction may resume the author's own session when the harness supports
 it. After correction, a check may resume the same Validator/Reviewer session only to
-confirm its findings on the new frozen candidate, which it still inspects; it reads
-no peer report and never reuses an author session. The runner starts fresh sessions.
+re-inspect the new frozen candidate against its full assigned scope; prior findings
+guide but do not limit it. It reads no peer report and never reuses an author session. The runner starts fresh sessions.
 
 Reread documents when their fingerprint/content changed, authority is uncertain,
 contradictions matter or a new scoped instruction applies. Matching loaded content

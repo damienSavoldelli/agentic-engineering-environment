@@ -24,7 +24,8 @@
 - Essential inputs and current fingerprints:
 - Context: fresh or inherited, with reason and host limitations:
 - Acceptance criteria and mandatory independent controls:
-- Owned outputs; evidence as path + SHA-256 references, not repeated reports:
+- Owned outputs and candidate identifier; evidence as path + SHA-256 references, not
+  repeated reports:
 - Budget, concurrency, deadline, correction, session reuse and stop conditions (runner budget
   admission: [budget gate](../../core/budget-gate.mjs); owner overrides need reasons):
 - Git/remote, data, cost and other business authorizations:

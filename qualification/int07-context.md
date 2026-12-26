@@ -38,7 +38,7 @@ with synthetic fixed hashes/summaries. The baseline is the e077b72 envelope shap
 
 Per scenario (native): deliver 2,648 → 2,225; validator 3,278 → 2,708; reviewer
 3,274 → 2,705; correction deliver 3,054 → 2,633. Content is ASCII, so characters
-equal bytes. Figures include the added attribution instruction (+137 bytes each).
+equal bytes. Figures include the added attribution instruction (+117 bytes each).
 
 Profiles (`wc -c`): the four role profiles plus README fall from 4,066 to 3,267
 bytes (19.7%). A single role read with the README rises from 1,541 to 1,816 bytes
