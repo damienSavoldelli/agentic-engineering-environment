@@ -109,6 +109,8 @@
   "qualification/int06d.md",
   "qualification/int06e.md",
   "qualification/int07-budget-provenance.json",
+  "qualification/int07-claude-provenance.json",
+  "qualification/int07-claude.md",
   "qualification/int07-closure-provenance.json",
   "qualification/int07-context-provenance.json",
   "qualification/int07-context.md",
@@ -154,6 +156,7 @@
   "tests/paseo.test.mjs",
   "tests/permissions.test.mjs",
   "tests/session-lifecycle.test.mjs",
+  "tests/telemetry-claude.test.cjs",
   "tests/telemetry-coverage.test.cjs",
   "tests/telemetry-multiday.test.cjs"
 ]

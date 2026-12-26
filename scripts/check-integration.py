@@ -51,6 +51,7 @@ def main():
     # Evolution records apply in order; each may only change its declared scope.
     records = [("int06a-provenance.json", "INT-06A", {"orchestration/programmatic/src/orchestrator.js"}),
                ("int07-provenance.json", "INT-07", {"scripts/telemetry-context.cjs"}),
+               ("int07-claude-provenance.json", "INT-07 Claude", {"scripts/telemetry-context.cjs"}),
                ("int07-budget-provenance.json", "INT-07 budget", {"orchestration/programmatic/src/orchestrator.js",
                 "orchestration/programmatic/src/cli.js", "agents/validator.md"}),
                ("int07-closure-provenance.json", "INT-07 closure", {"orchestration/programmatic/src/orchestrator.js",

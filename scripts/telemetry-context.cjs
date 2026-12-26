@@ -134,6 +134,101 @@ function binding(declarations, thread, at) {
   return { state: 'declared', at: row.at, context: row.declared };
 }
 
+// Native AIDD Claude Code session bindings, read-only. `aidd telemetry task` writes
+// them for the runtime CLAUDE_CODE_SESSION_ID; AEE never creates or repairs them.
+const sessionFields = ['session_id', 'task', 'ticket', 'none', 'declared_at', 'by'];
+const carryFields = ['session_id', 'from', 'at'];
+const nullableText = value => value === null || (typeof value === 'string' && value.trim() !== '');
+async function nativeSessions(directory) {
+  requireText(directory, '--native-bindings');
+  if (!fs.statSync(directory).isDirectory()) throw new Error('Native bindings path is not a directory');
+  async function read(name, fields, valid) {
+    const file = path.join(directory, name);
+    if (!fs.existsSync(file)) return [];
+    const rows = [];
+    for await (const line of lines(file)) {
+      const row = JSON.parse(line);
+      if (!row || typeof row !== 'object' || Object.keys(row).sort().join() !== [...fields].sort().join() ||
+          !valid(row)) throw new Error('Invalid native session binding; attribution refused');
+      rows.push(row);
+    }
+    return rows;
+  }
+  const declarations = await read('sessions.jsonl', sessionFields, row => {
+    instant(row.declared_at);
+    return typeof row.session_id === 'string' && row.session_id !== '' && typeof row.none === 'boolean' &&
+      nullableText(row.task) && nullableText(row.ticket) && typeof row.by === 'string' &&
+      (row.none ? row.task === null && row.ticket === null : row.task !== null);
+  });
+  const carries = await read('carries.jsonl', carryFields, row => {
+    instant(row.at);
+    return [row.session_id, row.from].every(value => typeof value === 'string' && value !== '');
+  });
+  return { declarations, carries };
+}
+
+// Latest record at or before `at`; equal-time disagreement is ambiguous, not resolved.
+function latestUpTo(rows, time, meaning, at) {
+  const applicable = rows.filter(row => instant(time(row)) <= at);
+  if (!applicable.length) return null;
+  const latest = Math.max(...applicable.map(row => instant(time(row))));
+  const candidates = applicable.filter(row => instant(time(row)) === latest);
+  return new Set(candidates.map(row => JSON.stringify(meaning(row)))).size === 1 ? candidates[0] : { ambiguous: true };
+}
+
+function sessionBinding(native, session, at, visiting = new Set()) {
+  const ambiguous = { state: 'ambiguous', reason: 'conflicting-native-session-bindings' };
+  if (visiting.has(session)) return null;
+  const declared = latestUpTo(native.declarations.filter(row => row.session_id === session), row => row.declared_at,
+    row => [row.task, row.ticket, row.none], at);
+  if (declared?.ambiguous) return ambiguous;
+  if (declared) {
+    const base = { source: 'session-declared', at: declared.declared_at };
+    return declared.none ? { state: 'unattributed', reason: 'declared-none', ...base }
+      : { state: 'declared', ...base, context: { task: declared.task, ticket: declared.ticket } };
+  }
+  const carry = latestUpTo(native.carries.filter(row => row.session_id === session), row => row.at, row => row.from, at);
+  if (carry?.ambiguous) return ambiguous;
+  if (!carry) return null;
+  const inherited = sessionBinding(native, carry.from, instant(carry.at), new Set(visiting).add(session));
+  if (!inherited || inherited.state === 'ambiguous') return inherited;
+  return { ...inherited, source: 'session-carried', carried_from: carry.from };
+}
+
+// Claude Code subagent usage shares the parent session in native evidence; the ledger
+// keeps the role but no individual subagent identity.
+const claudeAgents = new Set(['main', 'subagent', 'advisor']);
+function claudeRow(row, native) {
+  const kind = claudeAgents.has(row.agent) ? row.agent : 'unknown';
+  const agent = { kind, session_id: row.session_id ?? null,
+    parent_session_id: kind === 'subagent' || kind === 'advisor' ? row.session_id ?? null : null,
+    subagent_identity: kind === 'subagent' ? 'unavailable' : null };
+  let attribution;
+  if (typeof row.session_id !== 'string' || !row.session_id) {
+    attribution = { state: 'unknown', reason: 'missing-native-session-identity' };
+  } else {
+    attribution = sessionBinding(native, row.session_id, instant(row.at)) ??
+      { state: 'unknown', reason: 'no-native-session-declaration' };
+  }
+  return { ...row, observed: { ledger: { cwd: row.cwd, git_branch: row.git_branch, agent: row.agent }, agent },
+    attribution };
+}
+
+// Per-field aggregates only: fields overlap by provider semantics (for example
+// cache_write_1h is part of cache_write), so no cross-field total is computed.
+function counterSummary(rows, fields) {
+  const valid = value => Number.isSafeInteger(value) && value >= 0;
+  return {
+    counters: Object.fromEntries(fields.map(field => [field, {
+      valid: rows.filter(row => valid(row[field])).length,
+      unavailable: rows.filter(row => row[field] == null).length,
+      invalid: rows.filter(row => row[field] != null && !valid(row[field])).length,
+    }])),
+    measured: Object.fromEntries(fields.map(field => [field,
+      rows.reduce((sum, row) => sum + (valid(row[field]) ? row[field] : 0), 0)])),
+  };
+}
+
 async function evidence(rollouts, from, until) {
   const found = new Map();
   const sources = await Promise.all(rollouts.map(async file => ({ file, meta: await metadata(file) })));
@@ -195,7 +290,7 @@ async function* ledgerLines(ledger, ledgerDir, start, end) {
   }
 }
 
-async function report({ ledger, ledgerDir, rollouts, declarations, from, until, coverage = false }) {
+async function report({ ledger, ledgerDir, rollouts, declarations, nativeBindings, from, until, coverage = false }) {
   if ((ledger !== undefined) === (ledgerDir !== undefined)) {
     throw new Error('Exactly one ledger input is required: --ledger or --ledger-dir');
   }
@@ -204,6 +299,7 @@ async function report({ ledger, ledgerDir, rollouts, declarations, from, until, 
   if (start >= end) throw new Error('Empty or reversed interval');
   const facts = await evidence(rollouts, start, end);
   const bindings = await readDeclarations(declarations);
+  const native = nativeBindings === undefined ? null : await nativeSessions(nativeBindings);
   const seen = new Map();
   for await (const line of ledgerLines(ledger, ledgerDir, start, end)) {
     const row = JSON.parse(line);
@@ -215,6 +311,7 @@ async function report({ ledger, ledgerDir, rollouts, declarations, from, until, 
     seen.set(key, row);
   }
   const rows = [...seen.values()].map(row => {
+    if (row.tool === 'claude-code' && native) return claudeRow(row, native);
     if (row.tool !== 'codex') return { ...row, attribution: { state: 'native', reason: 'non-codex-unchanged' } };
     const fact = facts.get(row.key);
     let attribution;
@@ -234,19 +331,27 @@ async function report({ ledger, ledgerDir, rollouts, declarations, from, until, 
   const attribution = { declared: 0, unknown: 0, ambiguous: 0 };
   for (const row of codex) attribution[row.attribution.state]++;
   const fields = ['input', 'cache_read', 'cache_write', 'output', 'reasoning'];
-  const counters = Object.fromEntries(fields.map(field => [field, {
-    valid: codex.filter(row => Number.isSafeInteger(row[field]) && row[field] >= 0).length,
-    unavailable: codex.filter(row => row[field] == null).length,
-    invalid: codex.filter(row => row[field] != null &&
-      (!Number.isSafeInteger(row[field]) || row[field] < 0)).length,
-  }]));
+  const { counters, measured } = counterSummary(codex, fields);
+  const claude = rows.filter(row => row.tool === 'claude-code');
+  const claudeFields = ['input', 'cache_read', 'cache_write', 'cache_write_1h', 'output', 'reasoning'];
+  const claudeAttribution = native ? { declared: 0, unattributed: 0, unknown: 0, ambiguous: 0 } : 'not-evaluated';
+  if (native) for (const row of claude) claudeAttribution[row.attribution.state]++;
+  const byAgent = Object.fromEntries(['main', 'subagent', 'advisor', 'unknown'].map(kind => {
+    const subset = claude.filter(row => (claudeAgents.has(row.agent) ? row.agent : 'unknown') === kind);
+    return [kind, { rows: subset.length, measured: counterSummary(subset, claudeFields).measured }];
+  }));
   return {
-    version: 1, scope: 'supplied-codex-evidence-only', from, until,
+    version: 1, scope: 'supplied-codex-evidence-and-native-ledger-rows', from, until,
     sourceResponses: facts.size, ledgerResponses: codex.length,
     sourceWithoutLedger: [...facts.keys()].filter(key => !keys.has(key)).length,
     ledgerWithoutSource: codex.filter(row => !facts.has(row.key)).length,
     conflictingSourceResponses: [...facts.values()].filter(fact => fact.conflict).length,
-    attribution, counters, nonCodexRows: rows.length - codex.length,
+    attribution, counters, measured, nonCodexRows: rows.length - codex.length,
+    claudeCode: { scope: 'supplied-native-ledger-rows', rows: claude.length,
+      sessions: new Set(claude.map(row => row.session_id).filter(Boolean)).size, attribution: claudeAttribution,
+      ...counterSummary(claude, claudeFields), byAgent },
+    // Ledger token counters only; quota and pricing are different measures.
+    subscriptionQuota: 'unavailable', estimatedApiCost: 'not-computed',
     // Completeness of the supplied set cannot prove discovery of all threads.
     collectionCompleteness: 'unqualified',
   };
@@ -254,7 +359,7 @@ async function report({ ledger, ledgerDir, rollouts, declarations, from, until, 
 
 async function main(args) {
   const command = args.shift(), options = {}, rollouts = [];
-  const allowed = new Set(['rollout', 'task', 'worktree', 'store', 'ledger', 'ledger-dir', 'from', 'until']);
+  const allowed = new Set(['rollout', 'task', 'worktree', 'store', 'ledger', 'ledger-dir', 'native-bindings', 'from', 'until']);
   while (args.length) {
     const flag = args.shift();
     if (!flag.startsWith('--') || !allowed.has(flag.slice(2))) throw new Error(`Unknown option ${flag}`);
@@ -271,13 +376,13 @@ async function main(args) {
     console.log(JSON.stringify({ state: 'declared', thread_id: result.thread_id, at: result.at }));
   } else if (command === 'report' || command === 'coverage') {
     const result = await report({ ...options, ledgerDir: options['ledger-dir'],
-      rollouts, declarations: store, coverage: command === 'coverage' });
+      nativeBindings: options['native-bindings'], rollouts, declarations: store, coverage: command === 'coverage' });
     if (command === 'coverage') console.log(JSON.stringify(result));
     else for (const row of result) console.log(JSON.stringify(row));
   } else throw new Error('Expected declare, report or coverage');
 }
 
-module.exports = { metadata, worktreeContext, declare, binding, report, main };
+module.exports = { metadata, worktreeContext, declare, binding, sessionBinding, report, main };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error(error.message); process.exitCode = 1;
 });
