@@ -273,7 +273,8 @@ def main():
     parser.add_argument('--config', type=Path)
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
-    args = parser.parse_args()
+    # Intermixed: options may precede the claude-quota action on every supported Python.
+    args = parser.parse_intermixed_args()
     quota_only = args.claude_dir or args.yes or args.replace_existing or args.action
     if args.command == 'claude-quota':
         if args.project or args.global_root or args.global_harness or args.config or args.migrate_from or args.dependencies or args.dry_run or args.sdk_root:
