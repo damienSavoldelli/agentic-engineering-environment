@@ -173,3 +173,25 @@ Only these new cases and affected structural/whitespace checks were run;
 previous qualification campaigns are reused, not rerun. Independent verdicts will
 identify the frozen delivery commit and their exact scope separately. This record
 makes no independent pass claim before those verdicts exist.
+
+## Independent closure — scoped delivery passed
+
+Both fresh-context gates inspected frozen delivery commit
+`05ab588d43842fa1e1d4908a6531aaa636d3f6ad`, archive SHA-256
+`3bda6901bb737bc60ccb81d26d91c9d59e6b375e7b3c82ed5804c3596d534d74`.
+This append records verdict metadata only and is outside that frozen delivery.
+Neither gate read its peer report or changed files. No correction cycle was needed.
+
+| Gate | Verdict and recorded checks | Limits |
+| --- | --- | --- |
+| Validator | PASS for all six scoped delivery criteria; verified candidate/archive, new five-case suite, foundation/integration/distribution and baseline-to-candidate whitespace checks; clean candidate | Sanitized operational facts assessed as recorded evidence, not independently reproduced from private native inputs |
+| Reviewer | PASS; no findings; inspected actual 14-file diff, utility/provenance, protocol and qualification claims; verified candidate/archive and ran new five-case suite | Private inputs not reread; no full native/Claude or campaign qualification |
+
+Both explicitly retain full INT-07 telemetry/operational blockers, including closure
+capture, unknown bindings, warning impact and comparable quota measurements.
+Shared filesystem/tool access is not permission isolation. The two mandatory gates
+were the only principal-launched work agents; native automatic helper activity is
+separately identified in the partial window. No historical qualification suite was
+rerun. Gate, publication and final-response consumption are outside that fixed window.
+This closure append receives author whitespace/confidentiality review only;
+independent verdicts apply to the identified delivery, not their own summary.
