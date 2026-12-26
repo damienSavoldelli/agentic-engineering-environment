@@ -6,6 +6,10 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07: deterministic mission closure in the programmatic runner: aggregated
+  verified results, independent gate verdicts, budget decisions and separated usage
+  receipts; explicit closed/incomplete/blocked status, fingerprinted idempotent
+  records, concise summary and no closure-only model call.
 - INT-07C/D: blocker-first native mission entry, bounded evidence reuse and explicit
   prospective telemetry status; progressive global/local Codex and Claude Code
   adoption, activation, override, update, rollback and diagnostic procedures reusing

@@ -36,6 +36,12 @@ containing `key`, `result` and `evidence`. Native key serialization is unchanged
 execution identity remains supplied by the backend boundary. Undeclared inputs
 and native configuration are not newly fingerprinted.
 
+[Mission closure](mission-closure.mjs) (INT-07) deterministically aggregates
+verified records, gate verdicts, budget decisions and journal usage receipts into a
+fingerprinted closure with an explicit `closed`/`incomplete`/`blocked` status and a
+concise summary; `persistClosure` writes it idempotently and atomically. It makes no
+dispatch or model call.
+
 The engine owns scheduling, journal locking/replay/durable writes, correction
 budget recovery, lifecycle reservation/reconciliation, cancellation and telemetry.
 It must persist a correction before invalidating results or starting the next

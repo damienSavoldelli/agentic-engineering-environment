@@ -24,7 +24,9 @@ try {
   const plan = JSON.parse(await readFile(args[0], 'utf8'));
   const report = await orchestrate(plan, { signal: controller.signal, ...(args[2] ? { budget: await loadBudget(args[2]) } : {}) });
   console.log(JSON.stringify(report, null, 2));
-  process.exitCode = report.status === 'completed' ? 0 : report.status === 'interrupted' ? 130 : 1;
+  // Concise human summary on stderr keeps stdout machine-readable.
+  if (report.closure?.summary) process.stderr.write(await readFile(report.closure.summary, 'utf8'));
+  process.exitCode = report.status === 'completed' && report.closure?.status === 'closed' ? 0 : report.status === 'interrupted' ? 130 : 1;
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

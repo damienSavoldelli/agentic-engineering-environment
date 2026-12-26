@@ -52,7 +52,9 @@ def main():
     records = [("int06a-provenance.json", "INT-06A", {"orchestration/programmatic/src/orchestrator.js"}),
                ("int07-provenance.json", "INT-07", {"scripts/telemetry-context.cjs"}),
                ("int07-budget-provenance.json", "INT-07 budget", {"orchestration/programmatic/src/orchestrator.js",
-                "orchestration/programmatic/src/cli.js", "agents/validator.md"})]
+                "orchestration/programmatic/src/cli.js", "agents/validator.md"}),
+               ("int07-closure-provenance.json", "INT-07 closure", {"orchestration/programmatic/src/orchestrator.js",
+                "orchestration/programmatic/src/cli.js"})]
     chain = []
     for name, label, scope in records:
         targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]

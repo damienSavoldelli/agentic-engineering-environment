@@ -1,0 +1,17 @@
+{
+  "mission": "INT-07 deterministic mission closure",
+  "baseline": "697083e072bdfc150d9bb5640062d1bf5c4bebb1",
+  "scope": "Deterministic closure after each programmatic runner run and CLI closure exit/summary. Historical hashes remain unchanged. No external implementation imported.",
+  "targets": [
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "91100c450f2b1ee04ff2ad828f9d0f0d925f294202a8e9ec328922fefa3e602d",
+      "sha256": "4bc3a87a4f857b4bdf6f13cb25377758ed49fa970c5ea6d6f2248f3526514f16"
+    },
+    {
+      "path": "orchestration/programmatic/src/cli.js",
+      "previousSha256": "62c9df125c0a58008751e5988359e62dc408acc7bd595252374853c313e5bc7e",
+      "sha256": "ce461be602baf37841d04e6f39f613328aa0e7141e261236d1d4f1f4f616961a"
+    }
+  ]
+}
