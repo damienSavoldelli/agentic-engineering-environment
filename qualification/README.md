@@ -11,14 +11,71 @@
 - [OPT/telemetry](opt-telemetry.md): portable policy, prospective partial attribution
   and new packaging-only tests.
 - [Experimental extensions](extensions.md): scoped RTK/Context Mode observations.
+- [INT-06A](int06a.md): structurally accepted optional backend binding; Paseo inactive/fail-closed.
+- [INT-06B.1](int06b1.md): partially qualified preparation and verifier/session binding.
+- [INT-06B.2](int06b2.md): local single-use business permission decisions and synthetic denial routing.
 - [INT-06B.3](int06b3.md): local session lifecycle, reconciliation and runner restart guard.
+- [INT-06B.4/B.5](int06b4.md): local observability and consolidated operational reservations.
+- [INT-06C](../tests/README.md#int-06c-policy-and-engine-separation): shared policy/evidence boundary and recorded runner compatibility checks.
 - [INT-06D](int06d.md): optional synthetic Effect workflow, durable state and reconciled recovery.
+- [INT-06E](int06e.md): closed at validated local global/project installation, selection migration, optional pinned manifest lifecycle and runtime detection scope.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,
 security, performance or global interoperability maturity. Raw journals, telemetry,
 local/session identifiers and runtime databases remain private. Independent gates
 must inspect the same frozen candidate; author self-check is not independent review.
+
+## INT-06A–E consolidated closure
+
+INT-06E is closed at its recorded validated local scope on 2026-12-26. Its 17
+passing isolated lifecycle tests and distribution checks are retained as evidence;
+this closure adds no implementation, test execution, audit or investigation.
+Earlier records remain unchanged, including the pre-closure INT-06E implementation
+record. Closure does not broaden qualification, establish production readiness or
+activate any optional integration.
+
+| Stage | Implemented/recorded scope | Qualification boundary |
+| --- | --- | --- |
+| INT-06A | Explicit backend selection and pinned Paseo SDK binding | Structurally accepted; Paseo operationally inactive, unqualified and fail-closed |
+| INT-06B.1–B.5 | Preparation/binding, single-use business decisions, local session ledger/restart protection, correlated metrics and measured receipt boundary | Local/synthetic checks and partial experiments only; operational reservations below remain |
+| INT-06C | Shared mission policy, evidence validation/reuse and correction decisions consumed by the runner | Recorded 22 synthetic checks; no new live or durable engine qualification |
+| INT-06D | Effect 4.2.2 workflow with SQLite persistence, reconciliation and engine exclusion | Experimental, one synthetic mission; prior 8 focused tests and 6 affected checks retained |
+| INT-06E | Offline project/global sidecar lifecycle, AEE selection migration, exact optional manifests and runtime detection | Recorded 17 isolated tests; global resources dormant, dependencies separately installed |
+
+Consolidated remaining limitations:
+
+- Paseo effective subscription provenance, containment/mutation protection, native
+  permission enforcement, Claude parity, atomic session binding and acknowledged
+  remote denial remain unqualified. `verifySubscription`, native controls and
+  fail-closed execution remain authoritative; dependency installation grants no authority.
+- Local lifecycle controls do not implement exact-execution remote observation,
+  resume/cancellation or event-driven waiting. Uncertain execution and external
+  side effects still require trusted reconciliation; no automatic retry is authorized.
+- Automatic provider usage/quota receipts, Paseo normalization, durable retention
+  of disappearing daemon usage and reliable response/mission/execution/agent
+  attribution remain unsupported or unqualified. Existing measured receipts do not
+  establish comparative efficiency or causal quota savings.
+- Effect is experimental and synthetic-only. Live backend composition, graphs,
+  candidate gates and correction policies are outside its increment. SQLite/runtime
+  compatibility, unstable APIs and external side-effect recovery retain their limits;
+  capability detection and durable completion establish neither readiness nor
+  exactly-once external effects.
+- Global sidecars require manual reviewed native references; automatic native
+  configuration merge/registration and arbitrary personal-policy migration are
+  unsupported. Lifecycle remains single-process with manual interrupted-write
+  recovery. Rollback restores managed files/manifests, not external packages, locks,
+  native registrations or runtime databases. Transitive resolution, dependency
+  integrity/security, isolation and database migration remain unqualified.
+- Complete real-world native/programmatic development, effective optional AIDD use,
+  other environments and measured optimization still require scoped qualification.
+
+INT-07 remains focused on real-world adoption, native telemetry integration reusing
+OPT-02/03 consent/collection/declarations and measured optimization using comparable
+evidence. It does not duplicate collectors or infer missing attribution. All prior
+reservations remain applicable to selected features; this closure authorizes no live
+sessions, dependency activation or additional research. Direct/native use and the
+existing runner remain independent of Paseo, Effect and AIDD.
 
 ## KIT-02: Initial real-world adoption
 

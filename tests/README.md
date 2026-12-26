@@ -14,6 +14,16 @@ defaults, existing files, conflicts, idempotency, invalid configuration, version
 update, rollback, uninstall and symlink refusal in synthetic temporary projects.
 No actual native CLI or laboratory campaign is launched.
 
+INT-06E extends that same suite with isolated Codex/Claude global sidecars, explicit
+global opt-in, byte-preserved native settings/policies/hooks, source-preserving AEE
+selection migration, AIDD selection, exact optional package pins, unmanaged/edited
+manifest conflicts, external package-tree preservation, rollback and dry-run metadata
+preflight. It checks private new-file permissions and probes only the existing Node
+runtime plus synthetic package metadata (without importing packages). Run only this
+affected suite with `python3 -m unittest discover -s tests -p lifecycle_test.py`.
+No owner global configuration, package installation or agent session is involved;
+see [INT-06E evidence](../qualification/int06e.md).
+
 `node --test tests/integration.test.mjs tests/paseo.test.mjs` runs focused INT-06A
 checks with synthetic SDK clients, auth queries, signals and temporary workspaces.
 It covers legacy/native compatibility, strict backend and injection resolution,

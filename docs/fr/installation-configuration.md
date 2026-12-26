@@ -2,7 +2,7 @@
 
 Équivalent utilisateur de la [source anglaise](../guides/installation-configuration.md),
 version `0.1.0-rc.1`. AEE est un kit local, sans téléchargement automatique, serveur
-ni installation globale. Python 3.11+ suffit ; Node.js 22+ concerne le moteur
+ni installation globale implicite. Python 3.11+ suffit ; Node.js 22+ concerne le moteur
 programmatique. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste
 théorique. Voir la [matrice](../compatibility.md).
 
@@ -16,7 +16,7 @@ python3 scripts/aee.py status --project ../demo
 ```
 
 Sans `--interactive`, les valeurs sont : mode `direct`, harness `both`, méthodologie
-`none`, options désactivées. `--config demande.json` accepte exactement :
+`none`, options désactivées. `--config demande.json` exige les sept clés suivantes :
 
 ```json
 {
@@ -46,3 +46,22 @@ Un `.aee` non géré, un fichier géré modifié ou une collision bloque l'opér
 Conserver l'existant, sauvegarder les modifications puis restaurer les octets relus,
 ou choisir un autre projet ; aucune option de remplacement forcé n'existe.
 Lire les [opérations](operations.md) avant mise à jour ou suppression.
+
+INT-06E ajoute une installation globale facultative dans un répertoire `.aee/`
+séparé, via les deux options explicites `--global-harness codex|claude-code` et
+`--global-root <racine-relue>`, sans `--project`. Aucun chemin personnel n'est
+détecté automatiquement. Les réglages natifs restent intacts ; l'utilisation des
+ressources exige une référence manuelle relue. `install` et `update` acceptent
+`--migrate-from <installation/.aee>` pour copier uniquement une sélection AEE
+intacte, sans supprimer la source ni importer son historique ou ses données privées.
+Toutes les mutations acceptent `--dry-run`, y compris dans les deux périmètres globaux.
+
+La clé facultative `dependencies`, ou `--dependencies none|paseo|effect|both`, prépare
+uniquement un manifeste privé épinglé : `@getpaseo/client@0.22.4`, `effect@4.2.2`
+et `@effect/sql-sqlite-node@4.2.2` selon la sélection. Aucun paquet n'est installé.
+`doctor [--node <exécutable>] [--sdk-root <répertoire>]` sonde les capacités SQLite
+du Node sélectionné et les métadonnées des paquets, sans modifier Node globalement.
+Node 22.14.0 ne fournit pas `sqlite.backup` ; le succès synthétique antérieur utilisait
+22.22.0. Paseo reste désactivé et fail-closed. Le rollback restaure les manifestes et
+la configuration AEE, jamais les paquets externes ou bases privées. Voir les
+[commandes détaillées et limites](../guides/installation-configuration.md#optional-global-codex-and-claude-code-configuration).

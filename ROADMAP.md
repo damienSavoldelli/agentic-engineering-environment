@@ -16,9 +16,9 @@
 | INT-06B.4 | Closed at validated local observability scope; 37 passing tests retained: correlated journal metrics, deterministic aggregation and explicit measured receipt boundary; automatic provider usage/quota and Paseo normalization unsupported; [closure](qualification/int06b4.md) |
 | INT-06B.5 | Documentary consolidation complete; unresolved security and operational prerequisites retained without new qualification or investigation; [reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) |
 | INT-06C | Closed at validated local policy/evidence separation scope: reusable contracts, evidence keys/checks and bounded correction decisions consumed by the runner; 22 passing synthetic tests retained on Node.js 22.14.0; all INT-06B reservations preserved; no durable engine qualification; [scope and checks](tests/README.md#int-06c-policy-and-engine-separation) |
-| INT-06D | Experimental optional Effect workflow implemented and locally checked for one synthetic mission; live execution, graphs and corrections remain unqualified |
-| Remaining INT-06E | Planned optional dependency installation/distribution/lifecycle; outstanding security and operational qualification requirements remain in force |
-| INT-07 | Planned representative real-world qualification, including native provider telemetry integration reusing OPT-02/03 mechanisms |
+| INT-06D | Closed at experimental single-mission synthetic scope; live execution, graphs and corrections remain unqualified; [evidence](qualification/int06d.md) |
+| INT-06E | Closed at validated local installation scope: offline global sidecars, explicit selection migration, optional pinned dependency preparation and runtime capability detection; 17 recorded isolated tests retained; [scope and limits](qualification/int06e.md) |
+| INT-07 | Planned real-world adoption, native provider telemetry integration reusing OPT-02/03 mechanisms and measured optimization |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
 | Candidates | Mistral Vibe, OpenCode and alternative methodologies; no implementation commitment |
@@ -44,8 +44,12 @@ remote enforcement unqualified. INT-06B.3 is closed at its validated local lifec
 scope described below. INT-06B.4 is closed at its validated local observability
 scope and INT-06B.5 consolidates documentary evidence only. INT-06C implements the
 reusable policy/evidence boundary within its focused synthetic checks. INT-06D
-implements an experimental synthetic-only workflow; INT-06E and all unresolved
-operational qualifications remain planned.
+implements an experimental synthetic-only workflow; INT-06E implements the bounded
+installation lifecycle described below and is closed at its validated local scope.
+INT-06A–E closure preserves all implementations, recorded evidence and qualification
+reservations; it adds no operational qualification or activation. See the
+[consolidated status](qualification/README.md#int-06ae-consolidated-closure).
+All unresolved operational qualifications remain open.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
 
@@ -142,16 +146,27 @@ qualification remain outside this increment.
 
 ### INT-06E — Installation, distribution and lifecycle
 
-Make dependency installation optional, explicit and version-pinned. Preserve
-offline native installation. Cover private runtime state, configuration compatibility,
-validation, update and rollback. Acceptance requires lifecycle evidence that optional
-backends do not become native installation prerequisites.
+Closed at validated local scope using KIT-01C lifecycle tooling: opt-in Codex/Claude global AEE sidecars,
+project initialization/update with or without AIDD, explicit selection migration,
+optional pinned dependency manifests and read-only Effect runtime capability detection.
+Native configuration stays intact and global resources remain dormant until manually
+referenced. Installation of external packages is a separate owner action; no automatic
+native merge or dependency-tree/database rollback is provided. [INT-06E evidence](qualification/int06e.md)
+records 17 passing isolated deterministic tests and limitations, retained without
+rerunning tests for closure. Offline native installation
+remains dependency-free; Paseo remains disabled and fail-closed. No shared runtime
+architecture or operational activation is introduced.
 
 ## INT-07: Real-world qualification
 
+Focus on real-world adoption, native telemetry integration and measured optimization.
 Evaluate quality, security, reliability, subscription quotas, execution time and
-human supervision on representative missions. Record versions, environments and
-limits; no production readiness or causal quota saving is established today.
+human supervision on representative native/programmatic missions, with optional
+AIDD assessed only when selected. Establish comparable measurements before claiming
+optimization. Record versions, environments and limits; no production readiness or
+causal quota saving is established today. Outstanding INT-06 security and operational
+reservations remain prerequisites within the selected scope, not completed features
+or authorization to reopen investigations during this closure.
 
 Native provider telemetry integration is an INT-07 real-world qualification
 objective. Reuse existing OPT-02/03 native collection, consent, ledgers and explicit
