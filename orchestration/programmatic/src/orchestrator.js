@@ -13,6 +13,7 @@ import { buildClosure, budgetSummary, usageByCategory, persistClosure } from '..
 import { admitDispatch, validateBudgetPolicy, normalizeSnapshot, assertPolicyContinuation } from '../../../core/budget-gate.mjs';
 import { correlation, metricEvent, observation, opaque } from '../../../observability/metrics.mjs';
 import { performance } from 'node:perf_hooks';
+import { lockOwner } from './session.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 // Keep the public runner validation entry point and backend guards.
@@ -24,8 +25,11 @@ export function validatePlan(plan) {
   return plan;
 }
 
-export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {}, budget } = {}) {
+export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {}, budget, requireGates = false } = {}) {
   validatePlan(plan);
+  // Optional deterministic stop: refuse before any dispatch unless independent gates are declared.
+  if (typeof requireGates !== 'boolean') throw new Error('invalid requireGates option');
+  if (requireGates && !(plan.correction?.checks?.length > 0)) throw new Error('plan declares no mandatory independent gates');
   // Optional deterministic admission: the owner supplies policy, baseline and a native snapshot reader.
   if (budget !== undefined) {
     if (!budget || typeof budget.snapshot !== 'function' || (budget.closure !== undefined && (!Array.isArray(budget.closure) ||
@@ -76,7 +80,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
   };
   try {
     await claimEngine(directory, 'programmatic');
-    await lock.writeFile(JSON.stringify({ pid: process.pid, runId }));
+    await lock.writeFile(JSON.stringify({ ...lockOwner(), runId }));
     let history = '';
     try { history = await readFile(journalPath, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     // Fail closed on truncated/corrupt journals; manual recovery must preserve evidence.
