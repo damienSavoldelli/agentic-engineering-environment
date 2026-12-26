@@ -22,4 +22,28 @@ or configuration change. The programmatic runner is untouched.
 
 ## Checks
 
-PENDING
+- `node --test tests/native-mission.test.mjs`: 9/9 pass (synthetic snapshot command,
+  private temporary directories). Full `node --test tests/*.mjs`: 98 pass, 0 fail,
+  7 pre-existing environment skips. `check-integration`, `check-distribution`,
+  `check-applicable` and `check-foundation`: pass. `core/` and the runner unchanged.
+- Live native run of this mission (Claude Code, status line store, `snapshotSources:
+  native`): baseline 5h 31% / 7d 7%; four admissions (execution, validation,
+  correction, closure), none refused; closure quota movement +4 points (5h) and
+  +1 point (7d), account-level and not attributed to the mission. Closure status
+  `incomplete`: only the Reviewer gate ran (no separate Validator agent; deterministic
+  checks substituted), which the closure reports rather than hides. State stays private.
+- Independent review (fresh context, one cycle): changes required on a closure
+  `enforced: true` overclaim, a pending evidence section, hook fail-open paths, a
+  description-selected phase and closure without admission; corrected and accepted.
+
+## Limitations
+
+- The Claude Code hook was not registered in a live session; its exit-code contract
+  is tested with synthetic input. A missing Node.js executable/script path or a stdin
+  read error fails open (non-blocking exit). The phase follows a model-selected type.
+- Codex has no enforcement; all non-hook boundaries are advisory and depend on the
+  session calling `admit`. No in-flight interruption of a running subagent.
+- Quota movement includes concurrent sessions; integer display rounding applies.
+- Mission token measurement was not produced: it requires separately authorized
+  `aidd telemetry ingest` before `telemetry-measure.cjs`; `close --measurement` then
+  embeds its status, gaps and fingerprint only.
