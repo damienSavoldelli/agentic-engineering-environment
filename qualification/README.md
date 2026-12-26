@@ -11,6 +11,7 @@
 - [OPT/telemetry](opt-telemetry.md): portable policy, prospective partial attribution
   and new packaging-only tests.
 - [Experimental extensions](extensions.md): scoped RTK/Context Mode observations.
+- [INT-06B.3](int06b3.md): local session lifecycle, reconciliation and runner restart guard.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,

@@ -21,3 +21,9 @@ structured results, conservative security rejection, cleanup, selective reuse,
 legacy journals, configuration identity and independent candidate gates. No daemon,
 real CLI execution, LLM session or historical qualification suite runs. See
 [INT-06A evidence](../qualification/int06a.md).
+
+`node --test tests/session-lifecycle.test.mjs` checks stable identities, serialized
+reservations, persistence recovery, exact-execution reconciliation, uncertain and
+inconsistent observations, cancellation intent, legacy unfinished-start blocking
+and native guard preservation using private temporary files and synthetic adapters.
+See [INT-06B.3 evidence](../qualification/int06b3.md) for affected runner checks.

@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveAdapter, executionBackend, resultSchema, validateExecution } from './adapters.js';
+import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const exact = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
@@ -79,7 +80,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
   const lockPath = path.join(directory, 'lock');
   let lock;
   try { lock = await open(lockPath, 'wx', 0o600); } catch { throw new Error('journal locked; verify no runner is active before removing a stale lock'); }
-  let temp, journal, timer;
+  let temp, journal, timer, lifecycle;
   const control = new AbortController();
   const interrupt = () => control.abort(signal?.reason || new Error('interrupted'));
   signal?.addEventListener('abort', interrupt, { once: true });
@@ -88,6 +89,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
   const policyHash = hash(JSON.stringify(plan.correction ?? null));
   const runId = randomUUID();
   const latest = new Map();
+  const unfinished = new Set();
   let cycles = 0, correctionFeedback = [];
   const running = new Map();
   let writes = Promise.resolve();
@@ -111,7 +113,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       // per-mission keys invalidate only contracts, inputs and dependencies that changed.
       if (event.workspace !== cwd && event.planHash !== planHash) continue;
       if (event.type === 'correction' && (event.policyHash === policyHash || event.planHash === planHash)) { cycles = event.cycle; correctionFeedback = event.feedback; event.invalidate.forEach(id => latest.delete(id)); }
-      if (event.type === 'start') latest.delete(event.id);
+      if (event.type === 'start') { latest.delete(event.id); unfinished.add(event.id); }
       if (event.type === 'result') {
         const mission = plan.missions.find(m => m.id === event.id);
         if (!mission || (event.contractHash && event.contractHash !== hash(JSON.stringify(mission)))) continue;
@@ -120,9 +122,11 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
             JSON.stringify(event.evidence.map(e => e.path)) !== JSON.stringify(event.result.evidence) ||
             event.evidence.some(e => !/^[a-f0-9]{64}$/.test(e.sha256))) throw new Error('invalid journal evidence');
         latest.set(event.id, event);
+        unfinished.delete(event.id);
       }
     }
     journal = await open(journalPath, 'a', 0o600);
+    lifecycle = await openSessionLifecycle(path.join(directory, 'lifecycle'));
     temp = await mkdtemp(path.join(os.tmpdir(), 'native-orchestration-'));
     const schemaPath = path.join(temp, 'result-schema.json');
     await writeFile(schemaPath, JSON.stringify(resultSchema));
@@ -138,8 +142,13 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       return hash(JSON.stringify({ mission: m, ...(identities.has(m.id) ? { execution: identities.get(m.id) } : {}), inputs: await snapshot(cwd, m.inputs), dependencies: m.dependsOn.map(id => { const r = done.get(id); return { key: r.key, result: r.result, evidence: r.evidence }; }) }));
     };
     const execute = async m => {
+      let execution, cancel;
       try {
         if (control.signal.aborted) throw control.signal.reason;
+        const missionId = hash(JSON.stringify({ cwd, id: m.id }));
+        const previous = lifecycle.get(missionId);
+        if ((previous && !['succeeded', 'failed', 'cancelled'].includes(previous.state)) ||
+            (!previous && unfinished.has(m.id))) throw new Error('unfinished execution requires reconciliation before retry or resume');
         const started = Date.now();
         const adapter = resolvedAdapters.get(m.id);
         if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, signal: control.signal, timeoutMs: plan.timeoutMs }));
@@ -152,6 +161,12 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           await emit({ type: 'reuse', id: m.id, key });
           return;
         }
+        execution = await lifecycle.reserve({ missionId, executionKey: hash(JSON.stringify({ key, cycles, predecessor: previous?.executionId ?? null })),
+          providerSessionId: executionBackend(m) === 'paseo' && typeof adapter.identity === 'function'
+            ? hash(JSON.stringify(identities.get(m.id))) : null });
+        cancel = () => { void lifecycle.requestCancellation(execution.executionId).catch(() => {}); };
+        control.signal.addEventListener('abort', cancel, { once: true });
+        if (control.signal.aborted) { cancel(); throw control.signal.reason; }
         await emit({ type: 'start', id: m.id, key, contractHash: hash(JSON.stringify(m)) });
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id
@@ -167,11 +182,16 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         if (key !== await keyFor(m)) throw new Error('mission inputs changed during execution');
         const evidence = await snapshot(cwd, result.evidence);
         const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), result, evidence };
-        await emit(record); latest.set(m.id, record); done.set(m.id, record);
+        await emit(record);
+        await lifecycle.complete(execution.executionId);
+        latest.set(m.id, record); done.set(m.id, record);
       } catch (error) {
+        if (execution) await lifecycle.interrupt(execution.executionId, control.signal.aborted);
         fatal ||= { id: m.id, message: error.message };
         control.abort(error);
         await emit({ type: 'failure', id: m.id, message: error.message });
+      } finally {
+        if (cancel) control.signal.removeEventListener('abort', cancel);
       }
     };
     while (true) {
@@ -222,6 +242,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     signal?.removeEventListener('abort', interrupt);
     if (journal) await journal.close();
     if (temp) await rm(temp, { recursive: true, force: true });
+    await lifecycle?.close();
     await lock.close();
     await rm(lockPath, { force: true });
   }

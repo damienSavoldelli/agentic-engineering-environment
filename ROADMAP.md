@@ -12,7 +12,8 @@
 | INT-06A | Structurally accepted: explicit backend selection, optional pinned Paseo binding and recorded synthetic checks; operational qualification transferred to INT-06B; execution remains fail-closed; [evidence](qualification/int06a.md) |
 | INT-06B.1 | Closed, partially qualified: controlled environment preparation and verifier/session binding implemented; 21 synthetic tests and 8 disposable experimental tests recorded; operational authentication provenance unresolved; [closure](qualification/int06b1.md) |
 | INT-06B.2 | Closed at validated local scope: exact single-use business permission decisions and synthetically verified Paseo denial routing; remote enforcement, native approvals and atomic SDK session binding remain unqualified; [closure](qualification/int06b2.md) |
-| Remaining INT-06B–E | Planned security/sessions/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
+| INT-06B.3 | Closed at validated local lifecycle scope: shared-ledger duplicate prevention and runner restart protection; remote observation, resume and cancellation unimplemented; Paseo disabled and fail-closed; [closure](qualification/int06b3.md) |
+| Remaining INT-06B–E | Planned remaining security/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
 | INT-07 | Planned representative real-world qualification |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
@@ -35,7 +36,8 @@ separates validated laboratory behavior from integration risks. INT-06A is
 structurally accepted; INT-06B.1 is closed as partially qualified. Operational
 Paseo authentication provenance remains unresolved and execution stays disabled
 and fail-closed. INT-06B.2 is closed at its validated local decision scope, with
-remote enforcement unqualified; remaining stages below remain planned.
+remote enforcement unqualified. INT-06B.3 is closed at its validated local lifecycle
+scope described below; remaining stages remain planned.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
 
@@ -75,8 +77,18 @@ acknowledged remote denial remain unqualified. It never sends an automatic allow
 Production execution and `verifySubscription` remain unchanged and fail-closed.
 All existing evidence is reused. See [closure and reservations](qualification/int06b2.md).
 
-Provide targeted programmatic permission approval and denial. Define session
-identity, reconciliation before restart, cancellation and event-driven waiting.
+INT-06B.3 is closed at its validated local lifecycle scope: a reusable ledger with stable opaque identities,
+validated transitions, private metadata persistence, duplicate reservations and
+explicit exact-execution reconciliation. The runner blocks uncertain retries before
+preflight and distinguishes cancellation intent from confirmation. Native execution
+and existing authentication/permission guards are preserved. Shared-ledger duplicate
+prevention and restart protection do not implement remote observation, resume or
+cancellation. No Paseo lifecycle mutation, automatic uncertain retry/resume or
+Effect Workflow is implemented. Paseo remains operationally disabled and
+fail-closed. All recorded evidence and reservations are preserved without rerunning
+tests or reopening investigations. See [closure and reservations](qualification/int06b3.md).
+
+Remote lifecycle qualification and event-driven waiting remain planned.
 Normalize and persist usage metadata separately from mission results, including
 when daemon usage data disappears. Address relevant dependency audit and isolation
 risks, including the unqualified Claude permission parity. Acceptance requires

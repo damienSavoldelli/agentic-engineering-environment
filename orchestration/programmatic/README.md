@@ -133,7 +133,8 @@ Deliver gets all check feedback; it and its descendants are invalidated, then bo
 checks run against the new candidate. Frame and unrelated valid work remain reusable.
 Zero correction cycles preserves the gates. Failures, invalid results, missing
 files, denial or timeouts stop without automatic retry; fatal errors abort peers.
-SIGINT/SIGTERM cancels active work. POSIX process groups escalate to SIGKILL after
+SIGINT/SIGTERM requests cancellation through adapter signals. Native POSIX process
+groups escalate to SIGKILL after
 250 ms; Windows descendants and detached processes are unqualified. Output is bounded
 to 1 MiB. Deadlines do not hard-preempt hashing or journal filesystem operations.
 
@@ -153,9 +154,16 @@ unrelated valid missions remain reusable. Paseo preflight also runs before reuse
 backend unavailability cannot be hidden by a cached completion. Native settings/models/tool versions
 and undeclared inputs are not automatically fingerprinted.
 
-A durable start invalidates an older completion. Interrupted missions can have
-side effects: review partial files before authorized resume. This is evidence-based
-reuse, not exactly-once execution or rollback. Do not edit the workspace concurrently.
+A durable start invalidates an older completion. The
+[session lifecycle ledger](../../core/session-lifecycle.md) reserves execution
+before submission and blocks unfinished work before adapter preflight, including
+legacy unfinished starts. Errors and interruptions remain uncertain until explicit
+exact-execution reconciliation; cancellation intent does not confirm termination.
+No automatic retry or resume of uncertain work is allowed. Interrupted missions can
+have side effects: review partial files and reconcile actual execution before any
+authorized retry. There is no supplied native or Paseo remote reconciliation probe.
+This is evidence-based reuse, not exactly-once execution or rollback. Do not edit
+the workspace concurrently.
 Verify a previous runner and its children are stopped before manually removing a
 stale lock. Corrupt/truncated journals fail closed; preserve a private copy and
 recover only a reviewed complete prefix. Do not delete journals or edit correction

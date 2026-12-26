@@ -30,3 +30,8 @@ harness-independent [permission decisions](../../security/permissions.md). It
 inspects the bound pending tool request and submits denials only. No execution
 adapter, native settings or subscription guard changes; see
 [supported scope and SDK limitations](../../qualification/int06b2.md).
+
+INT-06B.3 adds a [harness-independent session ledger](../../core/session-lifecycle.md),
+used by the runner to reserve execution and block uncertain retries. Existing native
+and Paseo adapters and permission helpers are unchanged. Cancellation is recorded as
+intent; no Paseo remote lifecycle binding or termination guarantee is added.
