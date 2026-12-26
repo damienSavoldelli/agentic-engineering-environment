@@ -167,3 +167,37 @@ eligible threads, freeze `[from, until)` and private inputs, ingest after final 
 and reconcile again after closure where authorized. See the
 [benchmark protocol](../benchmark-protocol.md) and
 [INT-07 readiness evidence](../../qualification/int07-readiness.md).
+
+## Claude Code native session attribution
+
+AIDD 5.9.0 already ingests Claude Code transcripts into the same ledger (`tool`
+`claude-code`, key `message.id:<requestId|sessionId>`, normalized `input`, `output`,
+`cache_read`, `cache_write`, `cache_write_1h` ⊂ `cache_write`, `reasoning`) and
+binds tasks per session: `aidd telemetry task <name>` run inside Claude Code records
+the runtime `CLAUDE_CODE_SESSION_ID` in native `bindings/sessions.jsonl` (plus the
+branch). AEE adds no Claude declaration or collector; it only reads those files:
+
+```sh
+node scripts/telemetry-context.cjs coverage --ledger-dir "$NATIVE_LEDGER_DIR" --native-bindings "$NATIVE_BINDINGS_DIR" --store "$PRIVATE_DECLARATIONS" --from 2026-12-26T00:00:00Z --until 2026-12-27T00:00:00Z
+```
+
+With `--native-bindings`, `report` attributes each `claude-code` row by its own
+`session_id` to the latest native declaration at or before the row (`declared`),
+a `--none` declaration (`unattributed`), a native session carry (`session-carried`),
+no declaration (`unknown`) or equal-time disagreement (`ambiguous`). Invalid
+binding lines fail closed. Without it, Claude rows remain native pass-through.
+Declarations are prospective; branch bindings are not used as session evidence.
+Native report may apply a carry earlier than AEE; AEE does not backdate it.
+
+Native subagent and advisor usage is recorded in the parent session (`agent`
+`subagent`/`advisor`), so it follows the parent session's declaration with
+`parent_session_id` set. The ledger keeps no individual subagent identity
+(`subagent_identity: unavailable`); separating validation from other delegated
+work inside one session is therefore not supported. A separately declared session
+remains separable. `coverage` adds aggregate `claudeCode` counts: rows, sessions,
+attribution states, valid/unavailable/invalid counters, per-field measured sums and
+per-role sums. Null is unavailable, never zero. No cross-field total is computed.
+Codex fields gain the same `measured` sums. `subscriptionQuota` is `unavailable`
+and `estimatedApiCost` is `not-computed`: ledger tokens are neither. Native `foldUsage`
+and ledger-key deduplication prevent double counting; conflicting duplicates fail.
+See the [INT-07 Claude Code qualification](../../qualification/int07-claude.md).

@@ -6,6 +6,9 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07: Claude Code attribution from native AIDD session declarations (`--native-bindings`,
+  read-only): declared/unattributed/unknown/ambiguous states, parent-session subagent
+  roles, normalized per-field measured sums, and explicit quota/cost separation.
 - INT-07: compact deterministic runner mission envelope (each fact once, candidate by
   reference, schema only when not natively enforced), shared role rules referenced
   once, session-reuse/evidence-reference policy and a Git attribution rule for all
