@@ -70,6 +70,7 @@
   "integrations/harnesses/native-adapters.js",
   "integrations/harnesses/package.json",
   "integrations/harnesses/paseo-adapter.js",
+  "integrations/harnesses/paseo-permissions.js",
   "integrations/methodologies/README.md",
   "integrations/methodologies/aidd/README.md",
   "observability/README.md",
@@ -88,6 +89,7 @@
   "qualification/int06a-provenance.json",
   "qualification/int06a.md",
   "qualification/int06b1.md",
+  "qualification/int06b2.md",
   "qualification/kit-01a.md",
   "qualification/kit-01b-candidate.json",
   "qualification/kit-01b-review.md",
@@ -106,6 +108,8 @@
   "security/README.md",
   "security/configuration-policy.example.json",
   "security/opt-01-policy.md",
+  "security/permissions.md",
+  "security/permissions.mjs",
   "templates/evidence/completion.md",
   "templates/evidence/record.md",
   "templates/missions/mission.md",
@@ -113,5 +117,6 @@
   "tests/README.md",
   "tests/integration.test.mjs",
   "tests/lifecycle_test.py",
-  "tests/paseo.test.mjs"
+  "tests/paseo.test.mjs",
+  "tests/permissions.test.mjs"
 ]

@@ -24,3 +24,9 @@ dependency audit concerns remain unresolved. No package or daemon is required by
 native execution. [Runner configuration](../../orchestration/programmatic/README.md#optional-paseo-execution)
 and [qualification limits](../../qualification/int06a.md) describe the subscription
 verification blocker, owner-provisioned agents and unqualified live behavior.
+
+INT-06B.2 adds an optional [Paseo denial binding](paseo-permissions.js) to the
+harness-independent [permission decisions](../../security/permissions.md). It
+inspects the bound pending tool request and submits denials only. No execution
+adapter, native settings or subscription guard changes; see
+[supported scope and SDK limitations](../../qualification/int06b2.md).

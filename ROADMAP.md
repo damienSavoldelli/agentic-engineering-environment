@@ -11,6 +11,7 @@
 | INT-01–INT-05 | Research and laboratory qualification consolidated; INT-05 architectural decisions accepted in ADR 0004; historical laboratory scope preserved |
 | INT-06A | Structurally accepted: explicit backend selection, optional pinned Paseo binding and recorded synthetic checks; operational qualification transferred to INT-06B; execution remains fail-closed; [evidence](qualification/int06a.md) |
 | INT-06B.1 | Closed, partially qualified: controlled environment preparation and verifier/session binding implemented; 21 synthetic tests and 8 disposable experimental tests recorded; operational authentication provenance unresolved; [closure](qualification/int06b1.md) |
+| INT-06B.2 | Closed at validated local scope: exact single-use business permission decisions and synthetically verified Paseo denial routing; remote enforcement, native approvals and atomic SDK session binding remain unqualified; [closure](qualification/int06b2.md) |
 | Remaining INT-06B–E | Planned security/sessions/observability, policy/evidence/engine separation, optional Effect Workflow, installation/distribution/lifecycle |
 | INT-07 | Planned representative real-world qualification |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
@@ -33,7 +34,8 @@ of architectural decisions and required safeguards. The
 separates validated laboratory behavior from integration risks. INT-06A is
 structurally accepted; INT-06B.1 is closed as partially qualified. Operational
 Paseo authentication provenance remains unresolved and execution stays disabled
-and fail-closed. Remaining stages below remain planned.
+and fail-closed. INT-06B.2 is closed at its validated local decision scope, with
+remote enforcement unqualified; remaining stages below remain planned.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
 
@@ -64,6 +66,14 @@ are preserved. Operational authentication provenance remains unresolved. Paseo
 fail-closed; native execution is independent. The containment failures are local
 profile/execution-environment limitations, not a Paseo incompatibility. Activation
 remains NO-GO. See [closure and reservations](qualification/int06b1.md).
+
+INT-06B.2 is closed at its validated local scope: harness-independent
+allow/deny/require-owner decisions for explicit single-use operation scopes, with
+native restrictions authoritative. The optional pinned SDK denial routing is
+synthetically verified; remote enforcement, atomic native-session binding and
+acknowledged remote denial remain unqualified. It never sends an automatic allow.
+Production execution and `verifySubscription` remain unchanged and fail-closed.
+All existing evidence is reused. See [closure and reservations](qualification/int06b2.md).
 
 Provide targeted programmatic permission approval and denial. Define session
 identity, reconciliation before restart, cancellation and event-driven waiting.
