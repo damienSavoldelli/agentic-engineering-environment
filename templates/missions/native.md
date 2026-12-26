@@ -31,7 +31,9 @@
 - Git/remote, data, cost and other business authorizations:
 - Structured result and limitations:
 
-Use [profiles](../../agents/README.md) directly in a native session or native
+For budgeted missions, run the [native lifecycle](../../orchestration/native/README.md#native-mission-lifecycle)
+(`begin`, `admit` at each phase boundary, `gate`, `close`); admission is advisory
+unless a native hook enforces it. Use [profiles](../../agents/README.md) directly in a native session or native
 multi-agent mission. The programmatic runner is optional. No field grants authority.
 Independent checks receive the same frozen candidate and no peer report.
 Entry checks do not replace applicable independent Validator/Reviewer gates. Reuse
