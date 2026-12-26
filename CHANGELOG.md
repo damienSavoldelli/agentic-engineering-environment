@@ -6,6 +6,10 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07F: integrated programmatic launch: session admission before any lock or
+  dispatch, opt-in recovery of provably abandoned locks without attestation, journaled
+  baseline acquisition from the first admission snapshot, and a final report carrying
+  the closure, session next action and explicit measurement availability.
 - INT-07: native mission lifecycle (`orchestration/native/mission.mjs`) for direct
   Codex/Claude Code sessions: `begin` (budget validation, native baseline, recorded
   prerequisites), `admit` (budget gate per phase, recorded refusals), `gate`,

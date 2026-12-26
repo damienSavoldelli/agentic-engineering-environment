@@ -120,10 +120,33 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     }
     const phaseOf = m => budget.closure?.includes(m.id) ? 'closure' : plan.correction?.checks.includes(m.id) ? 'validation'
       : plan.correction?.deliver === m.id && cycles > 0 ? 'correction' : 'execution';
+    let baselineAcquisition;
     const admit = async m => {
-      let current;
-      try { current = await budget.snapshot({ signal: control.signal }); } catch { current = undefined; }
       const phase = phaseOf(m);
+      let current, initiator = false;
+      // Without a supplied or journaled baseline, one serialized acquisition per run takes a single
+      // snapshot; it is journaled as the baseline (prospective, never retroactive) only when it would
+      // itself be admitted, so a stale, unaccepted or incomplete reading never becomes permanent.
+      // Concurrent admissions snapshot only after it settles, so none predates the baseline.
+      if (budgetBaseline === undefined && budget.baseline === undefined) {
+        if (!baselineAcquisition) {
+          initiator = true;
+          baselineAcquisition = (async () => {
+            let first;
+            try { first = await budget.snapshot({ signal: control.signal }); } catch { first = undefined; }
+            let probe;
+            try { probe = admitDispatch({ policy: budget.policy, phase, baseline: first, current: first, correctionsUsed: Math.max(0, cycles - 1) }); } catch { probe = undefined; }
+            if (probe?.admit) {
+              budgetBaseline = first;
+              await emit({ type: 'budget-baseline', baseline: first, policy: budget.policy, acquired: true });
+            }
+            return first;
+          })();
+        }
+        const first = await baselineAcquisition;
+        if (initiator) current = first;
+      }
+      if (!initiator) { try { current = await budget.snapshot({ signal: control.signal }); } catch { current = undefined; } }
       const decision = admitDispatch({ policy: budget.policy, phase, baseline: budgetBaseline, current, correctionsUsed: Math.max(0, cycles - 1) });
       await emit({ type: 'budget', id: m.id, decision }, contextFor(m));
       if (!decision.admit) throw Object.assign(new Error(`budget refused ${phase}: ${decision.reasons.join('; ')}`), { code: 'AEE_BUDGET' });
