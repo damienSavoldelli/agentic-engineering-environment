@@ -18,7 +18,7 @@
 | INT-06C | Closed at validated local policy/evidence separation scope: reusable contracts, evidence keys/checks and bounded correction decisions consumed by the runner; 22 passing synthetic tests retained on Node.js 22.14.0; all INT-06B reservations preserved; no durable engine qualification; [scope and checks](tests/README.md#int-06c-policy-and-engine-separation) |
 | INT-06D | Closed at experimental single-mission synthetic scope; live execution, graphs and corrections remain unqualified; [evidence](qualification/int06d.md) |
 | INT-06E | Closed at validated local installation scope: offline global sidecars, explicit selection migration, optional pinned dependency preparation and runtime capability detection; 17 recorded isolated tests retained; [scope and limits](qualification/int06e.md) |
-| INT-07 | Planned real-world adoption, native provider telemetry integration reusing OPT-02/03 mechanisms and measured optimization |
+| INT-07 | Partial real-world adoption; C/D entry-contract corrections, native telemetry diagnosis and global/local adoption procedures; provider correlation and comparable optimization remain open; [evidence](qualification/int07cd.md) |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
 | Candidates | Mistral Vibe, OpenCode and alternative methodologies; no implementation commitment |
@@ -158,6 +158,13 @@ remains dependency-free; Paseo remains disabled and fail-closed. No shared runti
 architecture or operational activation is introduced.
 
 ## INT-07: Real-world qualification
+
+INT-07C/D adds a blocker-first native mission contract and practical global/local
+adoption procedures reusing INT-06E. The native AIDD telemetry diagnosis and targeted
+checks are recorded in [INT-07C/D](qualification/int07cd.md). This does not close
+INT-07: effective provider correlation, complete development missions, Claude Code
+operational compatibility and comparable quota measurements remain unqualified.
+The adopting project's B2.4 remains NO-GO; B2.5 is not authorized.
 
 Focus on real-world adoption, native telemetry integration and measured optimization.
 Evaluate quality, security, reliability, subscription quotas, execution time and

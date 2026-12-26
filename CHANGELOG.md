@@ -6,6 +6,11 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-07C/D: blocker-first native mission entry, bounded evidence reuse and explicit
+  prospective telemetry status; progressive global/local Codex and Claude Code
+  adoption, activation, override, update, rollback and diagnostic procedures reusing
+  INT-06E. Native telemetry findings and qualification limits are recorded separately;
+  no new collector, global configuration change or demonstrated quota improvement.
 - KIT-02C: documentary consolidation of KIT-02A local adoption and KIT-02B partial
   behavioral qualification, reported resource observations and remaining qualifications.
   Deferred Shared Runtime & Framework Integration research direction; no architecture

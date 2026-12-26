@@ -65,3 +65,10 @@ Node 22.14.0 ne fournit pas `sqlite.backup` ; le succès synthétique antérieur
 22.22.0. Paseo reste désactivé et fail-closed. Le rollback restaure les manifestes et
 la configuration AEE, jamais les paquets externes ou bases privées. Voir les
 [commandes détaillées et limites](../guides/installation-configuration.md#optional-global-codex-and-claude-code-configuration).
+
+INT-07C/D précise l'[adoption progressive Codex et Claude Code](../guides/native-adoption.md) :
+référence native minimale, sélection locale explicite, activation, mise à jour,
+rollback et diagnostic. Installation, configuration, activation et qualification
+opérationnelle restent distinctes. La compatibilité opérationnelle Claude Code
+n'est pas démontrée par l'installation isolée. Vérifier les blocages et la
+disponibilité de télémétrie à l'entrée de mission, avant l'exploration large.

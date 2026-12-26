@@ -6,6 +6,11 @@ for the optional runner. State scope, authority, acceptance, essential inputs, o
 outputs, budgets and stopping rules. Apply [core lifecycle](../../core/policies/mission-lifecycle.md)
 and [context/delegation policy](../../core/policies/delegation.md).
 
+Complete the contract's entry gate first: known blockers, selected telemetry status
+and minimal current evidence. Stop dependent work on unresolved prerequisites.
+Use the [progressive native adoption guide](native-adoption.md) for explicit global
+references, project overrides and activation diagnostics with existing native AIDD.
+
 The initial [AIDD mapping](../../integrations/methodologies/aidd/README.md) reuses an
 existing Frame, lets Executor Deliver, and gives independent Validator/Reviewer the
 same frozen candidate for Check. Required external AIDD resources must be available;
