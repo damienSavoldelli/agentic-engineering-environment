@@ -89,7 +89,9 @@ export async function begin(dir, budget, { task = null, gates = ROLES, telemetry
     baseline = snapshot;
   } else normalizeSnapshot(baseline);
   const record = { version: VERSION, startedAt: new Date(now).toISOString(), task, gates, policy: budget.policy,
-    snapshotCommand: budget.snapshotCommand, baseline, prerequisites };
+    snapshotCommand: budget.snapshotCommand, baseline, prerequisites,
+    // Missions begun with this version accept a candidate only with passing freeze evidence.
+    requireFreeze: true };
   await writeAtomic(f.mission, `${JSON.stringify(record, null, 2)}\n`);
   return record;
 }
@@ -126,11 +128,16 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
   await readMission(dir);
   const git = async (...args) => (await run('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  const head = (await git('rev-parse', 'HEAD')).trim();
+  const clean = !(await git('status', '--porcelain')).trim();
   if (candidate === undefined) {
-    if ((await git('status', '--porcelain')).trim()) throw new Error('freeze without --candidate requires a clean worktree (candidate = HEAD)');
-    candidate = (await git('rev-parse', 'HEAD')).trim();
+    if (!clean) throw new Error('freeze without --candidate requires a clean worktree (candidate = HEAD)');
+    candidate = head;
   }
   if (typeof candidate !== 'string' || !candidate.trim()) throw new Error('freeze requires a candidate identifier');
+  // A commit candidate is checked only as the clean HEAD, so the checks see exactly that tree.
+  const commit = await git('rev-parse', '--verify', '--quiet', `${candidate}^{commit}`).then(out => out.trim(), () => null);
+  if (commit && (commit !== head || !clean)) throw new Error('a commit candidate must be the clean HEAD of the worktree');
   let result;
   try { result = { code: 0, out: (await run(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
   catch (error) { result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}` }; }
@@ -144,25 +151,30 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
     const text = await readFile(path.join(root, name), 'utf8').catch(() => '');
     if (markers.some(m => text.includes(m))) circular.push(name);
   }
-  const record = { type: 'candidate', candidate, base, structural, circular, at: new Date(now ?? Date.now()).toISOString() };
+  const record = { type: 'candidate', candidate, head, clean, base, structural, circular, at: new Date(now ?? Date.now()).toISOString() };
   await append(files(dir).candidates, record);
   const ready = structural.status === 'pass' && !circular.length;
   const admission = ready && admitValidation ? await admit(dir, 'validation', { now, snapshot }) : null;
   return { ...record, ready, admission };
 }
 
-async function candidateRecord(dir, candidate) {
-  return (await lines(files(dir).candidates)).filter(c => c.candidate === candidate).at(-1) ?? null;
+// Every freeze observation is kept: one failed freeze fails the candidate permanently.
+async function candidateChecks(dir, candidate) {
+  const rows = (await lines(files(dir).candidates)).filter(c => c.candidate === candidate);
+  if (!rows.length) return { status: 'not-recorded' };
+  const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length);
+  return { status: failed.length ? 'fail' : 'pass', freezes: rows.length, failed: failed.length,
+    structural: rows.at(-1).structural.status, circular: [...new Set(rows.flatMap(c => c.circular))].sort() };
 }
 
 export async function recordGate(dir, { role, verdict, candidate, now = Date.now() }) {
-  await readMission(dir);
+  const mission = await readMission(dir);
   if (!ROLES.includes(role) || !VERDICTS.includes(verdict) || typeof candidate !== 'string' || !candidate.trim()) {
     throw new Error(`gate requires role (${ROLES.join('|')}), verdict (${VERDICTS.join('|')}) and a candidate identifier`);
   }
-  const frozen = await candidateRecord(dir, candidate);
-  if (verdict === 'pass' && frozen && (frozen.structural.status !== 'pass' || frozen.circular.length)) {
-    throw new Error('candidate failed its freeze checks; a pass verdict cannot be recorded for it');
+  const checks = await candidateChecks(dir, candidate);
+  if (verdict === 'pass' && (checks.status === 'fail' || (mission.requireFreeze && checks.status !== 'pass'))) {
+    throw new Error(`candidate freeze evidence is ${checks.status}; a pass verdict cannot be recorded for it`);
   }
   const record = { type: 'gate', role, verdict, candidate, at: new Date(now).toISOString() };
   await append(files(dir).gates, record);
@@ -171,17 +183,20 @@ export async function recordGate(dir, { role, verdict, candidate, now = Date.now
 
 // A hook row is a verified live observation only when its native PreToolUse input names an
 // Agent/Task tool_use that the session transcript (under the Claude config directory) recorded
-// shortly before the decision. Manual invocations without such evidence, and replays of an
-// already counted tool_use, stay unverified/duplicate. Self-reported `via` is never sufficient.
+// shortly before the decision, in the transcript of the session named by the input. Manual
+// invocations without such evidence stay unverified; when several hook rows name the same tool_use,
+// none can be told apart from a replay, so all are ambiguous. Self-reported `via` is never sufficient.
 export async function hookObservations(decisions, { env = process.env, windowMs = 120000 } = {}) {
-  const counts = { verified: 0, unverified: 0, duplicate: 0 };
-  const seen = new Set(), transcripts = new Map();
+  const counts = { verified: 0, unverified: 0, ambiguous: 0 };
+  const transcripts = new Map(), uses = new Map();
+  for (const d of decisions) if (d.via === 'hook' && d.observation?.toolUseId) uses.set(d.observation.toolUseId, (uses.get(d.observation.toolUseId) ?? 0) + 1);
   const base = await realpath(path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')).catch(() => null);
   for (const row of decisions.filter(d => d.via === 'hook')) {
     const o = row.observation ?? {};
     let ok = o.event === 'PreToolUse' && ['Agent', 'Task'].includes(o.tool) && typeof o.toolUseId === 'string' && o.toolUseId
-      && typeof o.transcript === 'string' && path.isAbsolute(o.transcript) && base !== null;
-    if (ok && seen.has(o.toolUseId)) { counts.duplicate++; continue; }
+      && typeof o.transcript === 'string' && path.isAbsolute(o.transcript) && base !== null
+      && typeof o.session === 'string' && o.session && path.basename(o.transcript) === `${o.session}.jsonl`;
+    if (o.toolUseId && uses.get(o.toolUseId) > 1) { counts.ambiguous++; continue; }
     if (ok) {
       if (!transcripts.has(o.transcript)) transcripts.set(o.transcript, await (async () => {
         const real = await realpath(o.transcript);
@@ -199,7 +214,7 @@ export async function hookObservations(decisions, { env = process.env, windowMs 
       const decided = Date.parse(row.decision.at);
       ok = Boolean(use) && use.name === o.tool && Number.isFinite(use.at) && decided >= use.at - 5000 && decided - use.at <= windowMs;
     }
-    if (ok) { seen.add(o.toolUseId); counts.verified++; } else counts.unverified++;
+    if (ok) counts.verified++; else counts.unverified++;
   }
   return counts;
 }
@@ -238,10 +253,10 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const lastDecision = decisions.at(-1)?.decision ?? null;
   if (!decisions.length) reasons.add('no budget admission recorded');
   if (lastDecision && !lastDecision.admit) reasons.add(`last admission refused (${lastDecision.phase}): ${lastDecision.reasons.join('; ')}`);
-  const frozen = await candidateRecord(dir, candidate);
-  const candidateChecks = !frozen ? { status: 'not-recorded' }
-    : { status: frozen.structural.status === 'pass' && !frozen.circular.length ? 'pass' : 'fail', structural: frozen.structural.status, circular: frozen.circular };
-  if (candidateChecks.status === 'fail') reasons.add('candidate failed its freeze checks');
+  const checks = await candidateChecks(dir, candidate);
+  const accepted = checks.status === 'pass' || (!mission.requireFreeze && checks.status === 'not-recorded');
+  if (checks.status === 'fail') reasons.add('candidate failed its freeze checks');
+  else if (!accepted) reasons.add('candidate not frozen');
   const hooks = await hookObservations(decisions, { env });
   let quota = { status: 'not-requested' };
   if (snapshot !== null) {
@@ -252,8 +267,8 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const measured = measurement ? { schema: measurement.schema ?? null, status: measurement.status ?? null, gaps: measurement.gaps ?? [],
     inputFingerprint: measurement.inputFingerprint ?? null } : { status: 'not-supplied' };
   const status = verdicts.some(v => v.verdict === 'blocked') || (lastDecision && !lastDecision.admit) ? 'blocked'
-    : verdicts.every(v => v.verdict === 'pass') && decisions.length && candidateChecks.status !== 'fail' ? 'closed' : 'incomplete';
-  const body = { version: VERSION, task: mission.task, status, reasons: [...reasons].sort(), candidate, gates: verdicts, candidateChecks,
+    : verdicts.every(v => v.verdict === 'pass') && decisions.length && accepted ? 'closed' : 'incomplete';
+  const body = { version: VERSION, task: mission.task, status, reasons: [...reasons].sort(), candidate, gates: verdicts, candidateChecks: checks,
     // Recorded decisions are not proof of enforcement: only transcript-verified hook observations count.
     budget: { ...budget, enforced: false, enforcement: hooks.verified ? 'hook-subagent-launch-only' : 'advisory', hookObservations: hooks, correctionsUsed: decisions.filter(d => d.decision.phase === 'correction' && d.decision.admit).length },
     quota, measurement: measured, prerequisites: mission.prerequisites,
@@ -289,7 +304,7 @@ export async function hook(dir, input, { now } = {}) {
     const closed = await readFile(files(dir).closure, 'utf8').then(text => JSON.parse(text).status === 'closed', () => false);
     if (closed) return { code: 0, message: '' };
     const observation = { event: input?.hook_event_name ?? null, tool: input?.tool_name ?? null,
-      toolUseId: input?.tool_use_id ?? null, transcript: input?.transcript_path ?? null };
+      toolUseId: input?.tool_use_id ?? null, transcript: input?.transcript_path ?? null, session: input?.session_id ?? null };
     const decision = await admit(dir, phase, { now, via: 'hook', observation });
     return decision.admit ? { code: 0, message: '' }
       : { code: 2, message: `AEE budget admission refused ${phase}: ${decision.reasons.join('; ')}. Stop new delegation; report to the owner.` };

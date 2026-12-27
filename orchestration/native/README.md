@@ -55,13 +55,20 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Status | `status` | Deadline remaining, last decision, recent gates |
 | Close | `close --candidate ID [--admit] [--measurement M.json] [--no-quota]` | `--admit` records the closure admission first; fingerprinted `closure.json`; exit 0 only when `closed` |
 
-`freeze` checks the working tree (equal to the candidate when it is a clean `HEAD`), so
-a missing inventory entry is reported before any independent check starts. A failed
-freeze records no admission, a `pass` verdict on that candidate is refused and closure
-reports `candidateChecks: fail`. The circular-evidence check refuses a candidate whose
+`freeze` checks the working tree; a commit candidate must be the clean `HEAD`, so the
+checks see exactly that tree. `check-applicable.py` selects every affected mandatory
+check (distribution inventory for added/removed paths; integration and provenance for
+provenance-pinned files, provenance records or the checker), runs all of them and fails
+if any fails. A missing inventory entry or provenance record is reported before any
+independent check starts. A failed freeze records no admission and is kept: a later
+passing freeze of the same candidate does not replace it, a `pass` verdict on that
+candidate is refused and closure is `incomplete` with `candidateChecks: fail`.
+Missions begun with this version (`requireFreeze` in `mission.json`) also refuse a
+`pass` verdict and closure for a candidate without passing freeze evidence (`candidate
+not frozen`); earlier missions keep their recorded semantics. The circular-evidence check refuses a candidate whose
 changed or untracked files reference this mission's own state directory (its gates or
-closure): those records exist only after the candidate is judged. Candidates not frozen
-with `freeze` (for example `scripts/candidate.py`) are reported as `not-recorded`.
+closure): those records exist only after the candidate is judged. Candidates without freeze
+evidence (for example `scripts/candidate.py`) are reported as `not-recorded`.
 With `freeze` and `close --admit`, a two-gate mission needs `begin`, `admit
 --phase execution`, `freeze`, two `gate` calls and `close` (6 commands instead of 8: the
 structural check, validation admission and closure admission are no longer separate).
@@ -85,9 +92,10 @@ fingerprint. `budget.enforced` is always `false` and `budget.enforcement` is
 verified live observation: a recorded decision is evidence, not proof that anything
 was blocked. The `via: hook` label is self-reported, so closure counts
 `budget.hookObservations` from the native PreToolUse fields the hook keeps privately
-(`tool_use_id`, `transcript_path`): `verified` when the session transcript under the
-Claude configuration directory recorded that Agent/Task tool use at most two minutes
-before the decision; `duplicate` for a replay of an already counted tool use;
+(`tool_use_id`, `transcript_path`, `session_id`): `verified` when the transcript named
+by that session under the Claude configuration directory recorded that Agent/Task tool
+use at most two minutes before the decision; `ambiguous` for every row when several
+hook rows name the same tool use (a live launch and a replay cannot be told apart);
 otherwise `unverified` (manual invocation, synthetic input, missing or foreign
 transcript). Someone able to write the transcript or replay a live input within the
 window could still forge an observation; this distinguishes, it does not authenticate. A truncated

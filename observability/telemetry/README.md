@@ -40,7 +40,8 @@ Sandboxed sessions (for example Codex `workspace-write`) can deny writes or mode
 changes outside their writable roots; INT-07G recorded `EPERM` from the native
 declaration there. `declare` turns any `EPERM`/`EACCES`/`EROFS` into an explicit
 result `{"state":"unavailable","reason":"permission-denied",...}` with exit code 4,
-without retry, widening or a partial record; record it as the mission's
+without retry, widening or a partial record (directories created before the denial
+may remain; a lock cleanup error never masks the original failure); record it as the mission's
 `--telemetry unavailable` prerequisite. Least-privilege path: a private `--store`
 inside the declared workspace (writable in `workspace-write`); the consent ledger is
 only read. If the owner's helper installation itself needs writes outside the

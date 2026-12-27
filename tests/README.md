@@ -146,10 +146,12 @@ synthetic snapshot command in private temporary directories: baseline/blocked en
 per-phase admission and recorded refusals, acquisition failure, staleness, deadline,
 correction allowance, append-only overrides, candidate-bound closure determinism,
 Claude Code hook exit codes (pass-through, refusal, fail closed), CLI exit codes,
-transcript-verified versus manual/replayed hook observations, and `freeze` (structural
-check failure, circular-evidence refusal, validation admission, `close --admit`).
+transcript-verified versus manual or ambiguous (repeated) hook observations, and
+`freeze` (structural check failure kept across re-freezes, commit candidate must be the
+clean HEAD, circular-evidence refusal, required freeze evidence, `close --admit`).
 No native CLI, hook registration or model call is involved.
 
 `node --test tests/telemetry-declare.test.cjs` checks with synthetic helpers that a
 declaration permission denial is typed, reported as `unavailable` (exit 4) without
-partial state, and that an in-workspace private store succeeds.
+partial state, that a lock cleanup error does not mask the original failure, and that
+an in-workspace private store succeeds.

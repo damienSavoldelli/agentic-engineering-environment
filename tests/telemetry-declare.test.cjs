@@ -45,3 +45,20 @@ test('declaration permission denial is typed, explicit and leaves no partial sta
   assert.equal((await fs.stat(path.dirname(inside))).mode & 0o777, 0o700);
   await fs.chmod(locked, 0o700);
 });
+
+test('a lock cleanup error never masks the original declaration failure', async () => {
+  const f = await fixture();
+  const store = path.join(f.repo, '.aee', 'telemetry', 'bindings.jsonl');
+  const fsSync = require('node:fs');
+  const { appendFileSync, unlinkSync } = fsSync;
+  const denied = code => Object.assign(new Error(code), { code });
+  fsSync.appendFileSync = () => { throw denied('EACCES'); };
+  fsSync.unlinkSync = () => { throw denied('EPERM'); };
+  try {
+    await assert.rejects(declare({ rollout: f.rollout, task: 'SYNTH', worktree: f.repo, store, env: f.env }),
+      error => error instanceof TelemetryPermissionError && error.operation === 'store append' && error.cause === 'EACCES');
+    fsSync.appendFileSync = appendFileSync;
+    await assert.rejects(declare({ rollout: f.rollout, task: 'SYNTH', worktree: f.repo, store: `${store}2`, env: f.env }),
+      error => error instanceof TelemetryPermissionError && error.operation === 'store lock removal', 'cleanup failure alone is explicit');
+  } finally { fsSync.appendFileSync = appendFileSync; fsSync.unlinkSync = unlinkSync; }
+});

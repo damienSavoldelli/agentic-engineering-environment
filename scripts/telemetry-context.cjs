@@ -121,8 +121,13 @@ async function declare({ rollout, task, worktree, store, env = process.env, now 
   permitted('store directory', () => fs.mkdirSync(path.dirname(store), { recursive: true, mode: 0o700 }));
   // Exclusive lock fails explicitly instead of racing another declaration writer.
   const lock = permitted('store lock', () => fs.openSync(`${store}.lock`, 'wx', 0o600));
+  let failure = null;
   try { permitted('store append', () => fs.appendFileSync(store, JSON.stringify(record) + '\n', { mode: 0o600 })); }
-  finally { fs.closeSync(lock); fs.unlinkSync(`${store}.lock`); }
+  catch (error) { failure = error; }
+  // Cleanup errors never mask the original failure; alone, they are reported explicitly.
+  try { fs.closeSync(lock); permitted('store lock removal', () => fs.unlinkSync(`${store}.lock`)); }
+  catch (error) { if (!failure) failure = error; }
+  if (failure) throw failure;
   return record;
 }
 
