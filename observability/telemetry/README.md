@@ -36,6 +36,17 @@ AEE_AIDD_TELEMETRY_LIB="$AIDD_HELPERS" node scripts/telemetry-context.cjs declar
 node scripts/telemetry-context.cjs report --ledger "$NATIVE_LEDGER" --rollout "$ROOT_ROLLOUT" --rollout "$CHILD_ROLLOUT" --store .aee/telemetry/context-bindings.jsonl --from 2026-12-24T10:00:00Z --until 2026-12-24T11:00:00Z
 ```
 
+Sandboxed sessions (for example Codex `workspace-write`) can deny writes or mode
+changes outside their writable roots; INT-07G recorded `EPERM` from the native
+declaration there. `declare` turns any `EPERM`/`EACCES`/`EROFS` into an explicit
+result `{"state":"unavailable","reason":"permission-denied",...}` with exit code 4,
+without retry, widening or a partial record; record it as the mission's
+`--telemetry unavailable` prerequisite. Least-privilege path: a private `--store`
+inside the declared workspace (writable in `workspace-write`); the consent ledger is
+only read. If the owner's helper installation itself needs writes outside the
+workspace, enabling that is an owner prerequisite (sandbox writable root); AEE
+changes no sandbox or global configuration.
+
 Run only after explicitly authorizing collection/consultation of those private
 files. No automatic declaration or global telemetry activation is configured. The
 [activation record](activation.example.json) is advisory documentation, not a loaded

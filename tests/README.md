@@ -145,5 +145,11 @@ instructions and schema embedding only when not natively enforced. See
 synthetic snapshot command in private temporary directories: baseline/blocked entry,
 per-phase admission and recorded refusals, acquisition failure, staleness, deadline,
 correction allowance, append-only overrides, candidate-bound closure determinism,
-Claude Code hook exit codes (pass-through, refusal, fail closed) and CLI exit codes.
+Claude Code hook exit codes (pass-through, refusal, fail closed), CLI exit codes,
+transcript-verified versus manual/replayed hook observations, and `freeze` (structural
+check failure, circular-evidence refusal, validation admission, `close --admit`).
 No native CLI, hook registration or model call is involved.
+
+`node --test tests/telemetry-declare.test.cjs` checks with synthetic helpers that a
+declaration permission denial is typed, reported as `unavailable` (exit 4) without
+partial state, and that an in-workspace private store succeeds.

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { admit, begin, close, hook, override, recordGate, status } from '../orchestration/native/mission.mjs';
+import { admit, begin, close, freeze, hook, hookObservations, override, recordGate, status } from '../orchestration/native/mission.mjs';
 
 const CLI = fileURLToPath(new URL('../orchestration/native/mission.mjs', import.meta.url));
 const T0 = Date.parse('2026-12-26T20:00:00Z');
@@ -143,7 +143,8 @@ test('hook: no mission passes through, refusals and errors block with exit 2', a
   await admit(f.mission, 'closure', { now: T0 + 22 * 60000 });
   const closed = await close(f.mission, { candidate: 'c1', snapshot: null });
   assert.equal(closed.status, 'closed');
-  assert.equal(closed.budget.enforcement, 'hook-subagent-launch-only');
+  assert.equal(closed.budget.enforcement, 'advisory', 'synthetic hook input without a native transcript is not a verified observation');
+  assert.equal(closed.budget.hookObservations.verified, 0);
   assert.equal((await hook(f.mission, { tool_input: { subagent_type: 'executor' } }, { now: T0 + 22 * 60000 })).code, 0, 'closed mission passes through');
   await chmod(f.mission, 0o755);
   assert.match((await hook(f.mission, { tool_input: {} })).message, /fail closed/);
@@ -182,4 +183,60 @@ test('CLI exit codes and symlinked state directories are refused', async () => {
   const link = path.join(f.dir, 'link');
   await symlink(f.mission, link);
   assert.match((await run(['status', '--dir', link])).stderr, /real directory/);
+});
+
+test('hook observations count only transcript-verified, non-replayed live launches', async () => {
+  const config = await mkdtemp(path.join(os.tmpdir(), 'aee-claude-'));
+  const transcript = path.join(config, 'projects', 'synthetic', 'session.jsonl');
+  await import('node:fs/promises').then(fs => fs.mkdir(path.dirname(transcript), { recursive: true }));
+  await writeFile(transcript, `${JSON.stringify({ type: 'assistant', timestamp: at(10), message: { content: [{ type: 'tool_use', id: 'toolu_live', name: 'Agent' }] } })}\n`);
+  const row = (toolUseId, minute, extra = {}) => ({ via: 'hook', decision: { at: at(minute) },
+    observation: { event: 'PreToolUse', tool: 'Agent', toolUseId, transcript, ...extra } });
+  const env = { CLAUDE_CONFIG_DIR: config };
+  assert.deepEqual(await hookObservations([
+    row('toolu_live', 10.5),                 // live: recorded by the native transcript just before the decision
+    row('toolu_live', 10.6),                 // manual replay of the same stdin
+    row('toolu_forged', 10.5),               // manual invocation with an invented identifier
+    row('toolu_live', 30),                   // later replay of a counted launch
+    { via: 'hook', decision: { at: at(10.5) } }, // self-reported origin only
+    { via: 'command', decision: { at: at(10.5) } },
+  ], { env }), { verified: 1, unverified: 2, duplicate: 2 });
+  assert.deepEqual(await hookObservations([row('toolu_live', 30)], { env }), { verified: 0, unverified: 1, duplicate: 0 }, 'outside the observation window');
+  const outside = path.join(os.tmpdir(), 'aee-outside.jsonl');
+  await writeFile(outside, await readFile(transcript, 'utf8'));
+  assert.deepEqual(await hookObservations([row('toolu_live', 10.5, { transcript: outside })], { env }), { verified: 0, unverified: 1, duplicate: 0 }, 'transcript outside the Claude config directory');
+});
+
+async function repo() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-candidate-'));
+  const git = (...args) => promisify(execFile)('git', ['-C', root, '-c', 'user.email=s@example.invalid', '-c', 'user.name=s', ...args]);
+  await git('init', '-q', '-b', 'main'); await writeFile(path.join(root, 'a.md'), 'base\n');
+  await git('add', '.'); await git('commit', '-q', '-m', 'base'); await git('checkout', '-q', '-b', 'feature');
+  return { root, git };
+}
+
+test('freeze runs structural and circular-evidence checks before the validation admission', async () => {
+  const f = await fixture();
+  const r = await repo();
+  const mission = path.join(r.root, '.aee', 'm');
+  await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+  await begin(mission, f.budget, { gates: ['reviewer'], now: T0 });
+  await r.git('add', '.'); await r.git('commit', '-q', '-m', 'candidate');
+  const fail = [process.execPath, '-e', 'console.log("FAIL: missing distribution entry"); process.exit(1)'];
+  const pass = [process.execPath, '-e', 'console.log("PASS")'];
+  const bad = await freeze(mission, { root: r.root, check: fail, now: T0 + 60000 });
+  assert.equal(bad.ready, false); assert.equal(bad.admission, null);
+  assert.match(bad.structural.summary, /missing distribution entry/);
+  await assert.rejects(recordGate(mission, { role: 'reviewer', verdict: 'pass', candidate: bad.candidate }), /freeze checks/);
+  await writeFile(path.join(r.root, 'record.md'), 'Evidence: .aee/m/closure.json\n');
+  const circular = await freeze(mission, { candidate: 'c2', root: r.root, check: pass, now: T0 + 60000 });
+  assert.deepEqual(circular.circular, ['record.md']); assert.equal(circular.ready, false);
+  await rm(path.join(r.root, 'record.md'));
+  const good = await freeze(mission, { candidate: 'c3', root: r.root, check: pass, now: T0 + 60000 });
+  assert.equal(good.ready, true); assert.equal(good.admission.phase, 'validation'); assert.equal(good.admission.admit, true);
+  await recordGate(mission, { role: 'reviewer', verdict: 'pass', candidate: 'c3' });
+  const closed = await close(mission, { candidate: 'c3', admitClosure: true, now: T0 + 120000 });
+  assert.equal(closed.status, 'closed'); assert.equal(closed.candidateChecks.status, 'pass');
+  assert.deepEqual((await readFile(path.join(mission, 'decisions.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l).decision.phase), ['validation', 'closure']);
+  assert.equal((await close(mission, { candidate: bad.candidate, snapshot: null })).candidateChecks.status, 'fail');
 });

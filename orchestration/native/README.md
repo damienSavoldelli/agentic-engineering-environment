@@ -49,11 +49,22 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Entry | `aidd telemetry task NAME` (Claude Code) or the [Codex declaration](../../observability/telemetry/README.md#external-prerequisites-and-explicit-activation), when available and authorized | Prospective attribution only |
 | Begin | `begin --budget B.json --task NAME [--gates validator,reviewer] [--telemetry declared\|unavailable\|not-authorized --telemetry-reason TEXT]` | Validates policy, acquires the baseline (unavailable → `blocked`, exit 1), records prerequisites; refuses a restart |
 | Boundary | `admit --phase execution\|correction\|validation\|closure` | Budget gate decision on a fresh snapshot, appended to `decisions.jsonl`; exit 0 admitted, 3 refused |
-| Candidate | `python3 scripts/candidate.py freeze` or a commit | Same frozen identifier for every gate |
+| Candidate | `freeze [--candidate ID] [--base main] [--no-admit]` | Runs the [applicable structural checks](../../scripts/check-applicable.py) (distribution inventory when paths are added or removed) and the circular-evidence check, records the result, then `admit --phase validation`; exit 0 only when ready and admitted. Default candidate: `HEAD` of a clean worktree |
 | Gates | `gate --role validator\|reviewer --verdict pass\|fail\|blocked --candidate ID` | Records each independent verdict |
 | Override | `override --policy P.json` | Owner overrides, appended only |
 | Status | `status` | Deadline remaining, last decision, recent gates |
-| Close | `close --candidate ID [--measurement M.json] [--no-quota]` | Fingerprinted `closure.json`; exit 0 only when `closed` |
+| Close | `close --candidate ID [--admit] [--measurement M.json] [--no-quota]` | `--admit` records the closure admission first; fingerprinted `closure.json`; exit 0 only when `closed` |
+
+`freeze` checks the working tree (equal to the candidate when it is a clean `HEAD`), so
+a missing inventory entry is reported before any independent check starts. A failed
+freeze records no admission, a `pass` verdict on that candidate is refused and closure
+reports `candidateChecks: fail`. The circular-evidence check refuses a candidate whose
+changed or untracked files reference this mission's own state directory (its gates or
+closure): those records exist only after the candidate is judged. Candidates not frozen
+with `freeze` (for example `scripts/candidate.py`) are reported as `not-recorded`.
+With `freeze` and `close --admit`, a two-gate mission needs `begin`, `admit
+--phase execution`, `freeze`, two `gate` calls and `close` (6 commands instead of 8: the
+structural check, validation admission and closure admission are no longer separate).
 
 Admission covers the phase being started: `execution` before delegated or long
 work, `validation` before independent checks, `correction` before the single
@@ -70,8 +81,16 @@ adds account-level quota movement since the baseline (`missionAttribution:
 not-inferred`, concurrent sessions included) and, from a supplied measurement, only
 its schema, status, gaps and input fingerprint. Identical evidence yields the same
 fingerprint. `budget.enforced` is always `false` and `budget.enforcement` is
-`advisory`, or `hook-subagent-launch-only` when hook decisions were recorded: a
-recorded decision is evidence, not proof that anything was blocked. A truncated
+`advisory`, or `hook-subagent-launch-only` only when at least one hook decision is a
+verified live observation: a recorded decision is evidence, not proof that anything
+was blocked. The `via: hook` label is self-reported, so closure counts
+`budget.hookObservations` from the native PreToolUse fields the hook keeps privately
+(`tool_use_id`, `transcript_path`): `verified` when the session transcript under the
+Claude configuration directory recorded that Agent/Task tool use at most two minutes
+before the decision; `duplicate` for a replay of an already counted tool use;
+otherwise `unverified` (manual invocation, synthetic input, missing or foreign
+transcript). Someone able to write the transcript or replay a live input within the
+window could still forge an observation; this distinguishes, it does not authenticate. A truncated
 `decisions.jsonl` line (crash mid-write) makes later commands fail until the owner
 removes it; the hook then refuses launches (fail safe). Example budget, with absolute owner-selected paths:
 
