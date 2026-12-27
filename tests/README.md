@@ -156,6 +156,8 @@ Claude Code hook exit codes (pass-through, refusal, fail closed), CLI exit codes
 transcript-verified versus manual or ambiguous (repeated) hook observations, and
 `freeze` (structural check failure kept across re-freezes, commit candidate must be the
 clean HEAD, circular-evidence refusal, required freeze evidence, `close --admit`).
+G1 cases cover exact registered gate-profile hook phase selection (`hookPhase`, never
+prompt text) and idle Codex window slide accepted in admission and closure.
 No native CLI, hook registration or model call is involved.
 
 `node --test tests/telemetry-declare.test.cjs` checks with synthetic helpers that a
