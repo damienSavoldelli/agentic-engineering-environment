@@ -67,6 +67,8 @@ def main():
                 "orchestration/programmatic/src/cli.js"}),
                ("int07g3-provenance.json", "INT-07G3", {"scripts/telemetry-context.cjs"}),
                ("int07g2-provenance.json", "INT-07G2", {"integrations/harnesses/native-adapters.js",
+                "orchestration/programmatic/src/cli.js", "orchestration/programmatic/src/orchestrator.js"}),
+               ("int08b-provenance.json", "INT-08B", {"integrations/harnesses/native-adapters.js",
                 "orchestration/programmatic/src/cli.js", "orchestration/programmatic/src/orchestrator.js"})]
     chain = []
     for name, label, scope in records:

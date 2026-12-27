@@ -29,6 +29,7 @@
 - [INT-08A quota admission](int08a-quota.md): quota freshness/provenance, operational manual admission and statusline path; synthetic fixtures only, no live qualification.
 - [INT-07 quota](int07-quota.md): live Codex native quota acquisition driving runner admission; Claude Code limited to documented interactive status line input plus manual fallback.
 - [INT-07E native](int07-native.md): native mission lifecycle helper (entry baseline, per-phase admission, candidate-bound closure) and opt-in Claude Code hook; synthetic plus one live native admission, hook registration unqualified.
+- [INT-08B runner recovery](int08b.md): native result schema transport, edit-in-place reconciliation, partial-result and interrupted-execution recovery; synthetic only, live scenario proposed.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,
