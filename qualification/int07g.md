@@ -3,7 +3,11 @@
 Status: Q1 live hook admission/refusal, Q2 native Codex closure, Q3 programmatic run
 blocked, Q4 measurement. Baseline: `8bee4dc`. Private sources (untracked):
 `.aee/int07g/q3/evidence.json` (Q1/Q2, SHA-256 `39b5c962b15686e5759b8ae0ff672dddeed909418511bf0f0e94a5c667edd032`),
-`.aee/int07g/q3/completion.json` and run timestamps (Q3), `.aee/int07g/measurement.json` (Q4).
+`.aee/int07g-codex2/state/closure.json` (Q2, SHA-256 `243c58c25431702030c809a8ec0ee280edcb566350233796f5d48b6536ec8dc5`),
+`.aee/int07g/q3/completion.json` (Q3, SHA-256 `780e4ba535f891716db443e9593f8fe8952854817ef67a11fe066d5ab1704635`)
+and run timestamps, `.aee/int07g/state/gates.jsonl` (INT-07G verdicts, SHA-256
+`53d9f8a1d6969fd18ce5c60fba33f5cd87eacde92861c1bfcb3ea161ff362297`),
+`.aee/int07g/measurement.json` (Q4, SHA-256 `7d405bb2a2fa58c20e621459ddfb054d862b9d6824907f3ee5fc06ee86a015cd`).
 
 ## Live hook admission and refusal (Q1)
 
@@ -69,8 +73,11 @@ Reported total: 100,924 tokens. Executor duration: 72 seconds.
   missing) and session `reconciliation-required`. Reconciliation exists only as a library
   call requiring a trusted observation with a provider session identifier, which
   `codex exec` does not expose; no CLI path exists, so Q3 remains blocked.
-- The Deliver output was not gated by the runner; it was instead submitted to the
-  INT-07G Validator and Reviewer; their verdicts are in the INT-07G closure.
+- The Deliver output was not gated by the runner, and no independent verdict is
+  recorded against it. The INT-07G verdicts in `gates.jsonl` judged the commits that
+  carry this record (`683f966`: Reviewer `fail`, Validator `blocked`; `07ade4f`:
+  Validator `blocked`, Reviewer `pass`; INT-07G closure `blocked`), so they cannot
+  serve as evidence for Q3 or for this record itself. Q3 remains blocked.
 
 ## Measurement and closure (Q4)
 
@@ -79,5 +86,21 @@ Reported total: 100,924 tokens. Executor duration: 72 seconds.
 Attributed Claude Code rows: 61; rows `unknown`: 45 (missing rollout evidence;
 attributed to Codex sessions by inference only). Measured tokens: input 126, output 39,906, reasoning 16,109,
 cache read 5,601,261, cache write 81,702. Subscription quota is not derived
-from tokens. Supervisor lifecycle commands and owner interventions are listed in the
-final INT-07G closure report; coordination cost is not separable.
+from tokens. Supervisor lifecycle commands and owner interventions are not captured
+in a fingerprinted source; coordination cost is not separable.
+
+## Corrective integration limitations (non-blocking)
+
+G1 (`3900c96`), G2 (`1e43ac2`) and G3 (`17f7d67`) were integrated on this branch.
+Open limitations, outside this integration's scope:
+
+- The Claude Code status line capture stores only readings that add information
+  (`claudeStoreUpdate`), so flat usage never refreshes the store and a low-consumption
+  mission is refused as `stale snapshot`. Three such refusals are kept privately in
+  `.aee/int07g-integration/state/decisions.jsonl` (SHA-256
+  `98ea5cc1d39809dd1286924c31b1f2170144273c833ac9530c163e24f95d2614`); that attempt closed `blocked`.
+- The native lifecycle fixes `snapshotCommand` at `begin`; a manual reading can be
+  admitted after `begin` only through the internal `admit` function. The integration
+  therefore used an owner-confirmed manual baseline under a policy accepting `native`
+  and `manual` sources.
+- Q3 remains blocked; differential operational requalification has not started.
