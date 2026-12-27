@@ -1,0 +1,2584 @@
+{
+  "schema": "aee.cli.registry/v1",
+  "contract": "aee.cli/v1",
+  "domains": {
+    "project": {
+      "summary": "Project-local .aee/ sidecar lifecycle",
+      "stability": "stable"
+    },
+    "harness": {
+      "summary": "AEE harness resources for codex and claude-code",
+      "stability": "stable"
+    },
+    "mission": {
+      "summary": "Native mission lifecycle",
+      "stability": "stable"
+    },
+    "workflow": {
+      "summary": "Programmatic orchestration of PLAN.json",
+      "stability": "stable"
+    },
+    "session": {
+      "summary": "Execution journal, waiting and recovery",
+      "stability": "stable"
+    },
+    "agent": {
+      "summary": "AEE profile definitions and native registrations",
+      "stability": "experimental"
+    },
+    "rules": {
+      "summary": "Advisory instruction sources (OPT-01)",
+      "stability": "experimental"
+    },
+    "permissions": {
+      "summary": "Native technical controls (read-only plus proposals)",
+      "stability": "experimental"
+    },
+    "quota": {
+      "summary": "Quota observations; never refreshed by generating activity",
+      "stability": "stable"
+    },
+    "budget": {
+      "summary": "Budget policies and dry admission",
+      "stability": "stable"
+    },
+    "evidence": {
+      "summary": "Curated evidence, fingerprints and provenance",
+      "stability": "experimental"
+    },
+    "telemetry": {
+      "summary": "Optional telemetry; consent and ledgers unchanged",
+      "stability": "experimental"
+    },
+    "integration": {
+      "summary": "Optional integrations (Paseo fail-closed, Effect experimental)",
+      "stability": "stable"
+    },
+    "config": {
+      "summary": "AEE configuration only",
+      "stability": "stable"
+    }
+  },
+  "options": {
+    "yes": {
+      "summary": "Satisfy a confirmation or consent gate for this operation only",
+      "short": "y",
+      "type": "boolean"
+    },
+    "dry-run": {
+      "summary": "Plan only; identical plan to the real run",
+      "type": "boolean"
+    },
+    "timeout": {
+      "summary": "Duration such as 250ms, 30s, 5m; bare number = seconds",
+      "type": "duration"
+    },
+    "timeout-ms": {
+      "summary": "Legacy alias of --timeout in milliseconds",
+      "type": "milliseconds",
+      "dest": "timeout"
+    },
+    "harness": {
+      "summary": "Harness name",
+      "type": "enum",
+      "values": [
+        "codex",
+        "claude-code"
+      ],
+      "repeatable": true
+    },
+    "scope": {
+      "summary": "Configuration scope",
+      "type": "enum",
+      "values": [
+        "global",
+        "project",
+        "local",
+        "effective"
+      ]
+    },
+    "root": {
+      "summary": "Explicit harness configuration root outside the project (absolute, not a symbolic link)",
+      "type": "path"
+    },
+    "experimental": {
+      "summary": "Acknowledge an experimental integration",
+      "type": "boolean"
+    },
+    "config": {
+      "summary": "Configuration file",
+      "type": "path"
+    },
+    "migrate-from": {
+      "summary": "Existing AEE directory; migrate selection only",
+      "type": "path"
+    },
+    "node": {
+      "summary": "Explicit absolute Node executable",
+      "type": "path",
+      "absolute": true
+    },
+    "sdk-root": {
+      "summary": "Existing dependency directory",
+      "type": "path"
+    },
+    "project": {
+      "summary": "Project directory for native diagnostics",
+      "type": "path"
+    },
+    "session-id": {
+      "summary": "Native session identifier (legacy mission doctor --session)",
+      "type": "string"
+    },
+    "dir": {
+      "summary": "Mission state directory (distinct from -C)",
+      "type": "path"
+    },
+    "budget": {
+      "summary": "Budget file",
+      "type": "path"
+    },
+    "task": {
+      "summary": "Task name",
+      "type": "string"
+    },
+    "gates": {
+      "summary": "Comma-separated gate roles",
+      "type": "string"
+    },
+    "telemetry": {
+      "summary": "Telemetry prerequisite status",
+      "type": "enum",
+      "values": [
+        "declared",
+        "unavailable",
+        "not-authorized",
+        "unknown"
+      ]
+    },
+    "telemetry-reason": {
+      "summary": "Telemetry status reason",
+      "type": "string"
+    },
+    "phase": {
+      "summary": "Lifecycle phase",
+      "type": "enum",
+      "values": [
+        "execution",
+        "correction",
+        "validation",
+        "closure"
+      ]
+    },
+    "candidate": {
+      "summary": "Candidate identifier",
+      "type": "string"
+    },
+    "base": {
+      "summary": "Base reference",
+      "type": "string"
+    },
+    "no-admit": {
+      "summary": "Do not record the validation admission",
+      "type": "boolean"
+    },
+    "role": {
+      "summary": "Gate role",
+      "type": "enum",
+      "values": [
+        "validator",
+        "reviewer"
+      ]
+    },
+    "verdict": {
+      "summary": "Gate verdict",
+      "type": "enum",
+      "values": [
+        "pass",
+        "fail",
+        "blocked"
+      ]
+    },
+    "policy": {
+      "summary": "Owner override policy file",
+      "type": "path"
+    },
+    "measurement": {
+      "summary": "Mission measurement file",
+      "type": "path"
+    },
+    "no-quota": {
+      "summary": "Close without a quota snapshot",
+      "type": "boolean"
+    },
+    "admit": {
+      "summary": "Record the closure admission first",
+      "type": "boolean"
+    },
+    "require-gates": {
+      "summary": "Require independent gates",
+      "type": "boolean"
+    },
+    "recover-abandoned": {
+      "summary": "Recover an abandoned session first",
+      "type": "boolean"
+    },
+    "stopped-confirmed": {
+      "summary": "Owner confirms the prior process is stopped (never implied by --yes)",
+      "type": "boolean"
+    },
+    "mission": {
+      "summary": "Mission identifier",
+      "type": "string"
+    },
+    "failed": {
+      "summary": "Reconcile as failed",
+      "type": "boolean"
+    },
+    "owner-attested": {
+      "summary": "Owner attestation (never implied by --yes)",
+      "type": "boolean"
+    },
+    "journaled": {
+      "summary": "Reconcile as journaled",
+      "type": "boolean"
+    },
+    "result": {
+      "summary": "Result file",
+      "type": "path"
+    },
+    "output": {
+      "summary": "Proposal output file",
+      "type": "path"
+    },
+    "codex-bin": {
+      "summary": "Absolute Codex executable",
+      "type": "path",
+      "absolute": true
+    },
+    "store": {
+      "summary": "Quota store file",
+      "type": "path"
+    },
+    "max-age-seconds": {
+      "summary": "Freshness threshold in seconds",
+      "type": "integer"
+    },
+    "prefer-manual": {
+      "summary": "Prefer this manual observation file",
+      "type": "path"
+    },
+    "file": {
+      "summary": "Input file",
+      "type": "path"
+    },
+    "replace-existing": {
+      "summary": "Back up and replace a foreign entry (never implied by --yes)",
+      "type": "boolean"
+    }
+  },
+  "commands": [
+    {
+      "path": [
+        "status"
+      ],
+      "summary": "Read-only summary across domains",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "examples": [
+        "aee status"
+      ],
+      "handler": "status"
+    },
+    {
+      "path": [
+        "doctor"
+      ],
+      "summary": "Deterministic checks with pass/warn/fail/unknown and one next action",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "timeout",
+        "node",
+        "sdk-root"
+      ],
+      "legacy": "doctor [--node] [--sdk-root]",
+      "examples": [
+        "aee doctor"
+      ],
+      "handler": "doctor"
+    },
+    {
+      "path": [
+        "help"
+      ],
+      "summary": "Contextual help for the root, a domain or an action",
+      "owner": "D0",
+      "availability": "implemented",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "topic",
+          "summary": "Domain and action tokens",
+          "required": false,
+          "variadic": true,
+          "max": 3
+        }
+      ],
+      "legacy": "help [mission|run|session|quota]",
+      "examples": [
+        "aee help",
+        "aee help quota statusline"
+      ],
+      "handler": "help"
+    },
+    {
+      "path": [
+        "version"
+      ],
+      "summary": "Program, contract and runtime versions",
+      "owner": "D0",
+      "availability": "implemented",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "legacy": "version",
+      "examples": [
+        "aee version",
+        "aee --version --json"
+      ],
+      "handler": "version"
+    },
+    {
+      "path": [
+        "completion"
+      ],
+      "summary": "Print a shell completion script generated from the registry",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "shell",
+          "summary": "Target shell",
+          "required": true,
+          "values": [
+            "bash",
+            "zsh",
+            "fish",
+            "powershell"
+          ]
+        }
+      ],
+      "examples": [
+        "aee completion zsh"
+      ],
+      "handler": "completion"
+    },
+    {
+      "path": [
+        "project",
+        "init"
+      ],
+      "summary": "Create the project-local .aee/ sidecar (never installs a harness or activates integrations)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes",
+        "config",
+        "migrate-from"
+      ],
+      "legacy": "install --project P",
+      "examples": [
+        "aee -C ~/work/app project init --dry-run"
+      ],
+      "handler": "project.init"
+    },
+    {
+      "path": [
+        "project",
+        "status"
+      ],
+      "summary": "Installed selection, version and managed-file integrity",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "legacy": "status",
+      "handler": "project.status"
+    },
+    {
+      "path": [
+        "project",
+        "validate"
+      ],
+      "summary": "Validate the project sidecar configuration and manifest",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "legacy": "validate",
+      "handler": "project.validate"
+    },
+    {
+      "path": [
+        "project",
+        "update"
+      ],
+      "summary": "Update the project sidecar from the reviewed distribution",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes",
+        "config"
+      ],
+      "legacy": "update",
+      "handler": "project.update"
+    },
+    {
+      "path": [
+        "project",
+        "rollback"
+      ],
+      "summary": "Restore the previous project sidecar snapshot",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "legacy": "rollback",
+      "handler": "project.rollback"
+    },
+    {
+      "path": [
+        "project",
+        "remove"
+      ],
+      "summary": "Remove the project sidecar resources (history retained)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "legacy": "uninstall",
+      "handler": "project.remove"
+    },
+    {
+      "path": [
+        "harness",
+        "list"
+      ],
+      "summary": "List supported harnesses and installed AEE resources",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "handler": "harness.list"
+    },
+    {
+      "path": [
+        "harness",
+        "install"
+      ],
+      "summary": "Install AEE harness resources in an explicit harness root (never installs the harness CLI)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root",
+        "config",
+        "migrate-from"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "legacy": "install --global-harness H --global-root R",
+      "examples": [
+        "aee harness install codex --root ~/.codex --dry-run"
+      ],
+      "handler": "harness.install"
+    },
+    {
+      "path": [
+        "harness",
+        "status"
+      ],
+      "summary": "Status of AEE harness resources",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "root"
+      ],
+      "handler": "harness.status"
+    },
+    {
+      "path": [
+        "harness",
+        "validate"
+      ],
+      "summary": "Validate AEE harness resources",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "root"
+      ],
+      "legacy": "validate --global-harness H --global-root R",
+      "handler": "harness.validate"
+    },
+    {
+      "path": [
+        "harness",
+        "update"
+      ],
+      "summary": "Update AEE harness resources in an explicit root",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root",
+        "config"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "legacy": "update --global-harness H --global-root R",
+      "handler": "harness.update"
+    },
+    {
+      "path": [
+        "harness",
+        "rollback"
+      ],
+      "summary": "Roll back AEE harness resources in an explicit root",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "legacy": "rollback --global-harness H --global-root R",
+      "handler": "harness.rollback"
+    },
+    {
+      "path": [
+        "harness",
+        "remove"
+      ],
+      "summary": "Remove AEE harness resources from an explicit root",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "legacy": "uninstall --global-harness H --global-root R",
+      "handler": "harness.remove"
+    },
+    {
+      "path": [
+        "harness",
+        "doctor"
+      ],
+      "summary": "Native configuration and trust diagnostics",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "harness",
+        "timeout",
+        "project",
+        "session-id"
+      ],
+      "legacy": "mission doctor --project P",
+      "handler": "harness.doctor"
+    },
+    {
+      "path": [
+        "harness",
+        "hook",
+        "list"
+      ],
+      "summary": "List AEE-owned and foreign native hook entries with precedence",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "harness",
+        "scope",
+        "root"
+      ],
+      "handler": "harness.hook.list"
+    },
+    {
+      "path": [
+        "harness",
+        "hook",
+        "show"
+      ],
+      "summary": "Show one native hook entry",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "entry",
+          "summary": "Hook entry name",
+          "required": true
+        }
+      ],
+      "options": [
+        "harness",
+        "scope",
+        "root"
+      ],
+      "handler": "harness.hook.show"
+    },
+    {
+      "path": [
+        "harness",
+        "hook",
+        "register"
+      ],
+      "summary": "Register an AEE native hook (opt-in, one rollback transaction)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "entry",
+          "summary": "Hook entry name",
+          "required": true
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "global",
+            "project",
+            "local"
+          ]
+        },
+        "root"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "scope"
+        ],
+        "rootWhen": {
+          "scope": [
+            "global"
+          ]
+        }
+      },
+      "handler": "harness.hook.register"
+    },
+    {
+      "path": [
+        "harness",
+        "hook",
+        "remove"
+      ],
+      "summary": "Remove an AEE-owned native hook entry recorded by a prior register",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "entry",
+          "summary": "Hook entry name",
+          "required": true
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "global",
+            "project",
+            "local"
+          ]
+        },
+        "root"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "scope"
+        ],
+        "rootWhen": {
+          "scope": [
+            "global"
+          ]
+        }
+      },
+      "handler": "harness.hook.remove"
+    },
+    {
+      "path": [
+        "mission",
+        "begin"
+      ],
+      "summary": "Prepare a budgeted native mission",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "dir",
+        "budget",
+        "task",
+        "gates",
+        "telemetry",
+        "telemetry-reason"
+      ],
+      "handler": "mission.begin"
+    },
+    {
+      "path": [
+        "mission",
+        "admit"
+      ],
+      "summary": "Record a budget admission decision at a phase boundary",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "dir",
+        "phase"
+      ],
+      "handler": "mission.admit"
+    },
+    {
+      "path": [
+        "mission",
+        "status"
+      ],
+      "summary": "Mission progress and one next action",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "dir"
+      ],
+      "handler": "mission.status"
+    },
+    {
+      "path": [
+        "mission",
+        "freeze"
+      ],
+      "summary": "Freeze a candidate after structural checks",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "dir",
+        "candidate",
+        "base",
+        "no-admit"
+      ],
+      "handler": "mission.freeze"
+    },
+    {
+      "path": [
+        "mission",
+        "gate"
+      ],
+      "summary": "Record an independent gate verdict",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "dir",
+        "role",
+        "verdict",
+        "candidate"
+      ],
+      "handler": "mission.gate"
+    },
+    {
+      "path": [
+        "mission",
+        "override"
+      ],
+      "summary": "Append owner budget overrides (business authorization)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "authorization",
+      "options": [
+        "dry-run",
+        "dir",
+        "policy"
+      ],
+      "handler": "mission.override"
+    },
+    {
+      "path": [
+        "mission",
+        "close"
+      ],
+      "summary": "Close the mission with fingerprinted evidence",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "dir",
+        "candidate",
+        "measurement",
+        "no-quota",
+        "admit"
+      ],
+      "handler": "mission.close"
+    },
+    {
+      "path": [
+        "mission",
+        "hook"
+      ],
+      "summary": "Native PreToolUse hook protocol (stdin)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "hidden",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dir"
+      ],
+      "handler": "mission.hook"
+    },
+    {
+      "path": [
+        "workflow",
+        "run"
+      ],
+      "summary": "Execute a programmatic PLAN.json through the existing lifecycle",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": true,
+      "gate": "none",
+      "arguments": [
+        {
+          "name": "plan",
+          "summary": "PLAN.json",
+          "required": true,
+          "type": "path"
+        }
+      ],
+      "options": [
+        "dry-run",
+        "budget",
+        "require-gates",
+        "recover-abandoned",
+        "timeout"
+      ],
+      "legacy": "run PLAN.json",
+      "handler": "workflow.run"
+    },
+    {
+      "path": [
+        "workflow",
+        "validate"
+      ],
+      "summary": "Validate a PLAN.json",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "plan",
+          "summary": "PLAN.json",
+          "required": true,
+          "type": "path"
+        }
+      ],
+      "handler": "workflow.validate"
+    },
+    {
+      "path": [
+        "workflow",
+        "show"
+      ],
+      "summary": "Show a PLAN.json",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "plan",
+          "summary": "PLAN.json",
+          "required": true,
+          "type": "path"
+        }
+      ],
+      "handler": "workflow.show"
+    },
+    {
+      "path": [
+        "session",
+        "list"
+      ],
+      "summary": "List execution journals",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "session.list"
+    },
+    {
+      "path": [
+        "session",
+        "status"
+      ],
+      "summary": "Execution journal state and next action",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "handler": "session.status"
+    },
+    {
+      "path": [
+        "session",
+        "wait"
+      ],
+      "summary": "Wait for a terminal session state (deadline exit 3)",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "timeout",
+        "timeout-ms"
+      ],
+      "handler": "session.wait"
+    },
+    {
+      "path": [
+        "session",
+        "recover"
+      ],
+      "summary": "Recover an abandoned session journal",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "stopped-confirmed"
+      ],
+      "handler": "session.recover"
+    },
+    {
+      "path": [
+        "session",
+        "reconcile"
+      ],
+      "summary": "Reconcile one journaled execution before any retry",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "arguments": [
+        {
+          "name": "plan",
+          "summary": "PLAN.json",
+          "required": true,
+          "type": "path"
+        }
+      ],
+      "options": [
+        "dry-run",
+        "mission",
+        "failed",
+        "owner-attested",
+        "journaled",
+        "result"
+      ],
+      "handler": "session.reconcile"
+    },
+    {
+      "path": [
+        "agent",
+        "list"
+      ],
+      "summary": "List AEE agent profiles",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "agent.list"
+    },
+    {
+      "path": [
+        "agent",
+        "show"
+      ],
+      "summary": "Show an AEE agent profile",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "profile",
+          "summary": "Profile name",
+          "required": true
+        }
+      ],
+      "handler": "agent.show"
+    },
+    {
+      "path": [
+        "agent",
+        "validate"
+      ],
+      "summary": "Validate AEE agent profiles",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "agent.validate"
+    },
+    {
+      "path": [
+        "agent",
+        "profile",
+        "list"
+      ],
+      "summary": "List native profile registrations with precedence",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "harness",
+        "scope",
+        "root"
+      ],
+      "handler": "agent.profile.list"
+    },
+    {
+      "path": [
+        "agent",
+        "profile",
+        "show"
+      ],
+      "summary": "Show one native profile registration",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "profile",
+          "summary": "Profile name",
+          "required": true
+        }
+      ],
+      "options": [
+        "harness",
+        "scope",
+        "root"
+      ],
+      "handler": "agent.profile.show"
+    },
+    {
+      "path": [
+        "agent",
+        "profile",
+        "register"
+      ],
+      "summary": "Register an AEE profile natively (opt-in)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "profile",
+          "summary": "Profile name",
+          "required": true
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "global",
+            "project",
+            "local"
+          ]
+        },
+        "root"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "scope"
+        ],
+        "rootWhen": {
+          "scope": [
+            "global"
+          ]
+        }
+      },
+      "handler": "agent.profile.register"
+    },
+    {
+      "path": [
+        "agent",
+        "profile",
+        "remove"
+      ],
+      "summary": "Remove an AEE-owned native profile registration",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "profile",
+          "summary": "Profile name",
+          "required": true
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "global",
+            "project",
+            "local"
+          ]
+        },
+        "root"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "scope"
+        ],
+        "rootWhen": {
+          "scope": [
+            "global"
+          ]
+        }
+      },
+      "handler": "agent.profile.remove"
+    },
+    {
+      "path": [
+        "rules",
+        "list"
+      ],
+      "summary": "List configured rule sources per scope",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "rules.list"
+    },
+    {
+      "path": [
+        "rules",
+        "validate"
+      ],
+      "summary": "Validate rule syntax, imports and size",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "rules.validate"
+    },
+    {
+      "path": [
+        "rules",
+        "diff"
+      ],
+      "summary": "Compare rule scopes or a backup",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "rules.diff"
+    },
+    {
+      "path": [
+        "rules",
+        "audit"
+      ],
+      "summary": "Report duplicate, conflicting, obsolete or oversized rules",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "rules.audit"
+    },
+    {
+      "path": [
+        "rules",
+        "show"
+      ],
+      "summary": "Show one configured rule source",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "source",
+          "summary": "Rule source",
+          "required": true
+        }
+      ],
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "rules.show"
+    },
+    {
+      "path": [
+        "rules",
+        "backup"
+      ],
+      "summary": "Write a private rules snapshot",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        {
+          "ref": "scope",
+          "values": [
+            "global",
+            "project",
+            "local"
+          ]
+        },
+        "harness",
+        "root"
+      ],
+      "target": {
+        "require": [
+          "scope"
+        ],
+        "rootWhen": {
+          "scope": [
+            "global"
+          ]
+        }
+      },
+      "handler": "rules.backup"
+    },
+    {
+      "path": [
+        "rules",
+        "restore"
+      ],
+      "summary": "Restore a rules snapshot taken by AEE (refuses on drift)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "arguments": [
+        {
+          "name": "snapshot",
+          "summary": "Snapshot identifier",
+          "required": true
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "scope",
+          "values": [
+            "global",
+            "project",
+            "local"
+          ]
+        },
+        "harness",
+        "root"
+      ],
+      "target": {
+        "require": [
+          "scope"
+        ],
+        "rootWhen": {
+          "scope": [
+            "global"
+          ]
+        }
+      },
+      "gateRules": [
+        {
+          "when": {
+            "scope": [
+              "global"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Global-scope restore writes outside the project",
+          "target": {
+            "require": [
+              "scope",
+              "harness",
+              "root"
+            ]
+          }
+        }
+      ],
+      "handler": "rules.restore"
+    },
+    {
+      "path": [
+        "rules",
+        "propose"
+      ],
+      "summary": "Write a rules patch file for owner review",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "scope",
+        "harness",
+        "root",
+        "output"
+      ],
+      "handler": "rules.propose"
+    },
+    {
+      "path": [
+        "permissions",
+        "show"
+      ],
+      "summary": "Native permission, approval and sandbox configuration",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "permissions.show"
+    },
+    {
+      "path": [
+        "permissions",
+        "check"
+      ],
+      "summary": "Compare configuration with mandatory baselines",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "permissions.check"
+    },
+    {
+      "path": [
+        "permissions",
+        "diff"
+      ],
+      "summary": "Compare permission scopes",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "permissions.diff"
+    },
+    {
+      "path": [
+        "permissions",
+        "explain"
+      ],
+      "summary": "Explain which native control governs an action",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "action",
+          "summary": "Action to explain",
+          "required": true
+        }
+      ],
+      "options": [
+        "scope",
+        "harness",
+        "root"
+      ],
+      "handler": "permissions.explain"
+    },
+    {
+      "path": [
+        "permissions",
+        "propose"
+      ],
+      "summary": "Write a permission proposal file for owner review",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "scope",
+        "harness",
+        "root",
+        "output"
+      ],
+      "handler": "permissions.propose"
+    },
+    {
+      "path": [
+        "quota",
+        "read"
+      ],
+      "summary": "Read a quota observation through a native interface (provider-contacting)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": true,
+      "passthrough": true,
+      "options": [
+        {
+          "ref": "harness",
+          "repeatable": false
+        },
+        "codex-bin",
+        "store",
+        "max-age-seconds",
+        "prefer-manual",
+        "timeout"
+      ],
+      "legacy": "quota codex|claude|prefer-manual",
+      "examples": [
+        "aee quota read --harness codex"
+      ],
+      "handler": "quota.read"
+    },
+    {
+      "path": [
+        "quota",
+        "record"
+      ],
+      "summary": "Validate an owner-recorded manual observation",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "file"
+      ],
+      "legacy": "quota manual --file F",
+      "handler": "quota.record"
+    },
+    {
+      "path": [
+        "quota",
+        "status"
+      ],
+      "summary": "Latest quota observations (never refreshes by activity)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "handler": "quota.status"
+    },
+    {
+      "path": [
+        "quota",
+        "statusline",
+        "status"
+      ],
+      "summary": "Diagnose the Claude Code quota status line",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        {
+          "ref": "harness",
+          "values": [
+            "claude-code"
+          ],
+          "repeatable": false
+        },
+        {
+          "ref": "root",
+          "aliases": [
+            "claude-dir"
+          ]
+        },
+        "node",
+        "max-age-seconds"
+      ],
+      "legacy": "claude-quota status",
+      "handler": "quota.statusline.status"
+    },
+    {
+      "path": [
+        "quota",
+        "statusline",
+        "preview"
+      ],
+      "summary": "Show the status line change enable would apply",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        {
+          "ref": "harness",
+          "values": [
+            "claude-code"
+          ],
+          "repeatable": false
+        },
+        {
+          "ref": "root",
+          "aliases": [
+            "claude-dir"
+          ]
+        },
+        "node",
+        "replace-existing"
+      ],
+      "legacy": "claude-quota preview",
+      "handler": "quota.statusline.preview"
+    },
+    {
+      "path": [
+        "quota",
+        "statusline",
+        "enable"
+      ],
+      "summary": "Enable the AEE quota status line (backup kept)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "harness",
+          "values": [
+            "claude-code"
+          ],
+          "repeatable": false
+        },
+        {
+          "ref": "root",
+          "aliases": [
+            "claude-dir"
+          ]
+        },
+        "node",
+        "replace-existing"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "root"
+        ],
+        "scope": "global"
+      },
+      "legacy": "claude-quota enable --yes",
+      "examples": [
+        "aee quota statusline enable --harness claude-code --root ~/.claude --yes"
+      ],
+      "handler": "quota.statusline.enable"
+    },
+    {
+      "path": [
+        "quota",
+        "statusline",
+        "disable"
+      ],
+      "summary": "Disable the AEE quota status line",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "harness",
+          "values": [
+            "claude-code"
+          ],
+          "repeatable": false
+        },
+        {
+          "ref": "root",
+          "aliases": [
+            "claude-dir"
+          ]
+        },
+        "node"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "root"
+        ],
+        "scope": "global"
+      },
+      "legacy": "claude-quota disable --yes",
+      "examples": [
+        "aee quota statusline disable --harness claude-code --root ~/.claude --yes"
+      ],
+      "handler": "quota.statusline.disable"
+    },
+    {
+      "path": [
+        "quota",
+        "statusline",
+        "decline"
+      ],
+      "summary": "Record that quota monitoring was declined",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "harness",
+          "values": [
+            "claude-code"
+          ],
+          "repeatable": false
+        },
+        {
+          "ref": "root",
+          "aliases": [
+            "claude-dir"
+          ]
+        },
+        "node"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "root"
+        ],
+        "scope": "global"
+      },
+      "legacy": "claude-quota decline --yes",
+      "examples": [
+        "aee quota statusline decline --harness claude-code --root ~/.claude --yes"
+      ],
+      "handler": "quota.statusline.decline"
+    },
+    {
+      "path": [
+        "quota",
+        "statusline",
+        "configure"
+      ],
+      "summary": "Interactive status line configuration (TTY only)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "interactiveOnly": true,
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "harness",
+          "values": [
+            "claude-code"
+          ],
+          "repeatable": false
+        },
+        {
+          "ref": "root",
+          "aliases": [
+            "claude-dir"
+          ]
+        },
+        "node",
+        "replace-existing"
+      ],
+      "target": {
+        "require": [
+          "harness",
+          "root"
+        ],
+        "scope": "global"
+      },
+      "legacy": "claude-quota --interactive",
+      "handler": "quota.statusline.configure"
+    },
+    {
+      "path": [
+        "quota",
+        "statusline-hook"
+      ],
+      "summary": "Status line protocol entry point",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "hidden",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "file"
+      ],
+      "legacy": "quota claude-statusline --file F",
+      "handler": "quota.statusline-hook"
+    },
+    {
+      "path": [
+        "quota",
+        "capture"
+      ],
+      "summary": "Status line capture protocol entry point",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "hidden",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "store"
+      ],
+      "legacy": "quota claude-capture --store S",
+      "handler": "quota.capture"
+    },
+    {
+      "path": [
+        "budget",
+        "show"
+      ],
+      "summary": "Show a budget policy",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "budget"
+      ],
+      "handler": "budget.show"
+    },
+    {
+      "path": [
+        "budget",
+        "validate"
+      ],
+      "summary": "Validate a budget policy",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "budget"
+      ],
+      "handler": "budget.validate"
+    },
+    {
+      "path": [
+        "budget",
+        "check"
+      ],
+      "summary": "Dry admission check (recorded admission stays mission admit)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "budget",
+        "phase"
+      ],
+      "handler": "budget.check"
+    },
+    {
+      "path": [
+        "evidence",
+        "list"
+      ],
+      "summary": "List curated evidence records",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "evidence.list"
+    },
+    {
+      "path": [
+        "evidence",
+        "show"
+      ],
+      "summary": "Show one evidence record",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "record",
+          "summary": "Evidence record",
+          "required": true
+        }
+      ],
+      "handler": "evidence.show"
+    },
+    {
+      "path": [
+        "evidence",
+        "verify"
+      ],
+      "summary": "Verify evidence fingerprints",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "record",
+          "summary": "Evidence record",
+          "required": false
+        }
+      ],
+      "handler": "evidence.verify"
+    },
+    {
+      "path": [
+        "evidence",
+        "provenance"
+      ],
+      "summary": "Show provenance of an evidence record",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "record",
+          "summary": "Evidence record",
+          "required": true
+        }
+      ],
+      "handler": "evidence.provenance"
+    },
+    {
+      "path": [
+        "telemetry",
+        "status"
+      ],
+      "summary": "Telemetry consent, ingestion and ledger availability",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "telemetry.status"
+    },
+    {
+      "path": [
+        "telemetry",
+        "declare"
+      ],
+      "summary": "Declare prospective task attribution (no retroactive binding)",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "task"
+      ],
+      "handler": "telemetry.declare"
+    },
+    {
+      "path": [
+        "telemetry",
+        "report"
+      ],
+      "summary": "Mission-scoped telemetry report (unknown is never zero)",
+      "owner": "INT-09D",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "telemetry.report"
+    },
+    {
+      "path": [
+        "integration",
+        "list"
+      ],
+      "summary": "List optional integrations and their state",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "handler": "integration.list"
+    },
+    {
+      "path": [
+        "integration",
+        "status"
+      ],
+      "summary": "Status of optional integrations",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "handler": "integration.status"
+    },
+    {
+      "path": [
+        "integration",
+        "prepare"
+      ],
+      "summary": "Write pinned optional dependency selections only (never loads or activates)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "arguments": [
+        {
+          "name": "selection",
+          "summary": "Dependency selection",
+          "required": true,
+          "values": [
+            "none",
+            "paseo",
+            "effect",
+            "both"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "legacy": "install/update --dependencies",
+      "handler": "integration.prepare"
+    },
+    {
+      "path": [
+        "integration",
+        "enable"
+      ],
+      "summary": "Enable an optional integration (Paseo refused fail-closed; Effect requires --experimental)",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "arguments": [
+        {
+          "name": "name",
+          "summary": "Integration",
+          "required": true,
+          "values": [
+            "paseo",
+            "effect",
+            "rtk",
+            "context-mode"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "experimental",
+          "when": {
+            "name": [
+              "effect"
+            ]
+          },
+          "requiredWhen": {
+            "name": [
+              "effect"
+            ]
+          }
+        }
+      ],
+      "gateRules": [
+        {
+          "when": {
+            "name": [
+              "paseo"
+            ]
+          },
+          "gate": "refused",
+          "reason": "Paseo is disabled and fail-closed"
+        }
+      ],
+      "examples": [
+        "aee integration enable rtk --dry-run"
+      ],
+      "handler": "integration.enable"
+    },
+    {
+      "path": [
+        "integration",
+        "disable"
+      ],
+      "summary": "Disable an optional integration",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "arguments": [
+        {
+          "name": "name",
+          "summary": "Integration",
+          "required": true,
+          "values": [
+            "paseo",
+            "effect",
+            "rtk",
+            "context-mode"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "handler": "integration.disable"
+    },
+    {
+      "path": [
+        "config",
+        "show"
+      ],
+      "summary": "Show the AEE configuration",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "legacy": "config",
+      "handler": "config.show"
+    },
+    {
+      "path": [
+        "config",
+        "get"
+      ],
+      "summary": "Read one AEE configuration key",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "arguments": [
+        {
+          "name": "key",
+          "summary": "Configuration key",
+          "required": true
+        }
+      ],
+      "handler": "config.get"
+    },
+    {
+      "path": [
+        "config",
+        "set"
+      ],
+      "summary": "Set one AEE configuration key through plan/apply",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "arguments": [
+        {
+          "name": "key",
+          "summary": "Configuration key",
+          "required": true
+        },
+        {
+          "name": "value",
+          "summary": "Value",
+          "required": true
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "handler": "config.set"
+    },
+    {
+      "path": [
+        "config",
+        "validate"
+      ],
+      "summary": "Validate the AEE configuration",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "handler": "config.validate"
+    },
+    {
+      "path": [
+        "config",
+        "diff"
+      ],
+      "summary": "Compare the AEE configuration with defaults or a snapshot",
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "stable",
+      "effect": "read",
+      "provider": false,
+      "handler": "config.diff"
+    }
+  ],
+  "legacy": [
+    {
+      "command": "install",
+      "route": "facade",
+      "canonical": "aee project init | aee harness install H --root R | aee integration prepare",
+      "parser": "facade"
+    },
+    {
+      "command": "update",
+      "route": "facade",
+      "canonical": "aee project update | aee harness update H --root R",
+      "parser": "facade"
+    },
+    {
+      "command": "rollback",
+      "route": "facade",
+      "canonical": "aee project rollback | aee harness rollback H --root R",
+      "parser": "facade"
+    },
+    {
+      "command": "uninstall",
+      "route": "facade",
+      "canonical": "aee project remove | aee harness remove H --root R",
+      "parser": "facade"
+    },
+    {
+      "command": "status",
+      "route": "facade",
+      "canonical": "aee project status",
+      "parser": "facade"
+    },
+    {
+      "command": "validate",
+      "route": "facade",
+      "canonical": "aee project validate | aee harness validate H",
+      "parser": "facade"
+    },
+    {
+      "command": "config",
+      "route": "facade",
+      "canonical": "aee config show",
+      "parser": "facade"
+    },
+    {
+      "command": "version",
+      "route": "facade",
+      "canonical": "aee --version",
+      "parser": "facade"
+    },
+    {
+      "command": "doctor",
+      "route": "facade",
+      "canonical": "aee doctor",
+      "parser": "facade"
+    },
+    {
+      "command": "claude-quota",
+      "route": "facade",
+      "canonical": "aee quota statusline <action> --harness claude-code --root DIR",
+      "parser": "facade"
+    },
+    {
+      "command": "help",
+      "route": "facade",
+      "canonical": "aee help [domain [action]]",
+      "parser": "facade"
+    },
+    {
+      "command": "mission",
+      "route": "orchestration/native/mission.mjs",
+      "canonical": "aee mission <action>",
+      "parser": "mission"
+    },
+    {
+      "command": "run",
+      "route": "orchestration/programmatic/src/cli.js",
+      "canonical": "aee workflow run PLAN.json",
+      "parser": "runner"
+    },
+    {
+      "command": "session",
+      "route": "orchestration/programmatic/src/cli.js",
+      "canonical": "aee session <action>",
+      "parser": "runner"
+    },
+    {
+      "command": "quota",
+      "route": "scripts/quota-snapshot.mjs",
+      "canonical": "aee quota read | aee quota record",
+      "parser": "quota"
+    }
+  ],
+  "legacyOptions": {
+    "facade": [
+      "--claude-dir",
+      "--config",
+      "--dependencies",
+      "--dry-run",
+      "--global-harness",
+      "--global-root",
+      "--help",
+      "--interactive",
+      "--max-age-seconds",
+      "--migrate-from",
+      "--node",
+      "--project",
+      "--replace-existing",
+      "--sdk-root",
+      "--yes",
+      "-h"
+    ],
+    "mission": [
+      "--admit",
+      "--base",
+      "--budget",
+      "--candidate",
+      "--dir",
+      "--gates",
+      "--measurement",
+      "--no-admit",
+      "--no-quota",
+      "--phase",
+      "--policy",
+      "--project",
+      "--role",
+      "--session",
+      "--task",
+      "--telemetry",
+      "--telemetry-reason",
+      "--verdict"
+    ],
+    "runner": [
+      "--budget",
+      "--failed",
+      "--journaled",
+      "--mission",
+      "--owner-attested",
+      "--recover-abandoned",
+      "--require-gates",
+      "--result",
+      "--stopped-confirmed",
+      "--timeout-ms"
+    ],
+    "quota": [
+      "--codex-bin",
+      "--file",
+      "--max-age-seconds",
+      "--store"
+    ]
+  }
+}

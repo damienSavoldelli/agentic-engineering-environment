@@ -6,6 +6,14 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09D0: [CLI foundation](cli/README.md). A JSON command registry with strict
+  validation, a registry-driven parser and dispatcher, contextual help, the
+  `aee.cli/v1` envelope, exit-code mapping and gate classification for every
+  mutation. Canonical-only domains and a root `-V`/`--version` are routed from
+  `python3 aee` to `node cli/aee.mjs`. Only `help` and `version` are implemented;
+  every other canonical command reports `unavailable` (exit 5). Legacy forms,
+  their outputs and their exit codes are unchanged.
+
 - INT-09A/B (documentation only): target [CLI contract](docs/cli-contract.md),
   accepted [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md),
   [distribution strategy](docs/distribution-strategy.md) and INT-09 roadmap with

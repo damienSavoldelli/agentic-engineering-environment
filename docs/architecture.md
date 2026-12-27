@@ -75,4 +75,5 @@ The kit remains separate from harness execution and optional methodology resourc
 INT-09A/B target CLI and runtime direction: [CLI contract](cli-contract.md),
 [ADR 0005](adr/0005-cli-and-runtime-architecture.md) (accepted) and
 [distribution strategy](distribution-strategy.md). The facade above remains the
-implemented interface.
+implemented interface for legacy forms. The INT-09D0 [CLI foundation](../cli/README.md)
+(registry, dispatcher, results) serves canonical forms.
