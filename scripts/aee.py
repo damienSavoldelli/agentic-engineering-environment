@@ -213,7 +213,7 @@ def claude_quota(args):
     if action in ['enable', 'disable', 'decline'] and not args.yes:
         raise ValueError("Consent required: rerun with --yes to " + action + " (preview shows the change)")
     if action == 'status':
-        result = service.inspect(paths, node, script, args.max_age_seconds)
+        result = service.inspect(paths, node, script, args.max_age_seconds, project_dir=Path.cwd())
     elif action == 'preview':
         result = service.plan_enable(paths, node, script, args.replace_existing)
     elif action == 'enable':
@@ -226,7 +226,7 @@ def claude_quota(args):
 
 
 def quota_menu(service, paths, node, script, args):
-    info = service.inspect(paths, node, script, args.max_age_seconds)
+    info = service.inspect(paths, node, script, args.max_age_seconds, project_dir=Path.cwd())
     print(f"Claude Code status line: {info['statusLine']}{' (AEE, up to date)' if info['upToDate'] else ''}"
           f"{'; previously declined' if info['declined'] else ''}")
     if info['hooksDisabled']:

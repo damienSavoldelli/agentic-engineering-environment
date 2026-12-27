@@ -300,7 +300,11 @@ gates the runner already proceeds from Deliver to every check automatically.
 journal and latest closure: `idle` (launch), `active` (wait), `locked-unverified`
 (verify owner), `abandoned` (recover), `reconciliation-required` (reconcile),
 `incomplete` (rerun, reusing valid evidence), `blocked` (owner review) and `closed`
-(stop). Locks now record the owner pid and host. Only a same-host owner whose pid no
+(stop). For `reconciliation-required` (and `abandoned` with outstanding work),
+`executions` lists each outstanding execution with its recorded facts (start,
+process completion, rejection, journaled result, prior reconciliation) and the
+exact `reconcile` form that applies, or `owner-review` when none does; a
+`locked-unverified` state carries the reason. Options are advice; nothing runs. Locks now record the owner pid and host. Only a same-host owner whose pid no
 longer exists is provably dead; foreign hosts, unparsable or legacy journal locks and
 a lifecycle lock without a journal lock remain unverified. A reused pid reads as alive
 (safe direction). Truncated metadata is never interpreted.
@@ -354,7 +358,9 @@ policies to evade exhausted budgets. See [reused evidence](../../qualification/o
 ## Rejected results and reconciliation
 
 Four facts are journaled separately per `executionId`: process completion
-(`process-exit`: a native CLI exited 0, or an injected adapter returned), result
+(`process-exit`: a native CLI exit was observed, with its code, or an injected adapter
+returned; a Codex exit 0 without a final message is retained empty and rejected as
+`final message missing`), result
 acceptance (`result`, or `result-rejected` with content-free `violations` such as
 `unexpected property (3)` or `evidence[1] is not a declared output`), output
 verification (the declared-output snapshot on rejection, evidence hashes on
@@ -367,9 +373,26 @@ the violations, the declared-output snapshot and the final provider message (fir
 error records `process-exit` but no diagnostic. The execution stays unknown and every
 relaunch refuses it (`duplicate-prevented`); nothing is retried automatically.
 
+Native result schema (INT-08B): each mission's schema, passed to Codex
+`--output-schema` and Claude `--json-schema`, restricts `evidence` items to that
+mission's declared output paths (`enum`), and the instructions state that evidence
+lists declared paths verbatim. This removes the INT-07G cause (free-text path/hash
+and check claims as evidence) at the source; strict validation is unchanged and still
+decides acceptance. A result whose declared evidence files do not exist is rejected
+(`declared evidence missing or unreadable`) with a diagnostic, never accepted.
+
+Edit-in-place missions (a declared input that is also a declared output) journal the
+original input fingerprints on `start` and on the accepted `result` (`inputs`). The
+mission key is computed once from them and never regenerated from the modified
+workspace. After execution, at reuse and at closure an input may differ only if it is
+a declared output whose current hash equals the recorded evidence; any other input
+change is drift and is refused. Records without `inputs` keep the previous check.
+
 ```sh
 node src/cli.js reconcile plan.json --mission ID --failed
 node src/cli.js reconcile plan.json --mission ID --result result.json
+node src/cli.js reconcile plan.json --mission ID --journaled
+node src/cli.js reconcile plan.json --mission ID --failed --owner-attested
 ```
 
 Reconciliation is owner-invoked, takes the journal and lifecycle locks, and applies
@@ -378,7 +401,9 @@ recorded process completion; `running` executions first need `recover`. `--faile
 records failure: a later launch re-dispatches as a journaled `retry`, so first
 review the files the rejected run wrote. `--result` accepts an owner-supplied result
 for a native execution only when there is exactly one rejection with an unaltered
-diagnostic, the contract and mission key (inputs, dependencies) are unchanged, every
+diagnostic, the contract and mission key (recorded original inputs when journaled,
+otherwise current inputs; dependencies) are unchanged, no input drifted outside the
+declared outputs, every
 declared output still matches the rejection snapshot, and the result passes the
 strict contract as `completed`. It then journals an ordinary `result` record, so the
 next launch reuses it and continues to the independent gates. Missing, ambiguous or
@@ -387,7 +412,31 @@ changed evidence refuses and leaves the execution unknown; legacy starts without
 recorded with its basis, not a provider result. Reconciliation is idempotent:
 if interrupted after its journal append, rerunning the same outcome only completes
 the lifecycle update; a different outcome, or `--failed` after an accepted result
-for that execution, is refused.
+for that execution, is refused. Exactly one `start` must exist for the execution
+(otherwise the identity is ambiguous and refused).
+
+`--journaled` completes an execution whose accepted `result` was journaled before the
+lifecycle completion was written (runner killed in between): it requires that single
+result for the execution's key and contract and records basis `journaled-result`.
+`--failed --owner-attested` is the only path for an execution with no recorded process
+completion (transport loss, runner killed mid-execution): the owner attests that the
+execution stopped and its side effects were reviewed; it records basis
+`owner-attested-stopped` and is refused when a completion exists. Neither relaunches
+anything; a later launch is an explicit owner action journaled as `retry`.
+
+### Owner recovery procedure
+
+1. `status`. `active`: `wait`. `abandoned`: verify the runner and its children
+   stopped, then `recover` (`--stopped-confirmed` when executions are outstanding).
+2. `locked-unverified`: a lock whose owner cannot be proved dead is never removed
+   automatically. Verify from the lock content (pid, host) that no runner, reconciler
+   or child is running, then move the lock aside (keep it) and run `status` again.
+3. `reconciliation-required`: run the `executions[].options` command; for `--result`
+   first review `.orchestration/diagnostics/<executionId>.json` and the outputs.
+4. `owner-review` options (legacy start without lifecycle record, ambiguous identity,
+   multiple completions) have no command: preserve the directory privately and
+   recover only a reviewed complete prefix, as for truncated journals.
+5. Relaunch only after `status` reports `incomplete`, `blocked` or `idle`.
 
 Provider session identity: Claude `--output-format json` returns `session_id`; only
 its SHA-256 is journaled in `process-exit` (`claude-json-session_id`). Plain `codex

@@ -26,8 +26,13 @@
 - [INT-07 Claude quota configuration](int07-claude-quota.md): live Claude Code status line capture configured by `aee.py claude-quota`, read by the snapshot command and the budget gate.
 - [INT-07F lifecycle](int07-lifecycle.md): one launch integrating session admission, journaled baseline acquisition, gates, closure, final next action and explicit measurement availability; synthetic only, live qualification in INT-07G.
 - [INT-07 session](int07-session.md): derived session states, event-driven waiting, dead-owner lock recovery and mandatory-gate refusal with synthetic adapters; no native session qualified.
+- [INT-08A quota admission](int08a-quota.md): quota freshness/provenance, operational manual admission and statusline path; synthetic fixtures only, no live qualification.
 - [INT-07 quota](int07-quota.md): live Codex native quota acquisition driving runner admission; Claude Code limited to documented interactive status line input plus manual fallback.
 - [INT-07E native](int07-native.md): native mission lifecycle helper (entry baseline, per-phase admission, candidate-bound closure) and opt-in Claude Code hook; synthetic plus one live native admission, hook registration unqualified.
+- [INT-08B runner recovery](int08b.md): native result schema transport, edit-in-place reconciliation, partial-result and interrupted-execution recovery; synthetic only, live scenario proposed.
+- [INT-08C native lifecycle](int08c.md): read-only hook/instruction diagnostics (configured versus observed, restart requirements), advisory role classification and next actions; synthetic only, live restart behaviour unqualified.
+- [INT-08D](int08d.md): telemetry incomplete-input/unsupported-format reporting, helper preflight, candidate content binding, freeze provenance and affected structural checks; synthetic only.
+- [INT-08 integration](int08-integration.md): A–D merged with cross-workstream corrections (core quota movement in closure, conservative Claude freshness, binding-checked validation claims, commit freeze re-check, unreadable-state diagnostics); synthetic only.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,

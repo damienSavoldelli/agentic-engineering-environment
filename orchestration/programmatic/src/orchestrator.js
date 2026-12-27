@@ -2,10 +2,10 @@ import { readFile, writeFile, mkdir, open, realpath, mkdtemp, rm } from 'node:fs
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
-import { resolveAdapter, executionBackend, resultSchema, validateExecution } from './adapters.js';
+import { resolveAdapter, executionBackend, missionResultSchema, validateExecution } from './adapters.js';
 import { validateMissionPlan, validateResult, nextCorrection } from '../../../core/mission-policy.mjs';
 export { validateResult } from '../../../core/mission-policy.mjs';
-import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
+import { snapshot, validEvidence, missionKey, validateEvidenceRecord, editedInputs, inputDrift } from '../../../core/mission-evidence.mjs';
 import { buildMissionEnvelope } from '../../../core/mission-contract.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { claimEngine } from '../../../core/engine-ownership.mjs';
@@ -107,8 +107,13 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     journal = await open(journalPath, 'a', 0o600);
     lifecycle = await openSessionLifecycle(path.join(directory, 'lifecycle'));
     temp = await mkdtemp(path.join(os.tmpdir(), 'native-orchestration-'));
-    const schemaPath = path.join(temp, 'result-schema.json');
-    await writeFile(schemaPath, JSON.stringify(resultSchema));
+    // One native schema per mission: evidence is restricted to that mission's declared outputs.
+    const schemaPaths = new Map();
+    for (const m of plan.missions) {
+      const schemaPath = path.join(temp, `${m.id}-result-schema.json`);
+      await writeFile(schemaPath, JSON.stringify(missionResultSchema(m)));
+      schemaPaths.set(m.id, schemaPath);
+    }
     timer = setTimeout(() => control.abort(Object.assign(new Error('execution deadline exceeded'), { code: 'AEE_TIMEOUT' })), plan.deadlineMs);
     await emit({ type: 'run-start' });
     if (budget && budgetBaseline !== undefined) {
@@ -167,7 +172,12 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     const done = new Map();
     let fatal, fatalReason;
     const identities = new Map();
-    const keyFor = m => missionKey(cwd, m, done, identities.get(m.id));
+    const keyFor = (m, inputEvidence) => missionKey(cwd, m, done, identities.get(m.id), inputEvidence);
+    // A record is current when its key still derives from its recorded original inputs (edit-in-place)
+    // or the current inputs (legacy/no overlap), and every input changed since is its own recorded output.
+    const isCurrent = async (m, record) => record.inputs
+      ? record.key === await keyFor(m, record.inputs) && !(await inputDrift(cwd, m, record.inputs, record.evidence)).length
+      : record.key === await keyFor(m);
     const execute = async m => {
       let execution, cancel, acceptingObservations = false;
       const measuredStart = performance.now();
@@ -184,12 +194,15 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         const adapter = resolvedAdapters.get(m.id);
         if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, signal: control.signal, timeoutMs: plan.timeoutMs }));
         else if (executionBackend(m) === 'paseo') identities.set(m.id, { backend: 'paseo', sdkVersion: '0.22.4', configuration: m.executionConfig });
-        const key = await keyFor(m);
+        // The authorized input state is fingerprinted once; the key, prompt and later checks all use it.
+        const inputEvidence = await snapshot(cwd, m.inputs);
+        const key = await keyFor(m, inputEvidence);
+        const provenance = editedInputs(m).length ? { inputs: inputEvidence } : {};
         const cached = latest.get(m.id);
-        if (cached?.key === key && cached.result.status === 'completed' && await validEvidence(cwd, cached.evidence)) {
+        if (cached && cached.result.status === 'completed' && await validEvidence(cwd, cached.evidence) && await isCurrent(m, cached)) {
           validateResult(cached.result, m);
           done.set(m.id, cached);
-          await emit({ type: 'reuse', id: m.id, key }, contextFor(m));
+          await emit({ type: 'reuse', id: m.id, key: cached.key }, contextFor(m));
           return;
         }
         // Admission precedes reservation: a refused dispatch leaves no execution to reconcile.
@@ -201,15 +214,15 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         cancel = () => { void lifecycle.requestCancellation(execution.executionId).catch(() => {}); };
         control.signal.addEventListener('abort', cancel, { once: true });
         if (control.signal.aborted) { cancel(); throw control.signal.reason; }
-        await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)) }, contextFor(m, execution));
+        await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)), ...provenance }, contextFor(m, execution));
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id
           ? correctionFeedback : [];
         // Compact deterministic envelope; native CLIs enforce the result schema out of band.
-        const prompt = JSON.stringify(buildMissionEnvelope({ mission: m, inputEvidence: await snapshot(cwd, m.inputs),
+        const prompt = JSON.stringify(buildMissionEnvelope({ mission: m, inputEvidence,
           dependencies: m.dependsOn.map(id => ({ id, result: done.get(id).result, evidence: done.get(id).evidence })),
           candidateId: plan.correction?.checks.includes(m.id) ? plan.correction.deliver : undefined, correctionFeedback: feedback,
-          resultSchema: executionBackend(m) === 'native' && !Object.hasOwn(adapters, m.adapter) ? undefined : resultSchema }));
+          resultSchema: executionBackend(m) === 'native' && !Object.hasOwn(adapters, m.adapter) ? undefined : missionResultSchema(m) }));
         const remaining = typeof adapter.identity === 'function' ? plan.timeoutMs - (Date.now() - started) : plan.timeoutMs;
         if (remaining <= 0) throw Object.assign(new Error('mission timeout during execution preflight'), { code: 'AEE_TIMEOUT' });
         acceptingObservations = true;
@@ -225,24 +238,27 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           retained = { finalMessage, completion: 'process-exit' };
           await emit({ type: 'process-exit', id: m.id, executionId: execution.executionId, exitCode, providerSession }, contextFor(m, execution));
         };
-        let result;
+        let result, evidence;
         try {
-          const raw = await adapter({ observe, retain, mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath, outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
+          const raw = await adapter({ observe, retain, mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
           if (!retained) {
             // Injected adapters report completion by returning; their return value is the final message.
             retained = { finalMessage: JSON.stringify(raw) ?? 'undefined', completion: 'adapter-return' };
             await emit({ type: 'process-exit', id: m.id, executionId: execution.executionId, exitCode: null, providerSession: null }, contextFor(m, execution));
           }
           result = validateResult(raw, m);
+          // A result naming outputs that do not exist is a partial artifact, rejected with a diagnostic.
+          try { evidence = await snapshot(cwd, result.evidence); }
+          catch { throw Object.assign(new Error('invalid structured result: declared evidence missing or unreadable'), { code: 'AEE_INVALID_RESULT', violations: ['declared evidence missing or unreadable'] }); }
         } catch (error) {
           if (error.code === 'AEE_INVALID_RESULT' && retained) await rejectResult({ m, execution, key, error, retained });
           throw error;
         }
         acceptingObservations = false;
         if (control.signal.aborted) throw control.signal.reason;
-        if (key !== await keyFor(m)) throw new Error('mission inputs changed during execution');
-        const evidence = await snapshot(cwd, result.evidence);
-        const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), result, evidence };
+        // Original identity stays fixed; only declared outputs evidenced by this result may have changed.
+        if (key !== await keyFor(m, inputEvidence) || (await inputDrift(cwd, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
+        const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), ...provenance, result, evidence };
         await emit(record, contextFor(m, execution), { durationMs: Math.max(0, Math.round(performance.now() - measuredStart)) });
         await lifecycle.complete(execution.executionId);
         latest.set(m.id, record); done.set(m.id, record);
@@ -287,7 +303,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         try {
           if (!await validEvidence(cwd, record.evidence)) throw new Error('evidence changed after mission completion');
           const mission = plan.missions.find(m => m.id === record.id);
-          if (record.key !== await keyFor(mission)) throw new Error('mission inputs changed after completion');
+          if (!await isCurrent(mission, record)) throw new Error('mission inputs changed after completion');
         } catch (error) {
           status = 'failed'; fatal = { id: record.id, message: error.message }; fatalReason = 'failure'; break;
         }
@@ -303,7 +319,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       const records = new Map();
       for (const [id, record] of done) {
         let current = false;
-        try { current = await validEvidence(cwd, record.evidence) && record.key === await keyFor(plan.missions.find(m => m.id === id)); } catch { current = false; }
+        try { current = await validEvidence(cwd, record.evidence) && await isCurrent(plan.missions.find(m => m.id === id), record); } catch { current = false; }
         records.set(id, { result: record.result, evidence: record.evidence, current });
       }
       const unreconciled = plan.missions.filter(m => !done.has(m.id)).filter(m => {

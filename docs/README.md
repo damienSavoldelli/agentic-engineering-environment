@@ -11,6 +11,7 @@ navigation starts at [fr/README.md](fr/README.md). Guides describe the integrate
 | Progressive global/local native adoption | [Codex and Claude Code procedure](guides/native-adoption.md) |
 | Usage, methodology and mission lifecycle | [Guide](guides/usage-methodology.md) |
 | Native/programmatic orchestration and harnesses | [Guide](guides/orchestration.md) |
+| Quota observation and budget admission | [Guide](guides/quota-admission.md) |
 | Security and quality engineering | [Guide](guides/security-quality.md) |
 | Observability and AI FinOps | [Guide](guides/observability-finops.md) |
 | Troubleshooting, upgrades and maintenance | [Guide](guides/operations.md) |

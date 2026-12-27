@@ -29,9 +29,11 @@ evidence checks, persisted result-record validation and per-mission reuse keys.
 `snapshot(root, files)` and `validEvidence(root, evidence)` require a canonical
 workspace root. `validateEvidenceRecord(record, mission)` checks the structured
 result and its ordered path/hash correspondence; actual file integrity still
-requires `validEvidence`. `missionKey(root, mission, done, identity?)` verifies
-dependency evidence and fingerprints the mission, declared inputs, dependency
-records and optional execution identity. `done` maps dependency IDs to records
+requires `validEvidence`. `missionKey(root, mission, done, identity?, inputEvidence?)` verifies
+dependency evidence and fingerprints the mission, declared inputs (or the supplied
+recorded original input fingerprints), dependency records and optional execution
+identity. `inputDrift(root, mission, inputEvidence, evidence)` lists content-free
+input changes not explained by the mission's own recorded output evidence. `done` maps dependency IDs to records
 containing `key`, `result` and `evidence`. Native key serialization is unchanged;
 execution identity remains supplied by the backend boundary. Undeclared inputs
 and native configuration are not newly fingerprinted.
@@ -46,8 +48,14 @@ dispatch or model call.
 interfaces (Codex app-server rate limits, Claude Code status line `rate_limits`) and
 owner manual readings into [budget gate](budget-gate.mjs) snapshots. Pure functions:
 no acquisition, authentication or network access; identities are dropped.
-`claudeStoreUpdate` decides when a status line reading may re-date the stored Claude
-capture (only higher usage or a newer window), so unchanged or stale renders never refresh it.
+`claudeObservation` classifies a status line reading against the stored Claude capture;
+`claudeStoreUpdate` re-dates it only for higher usage or a newer window; repeated, lower,
+older or expired renders never refresh it, and response evidence (`claudeActivity`/
+`advanceActivity`) is diagnostic only (`response-unchanged`): a provider response alone does
+not prove an unchanged reading fresh. `preferManual` selects an explicit owner reading
+without relabelling it. The budget gate's `quotaMovement` measures deltas only between native
+snapshots (the native closure in `mission.mjs` delegates to it) and `nextActions` gives one owner action per refusal class
+([quota admission](../docs/guides/quota-admission.md)).
 
 The engine owns scheduling, journal locking/replay/durable writes, correction
 budget recovery, lifecycle reservation/reconciliation, cancellation and telemetry.

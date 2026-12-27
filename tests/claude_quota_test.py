@@ -44,7 +44,53 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
         self.assertEqual(claude_quota.store_status(paths, max_age_seconds=300, now=now), {
             'available': True, 'capturedAt': '2026-12-26T20:00:00.000Z',
             'ageSeconds': 30, 'fresh': True, 'windows': ['fiveHour', 'weekly'],
+            'freshness': 'fresh', 'source': 'native', 'changedAt': None, 'responseAt': None, 'lastObservation': None,
         })
+
+    def test_store_status_distinguishes_stale_unavailable_and_provenance(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import claude_quota
+        paths = claude_quota.Paths(self.dir)
+        missing = claude_quota.store_status(paths, max_age_seconds=300)
+        self.assertEqual((missing['available'], missing['freshness']), (False, 'unavailable'))
+        self.assertIn('manual observation', missing['next'])
+        paths.private.mkdir(mode=0o700)
+        paths.store.write_bytes((ROOT / 'tests/fixtures/claude-quota-store.json').read_bytes())
+        os.chmod(paths.store, 0o600)
+        paths.activity.write_text(json.dumps({'schemaVersion': 1, 'sessions': {}, 'changedAt': '2026-12-26T19:00:00.000Z',
+                                              'responseAt': '2026-12-26T20:00:00.000Z', 'lastObservation': 'response-unchanged'}))
+        os.chmod(paths.activity, 0o600)
+        later = datetime.fromisoformat('2026-12-26T21:00:00+00:00').timestamp()
+        stale = claude_quota.store_status(paths, max_age_seconds=300, now=later)
+        self.assertEqual((stale['fresh'], stale['freshness'], stale['changedAt'], stale['responseAt']),
+                         (False, 'stale', '2026-12-26T19:00:00.000Z', '2026-12-26T20:00:00.000Z'))
+        self.assertIn('response alone does not prove', stale['next'])
+
+    def test_stable_kit_preferred_over_checkout_and_precedence_reported(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import claude_quota
+        paths = claude_quota.Paths(self.dir)
+        checkout = ROOT / 'scripts/quota-snapshot.mjs'
+        self.assertEqual(claude_quota.capture_script(paths, checkout), (checkout, 'checkout'))
+        paths.kit_script.parent.mkdir(parents=True)
+        kit_core = paths.kit_script.parent.parent / 'core' / 'quota-snapshot.mjs'
+        kit_core.parent.mkdir(parents=True)
+        paths.kit_script.write_text("const MODE = 'claude-capture';\n")
+        kit_core.write_text('// pre-INT-08A core\n')
+        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'pre-INT-08A kit is not used')
+        paths.kit_script.write_text("const MODE = 'claude-capture'; import { claudeActivity } from '../core/quota-snapshot.mjs';\n")
+        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'kit core without the conservative rule is not used')
+        kit_core.write_text("const WRITTEN = ['refreshed-unchanged'];\n")
+        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'kit core that re-dates on a response alone is not used')
+        kit_core.write_text("// never written: 'response-unchanged'\n")
+        self.assertEqual(claude_quota.capture_script(paths, checkout), (paths.kit_script, 'installed-kit'))
+        project = Path(self.temp.name) / 'project'
+        (project / '.claude').mkdir(parents=True)
+        (project / '.claude' / 'settings.local.json').write_text('{"statusLine": {"type": "command", "command": "x"}}')
+        info = claude_quota.inspect(paths, Path(NODE), checkout, project_dir=project, managed=[])
+        self.assertEqual(info['scriptSource'], 'installed-kit')
+        self.assertIn(str(paths.kit_script), info['desired']['command'])
+        self.assertEqual(info['overriddenBy'], [{'path': str(project / '.claude' / 'settings.local.json'), 'statusLine': 'defined'}])
 
     def test_enable_idempotent_disable_restores_and_preserves_unrelated_settings(self):
         before = self.value()

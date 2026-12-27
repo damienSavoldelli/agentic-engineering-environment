@@ -1,7 +1,7 @@
 // Deterministic compact runner mission envelope. Pure: no I/O, scheduling or backend calls.
 // Each fact appears once: inputs as fingerprints, the candidate once by evidence only, peers by reference.
 export const CONTRACT_VERSION = 'aee-mission/3';
-export const RUNNER_INSTRUCTIONS = 'Perform this mission using the existing native configuration and any methodology explicitly required by the mission. Do not spawn or delegate additional agent sessions. Do not select or change model or reasoning effort. Do not bypass approvals or change permissions. No remote operations, publication, push, paid API, or fallback. Never add AI co-author trailers or AI attribution to commits or pull requests; preserve the configured Git identity. Return only the specified structured result. Completed requires all declared output files. Report blocked if acceptance cannot be met.';
+export const RUNNER_INSTRUCTIONS = 'Perform this mission using the existing native configuration and any methodology explicitly required by the mission. Do not spawn or delegate additional agent sessions. Do not select or change model or reasoning effort. Do not bypass approvals or change permissions. No remote operations, publication, push, paid API, or fallback. Never add AI co-author trailers or AI attribution to commits or pull requests; preserve the configured Git identity. Return only the specified structured result. Evidence lists declared output paths verbatim, nothing else: no hashes, commands, checks or notes. Completed requires all declared output files. Report blocked if acceptance cannot be met.';
 // Native Codex/Claude adapters pass the schema through --output-schema / --json-schema.
 export const NATIVE_SCHEMA_REFERENCE = 'enforced by the native harness output schema';
 

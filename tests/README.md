@@ -51,6 +51,14 @@ failed (explicit retry), refusal on changed, missing or ambiguous evidence, hash
 Claude session identity and output-scoped Claude permission rules. Synthetic
 adapters and injected CLI runners only; no native CLI or LLM.
 
+`node --test tests/runner-recovery.test.mjs` (INT-08B) checks the INT-07G result
+mismatch regression (exact recorded violations, per-mission native schema transport),
+edit-in-place completion, reuse and reconciliation from recorded input provenance,
+refusal on input drift, legacy or ambiguous identity and fabricated evidence, partial
+artifacts (missing evidence files, missing Codex final message, non-zero exit),
+`--journaled` completion, owner-attested failure without relaunch, and unverified
+locks left in place. Synthetic adapters and injected CLI runners only; no native CLI or LLM.
+
 `node --test tests/mission-lifecycle.test.mjs` checks the integrated launch: session
 admission refusals, opt-in abandoned recovery without attestation, journaled baseline
 acquisition and refusal without a snapshot, gates to closure, reuse without admission,
@@ -158,7 +166,23 @@ transcript-verified versus manual or ambiguous (repeated) hook observations, and
 clean HEAD, circular-evidence refusal, required freeze evidence, `close --admit`).
 G1 cases cover exact registered gate-profile hook phase selection (`hookPhase`, never
 prompt text) and idle Codex window slide accepted in admission and closure.
+INT-08C cases: a gate profile name keeps the execution threshold unless registered in
+the project, declared by the mission and launched once per role on a frozen candidate.
+
+`node --test tests/native-doctor.test.mjs` checks the read-only native lifecycle
+diagnostics with temporary projects, Claude configuration directories and transcripts
+(synthetic, not live qualification): configured versus observed hook state, removal
+during a session (`undetermined`/`stale-active`, never inactive), restart requirements,
+duplicate/user-scope/cross-worktree/broken registrations, advisory role classification
+(missing, look-alike, unregistered, undeclared, unfrozen, repeated), instruction scope
+and linked worktree preflight without trust approval, `nextAction` per lifecycle state
+and the `doctor` CLI. See [INT-08C](../qualification/int08c.md).
 No native CLI, hook registration or model call is involved.
+
+`node --test tests/int08-integration.test.mjs` checks the INT-08 cross-workstream
+corrections: core quota movement in closure, binding-checked per-freeze validation
+claims, commit freeze re-check, unreadable settings/observations kept `undetermined`
+and `nextAction` owner actions. See [INT-08 integration](../qualification/int08-integration.md).
 
 `node --test tests/telemetry-declare.test.cjs` checks with synthetic helpers that a
 declaration permission denial is typed, reported as `unavailable` (exit 4) without
