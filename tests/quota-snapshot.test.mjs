@@ -318,6 +318,11 @@ test('prefer-manual: an explicit owner observation stays manual, is chosen only 
     await assert.rejects(run(process.execPath, [SCRIPT, 'prefer-manual', '--file', file, '--', 'manual', '--file', file]), /usage/);
   } finally { await rm(dir, { recursive: true, force: true }); }
   assert.throws(() => preferManual({ native: undefined, manual: { ...manual, capturedAt: new Date(now + 60000).toISOString() }, now }), /future/);
+  const under = { ...manual, windows: { fiveHour: { usedPercent: 15, resetsAt: manual.windows.fiveHour.resetsAt } } };
+  assert.equal(preferManual({ native, manual: under, now }).source, 'native', 'newer owner reading below native in the same window is not used');
+  assert.equal(preferManual({ native: { ...native, limitReached: true }, manual, now }).source, 'native', 'native reached limit is never masked');
+  const nextWindow = { ...under, windows: { fiveHour: { usedPercent: 1, resetsAt: new Date(now + 7200000).toISOString() } } };
+  assert.equal(preferManual({ native, manual: nextWindow, now }).source, 'manual', 'a different window is not an under-report');
 });
 
 test('manual readings are never measured consumption; rejected admission names an owner action', () => {

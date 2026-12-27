@@ -51,7 +51,10 @@ and never stored: the process still shows pre-reset state.
 Validity is the policy's `maxSnapshotAgeMs` from `capturedAt`; scope is the provider
 account. Manual readings never become native and never produce a measured consumption:
 `quotaMovement` in the budget gate reports `measured` deltas only when both ends are
-native, otherwise `observed` with `delta: null`.
+native, otherwise `observed` with `delta: null`. The native mission closure
+(`mission.mjs close`) still uses its own movement summary until it delegates to it,
+so treat a closure delta whose `source` is `manual` as an owner observation.
+`prefer-manual` must be part of the `snapshotCommand` given at `begin`.
 
 ## Budget semantics retained
 

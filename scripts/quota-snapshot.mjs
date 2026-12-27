@@ -154,7 +154,7 @@ async function main(args) {
     if (text === undefined) return main(rest.slice(1));
     const manual = manualSnapshot(JSON.parse(text));
     let native;
-    try { native = await main(rest.slice(1)); } catch { native = undefined; }
+    try { native = await main(rest.slice(1)); } catch (error) { process.stderr.write(`native acquisition failed (${error.message.split('\n')[0]}); using the owner manual observation\n`); }
     return preferManual({ native, manual, now: Date.now() });
   }
   throw new Error(USAGE);

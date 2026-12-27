@@ -69,12 +69,19 @@ export function manualSnapshot(snapshot) {
 // Deterministic choice between a native acquisition and an explicit owner manual observation. The
 // manual one is returned unchanged (source stays `manual`, so the policy decides whether it is
 // accepted) only when it is for the same provider, not in the future, and newer than the native
-// capture, or when native acquisition failed. It is never converted into a native observation.
+// capture and not below the native reading of the same window (and native reports no reached limit), or
+// when native acquisition failed. It is never converted into a native observation.
 export function preferManual({ native, manual, now }) {
   if (manual.capturedAt === undefined || Date.parse(manual.capturedAt) > now) throw new Error('invalid manual observation: capturedAt missing or in the future');
   if (native && native.provider !== manual.provider) throw new Error(`invalid manual observation: provider ${manual.provider} does not match native ${native.provider}`);
   if (!native) return manual;
-  return Date.parse(manual.capturedAt) > Date.parse(native.capturedAt) ? manual : native;
+  if (!(Date.parse(manual.capturedAt) > Date.parse(native.capturedAt)) || native.limitReached === true) return native;
+  // Conservative: a newer owner reading below the native reading of the same window is not used.
+  const under = Object.entries(normalizeSnapshot(manual).windows).some(([name, w]) => {
+    const n = normalizeSnapshot(native).windows[name];
+    return n && n.resetsAt === w.resetsAt && w.used < n.used;
+  });
+  return under ? native : manual;
 }
 
 const sameWindows =(a, b) => JSON.stringify(Object.keys(a).sort()) === JSON.stringify(Object.keys(b).sort());

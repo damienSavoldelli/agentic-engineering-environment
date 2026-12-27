@@ -51,7 +51,7 @@ no acquisition, authentication or network access; identities are dropped.
 reading with response evidence (`claudeActivity`/`advanceActivity`), so repeated, lower,
 older or expired renders never refresh it. `preferManual` selects an explicit owner reading
 without relabelling it. The budget gate's `quotaMovement` measures deltas only between native
-snapshots and `nextActions` gives one owner action per refusal class
+snapshots (the native closure in `mission.mjs` does not delegate to it yet) and `nextActions` gives one owner action per refusal class
 ([quota admission](../docs/guides/quota-admission.md)).
 
 The engine owns scheduling, journal locking/replay/durable writes, correction

@@ -73,9 +73,14 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
         checkout = ROOT / 'scripts/quota-snapshot.mjs'
         self.assertEqual(claude_quota.capture_script(paths, checkout), (checkout, 'checkout'))
         paths.kit_script.parent.mkdir(parents=True)
-        paths.kit_script.write_text('// old kit without capture support\n')
-        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'kit without capture is not used')
+        kit_core = paths.kit_script.parent.parent / 'core' / 'quota-snapshot.mjs'
+        kit_core.parent.mkdir(parents=True)
         paths.kit_script.write_text("const MODE = 'claude-capture';\n")
+        kit_core.write_text('// pre-INT-08A core\n')
+        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'pre-INT-08A kit is not used')
+        paths.kit_script.write_text("const MODE = 'claude-capture'; import { claudeActivity } from '../core/quota-snapshot.mjs';\n")
+        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'kit core without refresh evidence is not used')
+        kit_core.write_text("const WRITTEN = ['refreshed-unchanged'];\n")
         self.assertEqual(claude_quota.capture_script(paths, checkout), (paths.kit_script, 'installed-kit'))
         project = Path(self.temp.name) / 'project'
         (project / '.claude').mkdir(parents=True)

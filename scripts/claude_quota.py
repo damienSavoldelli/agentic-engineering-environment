@@ -14,6 +14,9 @@ import time
 
 SCHEMA = 1
 CAPTURE_MODE = 'claude-capture'
+# Capability markers of the INT-08A capture; an older kit lacks them and is not selected.
+KIT_MARKER = 'claudeActivity'
+KIT_CORE_MARKER = 'refreshed-unchanged'
 
 
 class Conflict(ValueError):
@@ -42,10 +45,14 @@ MANAGED_SETTINGS = [Path('/Library/Application Support/ClaudeCode/managed-settin
 
 
 def capture_script(paths, fallback):
-    """Prefer the stable installed kit over a (possibly disposable) checkout when it supports capture."""
+    """Prefer the stable installed kit over a (possibly disposable) checkout only when the kit carries the
+    current capture behaviour (refresh evidence in the script and in the core module it imports)."""
     kit = paths.kit_script
+    core = kit.parent.parent / 'core' / 'quota-snapshot.mjs'
     try:
-        if kit.is_file() and not kit.is_symlink() and CAPTURE_MODE.encode() in kit.read_bytes():
+        if all(f.is_file() and not f.is_symlink() for f in (kit, core)) and \
+                all(m in kit.read_bytes() for m in (CAPTURE_MODE.encode(), KIT_MARKER.encode())) and \
+                KIT_CORE_MARKER.encode() in core.read_bytes():
             return kit, 'installed-kit'
     except OSError:
         pass

@@ -42,5 +42,21 @@ pass (2 new). `check-distribution`, `check-integration`, `check-foundation`,
   Not changed here: orchestration engines are outside this worktree's scope.
 - Shared-account concurrency is not coordinated: all visible movement counts against
   the mission (conservative) and attribution stays `not-inferred`.
+- Status line lock: two renders may both judge a lock abandoned (pre-existing); writes
+  stay atomic, at most one render of refresh evidence is lost.
 - The live activation still points to the development checkout until the owner updates
   the global kit and runs `claude-quota enable --yes`. No provider quota guarantee.
+
+## Independent review
+
+One independent Reviewer judged candidate `ea93a6d`: `fail`. The blocking finding was
+that the kit selection accepted a pre-INT-08A kit, which would have wired the status
+line to capture code without refresh evidence. The candidate had also omitted this
+record from `distribution/files.json` (`check-distribution` failed). Corrections, all in
+one cycle: the kit is selected only when its script and its core module carry the
+INT-08A markers; `preferManual` keeps native when a newer manual reading is lower in the
+same window or native reports a reached limit; the native failure reason goes to stderr;
+`next` wording now covers a manual baseline and requires `prefer-manual` at `begin`; the
+dead acquisition pattern is gone; the docs state that native closure delegation is
+pending; the inventory lists this record. Unchanged by design: the `older` label for
+fewer windows (never written) and the pre-existing lock race (listed above).
