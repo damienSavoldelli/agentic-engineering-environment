@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -244,8 +245,9 @@ def route(argv):
     node = shutil.which('node')
     if not node:
         raise ValueError('Node unavailable; select Node 22+ on PATH for ' + name)
+    # Replace the facade so native signal handling and process identity are retained.
     # No shell, cwd change, environment mutation, implicit flags or retries.
-    raise SystemExit(subprocess.call([node, str(ROOT / script), *rest]))
+    os.execv(node, [node, str(ROOT / script), *rest])
 
 
 def claude_quota(args):

@@ -191,6 +191,7 @@ an in-workspace private store succeeds.
 
 INT-08E adds `cli_test.py` to the Python discovery campaign: installed entry points
 after source removal and relocation, configuration update/rollback, installed routing,
-manual provenance, missing Node, integrity refusal and disposable Claude statusline
+manual provenance, missing Node, integrity refusal, delegated PID/SIGTERM handling
+and disposable Claude statusline
 registration/relocation with consent. No provider, real global installation or live
 mission is exercised. Existing A–D test evidence is reused outside the affected scope.

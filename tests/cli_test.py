@@ -92,6 +92,38 @@ class DailyCLI(unittest.TestCase):
         self.cli(entry, 'session', 'status', env=env, code=1)
         self.cli(entry, 'mission', '--help', env=env)
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX signal semantics')
+    def test_delegated_process_keeps_pid_and_receives_sigterm(self):
+        # A harmless selected Node stand-in: no runner or provider is launched.
+        node = self.base / 'node'
+        node.write_text('#!' + sys.executable + '\n'
+                        'import os, signal, sys\n'
+                        'signal.signal(signal.SIGTERM, lambda *_: sys.exit(23))\n'
+                        'print(os.getpid(), flush=True)\n'
+                        'signal.pause()\n')
+        node.chmod(0o700)
+        process = subprocess.Popen([sys.executable, str(ROOT / 'aee'), 'run', 'unused.json'],
+                                   env=dict(os.environ, PATH=str(self.base)),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        delegated_pid = None
+        try:
+            delegated_pid = int(process.stdout.readline())
+            self.assertEqual(delegated_pid, process.pid)
+            process.terminate()
+            self.assertEqual(process.wait(timeout=5), 23)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            if delegated_pid is not None and delegated_pid != process.pid:
+                import signal
+                try:
+                    os.kill(delegated_pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            process.stdout.close()
+            process.stderr.close()
+
     def test_config_preserves_integrity_protection(self):
         entry = self.install()
         selection = self.project / '.aee/config.json'

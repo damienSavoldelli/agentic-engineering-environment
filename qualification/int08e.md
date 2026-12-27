@@ -29,6 +29,7 @@ quota savings are unavailable, never zero.
 - `aee` resolves its own distribution and invokes the existing Python CLI. Legacy
   commands remain supported. `mission`, `run`, `session`, `quota` route unchanged
   argument arrays to existing implementations without shell, cwd or policy changes.
+  Process replacement retains native signal handling and execution identity.
   Help works offline; `config` reads the installed selection after integrity checks.
 - Installed components operate without the source checkout. Installer protections,
   explicit global scopes, dormant opt-ins, private modes, conflict refusal, manifest
@@ -83,6 +84,15 @@ Node.js 22.14.0, December 27, 2026:
 - `check-foundation.py`, `check-integration.py`, `check-distribution.py`,
   `check-applicable.py cc47ca3a8c22c1a11e4e838c9089e109e9551c39`, `git diff --check`:
   **pass** (208 exact distribution files). No provenance baselines changed.
+
+One bounded correction cycle was used after the first independent review identified
+that terminating a forwarding facade could leave its Node child running. Delegated
+routes now replace the facade process; an isolated PID/SIGTERM regression exercises
+that contract without provider activity. The correction's affected Python campaign
+(`python3 -m unittest discover -s tests -p '*_test.py'`) passed **37 tests**, no
+failures or skips; all four structural commands above and whitespace checks passed
+again. Node implementations and their 23-test campaign are unchanged. Both independent gates must judge the corrected
+frozen candidate; earlier verdicts do not satisfy final acceptance.
 
 Independent gate verdicts belong to the frozen candidate and are returned separately,
 avoiding a candidate that contains its own later verdict.

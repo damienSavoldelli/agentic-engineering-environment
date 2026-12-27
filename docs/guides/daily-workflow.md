@@ -3,7 +3,8 @@
 Use the reviewed distribution's single entry point: `python3 aee help`. The legacy
 `python3 scripts/aee.py` and every Node command remain supported. The facade routes
 argument arrays to existing implementations without a shell, implicit decisions,
-retries or cwd changes. JSON stdout and child exit codes are retained. Run session
+retries or cwd changes. Delegated routes replace the facade process so native signal
+handling, process identity, JSON stdout and exit codes are retained. Run session
 commands from the project whose private journal you intend to inspect.
 
 ## Quick Start
