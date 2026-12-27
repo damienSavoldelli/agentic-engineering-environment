@@ -18,19 +18,44 @@ export async function validEvidence(root, evidence) {
   try { return JSON.stringify(await snapshot(root, evidence.map(e => e.path))) === JSON.stringify(evidence); } catch { return false; }
 }
 
+const fingerprint = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+// Declared inputs the mission is also authorized to write (edit in place).
+export const editedInputs = mission => mission.inputs.filter(file => mission.outputs.includes(file));
+function assertInputEvidence(inputs, mission) {
+  if (!Array.isArray(inputs) || inputs.length !== mission.inputs.length ||
+      inputs.some((e, i) => !e || Object.keys(e).length !== 2 || e.path !== mission.inputs[i] || !fingerprint(e.sha256))) throw new Error('invalid recorded input evidence');
+}
+
 // Keep the serialized key shape stable for existing native and backend journals.
-export async function missionKey(root, mission, done, identity) {
+// `inputEvidence` is the recorded original input state of an execution; when supplied the key is
+// recomputed from it (never from a workspace the execution may have legitimately modified).
+export async function missionKey(root, mission, done, identity, inputEvidence) {
+  if (inputEvidence !== undefined) assertInputEvidence(inputEvidence, mission);
   for (const id of mission.dependsOn) {
     if (!await validEvidence(root, done.get(id).evidence)) throw new Error(`dependency evidence changed: ${id}`);
   }
   return hash(JSON.stringify({ mission, ...(identity !== undefined ? { execution: identity } : {}),
-    inputs: await snapshot(root, mission.inputs), dependencies: mission.dependsOn.map(id => {
+    inputs: inputEvidence ?? await snapshot(root, mission.inputs), dependencies: mission.dependsOn.map(id => {
       const r = done.get(id); return { key: r.key, result: r.result, evidence: r.evidence };
     }) }));
 }
 
+// Content-free drift of the current workspace from a recorded original input state. An input may
+// differ only if it is a declared output whose current content is exactly the recorded evidence.
+export async function inputDrift(root, mission, inputEvidence, evidence) {
+  assertInputEvidence(inputEvidence, mission);
+  let current;
+  try { current = await snapshot(root, mission.inputs); } catch { return ['declared input missing or unreadable']; }
+  return current.flatMap((file, i) => {
+    if (file.sha256 === inputEvidence[i].sha256) return [];
+    const output = mission.outputs.includes(file.path) && evidence.find(e => e.path === file.path);
+    return output && output.sha256 === file.sha256 ? [] : [`input[${i}] changed outside recorded output evidence`];
+  });
+}
+
 export function validateEvidenceRecord(record, mission) {
   validateResult(record.result, mission);
+  if (record.inputs !== undefined) assertInputEvidence(record.inputs, mission);
   if (typeof record.key !== 'string' || !Array.isArray(record.evidence) ||
       JSON.stringify(record.evidence.map(e => e.path)) !== JSON.stringify(record.result.evidence) ||
       record.evidence.some(e => !/^[a-f0-9]{64}$/.test(e.sha256))) throw new Error('invalid journal evidence');

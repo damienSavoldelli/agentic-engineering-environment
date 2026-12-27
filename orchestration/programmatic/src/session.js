@@ -8,7 +8,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { validateResult } from '../../../core/mission-policy.mjs';
-import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
+import { snapshot, validEvidence, missionKey, validateEvidenceRecord, inputDrift } from '../../../core/mission-evidence.mjs';
 import { correlation, metricEvent, opaque } from '../../../observability/metrics.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -55,6 +55,38 @@ function outstanding(sessionRows, journalRows, cwd) {
   return [...pending].sort();
 }
 
+// Per-execution recovery options derived only from recorded facts, so the operator need not audit
+// the journal. Options are commands to consider, never actions taken; none dispatches work.
+function recoveryOptions(pending, sessionRows, journalRows, cwd) {
+  const latest = new Map();
+  for (const { telemetry, ...record } of sessionRows) latest.set(record.missionId, record);
+  const scoped = journalRows.filter(row => row.workspace === cwd || row.workspace === undefined);
+  return pending.map(ref => {
+    const record = latest.get(ref);
+    const id = scoped.find(row => row.type === 'start' && hash(JSON.stringify({ cwd, id: row.id })) === ref)?.id ?? null;
+    if (!record) return { mission: id, executionId: null, state: 'unrecorded', options: ['owner-review: legacy start without a lifecycle record; no reconcile path'] };
+    const mine = type => scoped.filter(row => row.type === type && row.executionId === record.executionId);
+    const starts = mine('start');
+    const start = starts[0];
+    const after = start ? scoped.slice(scoped.indexOf(start) + 1) : [];
+    const end = after.findIndex(row => row.type === 'start' && row.id === start.id);
+    const journaled = (end < 0 ? after : after.slice(0, end)).some(row => row.type === 'result' && row.id === start.id && row.key === start.key);
+    const recorded = { start: starts.length, processExit: mine('process-exit').length, resultRejected: mine('result-rejected').length,
+      journaledResult: journaled, reconciliation: mine('reconciliation').at(-1)?.outcome ?? null };
+    const reconcile = flag => `reconcile <plan.json> --mission ${start?.id ?? id} ${flag}`;
+    let options;
+    if (record.state === 'running') options = ['recover --stopped-confirmed (after verifying the runner and its children stopped)'];
+    else if (recorded.start !== 1) options = ['owner-review: ambiguous execution identity; no reconcile path'];
+    else if (recorded.reconciliation) options = [reconcile(recorded.reconciliation === 'failed' ? '--failed' : journaled ? '--journaled' : '--result <result.json>') + ' (completes an interrupted reconciliation)'];
+    else if (journaled) options = [reconcile('--journaled')];
+    else if (recorded.processExit === 1 && recorded.resultRejected === 1) options = [reconcile('--result <result.json>') + ' (after reviewing the diagnostic and outputs)', reconcile('--failed')];
+    else if (recorded.processExit === 1) options = [reconcile('--failed')];
+    else if (recorded.processExit === 0) options = [reconcile('--failed --owner-attested') + ' (only after verifying the execution stopped and reviewing its side effects)'];
+    else options = ['owner-review: multiple recorded process completions; no reconcile path'];
+    return { mission: start?.id ?? id, executionId: record.executionId, state: record.state, recorded, options };
+  });
+}
+
 export async function inspectSession({ cwd = process.cwd(), journalDir = '.orchestration' } = {}) {
   cwd = await realpath(cwd);
   const directory = path.resolve(cwd, journalDir);
@@ -68,12 +100,14 @@ export async function inspectSession({ cwd = process.cwd(), journalDir = '.orche
   const report = (state, details = {}) => ({ state, next: sessionStates[state], lock, ...details });
   if (journal === undefined && sessions === undefined && closureText === undefined && lock === 'absent' && lifecycleLock === 'absent') return report('idle');
   if (lock === 'alive') return report('active');
-  if (lock === 'unverified' || (lock === 'absent' && lifecycleLock !== 'absent')) return report('locked-unverified');
+  if (lock === 'unverified') return report('locked-unverified', { reason: 'journal lock owner not provable on this host (unparsable, legacy or foreign lock)' });
+  if (lock === 'absent' && lifecycleLock !== 'absent') return report('locked-unverified', { reason: `lifecycle lock without journal lock (lifecycle owner ${lifecycleLock})` });
   // Partial trailing writes are never interpreted; recovery stays manual.
   if ((journal && !journal.endsWith('\n')) || (sessions && !sessions.endsWith('\n'))) return report('locked-unverified', { reason: 'truncated private metadata' });
   const pending = outstanding(rows(sessions), rows(journal), cwd);
-  if (lock === 'dead') return report('abandoned', { outstanding: pending });
-  if (pending.length) return report('reconciliation-required', { outstanding: pending });
+  const executions = () => ({ executions: recoveryOptions(pending, rows(sessions), rows(journal), cwd) });
+  if (lock === 'dead') return report('abandoned', { outstanding: pending, ...(pending.length ? executions() : {}) });
+  if (pending.length) return report('reconciliation-required', { outstanding: pending, ...executions() });
   const lastStop = rows(journal).filter(row => row.type === 'run-stop' && row.workspace === cwd).at(-1);
   const closure = closureText ? JSON.parse(closureText) : undefined;
   const details = { run: lastStop?.report.status ?? null, closure: closure ? { status: closure.status, fingerprint: closure.fingerprint, reasons: closure.reasons } : null };
@@ -181,13 +215,18 @@ export async function recoverSession({ cwd = process.cwd(), journalDir = '.orche
 
 // Owner-invoked reconciliation of one unknown native execution from evidence the runner itself
 // recorded for that exact execution. Never dispatches, retries or infers provider state.
-// `failed` needs an observed process completion. `succeeded` also needs a rejected result whose
-// declared outputs are unchanged, an unchanged mission key and an owner result that passes the
-// strict contract unmodified. Anything missing or ambiguous refuses and leaves the state unknown.
-export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.orchestration', plan, missionId, outcome, result } = {}) {
+// `failed` needs an observed process completion, or, when none was recorded, an explicit owner
+// attestation (`ownerAttested`) that the execution stopped. `succeeded` also needs a rejected result
+// whose declared outputs are unchanged, the original mission key and an owner result that passes the
+// strict contract unmodified. `journaled` completes an execution whose accepted result was journaled
+// before its lifecycle completion. Anything missing or ambiguous refuses and leaves the state unknown.
+export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.orchestration', plan, missionId, outcome, result, ownerAttested = false } = {}) {
   const { validatePlan } = await import('./orchestrator.js');
   validatePlan(plan);
-  if (!['failed', 'succeeded'].includes(outcome) || (outcome === 'succeeded') !== (result !== undefined)) throw new Error('reconcile requires --failed or --result');
+  if (!['failed', 'succeeded', 'journaled'].includes(outcome) || (outcome === 'succeeded') !== (result !== undefined) ||
+      typeof ownerAttested !== 'boolean' || (ownerAttested && outcome !== 'failed')) throw new Error('reconcile requires --failed or --result, or --journaled; --owner-attested applies only to --failed');
+  // The recorded outcome of `journaled` is success; its basis distinguishes it.
+  const recorded = outcome === 'journaled' ? 'succeeded' : outcome;
   const mission = plan.missions.find(m => m.id === missionId);
   if (!mission) throw new Error('mission not in plan');
   cwd = await realpath(cwd);
@@ -211,16 +250,26 @@ export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.o
     if (journal && !journal.endsWith('\n')) return refuse('truncated journal');
     const scoped = rows(journal).filter(row => row.workspace === cwd);
     const mine = type => scoped.filter(row => row.type === type && row.id === missionId && row.executionId === record.executionId);
-    const [start] = mine('start'), exits = mine('process-exit'), rejected = mine('result-rejected');
-    if (!start || exits.length !== 1) return refuse('no single recorded process completion for this execution');
+    const starts = mine('start'), exits = mine('process-exit'), rejected = mine('result-rejected');
+    if (starts.length !== 1) return refuse('ambiguous execution identity: no single recorded start for this execution');
+    const [start] = starts;
     // Idempotence: a journaled reconciliation whose lifecycle write was interrupted is only completed,
     // never re-appended; a different outcome conflicts with the recorded one.
     const prior = mine('reconciliation');
-    if (prior.length > 1 || (prior.length === 1 && prior[0].outcome !== outcome)) return refuse(`execution already reconciled as ${prior.map(r => r.outcome).join(', ')}`);
+    if (prior.length > 1 || (prior.length === 1 && prior[0].outcome !== recorded)) return refuse(`execution already reconciled as ${prior.map(r => r.outcome).join(', ')}`);
     const completeOnly = prior.length === 1;
-    // An accepted result after this start (e.g. a crash before lifecycle completion) is never overridden here.
-    if (!completeOnly && scoped.slice(scoped.indexOf(start) + 1).some(row => row.type === 'result' && row.id === missionId && row.key === start.key)) {
-      return refuse('an accepted result is already journaled for this execution');
+    if (!completeOnly) {
+      if (ownerAttested ? exits.length !== 0 : exits.length !== 1) {
+        return refuse(ownerAttested ? 'a process completion is recorded; reconcile without --owner-attested' : 'no single recorded process completion for this execution');
+      }
+    }
+    // Accepted results between this start and any later start of the mission.
+    const after = scoped.slice(scoped.indexOf(start) + 1);
+    const window = after.slice(0, (i => i < 0 ? after.length : i)(after.findIndex(row => row.type === 'start' && row.id === missionId)));
+    const journaled = window.filter(row => row.type === 'result' && row.id === missionId && row.key === start.key);
+    // An accepted result (e.g. a crash before lifecycle completion) is never overridden here.
+    if (!completeOnly && outcome !== 'journaled' && journaled.length) {
+      return refuse('an accepted result is already journaled for this execution; reconcile with --journaled');
     }
     const planHash = hash(JSON.stringify({ plan, cwd }));
     const runId = randomUUID();
@@ -228,6 +277,11 @@ export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.o
     const rowFor = (event, sequence) => JSON.stringify({ ...event, telemetryId: opaque(`${runId}:${sequence}`), telemetry: metricEvent(context, event.type),
       planHash, policyHash: hash(JSON.stringify(plan.correction ?? null)), workspace: cwd, runId, at: new Date().toISOString() }) + '\n';
     let appended = '';
+    if (!completeOnly && outcome === 'journaled') {
+      if (journaled.length !== 1) return refuse('no single accepted result journaled for this execution');
+      if (start.contractHash !== hash(JSON.stringify(mission)) || journaled[0].contractHash !== start.contractHash) return refuse('mission contract changed since execution');
+      try { validateEvidenceRecord(journaled[0], mission); } catch (error) { return refuse(error.message); }
+    }
     if (!completeOnly && outcome === 'succeeded') {
       if (Object.hasOwn(mission, 'executionBackend') && mission.executionBackend !== 'native') return refuse('only native executions can be reconciled as succeeded');
       if (rejected.length !== 1) return refuse('no single recorded result rejection for this execution');
@@ -245,27 +299,32 @@ export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.o
         if (dep && mission.dependsOn.includes(row.id) && row.contractHash === hash(JSON.stringify(dep))) done.set(row.id, row);
       }
       if (!mission.dependsOn.every(id => done.has(id))) return refuse('dependency results unavailable');
+      // The original identity comes from the recorded start (inputs as they were before execution),
+      // never from the workspace the execution modified. Without that record, current inputs are used.
+      const original = start.inputs;
       let key;
-      try { key = await missionKey(cwd, mission, done); } catch (error) { return refuse(error.message); }
-      if (key !== start.key) return refuse('mission inputs or dependencies changed since execution');
+      try { key = await missionKey(cwd, mission, done, undefined, original); } catch (error) { return refuse(error.message); }
+      if (key !== start.key) return refuse(original ? 'dependencies changed since execution' : 'mission inputs or dependencies changed since execution');
       const evidence = await snapshot(cwd, result.evidence);
-      const accepted = validateEvidenceRecord({ type: 'result', id: missionId, key, contractHash: start.contractHash, result, evidence }, mission);
+      if (original && (await inputDrift(cwd, mission, original, evidence)).length) return refuse('unexpected input drift: an input changed outside the recorded declared outputs');
+      const accepted = validateEvidenceRecord({ type: 'result', id: missionId, key, contractHash: start.contractHash, ...(original ? { inputs: original } : {}), result, evidence }, mission);
       appended += rowFor(accepted, 0);
     }
-    if (!completeOnly) appended += rowFor({ type: 'reconciliation', id: missionId, executionId: record.executionId, outcome,
-      basis: outcome === 'succeeded' ? ['process-exit', 'result-rejected', 'outputs-unchanged', 'key-unchanged', 'owner-result-valid'] : ['process-exit'] }, 1);
+    const basis = { succeeded: ['process-exit', 'result-rejected', 'outputs-unchanged', 'key-unchanged', 'owner-result-valid'],
+      journaled: ['process-exit', 'journaled-result'], failed: ownerAttested ? ['owner-attested-stopped'] : ['process-exit'] }[outcome];
+    if (!completeOnly) appended += rowFor({ type: 'reconciliation', id: missionId, executionId: record.executionId, outcome: recorded, basis }, 1);
     // Journal first, in one fsynced append: a crash before the lifecycle write leaves the execution
     // unknown, and rerunning the same outcome completes it without new journal rows.
     if (appended) {
       const handle = await open(journalPath, 'a', 0o600);
       try { await handle.writeFile(appended); await handle.sync(); } finally { await handle.close(); }
     }
-    await lifecycle.reconcile(record.executionId, current => ({ executionId: current.executionId, providerSessionId: current.providerSessionId, state: outcome }));
+    await lifecycle.reconcile(record.executionId, current => ({ executionId: current.executionId, providerSessionId: current.providerSessionId, state: recorded }));
   } finally {
     await lifecycle?.close();
     await lock.close();
     await rm(lockPath, { force: true });
   }
   const after = await inspectSession({ cwd, journalDir });
-  return { reconciled: true, outcome, state: after.state, next: after.next };
+  return { reconciled: true, outcome: recorded, state: after.state, next: after.next };
 }

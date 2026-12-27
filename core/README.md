@@ -29,9 +29,11 @@ evidence checks, persisted result-record validation and per-mission reuse keys.
 `snapshot(root, files)` and `validEvidence(root, evidence)` require a canonical
 workspace root. `validateEvidenceRecord(record, mission)` checks the structured
 result and its ordered path/hash correspondence; actual file integrity still
-requires `validEvidence`. `missionKey(root, mission, done, identity?)` verifies
-dependency evidence and fingerprints the mission, declared inputs, dependency
-records and optional execution identity. `done` maps dependency IDs to records
+requires `validEvidence`. `missionKey(root, mission, done, identity?, inputEvidence?)` verifies
+dependency evidence and fingerprints the mission, declared inputs (or the supplied
+recorded original input fingerprints), dependency records and optional execution
+identity. `inputDrift(root, mission, inputEvidence, evidence)` lists content-free
+input changes not explained by the mission's own recorded output evidence. `done` maps dependency IDs to records
 containing `key`, `result` and `evidence`. Native key serialization is unchanged;
 execution identity remains supplied by the backend boundary. Undeclared inputs
 and native configuration are not newly fingerprinted.

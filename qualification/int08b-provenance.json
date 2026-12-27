@@ -1,0 +1,22 @@
+{
+ "mission": "INT-08B runner reliability and safe recovery",
+ "baseline": "57d133d1370dd43db712e6796fa754aac4eaa4c7",
+ "scope": "Per-mission native result schema transport, recorded original input provenance for edit-in-place reconciliation, partial-result rejection and explicit recovery of interrupted executions; no external implementation imported. Historical hashes remain unchanged.",
+ "targets": [
+  {
+   "path": "integrations/harnesses/native-adapters.js",
+   "previousSha256": "b1c9450f89ab27daffa3ffe0c88d2a2e38526b71af45a4d6f7327590d90bf46d",
+   "sha256": "482ad0f8ca60c60b5b5542e5cbbdaba9c79179ee481fa50ddac45f0bdbf5c338"
+  },
+  {
+   "path": "orchestration/programmatic/src/cli.js",
+   "previousSha256": "22188fe56098e0c842d3491758831673bf3fb59d25a8320f87f8ee8c2183393f",
+   "sha256": "8ea646f22e8f7ce45e1ee3f1f97e16a4785b5be322a1b04445450c34436ed43d"
+  },
+  {
+   "path": "orchestration/programmatic/src/orchestrator.js",
+   "previousSha256": "36faa28bfbc925654341c3e7ce8ca6095e6e50d520cb2f88ebbdac11244fdd35",
+   "sha256": "0bd20bd1b9513928fd0d0f567cae9cc4b3ce46e850e826e6dc64f0889fc1dbc4"
+  }
+ ]
+}

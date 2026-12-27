@@ -51,6 +51,14 @@ failed (explicit retry), refusal on changed, missing or ambiguous evidence, hash
 Claude session identity and output-scoped Claude permission rules. Synthetic
 adapters and injected CLI runners only; no native CLI or LLM.
 
+`node --test tests/runner-recovery.test.mjs` (INT-08B) checks the INT-07G result
+mismatch regression (exact recorded violations, per-mission native schema transport),
+edit-in-place completion, reuse and reconciliation from recorded input provenance,
+refusal on input drift, legacy or ambiguous identity and fabricated evidence, partial
+artifacts (missing evidence files, missing Codex final message, non-zero exit),
+`--journaled` completion, owner-attested failure without relaunch, and unverified
+locks left in place. Synthetic adapters and injected CLI runners only; no native CLI or LLM.
+
 `node --test tests/mission-lifecycle.test.mjs` checks the integrated launch: session
 admission refusals, opt-in abandoned recovery without attestation, journaled baseline
 acquisition and refusal without a snapshot, gates to closure, reuse without admission,

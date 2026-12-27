@@ -1,7 +1,7 @@
 // Harness mechanics remain outside the programmatic coordination boundary.
 import { nativeAdapter } from '../../../integrations/harnesses/native-adapters.js';
 import { paseoAdapter, validatePaseoConfig } from '../../../integrations/harnesses/paseo-adapter.js';
-export { nativeAdapter, processRun, resultSchema } from '../../../integrations/harnesses/native-adapters.js';
+export { nativeAdapter, processRun, resultSchema, missionResultSchema } from '../../../integrations/harnesses/native-adapters.js';
 
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 export const executionBackend = mission => own(mission, 'executionBackend') ? mission.executionBackend : 'native';
