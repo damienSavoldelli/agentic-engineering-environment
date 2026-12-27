@@ -195,3 +195,11 @@ manual provenance, missing Node, integrity refusal, delegated PID/SIGTERM handli
 and disposable Claude statusline
 registration/relocation with consent. No provider, real global installation or live
 mission is exercised. Existing A–D test evidence is reused outside the affected scope.
+
+`node --test tests/project-services.test.mjs` checks the INT-09C.1
+[project and configuration services](../core/services/README.md): rc.1 schema parity,
+read-only discovery (whole-fixture byte/metadata comparison), collisions, explicit
+adoption, per-entry drift, provenance, ambiguity, plan preconditions and idempotency.
+Fixtures are built with the rc.1 lifecycle in one canonical temporary root that is
+removed only after validation of its location and prefix. No dispatcher, provider or
+owner configuration is involved.
