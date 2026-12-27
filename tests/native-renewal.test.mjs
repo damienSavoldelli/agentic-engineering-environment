@@ -258,3 +258,32 @@ test('admission evidence binds its renewal anchor chain; losing the journal cann
   await writeFile(path.join(dir, 'renewals.jsonl'), '', { mode: 0o600 });
   await assert.rejects(status(dir), /renewal reference is missing/);
 });
+
+test('expired idle Codex projections never become renewal resets: preserve consumption for both windows independently', async t => {
+  const reserve = { correction: 1, validation: 1, closure: 1 };
+  const policy = { ...p, deadline: at(30000), windows: { fiveHour: { ceiling: 20, reserve }, weekly: { ceiling: 20, reserve } } };
+  for (const [name, baseline, minute, reset, otherRenewed] of [
+    ['fiveHour', snap(0, 300, 180, 0, 5), 301, 400, ['weekly']],
+    ['weekly', snap(0, 300, 10080, 5, 0), 10081, 10180, ['fiveHour']],
+  ]) await t.test(name, async t => {
+    const current = name === 'fiveHour' ? snap(minute, reset, 10260, 20, 2) : snap(minute, 10300, reset, 2, 20);
+    const dir = await fixture(t, baseline, policy);
+    const original = await readFile(path.join(dir, 'mission.json'), 'utf8');
+    await assert.rejects(renew(dir, { snapshot: current, now: T + minute * 60000 }), new RegExp(`${name}: execution budget exhausted \\(20/17\\)`));
+    assert.equal((await events(dir)).length, 0);
+    assert.equal(await readFile(path.join(dir, 'mission.json'), 'utf8'), original);
+
+    // A genuine independent reset may still renew; the idle window must keep
+    // its original zero anchor and ten consumed points, not re-anchor to ten.
+    const lowDir = await fixture(t, baseline, policy);
+    const low = structuredClone(current);
+    low.windows[name].usedPercent = 10;
+    const result = await renew(lowDir, { snapshot: low, now: T + minute * 60000 });
+    assert.deepEqual(result.renewed, otherRenewed);
+    const admitted = await admit(lowDir, 'execution', { snapshot: low, now: T + minute * 60000 });
+    assert.equal(admitted.admit, true);
+    assert.equal(admitted.windows[name].baselineUsed, 0);
+    assert.equal(admitted.windows[name].consumed, 10);
+    assert.equal(admitted.windows[name].baselineWindow, 'idle-slid');
+  });
+});

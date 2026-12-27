@@ -226,7 +226,9 @@ Malformed, missing, unsafe or contradictory records refuse. A reset is establish
 only when the prior reset instant has elapsed by capture, the new reset instant
 is later and still in the future. Same-window usage and identity cannot regress
 against anchors, refused decisions or observations retained in earlier renewals.
-An idle Codex slide before the prior reset is not a renewal. No reset means
+An identity compatible with the existing bounded idle Codex slide is not a
+renewal, even after the initial projected reset instant has elapsed. Its original
+anchor and consumption remain. No reset means
 `unchanged`, with no event appended, after ordinary eligibility validation.
 
 Renewal also requires the ordinary execution gate's source, clock, deadline,

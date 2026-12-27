@@ -1,6 +1,6 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { admitDispatch, assertPolicyContinuation, normalizeSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -54,6 +54,11 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
       if (after.used < before.used || Date.parse(after.resetsAt) <= now) refuse(`${name}: regressing usage or expired unchanged window`);
       continue;
     }
+    if (Date.parse(after.resetsAt) < Date.parse(before.resetsAt)) refuse(`${name}: regressing window identity`);
+    // A zero-use Codex reset can be a projection. Its expiry does not prove a
+    // reset while the new identity still fits the existing bounded idle slide.
+    // Retain the original anchor and all consumption, even after that projection.
+    if (idleSlide(anchor, name, before, after)) continue;
     if (Date.parse(before.resetsAt) > taken || Date.parse(after.resetsAt) <= now || Date.parse(after.resetsAt) <= Date.parse(before.resetsAt)) {
       refuse(`${name}: reset is ambiguous, premature or regressing`);
     }
