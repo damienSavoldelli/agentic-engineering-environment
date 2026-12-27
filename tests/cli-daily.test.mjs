@@ -138,7 +138,7 @@ test('rules show is redacted; restore follows the confirmed-plan contract (C6B-0
   assert.equal((await cli(['rules', 'restore', '../x', '--yes', '--scope', 'project'], { cwd: p })).code, 4, 'invalid snapshot is an integrity refusal');
 });
 
-test('config set: retention through aee config; other keys plan only (C6B-10, C6B-13)', async () => {
+test('config set: retention through aee config; other keys applied (C6B-10, C6D2-01)', async () => {
   const p = installed();
   assert.equal((await cli(['config', 'set', 'retention.keep', '3'], { cwd: p })).code, 3);
   const set = await cli(['config', 'set', 'retention.keep', '3', '--yes'], { cwd: p });
@@ -147,9 +147,10 @@ test('config set: retention through aee config; other keys plan only (C6B-10, C6
   assert.equal((await cli(['config', 'set', 'retention.keep', '0', '--yes'], { cwd: p })).code, 2);
   assert.equal((await cli(['config', 'set', 'retention.keep', '0', '--dry-run'], { cwd: p })).code, 2, 'dry run validates the same range');
   assert.equal((await cli(['rules', 'backup', '--scope', 'local'], { cwd: p })).code, 2, 'local is covered by project snapshots');
+  // INT-09C.6D2: other keys are applied through the rc.1 configuration writer.
   const other = await cli(['config', 'set', 'rtk', 'true', '--yes'], { cwd: p });
-  assert.equal(other.code, 5, 'applying other keys is not implemented in this version');
-  assert.equal(JSON.parse(readFileSync(join(p, '.aee/config.json'), 'utf8')).rtk, false);
+  assert.deepEqual([other.code, other.envelope.data.status], [0, 'applied']);
+  assert.equal(JSON.parse(readFileSync(join(p, '.aee/config.json'), 'utf8')).rtk, true);
 });
 
 test('prune precondition is enforced at the service layer (C6B-10)', async () => {

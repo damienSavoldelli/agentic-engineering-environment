@@ -6,6 +6,18 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6D2:
+  - commands: `config set` (all keys, applied through the rc.1 writer), `config
+    diff`, `config rollback --to ID [--key KEY]`, `config snapshots list|pin|prune`,
+    `rules diff SNAPSHOT` and `rules propose SOURCE SECTION --file FILE`;
+  - single-key rollback that leaves every other key unchanged;
+  - scope safeguards: a structured refusal for an invalid `ROOT/.aee`, and a
+    global-scope marker so that global commands never target an unmarked project
+    sidecar.
+
+  `config snapshots unpin`, the recovery forms and the rollback of native-file
+  journals await owner decisions. Fixture-qualified.
+
 - INT-09C.6D1: canonical `project update|remove` and global `harness
   install|update|rollback|remove|status|validate` (Claude Code and Codex, explicit
   `--root`), through the rc.1 lifecycle as tracked children. Project removal keeps

@@ -19,7 +19,7 @@ import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
 
 const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
 const USAGE = new Set(['role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
-const CONFLICT = new Set(['plan-unsafe', 'collision', 'drifted', 'duplicate', 'invalid', 'stale-plan', 'decisions-invalid', 'mission-invalid', 'mission-unsafe', 'policy-invalid']);
+const CONFLICT = new Set(['global-sidecar', 'plan-unsafe', 'collision', 'drifted', 'duplicate', 'invalid', 'stale-plan', 'decisions-invalid', 'mission-invalid', 'mission-unsafe', 'policy-invalid']);
 const UNAVAILABLE = new Set(['plan-missing', 'plan-unreadable', 'not-installed', 'missing', 'mission-failed']);
 
 /** Service fields first, then `kind`/`version`. @param {string} kind @param {any} result */

@@ -359,7 +359,7 @@ export function applyRuleRestore({ directory, snapshot, expected, confirmed = fa
  * project/local rule file. The rule file itself is never modified.
  * @param {{ directory: string, id: string, section: string, content: string }} input
  */
-export function proposeRuleSection({ directory, id, section, content }) {
+export function proposeRuleSection({ directory, id, section, content, dryRun = false }) {
   const base = projectBase(directory);
   const source = PROJECT_SOURCES.find(s => s.id === id);
   if (!base || !source) return { status: 'refused', errors: [diag('source-invalid', 'Unknown rule source or invalid directory')] };
@@ -377,6 +377,7 @@ export function proposeRuleSection({ directory, id, section, content }) {
     ? current.slice(0, existing.begin) + block + current.slice(existing.end)
     : current + (current && !current.endsWith('\n') ? '\n' : '') + (current ? '\n' : '') + block + '\n';
   if (proposed === current) return { status: 'unchanged', errors: [] };
+  if (dryRun) return { status: 'ready', dryRun: true, action: existing ? 'replace' : 'insert', target: source.path, baseSha: info.sha ?? 'absent', proposedSha: sha256(proposed), errors: [] };
   const home = join(base, '.aee');
   const lock = acquireLock(home, 'rules-propose');
   if (!lock.ok) return lock.result;

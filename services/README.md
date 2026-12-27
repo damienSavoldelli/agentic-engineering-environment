@@ -101,3 +101,10 @@ install|update|rollback|remove|status|validate` commands to
 [`core/services/sidecar.mjs`](../core/services/sidecar.mjs), which reuses the rc.1
 lifecycle as tracked asynchronous children. It also maps `--adopt` and
 `--replace-existing` for hook and agent profile registration.
+
+## Configuration, snapshots and rules adapters (INT-09C.6D2)
+
+`adoption/index.mjs` also wires `config set|diff|rollback`, `config snapshots
+list|pin|prune`, `rules diff` and `rules propose` to
+[`core/services/configuration.mjs`](../core/services/configuration.mjs) and the existing
+recovery and rules services. All configuration writes share one rc.1 writer.

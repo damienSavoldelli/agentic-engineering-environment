@@ -373,6 +373,7 @@ export function planProjectRegistration({ directory }) {
   const version = readFileSync(join(ROOT, 'VERSION'), 'utf8').trim();
   const base = { directory: dir.path, precondition: installation.fingerprint, installed: installation.version, version };
   if (installation.status === 'unmanaged') return { ...base, status: 'refused', action: null, errors: [{ code: 'collision-unmanaged', message: 'Existing .aee is not managed by AEE; not taken over' }] };
+  if (lstat(join(dir.path, '.aee', 'global-scope.json'))) return { ...base, status: 'refused', action: null, errors: [{ code: 'global-sidecar', message: 'This directory holds a global harness sidecar; it is not a project' }] };
   if (installation.status === 'invalid') return { ...base, status: 'refused', action: null, errors: installation.errors };
   if (installation.drifted.length) return { ...base, status: 'refused', action: null, errors: [{ code: 'managed-drift', message: 'Managed files changed: ' + installation.drifted.join(', ') }] };
   if (installation.status === 'installed') {

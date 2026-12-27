@@ -15,6 +15,25 @@ import { inspectInstallation, sha256 } from './installation.mjs';
 import { LIFECYCLE, lifecycle } from './integration.mjs';
 import { discoverHarnessInstallations, readLedger } from './project.mjs';
 import { runChild } from './child.mjs';
+import { atomicWrite } from './transaction.mjs';
+
+/** Scope marker written by canonical `harness install` into a global sidecar (INT-09C.6D2). */
+export const GLOBAL_MARKER = 'global-scope.json';
+
+/**
+ * Reads the global-scope marker of a sidecar: { harness } when present and valid, null when
+ * absent, 'invalid' otherwise. Never throws.
+ * @param {string} home
+ */
+export function readGlobalMarker(home) {
+  try {
+    const stat = lstatSync(join(home, GLOBAL_MARKER), { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink() || !stat.isFile()) return 'invalid';
+    const value = JSON.parse(readFileSync(join(home, GLOBAL_MARKER), 'utf8'));
+    return value?.schemaVersion === 1 && GLOBAL_HARNESSES.includes(value.harness) ? { harness: value.harness } : 'invalid';
+  } catch { return 'invalid'; }
+}
 
 export const GLOBAL_HARNESSES = Object.freeze(['codex', 'claude-code']);
 
@@ -68,6 +87,7 @@ export async function planProjectLifecycle({ directory, operation, configFile, e
   if (configFile !== undefined && (typeof configFile !== 'string' || !isAbsolute(configFile))) return refused('path-invalid', '--config must resolve to an absolute file');
   if (operation === 'remove' && configFile) return refused('option-invalid', '--config applies to update only');
   const home = join(base, '.aee');
+  if (readGlobalMarker(home) !== null) return refused('global-sidecar', 'This directory holds a global harness sidecar; use harness update|rollback|remove with --root');
   const installation = inspectInstallation(home);
   if (installation.status !== 'installed') return refused(installation.status === 'absent' ? 'not-installed' : installation.status === 'uninstalled' ? 'not-installed' : (installation.errors[0]?.code ?? 'invalid'), 'Requires an installed, managed project sidecar');
   if (installation.drifted.length) return refused('managed-drift', 'Managed files changed: ' + installation.drifted.join(', '));
@@ -139,12 +159,26 @@ export async function planGlobalHarness({ operation, harness, root, configFile, 
   for (const p of [configFile, migrateFrom]) if (p !== undefined && (typeof p !== 'string' || !isAbsolute(p))) return refused('path-invalid', 'Option paths must resolve to absolute paths');
   const home = join(base, '.aee');
   const installation = inspectInstallation(home);
+  // A regular file, symlink or unmanaged directory at ROOT/.aee is refused before any rc.1 call.
+  if (installation.status === 'invalid' || installation.status === 'unmanaged') {
+    return refused('root-sidecar-invalid', 'ROOT/.aee is not a managed AEE sidecar directory (' + (installation.errors[0]?.code ?? installation.status) + ')');
+  }
   if (installation.status === 'installed' && installation.config?.harness !== harness) return refused('harness-mismatch', 'The root holds a sidecar for another harness');
   // A root carrying INT-09C project state (ownership ledger, journals, lock, rules
   // snapshots) is a project sidecar: global operations would bypass the project
   // safeguards (owned registrations, AEE lock). Use the project commands instead.
-  const projectState = ['registrations.json', 'transactions', 'lock', 'rules', 'retention.json', 'pins.json'].filter(n => lstatSync(join(home, n), { throwIfNoEntry: false }));
+  const projectState = ['registrations.json', 'transactions', 'lock', 'rules', 'retention.json', 'pins.json'].filter(n => {
+    try { return !!lstatSync(join(home, n), { throwIfNoEntry: false }); } catch { return true; }
+  });
   if (projectState.length) return refused('project-sidecar', `The root holds project state (${projectState.join(', ')}); use project update|rollback|remove`);
+  // Scope discrimination (INT-09C.6D2): an existing sidecar is treated as global only when
+  // canonical `harness install` marked it. Unmarked sidecars (projects, or global sidecars
+  // created by the legacy form) are refused; the legacy `--global-harness` form stays available.
+  const marker = readGlobalMarker(home);
+  if (marker === 'invalid') return refused('scope-unverified', 'Invalid global-scope marker; inspect ROOT/.aee before any global operation');
+  if (installation.status !== 'absent' && (marker === null || marker.harness !== harness)) {
+    return refused('scope-unverified', 'Cannot establish that ROOT/.aee is a global sidecar for this harness; use the legacy form `install|update|rollback|uninstall --global-harness HARNESS --global-root ROOT`');
+  }
   const lifecyclePlan = await dryRun(globalArgs(operation, harness, base, { configFile, migrateFrom }), exec);
   if (lifecyclePlan.error) return { status: 'refused', errors: [lifecyclePlan.error] };
   const plan = lifecyclePlan.plan;
@@ -173,6 +207,11 @@ export async function applyGlobalHarness(input) {
     // The child started and rc.1 apply is not atomic: this is a failure, not a refusal.
     if (failure.aborted) return { ...plan, status: 'failed', errors: [diag('interrupted', 'Lifecycle interrupted after start; inspect harness status before retrying')] };
     return { ...plan, status: 'failed', errors: [diag('lifecycle-failed', String(failure.stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || (failure.killed ? 'Lifecycle timed out' : 'Lifecycle failed'))] };
+  }
+  if (input.operation === 'install') {
+    try { atomicWrite(join(base, '.aee', GLOBAL_MARKER), Buffer.from(JSON.stringify({ schemaVersion: 1, harness: input.harness }) + '\n'), 0o600); } catch (error) {
+      return { ...plan, status: 'failed', errors: [diag('marker-failed', 'Installed, but the global-scope marker could not be written: ' + /** @type {Error} */ (error).message)] };
+    }
   }
   const after = inspectGlobalHarness({ harness: input.harness, root: base });
   const expected = input.operation === 'remove' ? ['uninstalled'] : input.operation === 'rollback' ? ['installed', 'uninstalled'] : ['installed'];

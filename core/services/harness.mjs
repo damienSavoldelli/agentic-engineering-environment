@@ -123,6 +123,7 @@ function buildPlan({ directory, harness, scope, operation, ids, adopt = false, r
   const report = inspectRegistrations({ directory });
   if (report.status !== 'ok') return fail(report.diagnostics.length ? report.diagnostics : [diag('invalid', 'Registration state invalid')]);
   const base = resolve(directory);
+  if (lstatSync(join(base, '.aee', 'global-scope.json'), { throwIfNoEntry: false })) return fail([diag('global-sidecar', 'This is a global harness sidecar; project registrations are not written into it')]);
   const installation = inspectInstallation(join(base, '.aee'));
   if (installation.status !== 'installed') return fail([diag('not-installed', 'Registration requires an installed project sidecar')]);
   if (installation.drifted.length) return fail([diag('managed-drift', 'Managed files changed: ' + installation.drifted.join(', '))]);

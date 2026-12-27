@@ -45,7 +45,7 @@ function projectBase(directory) {
  * Reports why the installed kit differs from the running distribution, or null.
  * @param {import('./installation.mjs').Installation} installation
  */
-function kitSkew(installation) {
+export function kitSkew(installation) {
   const version = readFileSync(join(ROOT, 'VERSION'), 'utf8').trim();
   if (installation.version !== version) return 'Installed resources differ from this program version; run project update first';
   /** @type {string[]} */
@@ -117,6 +117,7 @@ function changesFor(config, operation, name, experimental) {
 export function planIntegrationChange({ directory, operation, name, experimental = false }) {
   const base = projectBase(directory);
   if (!base) return refused('directory-invalid', 'Invalid project directory');
+  if (lstatSync(join(base, '.aee', 'global-scope.json'), { throwIfNoEntry: false })) return refused('global-sidecar', 'This is a global harness sidecar; project commands do not modify it');
   const installation = inspectInstallation(join(base, '.aee'));
   if (installation.status !== 'installed' || !installation.config) return refused('not-installed', 'Integration changes require an installed project');
   // `update --config` also rewrites the kit from the running source; an integration
@@ -170,27 +171,39 @@ export async function applyIntegrationChange(input) {
   if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Configuration changed since the plan; re-plan') };
   if (input.confirmed !== true) return { ...plan, ...refused('confirmation-required', 'Integration changes require confirmation') };
   const base = /** @type {string} */ (projectBase(input.directory));
+  const written = await writeConfiguration(base, /** @type {Record<string, unknown>} */ (plan.after), `integration-${input.operation}`,
+    () => (planIntegrationChange(input).precondition === plan.precondition ? null : refused('stale-plan', 'Configuration changed since the plan; re-plan')), input);
+  return written ? { ...plan, ...written } : { ...plan, status: 'applied', activation: 'unknown' };
+}
+
+/**
+ * The single configuration writer shared by integrations and `config set|rollback`:
+ * writes a private pending file, runs rc.1 `update --config` under the AEE lock after
+ * `recheck`, removes the pending file, and verifies the resulting configuration. rc.1
+ * keeps its own history snapshot, so `project rollback` restores the previous state.
+ * Returns null on success, otherwise a refusal/failure fragment.
+ * @param {string} base @param {Record<string, unknown>} after @param {string} operation
+ * @param {() => any} recheck @param {{ python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} exec
+ */
+export async function writeConfiguration(base, after, operation, recheck, exec = {}) {
   const home = join(base, '.aee');
   let pending;
   try {
     pending = safePath(home, `pending-config-${randomBytes(6).toString('hex')}.json`);
-    writeFileSync(pending, JSON.stringify(plan.after, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    writeFileSync(pending, JSON.stringify(after, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   } catch (error) {
-    return { ...plan, ...refused('write-failed', /** @type {Error} */ (error).message) };
+    return refused('write-failed', /** @type {Error} */ (error).message);
   }
   try {
-    const run = await lifecycle(base, ['update', '--project', base, '--config', pending], input.python ?? 'python3', `integration-${input.operation}`,
-      () => (planIntegrationChange(input).precondition === plan.precondition ? null : refused('stale-plan', 'Configuration changed since the plan; re-plan')), input);
-    if (!run.ok) return { ...plan, ...run.result };
+    const run = await lifecycle(base, ['update', '--project', base, '--config', pending], exec.python ?? 'python3', operation, recheck, exec);
+    if (!run.ok) return run.result;
   } finally {
     try { unlinkSync(pending); } catch { /* already removed */ }
   }
-  const after = inspectInstallation(home);
-  const expectedConfig = /** @type {Record<string, unknown>} */ (plan.after);
-  const matches = after.status === 'installed' && after.config && Object.keys(after.config).length === Object.keys(expectedConfig).length &&
-    Object.entries(expectedConfig).every(([k, v]) => /** @type {any} */ (after.config)[k] === v);
-  if (!matches) return { ...plan, status: 'failed', errors: [diag('verification-failed', 'Configuration does not match the plan after update; use project rollback')] };
-  return { ...plan, status: 'applied', activation: 'unknown' };
+  const current = inspectInstallation(home);
+  const matches = current.status === 'installed' && current.config && Object.keys(current.config).length === Object.keys(after).length &&
+    Object.entries(after).every(([k, v]) => /** @type {any} */ (current.config)[k] === v);
+  return matches ? null : { status: 'failed', errors: [diag('verification-failed', 'Configuration does not match the plan after update; use project rollback')] };
 }
 
 /**

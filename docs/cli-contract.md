@@ -617,3 +617,79 @@ Wired through the rc.1 lifecycle (`scripts/aee.py`). Each plan is the lifecycle'
   - for profiles, the native agent listing.
 
   For Codex it first needs a documented native placement.
+
+### INT-09C.6D2 additions (configuration, snapshots, rollback and rules)
+
+Command forms, reconciled with ADR 0005: nouns and verbs, at most three tokens, with a
+third token only for a domain that manages several resources:
+- `config set KEY VALUE` and `config diff`;
+- `config rollback --to ID [--key KEY]`;
+- `config snapshots list|pin|prune`;
+- `rules diff SNAPSHOT`;
+- `rules propose SOURCE SECTION --file FILE`.
+
+No new top-level domain. Snapshots are the C transaction journals of the project
+sidecar, kept with the configuration that governs their retention.
+
+- **`config set`** applies explicit keys through the single configuration writer (rc.1
+  `update --config` under the AEE lock, history snapshot kept, result verified).
+  - It never persists CLI or environment overrides.
+  - It refuses `version-skew` (exit 4) when the installed kit differs from this
+    distribution; use `project update`.
+  - `retention.keep` keeps its own storage.
+- **`config diff`** is read-only. Per key it reports the default, the project value, the
+  effective value and its source, plus `retention.keep`. Values are AEE enums and
+  booleans.
+- **`config rollback --to ID`** rolls back one committed C transaction, using the
+  existing journal integrity, current-state fingerprint and backup safeguards.
+  - Whole rc.1 lifecycle snapshots are refused, with `next: aee project rollback`.
+  - [U] A transaction that changed native harness files (`.claude/`) needs a
+    consent-gated form with explicit harness and scope, which this confirmation-gated
+    command cannot express. It is refused (`consent-form-required`) pending an owner
+    decision.
+- **`config rollback --key KEY --to snapshot-ID`** reads the key from an
+  integrity-verified rc.1 lifecycle snapshot and applies it as an ordinary change to the
+  current configuration. Every other key is unchanged, and the result is validated
+  before any write. `retention.keep` is not versioned there and is refused.
+- **`config snapshots list`** is read-only: transaction journals (state, protection,
+  pins), retention, the lock, interrupted transactions, and the rc.1 lifecycle history in
+  chronological order, with the `previous` pointer and integrity (`verified`, `failed`
+  when hashes differ, or `incompatible` when hashes are intact but the configuration is
+  invalid for this version). The history is read-only and never pinned or pruned.
+- **`config snapshots pin ID`** requires `confirmation`. **`config snapshots prune`**
+  requires `confirmation` and keeps the service-layer recorded-apply precondition and all
+  protections.
+- [U] `config snapshots unpin` is not registered. The ROADMAP requires a `consent` gate,
+  but D0's consent model needs `--harness`, which does not apply to snapshots. The owner
+  must decide on a consent target or a gate class.
+- [U] Recovery of interrupted transactions has no canonical form yet; the proposed list
+  has none, and the same consent-target question applies. The recovery service stays
+  available and fail-closed.
+- **`rules diff SNAPSHOT`** is read-only. **`rules propose SOURCE SECTION --file FILE`**
+  writes only a proposal under `.aee/rules/proposals/` and never edits the rule file;
+  `--dry-run` writes nothing and `--output` is refused. Rule restoration keeps the §6
+  contract.
+- **Scope safeguards (C.6D1 carry-forward).**
+  - `ROOT/.aee` that is a regular file, a symbolic link or unmanaged is refused
+    (`root-sidecar-invalid`, exit 4) before any rc.1 call.
+  - Canonical `harness install` writes a global-scope marker (`.aee/global-scope.json`).
+    Global `update|rollback|remove`, and `install` into an existing sidecar, require that
+    marker for the same harness. Otherwise they are refused (`scope-unverified`), so an
+    unmarked project sidecar is never treated as global.
+  - Global sidecars created by the legacy form stay managed by the legacy
+    `--global-harness` form.
+  - Project-side commands refuse a marked global root (`global-sidecar`, exit 4). The
+    refusal sits in the AEE lock, which every C project mutation takes: configuration,
+    retention, pins, prune, rollback, rules, registrations, integrations and project
+    lifecycle. Plans and dry runs of `config set`, integrations and registrations refuse
+    too.
+  - If install succeeds but the marker write fails (`marker-failed`, exit 4), the sidecar
+    stays manageable only through the legacy form.
+  - Residual: global sidecars created by the legacy form carry no marker, so project-side
+    commands run inside such a root are not refused. The canonical global commands still
+    refuse to manage it (`scope-unverified`).
+  - `--replace-existing` binds to the fingerprint observed by the applying command, never
+    to an earlier dry run.
+  - Global rc.1 operations take no AEE lock and keep no C journal. Concurrent global
+    operations on one root are not serialized by AEE, and their recovery is rc.1
+    `rollback` (single `previous` pointer).

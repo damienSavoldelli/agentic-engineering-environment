@@ -279,6 +279,14 @@
     "adopt": {
       "summary": "Record ownership of a compatible manual registration (no native change; never implied by --yes)",
       "type": "boolean"
+    },
+    "to": {
+      "summary": "Snapshot or transaction identifier to roll back to",
+      "type": "string"
+    },
+    "key": {
+      "summary": "Single configuration key to roll back (other keys unchanged)",
+      "type": "string"
     }
   },
   "commands": [
@@ -1423,9 +1431,9 @@
         "rules",
         "diff"
       ],
-      "summary": "Compare rule scopes or a backup",
+      "summary": "Compare current rule sources with an AEE rules snapshot",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -1434,7 +1442,14 @@
         "harness",
         "root"
       ],
-      "handler": "rules.diff"
+      "handler": "rules.diff",
+      "arguments": [
+        {
+          "name": "snapshot",
+          "summary": "Rules snapshot identifier (from rules backup)",
+          "required": true
+        }
+      ]
     },
     {
       "path": [
@@ -1586,7 +1601,7 @@
       ],
       "summary": "Write a rules patch file for owner review",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "write",
       "provider": false,
@@ -1596,9 +1611,22 @@
         "scope",
         "harness",
         "root",
-        "output"
+        "output",
+        "file"
       ],
-      "handler": "rules.propose"
+      "handler": "rules.propose",
+      "arguments": [
+        {
+          "name": "source",
+          "summary": "Rule source identifier (see rules list)",
+          "required": true
+        },
+        {
+          "name": "section",
+          "summary": "AEE-managed section name",
+          "required": true
+        }
+      ]
     },
     {
       "path": [
@@ -2434,11 +2462,90 @@
       ],
       "summary": "Compare the AEE configuration with defaults or a snapshot",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "read",
       "provider": false,
       "handler": "config.diff"
+    },
+    {
+      "path": [
+        "config",
+        "rollback"
+      ],
+      "summary": "Roll back one AEE transaction (--to ID) or one configuration key from a lifecycle snapshot (--key KEY --to snapshot-ID)",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes",
+        "to",
+        "key"
+      ],
+      "handler": "config.rollback"
+    },
+    {
+      "path": [
+        "config",
+        "snapshots",
+        "list"
+      ],
+      "summary": "List AEE transaction snapshots (retention, pins, protection) and rc.1 lifecycle history",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "config.snapshots.list"
+    },
+    {
+      "path": [
+        "config",
+        "snapshots",
+        "pin"
+      ],
+      "summary": "Pin one transaction snapshot so pruning never removes it",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "arguments": [
+        {
+          "name": "id",
+          "summary": "Transaction snapshot identifier",
+          "required": true
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "handler": "config.snapshots.pin"
+    },
+    {
+      "path": [
+        "config",
+        "snapshots",
+        "prune"
+      ],
+      "summary": "Prune unprotected transaction snapshots beyond retention (only after a recorded apply)",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "handler": "config.snapshots.prune"
     }
   ],
   "legacy": [

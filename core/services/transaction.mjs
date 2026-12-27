@@ -75,6 +75,14 @@ export function interruptedTransactions(home) {
  * @returns {{ ok: true, release: () => void } | { ok: false, result: TransactionResult }}
  */
 export function acquireLock(home, operation) {
+  // INT-09C.6D2: a sidecar marked as a global harness sidecar (canonical `harness install`)
+  // never receives project-side C mutations (transactions, ledger, retention, pins, rules,
+  // configuration). Global sidecars are managed only by the `harness` commands.
+  try {
+    if (lstatSync(join(home, 'global-scope.json'), { throwIfNoEntry: false })) {
+      return { ok: false, result: refused('global-sidecar', 'This is a global harness sidecar; project commands do not modify it (use harness update|rollback|remove --root)') };
+    }
+  } catch { return { ok: false, result: refused('unsafe-path', 'Sidecar not accessible') }; }
   let path;
   try { path = safePath(home, LOCK); } catch (error) { return { ok: false, result: refused('unsafe-path', /** @type {Error} */ (error).message) }; }
   try {

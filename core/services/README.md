@@ -323,10 +323,12 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `agent profile list\|show\|register\|remove` | `harness.listHarnesses` / `planHarnessChange` / `applyHarnessChange` | read / consent | implemented (C.6C) | project scope, Claude Code; Codex and global refused; activation `unknown` |
 | `rules list\|show\|validate\|audit` | `rules.listRules`, `showRule`, `validateRules`, `auditRules` | read | implemented | `rules show` content passes D1 redaction |
 | `rules backup`, `rules restore` | `rules.backupRules`, `planRuleRestore` / `applyRuleRestore` | none / confirmation | implemented | `--scope project\|local` required; global refused |
-| `rules diff`, `rules propose` | `rules.diffRules`, `proposeRuleSection` | read / none | planned | registry lacks the snapshot / section / content arguments (owner arbitration) |
+| `rules diff`, `rules propose` | `rules.diffRules`, `proposeRuleSection` | read / none | implemented (C.6D2) | `rules diff SNAPSHOT`; `rules propose SOURCE SECTION --file FILE` (proposal only) |
 | `config show\|get\|validate` | `project.resolveConfiguration`, `installation.inspectInstallation`, `recovery.listSnapshots` | read | implemented | `retention.keep` readable |
-| `config set` | `recovery.setRetention`; `project.planConfigChange` | confirmation | implemented | applies `retention.keep` only; other keys: `--dry-run` plan, else 5 (apply outstanding, C.6D) |
-| `config diff` | — | read | planned | not implemented (C.6D) |
+| `config set` | `configuration.planConfigSet` / `applyConfigSet`; `recovery.setRetention` | confirmation | implemented (C.6D2) | all keys through the rc.1 writer; `retention.keep` in `retention.json` |
+| `config diff` | `configuration.diffConfiguration` | read | implemented (C.6D2) | defaults vs project vs effective, with source |
+| `config rollback` | `recovery.planRollback` / `applyRollback`; `configuration.planKeyRollback` / `applyKeyRollback` | confirmation | implemented (C.6D2) | `--to ID` (C journal) or `--key KEY --to snapshot-ID`; native-file journals refused pending a consent form |
+| `config snapshots list\|pin\|prune` | `configuration.listConfigSnapshots`, `recovery.setPin`, `planPrune` / `applyPrune` | read / confirmation | implemented (C.6D2) | `unpin` and recovery forms: owner decision |
 | `integration list\|status` | `integration.listIntegrations` | read | implemented | — |
 | `integration prepare\|enable\|disable` | `integration.planIntegrationChange` / `applyIntegrationChange` | confirmation (`enable paseo`: refused) | implemented | `--experimental` required for Effect |
 | `quota read` | `quota.readClaudeQuota`, `quota.readCodexQuota` | read (Codex: provider contact) | implemented | `--store` or default Claude dir; Codex needs `--codex-bin`; `--prefer-manual` → 5 |
@@ -342,5 +344,5 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `mission override` | — (dispatcher `authorization` gate) | authorization | implemented (C.6C) | always exit 3; service never called |
 | `mission freeze` | `mission.missionFreeze` | none | planned | restricted: untracked `git`/check children inside the native helper; legacy `mission freeze` |
 | `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
-| *(no registry entry)* | `recovery.listSnapshots`, `planRollback`/`applyRollback`, `planRecovery`/`applyRecovery`, `setPin`, `planPrune`/`applyPrune` | — | not exposed | canonical forms must follow ADR 0005 and the registry (cli-contract §9) |
+| *(no registry entry)* | `recovery.planRecovery` / `applyRecovery`, `setPin` (unpin) | — | not exposed | consent target model for unpin and recovery forms: owner decision (cli-contract §9) |
 | *(adoption)* | `harness.planHarnessChange` (`adopt`) | consent | implemented (C.6D1) | `register --adopt`; `project-apply.adoptRegistrations` stays the programmatic form |

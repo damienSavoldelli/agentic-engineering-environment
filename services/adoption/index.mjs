@@ -17,9 +17,10 @@ import { discoverProject, inspectRegistrations, planConfigChange, planProjectReg
 import { applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalHarness, planProjectLifecycle } from '../../core/services/sidecar.mjs';
 import { registerProject } from '../../core/services/project-apply.mjs';
 import { HARNESS_CAPABILITIES, applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
-import { applyRuleRestore, auditRules, backupRules, listRules, planRuleRestore, showRule, validateRules } from '../../core/services/rules.mjs';
+import { applyRuleRestore, auditRules, backupRules, diffRules, listRules, planRuleRestore, proposeRuleSection, showRule, validateRules } from '../../core/services/rules.mjs';
 import { applyIntegrationChange, applyProjectRollback, listIntegrations, planIntegrationChange, planProjectRollback } from '../../core/services/integration.mjs';
-import { listSnapshots, setRetention } from '../../core/services/recovery.mjs';
+import { applyPrune, applyRollback, listSnapshots, planPrune, planRollback, setPin, setRetention } from '../../core/services/recovery.mjs';
+import { applyConfigSet, applyKeyRollback, diffConfiguration, listConfigSnapshots, planConfigSet, planKeyRollback } from '../../core/services/configuration.mjs';
 import { quotaStatus, readClaudeQuota, readCodexQuota, validateManualObservation } from '../../core/services/quota.mjs';
 import { checkBudget, showBudget, validateBudget } from '../../core/services/budget.mjs';
 
@@ -27,11 +28,11 @@ const KIT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const LIFECYCLE = path.join(KIT_ROOT, 'scripts/aee.py');
 
 /** Service error codes mapped to CLI error classes (contract §4.3). */
-const CONFLICT = new Set(['lifecycle-conflict', 'harness-mismatch', 'project-sidecar', 'collision', 'drifted', 'drift', 'managed-drift', 'stale-plan', 'snapshot-modified', 'snapshot-invalid', 'version-skew',
+const CONFLICT = new Set(['lifecycle-conflict', 'harness-mismatch', 'project-sidecar', 'global-sidecar', 'scope-unverified', 'root-sidecar-invalid', 'marker-failed', 'journal-unsafe', 'not-committed', 'snapshot-incompatible', 'collision', 'drifted', 'drift', 'managed-drift', 'stale-plan', 'snapshot-modified', 'snapshot-invalid', 'version-skew',
   'duplicate', 'invalid', 'ledger-invalid', 'ledger-unknown-entry', 'config-drift', 'manifest-shape', 'manifest-json', 'manifest-entry', 'manifest-hash',
   'unmanaged', 'collision-unmanaged', 'symlink', 'unsafe-path', 'journal-invalid', 'config-json', 'config-keys', 'config-schema', 'settings-invalid']);
-const UNAVAILABLE = new Set(['not-installed', 'lifecycle-refused', 'directory-missing', 'no-history', 'missing', 'journal-missing', 'config-unavailable']);
-const USAGE = new Set(['root-invalid', 'unknown-entry', 'ids-required', 'entries-required', 'section-invalid', 'content-invalid', 'source-invalid', 'snapshot-invalid-id',
+const UNAVAILABLE = new Set(['not-installed', 'lifecycle-refused', 'snapshot-missing', 'key-absent', 'directory-missing', 'no-history', 'missing', 'journal-missing', 'config-unavailable']);
+const USAGE = new Set(['root-invalid', 'key-not-versioned', 'transaction-invalid', 'snapshot-id-invalid', 'unknown-entry', 'ids-required', 'entries-required', 'section-invalid', 'content-invalid', 'source-invalid', 'snapshot-invalid-id',
   'phase-invalid', 'path-invalid', 'retention-invalid', 'config-key', 'config-value', 'changes-empty', 'operation-unsupported', 'integration-unsupported',
   'replace-invalid', 'option-invalid', 'manual-invalid', 'manual-time', 'codex-bin-invalid', 'claude-dir-invalid', 'max-age-invalid', 'source-ambiguous', 'json-invalid']);
 
@@ -246,6 +247,22 @@ export function createDailyHandlers({ home, env }) {
     'rules.show': { run: (request, context) => respond('aee.rules.show', showRule({ directory: context.cwd, id: request.arguments.source })), render: renderJson },
     'rules.validate': { run: (_r, c) => respond('aee.rules.validate', validateRules({ directory: c.cwd }), ['ok']), render: renderJson },
     'rules.audit': { run: (_r, c) => respond('aee.rules.audit', auditRules({ directory: c.cwd }), ['ok', 'fail']), render: renderJson },
+    'rules.diff': {
+      run: (request, context) => projectScope(request, context).error ?? respond('aee.rules.diff', diffRules({ directory: context.cwd, snapshot: request.arguments.snapshot }), ['ok']),
+      render: renderJson,
+    },
+    'rules.propose': {
+      run: (request, context) => {
+        const s = projectScope(request, context);
+        if (s.error) return s.error;
+        if (request.options.output) return fail('usage', 'Proposals are written under .aee/rules/proposals; --output is not supported');
+        if (!request.options.file) return fail('usage', 'rules propose requires --file FILE with the section content');
+        let content;
+        try { content = readFileSync(resolveFile(context.cwd, request.options.file), 'utf8'); } catch { return fail('usage', 'Content file is unreadable'); }
+        return respond('aee.rules.propose', proposeRuleSection({ directory: context.cwd, id: request.arguments.source, section: request.arguments.section, content, dryRun: context.dryRun }), ['proposed', 'ready', 'unchanged']);
+      },
+      render: renderJson,
+    },
     'rules.backup': {
       run: (request, context) => {
         const s = projectScope(request, context);
@@ -300,7 +317,7 @@ export function createDailyHandlers({ home, env }) {
       render: renderJson,
     },
     'config.set': {
-      run: (request, context) => {
+      run: async (request, context) => {
         const { key, value } = request.arguments;
         if (key === 'retention.keep') {
           const keep = Number(value);
@@ -311,9 +328,58 @@ export function createDailyHandlers({ home, env }) {
           }
           return respond('aee.config.set', setRetention({ directory: context.cwd, keep, confirmed: gateSatisfied(context) }));
         }
-        const plan = planConfigChange({ directory: context.cwd, changes: { [key]: parseValue(value) } });
+        // INT-09C.6D2: applied through the shared rc.1 configuration writer (history kept).
+        const changes = { [key]: parseValue(value) };
+        const plan = planConfigSet({ directory: context.cwd, changes });
         if (context.dryRun || plan.status !== 'ready') return respond('aee.config.set', { ...plan, dryRun: context.dryRun });
-        return unsupported('Applying this configuration key', 'update --project DIR --config FILE');
+        return respond('aee.config.set', await applyConfigSet({ directory: context.cwd, changes, expected: /** @type {string} */ (/** @type {any} */ (plan).precondition), confirmed: gateSatisfied(context), exec: exec(context, 60000) }));
+      },
+      render: renderJson,
+    },
+    'config.diff': { run: (_r, context) => respond('aee.config.diff', diffConfiguration({ directory: context.cwd }), ['ok', 'drifted']), render: renderJson },
+    'config.rollback': {
+      run: async (request, context) => {
+        const to = request.options.to;
+        if (!to) return fail('usage', 'config rollback requires --to ID');
+        const key = request.options.key;
+        if (key) {
+          const plan = planKeyRollback({ directory: context.cwd, key, to });
+          if (context.dryRun || plan.status !== 'ready') return respond('aee.config.rollback', { ...plan, dryRun: context.dryRun });
+          return respond('aee.config.rollback', await applyKeyRollback({ directory: context.cwd, key, to, expected: /** @type {any} */ (plan).precondition, confirmed: gateSatisfied(context), exec: exec(context, 60000) }));
+        }
+        if (/^snapshot-/.test(to)) {
+          return fail('refused', 'Whole lifecycle snapshots roll back only to the previous one', { code: 'use-project-rollback' }, [{ command: 'aee project rollback', reason: 'rc.1 whole-sidecar rollback to the previous snapshot' }]);
+        }
+        const plan = planRollback({ directory: context.cwd, transaction: to });
+        // Journals that touch native harness files need a consent-gated form with an explicit
+        // harness and scope, which this confirmation-gated command lacks (owner decision pending).
+        if (plan.status === 'ready' && plan.gate === 'consent') {
+          return fail('refused', 'This transaction changed native harness files; its rollback needs harness consent, which config rollback cannot express', { code: 'consent-form-required' },
+            [{ command: 'aee harness hook remove | aee agent profile remove', reason: 'Remove the AEE-owned native registration explicitly' }]);
+        }
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.config.rollback', { ...plan, dryRun: context.dryRun });
+        return respond('aee.config.rollback', applyRollback({ directory: context.cwd, transaction: to, expected: /** @type {string} */ (plan.precondition), confirmed: gateSatisfied(context) }), ['rolled-back']);
+      },
+      render: renderJson,
+    },
+    'config.snapshots.list': { run: (_r, context) => respond('aee.config.snapshots.list', listConfigSnapshots({ directory: context.cwd }), ['ok', 'invalid']), render: renderJson },
+    'config.snapshots.pin': {
+      run: (request, context) => {
+        if (context.dryRun) {
+          const listed = /** @type {any} */ (listSnapshots({ directory: context.cwd }));
+          const known = (listed.snapshots ?? []).some(t => t.id === request.arguments.id);
+          if (!known) return fail('usage', 'Unknown transaction snapshot', { code: 'transaction-invalid' });
+          return ok(envelopeData('aee.config.snapshots.pin', { status: 'dry-run', dryRun: true, transaction: request.arguments.id }));
+        }
+        return respond('aee.config.snapshots.pin', setPin({ directory: context.cwd, transaction: request.arguments.id, pinned: true, confirmed: gateSatisfied(context) }), ['pinned', 'unchanged']);
+      },
+      render: renderJson,
+    },
+    'config.snapshots.prune': {
+      run: (_request, context) => {
+        const plan = planPrune({ directory: context.cwd });
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.config.snapshots.prune', { ...plan, dryRun: context.dryRun });
+        return respond('aee.config.snapshots.prune', applyPrune({ directory: context.cwd, expected: /** @type {string} */ (plan.precondition), confirmed: gateSatisfied(context) }), ['pruned']);
       },
       render: renderJson,
     },
