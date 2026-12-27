@@ -23,9 +23,10 @@
 - `python3 scripts/aee.py claude-quota [status|preview|enable|disable|decline]`:
   Claude Code quota status line configuration ([claude_quota.py](claude_quota.py) service);
   `--interactive` for the menu, `--yes` for consent, `--claude-dir` to target another directory.
-- `node scripts/quota-snapshot.mjs codex|claude|claude-capture|claude-statusline|manual`: prints one budget
+- `node scripts/quota-snapshot.mjs codex|claude|claude-capture|claude-statusline|manual|prefer-manual`: prints one budget
   quota snapshot from a supported native interface or an owner file; see
-  [native quota acquisition](../orchestration/programmatic/README.md#native-quota-acquisition).
+  [native quota acquisition](../orchestration/programmatic/README.md#native-quota-acquisition)
+  and [quota admission](../docs/guides/quota-admission.md).
 - `node scripts/telemetry-context.cjs ...`: explicit private declaration/report/coverage
   entry point; see [prerequisites and authorization](../observability/telemetry/README.md).
 

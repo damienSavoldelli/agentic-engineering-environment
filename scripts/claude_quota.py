@@ -14,6 +14,9 @@ import time
 
 SCHEMA = 1
 CAPTURE_MODE = 'claude-capture'
+# Capability markers of the INT-08A capture; an older kit lacks them and is not selected.
+KIT_MARKER = 'claudeActivity'
+KIT_CORE_MARKER = 'refreshed-unchanged'
 
 
 class Conflict(ValueError):
@@ -30,7 +33,47 @@ class Paths:
         self.settings = self.claude_dir / 'settings.json'
         self.private = self.claude_dir / 'aee-quota'
         self.store = self.private / 'claude.json'
+        self.activity = self.private / 'claude.json.activity'
         self.state = self.private / 'state.json'
+        # Stable installation written by `aee.py install --global-harness claude-code`.
+        self.kit_script = self.claude_dir / '.aee' / 'kit' / 'scripts' / 'quota-snapshot.mjs'
+
+
+# Settings files that take precedence over user settings for statusLine (read-only detection).
+MANAGED_SETTINGS = [Path('/Library/Application Support/ClaudeCode/managed-settings.json'),
+                    Path('/etc/claude-code/managed-settings.json')]
+
+
+def capture_script(paths, fallback):
+    """Prefer the stable installed kit over a (possibly disposable) checkout only when the kit carries the
+    current capture behaviour (refresh evidence in the script and in the core module it imports)."""
+    kit = paths.kit_script
+    core = kit.parent.parent / 'core' / 'quota-snapshot.mjs'
+    try:
+        if all(f.is_file() and not f.is_symlink() for f in (kit, core)) and \
+                all(m in kit.read_bytes() for m in (CAPTURE_MODE.encode(), KIT_MARKER.encode())) and \
+                KIT_CORE_MARKER.encode() in core.read_bytes():
+            return kit, 'installed-kit'
+    except OSError:
+        pass
+    return Path(fallback), 'checkout'
+
+
+def overriding_settings(project_dir=None, managed=None):
+    """Higher-precedence settings files that define statusLine; such a value prevents AEE captures."""
+    found = []
+    candidates = list(MANAGED_SETTINGS if managed is None else managed)
+    if project_dir is not None:
+        candidates += [Path(project_dir) / '.claude' / 'settings.json', Path(project_dir) / '.claude' / 'settings.local.json']
+    for path in candidates:
+        try:
+            value = json.loads(path.read_text()) if path.is_file() else None
+        except (OSError, ValueError):
+            found.append(dict(path=str(path), statusLine='unreadable'))
+            continue
+        if isinstance(value, dict) and 'statusLine' in value:
+            found.append(dict(path=str(path), statusLine='defined'))
+    return found
 
 
 def command(node, script, store):
@@ -104,26 +147,49 @@ def _write_state(paths, value):
     _atomic_write(paths.state, (json.dumps(dict(value, schemaVersion=SCHEMA), indent=2) + '\n').encode(), 0o600)
 
 
+def _provenance(paths):
+    """Last change versus last refresh of an unchanged reading, from the private activity record."""
+    try:
+        if paths.activity.is_symlink() or not paths.activity.is_file() or paths.activity.stat().st_mode & 0o077:
+            return dict(changedAt=None, refreshedAt=None, lastObservation=None)
+        value = json.loads(paths.activity.read_text())
+    except (OSError, ValueError):
+        return dict(changedAt=None, refreshedAt=None, lastObservation=None)
+    value = value if isinstance(value, dict) else {}
+    return dict(changedAt=value.get('changedAt'), refreshedAt=value.get('refreshedAt'), lastObservation=value.get('lastObservation'))
+
+
+STALE_NEXT = ('one ordinary response in an interactive Claude Code session with the AEE status line, '
+              'or an owner manual observation (quota-snapshot.mjs prefer-manual) accepted by the budget policy')
+
+
 def store_status(paths, max_age_seconds, now=None):
     """Freshness of the stored capture; reading never re-dates it."""
+    unavailable = lambda reason: dict(available=False, freshness='unavailable', reason=reason, next=STALE_NEXT)
     if paths.store.is_symlink() or (paths.store.exists() and not paths.store.is_file()):
-        return dict(available=False, reason='store is not a regular file')
+        return unavailable('store is not a regular file')
     if not paths.store.exists():
-        return dict(available=False, reason='no capture yet (subscriber response with the AEE status line required)')
+        return unavailable('no capture yet (subscriber response with the AEE status line required)')
     if paths.store.stat().st_mode & 0o077:
-        return dict(available=False, reason='store is not private')
+        return unavailable('store is not private')
     try:
         snapshot = json.loads(paths.store.read_text())
         captured = datetime.fromisoformat(snapshot['capturedAt'].replace('Z', '+00:00')).timestamp()
     except (ValueError, KeyError, TypeError, AttributeError):
-        return dict(available=False, reason='invalid store')
+        return unavailable('invalid store')
     age = int((now if now is not None else time.time()) - captured)
-    return dict(available=True, capturedAt=snapshot['capturedAt'], ageSeconds=age,
-                fresh=0 <= age <= max_age_seconds, windows=sorted(snapshot.get('windows', {})))
+    fresh = 0 <= age <= max_age_seconds
+    result = dict(available=True, capturedAt=snapshot['capturedAt'], ageSeconds=age, fresh=fresh,
+                  freshness='fresh' if fresh else 'stale', source=snapshot.get('source'),
+                  windows=sorted(snapshot.get('windows', {})), **_provenance(paths))
+    if not fresh:
+        result['next'] = STALE_NEXT if age >= 0 else 'capture time is in the future; check the host clock'
+    return result
 
 
-def inspect(paths, node, script, max_age_seconds=300):
+def inspect(paths, node, script, max_age_seconds=300, project_dir=None, managed=None):
     """Read-only detection of the native status line and AEE ownership."""
+    script, script_kind = capture_script(paths, script)
     _, settings = read_settings(paths)
     state = read_state(paths)
     current = settings.get('statusLine')
@@ -138,7 +204,8 @@ def inspect(paths, node, script, max_age_seconds=300):
     return dict(settings=str(paths.settings), statusLine=kind, current=current, desired=desired,
                 enabled=kind == 'aee', upToDate=kind == 'aee' and current == desired,
                 declined=bool(state.get('declinedAt')), staleOwnership=installed is not None and kind != 'aee',
-                hooksDisabled=settings.get('disableAllHooks') is True,
+                hooksDisabled=settings.get('disableAllHooks') is True, script=str(script), scriptSource=script_kind,
+                overriddenBy=overriding_settings(project_dir, managed),
                 store=str(paths.store), capture=store_status(paths, max_age_seconds))
 
 
@@ -213,8 +280,9 @@ def disable(paths):
         else:
             _write_settings(paths, original, settings)
     _write_state(paths, dict(state, installed=None, previous=None))
-    if paths.store.is_file() and not paths.store.is_symlink():
-        paths.store.unlink()
+    for stored in (paths.store, paths.activity):
+        if stored.is_file() and not stored.is_symlink():
+            stored.unlink()
     return dict(action=action, restored=(state.get('previous') or {}).get('present', False), backup=state.get('backup'))
 
 

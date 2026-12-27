@@ -6,6 +6,15 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-08A: quota observation reliability and operational manual admission. Claude
+  status line captures re-date an unchanged reading only on provider-response evidence
+  and never store expired windows; a private activity record exposes last change versus
+  last refresh. `quota-snapshot.mjs prefer-manual` keeps an explicit owner observation
+  usable after `begin` without relabelling it; refusals carry `next` owner actions;
+  core `quotaMovement` measures deltas only between native snapshots (native
+  closure delegation pending, outside this scope); `claude-quota` prefers
+  the installed kit and reports overriding `statusLine` settings
+  ([guide](docs/guides/quota-admission.md)).
 - INT-07F: integrated programmatic launch: session admission before any lock or
   dispatch, opt-in recovery of provably abandoned locks without attestation, journaled
   baseline acquisition from the first admission snapshot, and a final report carrying

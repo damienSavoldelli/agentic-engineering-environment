@@ -26,6 +26,7 @@
 - [INT-07 Claude quota configuration](int07-claude-quota.md): live Claude Code status line capture configured by `aee.py claude-quota`, read by the snapshot command and the budget gate.
 - [INT-07F lifecycle](int07-lifecycle.md): one launch integrating session admission, journaled baseline acquisition, gates, closure, final next action and explicit measurement availability; synthetic only, live qualification in INT-07G.
 - [INT-07 session](int07-session.md): derived session states, event-driven waiting, dead-owner lock recovery and mandatory-gate refusal with synthetic adapters; no native session qualified.
+- [INT-08A quota admission](int08a-quota.md): quota freshness/provenance, operational manual admission and statusline path; synthetic fixtures only, no live qualification.
 - [INT-07 quota](int07-quota.md): live Codex native quota acquisition driving runner admission; Claude Code limited to documented interactive status line input plus manual fallback.
 - [INT-07E native](int07-native.md): native mission lifecycle helper (entry baseline, per-phase admission, candidate-bound closure) and opt-in Claude Code hook; synthetic plus one live native admission, hook registration unqualified.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
