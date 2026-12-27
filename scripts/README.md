@@ -12,11 +12,14 @@
   representative runner envelopes (legacy, previous, current) and role-addressed
   delegation policy bytes; no tokens or model calls.
 - `python3 scripts/check-applicable.py [base-ref]`: runs the distribution check whenever
-  files are added/removed against the base (default `main`) or the inventory changed.
+  files are added/removed against the base (default `main`) or the inventory changed, and the
+  integration check: full for provenance-pinned inputs, otherwise scoped to affected links and
+  JSON/TOML (changed Markdown/JSON/TOML files and files linking to deleted paths).
 - `python3 scripts/check-foundation.py`: read-only KIT-01A structural contract,
   original license and concise agent entry points. Python 3.8+ standard library.
-- `python3 scripts/check-integration.py`: read-only local links, portable JSON/TOML,
-  provenance target hashes and opt-in/configuration invariants. Python 3.11+.
+- `python3 scripts/check-integration.py [--changed PATH... --deleted PATH...]`: read-only local
+  links, portable JSON/TOML (all, or the affected scope), provenance target hashes and
+  opt-in/configuration invariants (always). Python 3.11+.
 - `python3 scripts/candidate.py freeze|verify`: Git-aware file/hash manifest for
   independent controls over uncommitted changes. Excludes only its own manifest and
   the explicitly named closure/verdict records; these exclusions are recorded.
@@ -26,7 +29,7 @@
 - `node scripts/quota-snapshot.mjs codex|claude|claude-capture|claude-statusline|manual`: prints one budget
   quota snapshot from a supported native interface or an owner file; see
   [native quota acquisition](../orchestration/programmatic/README.md#native-quota-acquisition).
-- `node scripts/telemetry-context.cjs ...`: explicit private declaration/report/coverage
+- `node scripts/telemetry-context.cjs ...`: explicit private preflight/declaration/report/coverage
   entry point; see [prerequisites and authorization](../observability/telemetry/README.md).
 
 Checks/freezing make no network calls, install nothing and call no LLM. They do not

@@ -57,8 +57,9 @@ snapshot command, and never changes models, effort, permissions or configuration
 
 `freeze` checks the working tree; a commit candidate must be the clean `HEAD`, so the
 checks see exactly that tree. `check-applicable.py` selects every affected mandatory
-check (distribution inventory for added/removed paths; integration and provenance for
-provenance-pinned files, provenance records or the checker), runs all of them and fails
+check (distribution inventory for added/removed paths; full integration and provenance for
+provenance-pinned files, provenance records or the checker; otherwise links and JSON/TOML of
+changed Markdown/JSON/TOML files plus files linking to deleted paths), runs all of them and fails
 if any fails. A missing inventory entry or provenance record is reported before any
 independent check starts. A failed freeze records no admission and is kept: a later
 passing freeze of the same candidate does not replace it, a `pass` verdict on that
@@ -69,6 +70,19 @@ not frozen`); earlier missions keep their recorded semantics. The circular-evide
 changed or untracked files reference this mission's own state directory (its gates or
 closure): those records exist only after the candidate is judged. Candidates without freeze
 evidence (for example `scripts/candidate.py`) are reported as `not-recorded`.
+
+Each freeze captures minimal provenance at that moment (private `candidates.jsonl`):
+baseline ref and merge base, effective flags (validation admission, check selector),
+structural output hash, a hash of the project Claude Code `hooks` settings (per file:
+`absent`, `no-hooks`, `invalid` or `present` + SHA-256; user/managed settings and hooks
+already loaded by a running session are not observed) and the candidate binding. A commit
+candidate is bound to its commit. A non-commit candidate is bound to the SHA-256 of its
+tracked and untracked non-ignored files (mission state excluded): a `pass` verdict and closure
+are refused while the content differs (`candidate content changed since freeze`); refreeze and
+renew the independent checks. Freezes recorded before this binding report `not-captured`;
+provenance is never reconstructed. `freeze` outside a Git worktree fails with an actionable
+error. Mission records are validated on read and before every append: a truncated,
+malformed or mis-shaped line fails closed with its file and line, and nothing is repaired.
 With `freeze` and `close --admit`, a two-gate mission needs `begin`, `admit
 --phase execution`, `freeze`, two `gate` calls and `close` (6 commands instead of 8: the
 structural check, validation admission and closure admission are no longer separate).

@@ -1,0 +1,12 @@
+{
+ "mission": "INT-08D telemetry and evidence reliability",
+ "baseline": "57d133d1370dd43db712e6796fa754aac4eaa4c7",
+ "scope": "Typed helper availability and read-only declaration preflight; stable-prefix reads with explicit incomplete final lines; key-order-independent rollout usage matching; explicit unsupported tool rows and legacy rollout formats. Attribution, consent, deduplication and conflict rules unchanged; no external implementation imported. Historical hashes remain unchanged.",
+ "targets": [
+  {
+   "path": "scripts/telemetry-context.cjs",
+   "previousSha256": "9d09aef882e445e9a111e88cd39134fad1284a7d32c0669ba63aea176fc0b700",
+   "sha256": "fed07febcd6488668f3b4ed8a7cb318f2e6360ab87bfdd17beed4c526dbc9010"
+  }
+ ]
+}

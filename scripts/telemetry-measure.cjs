@@ -8,6 +8,8 @@ const ctx = require('./telemetry-context.cjs');
 const INTERFACE = 'aee.mission-measurement/v1';
 const FIELDS = ['input', 'cache_read', 'cache_write', 'cache_write_1h', 'output', 'reasoning'];
 const ROLES = ['main', 'subagent', 'advisor', 'unknown'];
+// Fields each supported native reader can supply; others are not applicable, not missing.
+const TOOL_FIELDS = { codex: ['input', 'cache_read', 'cache_write', 'output', 'reasoning'], 'claude-code': FIELDS };
 const validCounter = value => Number.isSafeInteger(value) && value >= 0;
 // Length-prefixed framing so distinct input sets cannot produce the same hashed byte stream.
 const frame = (hash, label, bytes = Buffer.alloc(0)) => {
@@ -22,9 +24,14 @@ function roleOf(row) {
 }
 
 // Per-field sums only (fields overlap by provider semantics); null stays unavailable, never zero.
-function consumption(rows) {
+// availability per field: measured (all rows valid), partial, unavailable (no valid value) or no-rows,
+// so an unavailable counter is never read as zero consumption.
+function consumption(rows, fields = FIELDS) {
+  const valid = f => rows.filter(r => validCounter(r[f])).length;
   return {
     rows: rows.length,
+    availability: Object.fromEntries(fields.map(f => [f, !rows.length ? 'no-rows' : valid(f) === rows.length ? 'measured'
+      : valid(f) ? 'partial' : 'unavailable'])),
     measured: Object.fromEntries(FIELDS.map(f => [f, rows.reduce((s, r) => s + (validCounter(r[f]) ? r[f] : 0), 0)])),
     unavailable: Object.fromEntries(FIELDS.map(f => [f, rows.filter(r => r[f] == null).length])),
     invalid: Object.fromEntries(FIELDS.map(f => [f, rows.filter(r => r[f] != null && !validCounter(r[f])).length])),
@@ -50,14 +57,16 @@ async function prepareWindow({ task, from, until, nativeBindings, store }) {
 // Inventory and integrity scan of relevant partitions; counts only, no row content retained in output.
 async function scanPartitions(ledgerDir, start, end, hash) {
   const partitions = [], seen = new Map();
-  const integrity = { malformedLines: 0, rowsOutsideWindow: 0, exactDuplicates: 0, conflictingDuplicates: 0 };
+  const integrity = { malformedLines: 0, incompleteTailLines: 0, rowsOutsideWindow: 0, exactDuplicates: 0, conflictingDuplicates: 0 };
   const conflicted = new Set();
   for (const date of ctx.partitionDates(start, end)) {
     const file = path.join(ledgerDir, `${date}.jsonl`);
     if (!fs.existsSync(file)) { partitions.push({ date, state: 'missing', rows: 0, rowsInWindow: 0 }); continue; }
     frame(hash, `partition/${date}`, fs.readFileSync(file));
     let rows = 0, inWindow = 0;
-    for await (const line of ctx.lines(file)) {
+    const tail = { incomplete: 0 };
+    // An unterminated, unparsable final line is an in-progress native append: incomplete, not malformed.
+    for await (const line of ctx.lines(file, tail)) {
       rows++;
       let row;
       try { row = JSON.parse(line); ctx.instant(row.at); } catch { integrity.malformedLines++; continue; }
@@ -70,7 +79,8 @@ async function scanPartitions(ledgerDir, start, end, hash) {
       else if (seen.get(key) === text) integrity.exactDuplicates++;
       else if (!conflicted.has(key)) { conflicted.add(key); integrity.conflictingDuplicates++; }
     }
-    partitions.push({ date, state: rows ? 'present' : 'empty', rows, rowsInWindow: inWindow });
+    integrity.incompleteTailLines += tail.incomplete;
+    partitions.push({ date, state: rows ? 'present' : tail.incomplete ? 'incomplete' : 'empty', rows, rowsInWindow: inWindow });
   }
   return { partitions, integrity, uniqueRows: seen.size };
 }
@@ -136,6 +146,7 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
     return { ...result, status: 'refused', gaps: gaps.filter(Boolean).sort(),
       quota: await quotaContext(quotaSnapshots, window.start, window.end), ...limitations(nativeBindings) };
   }
+  if (scan.integrity.incompleteTailLines) gaps.push('incomplete-partition-tail');
 
   const options = { ledgerDir, rollouts, declarations: store, nativeBindings, from: window.from, until: window.until,
     skipMissingPartitions: true };
@@ -158,12 +169,15 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   const byTool = {};
   for (const tool of [...new Set(mission.map(row => row.tool))].sort()) {
     const subset = mission.filter(row => row.tool === tool);
-    byTool[tool] = { ...consumption(subset), sessions: new Set(subset.map(r => r.session_id).filter(Boolean)).size,
+    byTool[tool] = { ...consumption(subset, TOOL_FIELDS[tool] ?? FIELDS), sessions: new Set(subset.map(r => r.session_id).filter(Boolean)).size,
       byRole: Object.fromEntries(ROLES.map(role => [role,
-        consumption(subset.filter(r => roleOf(r) === role))])) };
+        consumption(subset.filter(r => roleOf(r) === role), TOOL_FIELDS[tool] ?? FIELDS)])) };
   }
   if (classes.unknown || classes.ambiguous) gaps.push('unresolved-attribution');
   if (classes.notEvaluated) gaps.push('attribution-not-evaluated');
+  if (coverage.unsupportedToolRows) gaps.push('unsupported-tool-rows');
+  if (coverage.incomplete.rolloutTailLines) gaps.push('incomplete-rollout-tail');
+  if (coverage.incomplete.unsupportedRolloutFormats) gaps.push('unsupported-rollout-format');
   if (coverage.sourceWithoutLedger) gaps.push('source-responses-missing-from-ledger');
   if (mission.some(r => roleOf(r) === 'unknown')) gaps.push('unknown-agent-role');
   const total = consumption(mission);
@@ -179,12 +193,14 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
     state: lastAt === null ? 'no-rows' : maxLagSeconds === undefined ? 'unevaluated' : lagSeconds <= maxLagSeconds ? 'fresh' : 'stale' };
   if (freshness.state === 'stale' || freshness.state === 'no-rows') gaps.push(`freshness-${freshness.state}`);
 
-  const incomplete = missing.length || coverage.sourceWithoutLedger || invalidCounters ||
+  const incomplete = missing.length || coverage.sourceWithoutLedger || invalidCounters || scan.integrity.incompleteTailLines ||
+    coverage.incomplete.rolloutTailLines || coverage.incomplete.unsupportedRolloutFormats ||
     ['stale', 'no-rows'].includes(freshness.state);
   return {
     ...result, status: incomplete ? 'incomplete' : gaps.length ? 'measured-with-gaps' : 'measured',
     gaps: gaps.sort(), freshness,
     attribution: { ...classes, unresolvedReasons: Object.fromEntries(Object.entries(reasons).sort()) },
+    unsupported: { toolRows: coverage.unsupportedToolRows, rolloutFormats: coverage.incomplete.unsupportedRolloutFormats },
     codexSourceJoin: rollouts.length ? { sourceResponses: coverage.sourceResponses,
       sourceWithoutLedger: coverage.sourceWithoutLedger, ledgerWithoutSource: coverage.ledgerWithoutSource,
       conflictingSourceResponses: coverage.conflictingSourceResponses } : 'not-supplied',

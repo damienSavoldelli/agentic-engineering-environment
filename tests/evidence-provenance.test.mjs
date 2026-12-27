@@ -1,0 +1,101 @@
+// INT-08D candidate binding, captured provenance and read-side record validation (synthetic only).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import os from 'node:os';
+import { contentFingerprint, hookFingerprint } from '../core/evidence-provenance.mjs';
+import { begin, close, freeze, recordGate, status } from '../orchestration/native/mission.mjs';
+
+const T0 = Date.parse('2026-12-26T20:00:00Z');
+const at = minutes => new Date(T0 + minutes * 60000).toISOString();
+const pass = [process.execPath, '-e', 'console.log("PASS")'];
+
+async function repo() {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-provenance-'));
+  const git = (...args) => promisify(execFile)('git', ['-C', root, '-c', 'user.email=s@example.invalid', '-c', 'user.name=s', ...args]);
+  await git('init', '-q', '-b', 'main'); await writeFile(path.join(root, 'a.md'), 'base\n');
+  await writeFile(path.join(root, '.gitignore'), '.aee/\n');
+  await git('add', '.'); await git('commit', '-q', '-m', 'base'); await git('checkout', '-q', '-b', 'feature');
+  return { root, git };
+}
+async function mission(root) {
+  const dir = path.join(root, '.aee', 'm'), reader = path.join(root, '.aee', 'reader.mjs'), snap = path.join(root, '.aee', 'snap.json');
+  await mkdir(path.dirname(dir), { recursive: true });
+  await writeFile(reader, "import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync(process.argv[2], 'utf8'));\n");
+  await writeFile(snap, JSON.stringify({ provider: 'claude', source: 'native', capturedAt: at(0),
+    windows: { fiveHour: { usedPercent: 20, resetsAt: at(300) }, weekly: { usedPercent: 5, resetsAt: at(10000) } } }));
+  const policy = { deadline: at(60), timeReserveMs: { correction: 0, validation: 0, closure: 0 }, maxSnapshotAgeMs: 600000,
+    correction: { maxCycles: 1 }, windows: { fiveHour: { ceiling: 10, reserve: { correction: 2, validation: 2, closure: 1 } } } };
+  await begin(dir, { policy, snapshotCommand: [process.execPath, reader, snap] }, { gates: ['reviewer'], now: T0 });
+  return dir;
+}
+
+test('content fingerprint binds tracked and untracked files and excludes the mission state', async () => {
+  const r = await repo();
+  const first = await contentFingerprint(r.root, { exclude: ['.aee/m'] });
+  await writeFile(path.join(r.root, 'new.md'), 'x\n');
+  const added = await contentFingerprint(r.root, { exclude: ['.aee/m'] });
+  assert.notEqual(added.sha256, first.sha256); assert.equal(added.files, first.files + 1);
+  await mkdir(path.join(r.root, '.aee', 'm'), { recursive: true }); await writeFile(path.join(r.root, '.aee', 'm', 'x'), 'state');
+  assert.equal((await contentFingerprint(r.root, { exclude: ['.aee/m'] })).sha256, added.sha256, 'ignored state is outside the scope');
+});
+
+test('hook fingerprint records only hashes and explicit absence', async () => {
+  const r = await repo();
+  assert.deepEqual((await hookFingerprint(r.root)).sources.map(s => s.status), ['absent', 'absent']);
+  await mkdir(path.join(r.root, '.claude'));
+  await writeFile(path.join(r.root, '.claude', 'settings.local.json'), JSON.stringify({ env: { SECRET: 'synthetic' },
+    hooks: { PreToolUse: [{ matcher: 'Agent|Task', hooks: [{ type: 'command', command: 'node /private/synthetic/hook.mjs' }] }] } }));
+  await writeFile(path.join(r.root, '.claude', 'settings.json'), '{not json');
+  const hooks = await hookFingerprint(r.root);
+  assert.deepEqual(hooks.sources.map(s => s.status), ['invalid', 'present']);
+  assert.match(hooks.sources[1].sha256, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(hooks), /synthetic|PreToolUse|SECRET/);
+});
+
+test('a non-commit candidate is bound to its frozen content: changes refuse a pass verdict and closure', async () => {
+  const r = await repo();
+  const dir = await mission(r.root);
+  await writeFile(path.join(r.root, 'work.md'), 'candidate\n');
+  const frozen = await freeze(dir, { candidate: 'wip-1', root: r.root, check: pass, now: T0 + 60000 });
+  assert.equal(frozen.ready, true);
+  assert.equal(frozen.provenance.binding.kind, 'worktree-content');
+  assert.equal(frozen.provenance.baseline.ref, 'main'); assert.match(frozen.provenance.baseline.mergeBase, /^[a-f0-9]{40}$/);
+  assert.deepEqual(frozen.provenance.flags, { admitValidation: true, check: 'custom' });
+  assert.equal(frozen.provenance.evidence.structuralOutputSha256, frozen.structural.outputSha256);
+  await writeFile(path.join(r.root, 'work.md'), 'edited after freeze\n');
+  await assert.rejects(recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: 'wip-1' }), /content changed since freeze/);
+  await recordGate(dir, { role: 'reviewer', verdict: 'fail', candidate: 'wip-1' });
+  const changed = await close(dir, { candidate: 'wip-1', snapshot: null });
+  assert.equal(changed.candidateChecks.binding.status, 'changed');
+  assert.ok(changed.reasons.includes('candidate content changed since freeze'));
+  await writeFile(path.join(r.root, 'work.md'), 'candidate\n');
+  await recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: 'wip-1' });
+  const closed = await close(dir, { candidate: 'wip-1', admitClosure: true, now: T0 + 120000 });
+  assert.equal(closed.status, 'closed'); assert.equal(closed.candidateChecks.binding.status, 'verified');
+});
+
+test('commit candidates keep their immutable identity; non-Git roots fail with an actionable error', async () => {
+  const r = await repo();
+  const dir = await mission(r.root);
+  const frozen = await freeze(dir, { root: r.root, check: pass, admitValidation: false, now: T0 + 60000 });
+  assert.deepEqual(frozen.provenance.binding, { kind: 'commit', commit: frozen.head });
+  const plain = await mkdtemp(path.join(os.tmpdir(), 'aee-plain-'));
+  await assert.rejects(freeze(dir, { candidate: 'x', root: plain, check: pass }), /requires a Git worktree/);
+});
+
+test('truncated or malformed mission records fail closed with file and line', async () => {
+  const r = await repo();
+  const dir = await mission(r.root);
+  await freeze(dir, { candidate: 'c1', root: r.root, check: pass, admitValidation: false, now: T0 + 60000 });
+  await appendFile(path.join(dir, 'gates.jsonl'), '{"type":"gate","role":"reviewer"');
+  await assert.rejects(close(dir, { candidate: 'c1', snapshot: null }), /truncated record in gates\.jsonl line 1/);
+  await writeFile(path.join(dir, 'gates.jsonl'), '{"type":"gate","role":"author","verdict":"pass","candidate":"c1"}\n');
+  await assert.rejects(status(dir), /invalid record in gates\.jsonl line 1/);
+  const before = await readFile(path.join(dir, 'candidates.jsonl'), 'utf8');
+  await assert.rejects(recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: 'c1' }), /invalid record/);
+  assert.equal(await readFile(path.join(dir, 'candidates.jsonl'), 'utf8'), before, 'valid records are preserved');
+});
