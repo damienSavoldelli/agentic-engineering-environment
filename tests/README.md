@@ -216,3 +216,9 @@ transaction rollback (consent, byte-identical restore, drift and snapshot tamper
 the owner's rule-restore decision, interrupted-transaction recovery outcomes, pins,
 retention and pruning protection, and integration selection through the rc.1 lifecycle
 including Paseo fail-closed and Effect experimental gating.
+
+`node --test tests/quota-budget-services.test.mjs` checks the INT-09C.4 quota and budget
+services against synthetic Claude stores, a fake Codex app-server and native mission
+files: capture states and provenance, parity with `scripts/quota-snapshot.mjs`, manual
+observations, dry admission refusals without bypass, and advisory versus hook-configured
+admission.

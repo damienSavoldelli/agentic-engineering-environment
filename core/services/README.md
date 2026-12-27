@@ -1,4 +1,4 @@
-# Project, harness, rules, recovery and integration services (INT-09C.1–C.3)
+# Project, harness, rules, recovery, integration, quota and budget services (INT-09C.1–C.4)
 
 Status: implemented application services with service-level tests; not yet wired
 to the CLI. Registration with the command registry, `--json` envelopes, gates and
@@ -158,6 +158,65 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   C.2 mutations exist); configuration rollback is the whole-sidecar rc.1 rollback, not
   per key.
 
-Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs tests/recovery-integration-services.test.mjs`
+## INT-09C.4: quota, budget and admission
+
+| Module | Functions | Effects |
+| --- | --- | --- |
+| `quota.mjs` | `readClaudeQuota`, `quotaStatus`, `validateManualObservation` | Read-only; no provider contact |
+| `quota.mjs` | `readCodexQuota` | Explicit provider contact: starts the native Codex app-server through `scripts/quota-snapshot.mjs codex` |
+| `budget.mjs` | `validateBudget`, `showBudget`, `checkBudget`, `admissionMode` | Read-only; `checkBudget` records nothing |
+
+- **Reuse**: conversion, store validation and Codex acquisition are the existing
+  `core/quota-snapshot.mjs` and `scripts/quota-snapshot.mjs`; policy validation and
+  decisions are `core/budget-gate.mjs` and `validateBudgetFile` from
+  `orchestration/native/mission.mjs`. Recorded admission stays `mission admit`; telemetry
+  (consent, ingestion, deduplication) is untouched and belongs to INT-09D.
+- **Claude store**: `<claude dir>/aee-quota/claude.json` (written only by the AEE status
+  line capture, `scripts/claude_quota.py`). The Claude directory is always explicit; the
+  services never read `$HOME` or `CLAUDE_CONFIG_DIR` themselves. States: `fresh`,
+  `stale` (never re-dated), `missing`, `invalid` (shape, future time) and `unavailable`
+  (link, non-file or non-private store). Each window reports `current` or `reset-passed`.
+  Provenance comes from the private activity record (`changedAt`, `responseAt`,
+  `lastObservation`); session correlation keys are never returned.
+- **Codex**: no stored capture exists, so status reports `not-observed`; only an explicit
+  `readCodexQuota` contacts the provider. Unsupported window durations fail closed.
+- **Measures**: subscription window percentages only. Context consumption, cumulative
+  and cached tokens are not measured here, and percentages are never converted into
+  tokens, cost or remaining work. Manual observations stay `source: manual`; the budget
+  policy decides whether they are accepted.
+- **Budget check**: a dry admission over the policy (budget file, or a private mission
+  directory with its recorded baseline and correction count). The current snapshot is
+  supplied or read from the Claude store, never acquired from a provider. There is no
+  override input: refusals change only through the policy's appended owner records, and
+  provider capacity, reached limits, resets and deadlines have no override.
+- **Admission mode**: `hook-configured` when the AEE mission-admission hook is owned or a
+  compatible manual entry in `settings.local.json` (Claude Code subagent launches only,
+  activation `unknown`); `advisory` only when no hook can run (absent and no settings
+  diagnostics); otherwise `unknown` (hook in shared settings, drifted, duplicate, colliding
+  or unreadable configuration). Codex admission is advisory. A `mission admit` refusal is
+  mandatory for its phase. Mission records are read with the same checks as `mission
+  admit` (a truncated or invalid `decisions.jsonl` record refuses), and malformed mission
+  state returns `mission-invalid`.
+- **Codex errors** relay only the acquisition script's own diagnostics; argv, paths and
+  other output become a fixed message (`timed out`, `failed (exit N)`).
+- **Contract decision (owner, option A)**: `quota statusline configure` will be a TTY-only
+  canonical command delegating to the existing Python `claude-quota --interactive` menu,
+  keeping its explicit consent, target scope (`--root` / Claude directory) and native
+  permissions unchanged; it is refused without a TTY and under `--json`. Recorded for the
+  CLI integration step; not implemented or wired here, and no Node port is planned. The
+  non-interactive `claude-quota` commands remain the implementation meanwhile.
+- **Diagnostic correction (C.1–C.3)**: the C.1–C.3 reports stated the Claude quota as
+  unavailable because the wrong path (`~/.claude/aee/claude.json`) was queried. The existing
+  store (`<claude dir>/aee-quota/claude.json`) was available. Those earlier statements are
+  kept as historical reports and superseded by this note. Quota observations are
+  account-wide subscription readings; they are not attributable to an AEE mission or
+  increment.
+- **Governance note (C.4)**: admission for INT-09C.1–C.4 was advisory; no native mission
+  was begun and no budget policy was supplied. The owner explicitly authorized one
+  additional, narrowly scoped correction (unreadable `decisions.jsonl` refusal) beyond the
+  single correction cycle; it is recorded here and in the commit message, not in a native
+  lifecycle journal, and no native admission is claimed.
+
+Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs tests/recovery-integration-services.test.mjs tests/quota-budget-services.test.mjs`
 (isolated temporary fixtures built with the rc.1 lifecycle; `tests/temp-root.mjs`
 provides the validated cleanup).
