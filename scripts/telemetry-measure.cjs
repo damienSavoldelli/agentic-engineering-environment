@@ -96,6 +96,27 @@ function fingerprintFile(hash, label, file) {
   } else frame(hash, label, fs.readFileSync(file));
 }
 
+// Per-input digests with the same framing as the input fingerprint; null when the input cannot be read.
+function inputDigests({ nativeBindings, store, rollouts, quotaSnapshots }) {
+  const digest = (label, file) => {
+    const h = createHash('sha256');
+    try { fingerprintFile(h, label, file); return h.digest('hex'); } catch { return null; }
+  };
+  return [['native-bindings', digest('native-bindings', nativeBindings)], ['store', digest('store', store)],
+    ...[...rollouts].sort().map(file => ['rollout', digest('rollout', file)]),
+    ...[...quotaSnapshots].sort().map(file => ['quota-snapshot', digest('quota', file)])];
+}
+// Categories (never paths) whose inputs changed, appeared, disappeared or became unreadable.
+function inputConsistency(before, after) {
+  const changed = {}, unverifiable = {};
+  after.forEach(([label, digest], index) => {
+    const prior = before[index][1];
+    if (digest === null || prior === null) unverifiable[label] = (unverifiable[label] ?? 0) + 1;
+    else if (digest !== prior) changed[label] = (changed[label] ?? 0) + 1;
+  });
+  return { changed, unverifiable };
+}
+
 // Existing snapshots are account-level context only; no mission quota consumption is derived.
 async function quotaContext(files, start, end) {
   if (!files.length) return { state: 'not-supplied', missionAttribution: 'not-inferred' };
@@ -120,6 +141,9 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   if (maxLagSeconds !== undefined && !(Number.isSafeInteger(maxLagSeconds) && maxLagSeconds >= 0)) {
     throw new Error('--max-lag-seconds must be a non-negative integer');
   }
+  // Digests taken before any read; compared again after the attribution read (no retry).
+  const inputs = { nativeBindings, store, rollouts, quotaSnapshots };
+  const before = inputDigests(inputs);
   const window = await prepareWindow({ task, from, until, nativeBindings, store });
   if (window.start >= window.end) throw new Error('Empty or reversed interval');
   const hash = createHash('sha256');
@@ -155,11 +179,23 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   // Rows and coverage come from one attribution read; partitions changed since the integrity scan
   // (for example a native append) make the observation inconsistent, hence incomplete.
   const { rows, coverage } = await ctx.report({ ...options, coverage: true, includeRows: true });
+  const quota = await quotaContext(quotaSnapshots, window.start, window.end);
+  // Every fingerprinted input is revalidated after the attribution read: partitions (changed,
+  // removed or newly present) and bindings, declarations, rollouts and quota snapshots.
+  let unreadablePartitions = 0;
   const changedPartitions = Object.entries(scan.digests).filter(([date, digest]) => {
     const file = path.join(ledgerDir, `${date}.jsonl`);
-    return !fs.existsSync(file) || createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest;
+    if (!fs.existsSync(file)) return true;
+    try { return createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest; }
+    catch { unreadablePartitions++; return false; }
   }).length + scan.partitions.filter(p => p.state === 'missing' && fs.existsSync(path.join(ledgerDir, `${p.date}.jsonl`))).length;
-  if (changedPartitions) gaps.push('inputs-changed-during-measurement');
+  const consistency = inputConsistency(before, inputDigests(inputs));
+  if (changedPartitions) consistency.changed['ledger-partitions'] = changedPartitions;
+  if (unreadablePartitions) consistency.unverifiable['ledger-partitions'] = unreadablePartitions;
+  const inputsChanged = Object.keys(consistency.changed).length > 0;
+  const inputsUnverifiable = Object.keys(consistency.unverifiable).length > 0;
+  if (inputsChanged) gaps.push('inputs-changed-during-measurement');
+  if (inputsUnverifiable) gaps.push('inputs-unverifiable');
   const classOf = row => {
     const a = row.attribution;
     if (a.state === 'declared') return a.context?.task === task ? 'mission' : 'otherTask';
@@ -211,7 +247,7 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   if (freshness.state === 'stale' || freshness.state === 'no-rows') gaps.push(`freshness-${freshness.state}`);
 
   const incomplete = missing.length || coverage.sourceWithoutLedger || invalidCounters || scan.integrity.incompleteTailLines ||
-    unavailableCounters || changedPartitions ||
+    unavailableCounters || inputsChanged || inputsUnverifiable ||
     coverage.incomplete.ledgerTailLines ||
     coverage.incomplete.rolloutTailLines || coverage.incomplete.unsupportedRolloutFormats ||
     ['stale', 'no-rows'].includes(freshness.state);
@@ -224,7 +260,9 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
       sourceWithoutLedger: coverage.sourceWithoutLedger, ledgerWithoutSource: coverage.ledgerWithoutSource,
       conflictingSourceResponses: coverage.conflictingSourceResponses } : 'not-supplied',
     consumption: { scope: 'rows-attributed-to-task', total, byTool, counterGaps },
-    quota: await quotaContext(quotaSnapshots, window.start, window.end),
+    inputConsistency: { state: inputsChanged ? 'changed' : inputsUnverifiable ? 'unverifiable' : 'stable',
+      changed: consistency.changed, unverifiable: consistency.unverifiable },
+    quota,
     ...limitations(nativeBindings),
   };
 }
@@ -236,7 +274,7 @@ function limitations(nativeBindings) {
       reason: 'native rows record the role but not individual subagent identity; main rows combine direct work and coordination' },
     claudeAttribution: nativeBindings === undefined ? 'not-evaluated' : 'native-session-bindings',
     collectionCompleteness: 'unqualified', estimatedApiCost: 'not-computed',
-    inputStability: 'partitions are scanned, then attributed in one read; a partition changed in between makes the result incomplete',
+    inputStability: 'every fingerprinted input is revalidated after the single attribution read; a changed, added, removed or unreadable input makes the result incomplete',
   };
 }
 

@@ -48,8 +48,11 @@ Reviewer `fail` (a commit candidate named by a mutable ref, such as a branch, ke
 after the ref moved). An owner-authorized second correction re-resolves candidate labels and
 the baseline merge base before verdicts and closure, derives rows and coverage from one
 attribution read with changed partitions reported as incomplete, makes entirely unavailable
-counters incomplete, and stops persisting raw structural check output. Verdicts on that final
-candidate are recorded in its commit report, not in this file, to avoid self-reference.
+counters incomplete, and stops persisting raw structural check output. On `0396ac1` the Reviewer
+returned `pass` and the Validator `fail` (bindings, declarations and rollouts changed during a
+measurement were not detected). A final owner-authorized correction revalidates every
+fingerprinted input after the attribution read. Verdicts on that final candidate are recorded
+in its commit report, not in this file, to avoid self-reference.
 
 ## Remaining qualification reservations
 

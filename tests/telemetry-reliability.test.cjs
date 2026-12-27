@@ -166,3 +166,61 @@ test('rows and coverage come from one read; a partition changed after the scan i
     assert.ok(result.gaps.includes('inputs-changed-during-measurement'));
   } finally { ctx.report = original; }
 });
+
+// Runs one measurement while `mutate` changes inputs during the single attribution read.
+async function measureWhile(f, mutate, extra = {}) {
+  const original = ctx.report;
+  ctx.report = async options => { await mutate(); return original(options); };
+  try {
+    return await measure({ task: 'SYNTH', ledgerDir: f.ledgerDir, nativeBindings: f.nativeBindings, store: f.store,
+      rollouts: f.rollouts, from, until, ...extra });
+  } finally { ctx.report = original; }
+}
+
+test('a native session declaration added during the attribution read makes the measurement incomplete', async () => {
+  // Validator reproduction: an undeclared session becomes declared between fingerprint and read.
+  const f = await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z'), claude('b', '2026-12-27T02:00:00Z', { session_id: 's2' })]));
+  const result = await measureWhile(f, () => fs.appendFile(path.join(f.nativeBindings, 'sessions.jsonl'),
+    encode([{ ...decl, session_id: 's2' }])));
+  assert.equal(result.status, 'incomplete');
+  assert.ok(result.gaps.includes('inputs-changed-during-measurement'));
+  assert.deepEqual(result.inputConsistency, { state: 'changed', changed: { 'native-bindings': 1 }, unverifiable: {} });
+});
+
+test('declaration store, rollout and quota inputs are revalidated: added, changed, removed or replaced', async () => {
+  const rollout = JSON.stringify(meta('t1')) + '\n';
+  const quota = { provider: 'claude', source: 'manual', capturedAt: '2026-12-27T01:00:00Z',
+    windows: { fiveHour: { usedPercent: 1, resetsAt: '2026-12-27T05:00:00Z' } } };
+  const cases = [
+    ['store', f => fs.writeFile(f.store, '')],
+    ['rollout', f => fs.appendFile(f.rollouts[0], JSON.stringify(usage('t1', 'late')) + '\n')],
+    ['quota-snapshot', async (f, q) => { await fs.rm(q); await fs.writeFile(q, JSON.stringify({ ...quota, windows: { fiveHour: { usedPercent: 2, resetsAt: '2026-12-27T05:00:00Z' } } })); }],
+  ];
+  for (const [label, mutate] of cases) {
+    const f = await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z')]), { rollouts: { 'rollout-t1.jsonl': rollout } });
+    const q = path.join(f.root, 'quota.json'); await fs.writeFile(q, JSON.stringify(quota));
+    const result = await measureWhile(f, () => mutate(f, q), { quotaSnapshots: [q] });
+    assert.equal(result.status, 'incomplete', label);
+    assert.deepEqual(result.inputConsistency.changed, { [label]: 1 }, label);
+  }
+  const removed = await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z')]));
+  await fs.writeFile(removed.store, '');
+  const gone = await measureWhile(removed, () => fs.rm(removed.store));
+  assert.deepEqual(gone.inputConsistency.changed, { store: 1 }, 'a removed input is a change');
+  const stable = await measureWhile(await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z')])), async () => {});
+  assert.equal(stable.inputConsistency.state, 'stable');
+});
+
+test('an input that becomes unreadable after the attribution read is unverifiable, hence incomplete', async t => {
+  if (process.getuid?.() === 0) return t.skip('root ignores file modes');
+  const f = await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z')]));
+  const bindings = path.join(f.nativeBindings, 'sessions.jsonl');
+  const original = ctx.report;
+  ctx.report = async options => { const value = await original(options); await fs.chmod(bindings, 0o000); return value; };
+  try {
+    const result = await measure({ task: 'SYNTH', ledgerDir: f.ledgerDir, nativeBindings: f.nativeBindings, store: f.store, from, until });
+    assert.equal(result.status, 'incomplete');
+    assert.ok(result.gaps.includes('inputs-unverifiable'));
+    assert.deepEqual(result.inputConsistency.unverifiable, { 'native-bindings': 1 });
+  } finally { ctx.report = original; await fs.chmod(bindings, 0o600); }
+});

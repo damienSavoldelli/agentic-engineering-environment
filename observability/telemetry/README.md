@@ -290,8 +290,12 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
 
 AIDD writes no partition for an idle day, so a missing partition cannot be told
 apart from lost evidence and keeps the result `incomplete`. Partitions are scanned,
-then attributed once (rows and coverage from the same read); a partition whose bytes changed
-between the two (for example a native append) adds `inputs-changed-during-measurement` and
-makes the result `incomplete`. Rollouts are read once by the attribution read. Output contains counts, the task label and timestamps only — no session identity,
+then attributed once (rows and coverage from the same read). Afterwards every fingerprinted
+input is revalidated against digests taken before any read: ledger partitions (changed, removed
+or newly present), native session bindings, the declaration store, rollouts and quota
+snapshots. A changed, added, removed or replaced input adds `inputs-changed-during-measurement`;
+an input that can no longer be read adds `inputs-unverifiable`; both make the result
+`incomplete`. `inputConsistency` reports categories and counts only, never paths. Nothing is
+retried. Output contains counts, the task label and timestamps only — no session identity,
 path, branch or model — but stays private by default. Native ingestion must have run
 after final usage (`aidd telemetry ingest`, separately authorized) for rows to exist.
