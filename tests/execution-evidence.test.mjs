@@ -63,3 +63,18 @@ test('R1: legitimate not-applicable without an execution boundary, and valid con
   r = await stopWith([{ descendants: { state: 'not-applicable' }, reconcile: { required: true, command: 'aee session status', reason: 'side effects recorded' } }]);
   assert.deepEqual([r.c.termination, r.c.reconciliation.required, r.next[0].command], ['confirmed', true, 'aee session status']);
 });
+
+test('R1 correction: counts admitting unresolved descendants never yield confirmed termination', async () => {
+  // Single report: not-applicable (or unobserved/confirmed) with unresolved or incomplete counts → unresolved.
+  for (const runnerManaged of [{ tracked: 1, confirmed: 0, unresolved: 1 }, { tracked: 2, confirmed: 1, unresolved: 0 }]) {
+    const { c } = await stopWith([{ descendants: { state: 'not-applicable', runnerManaged } }]);
+    assert.deepEqual([c.descendants.state, c.termination, c.reconciliation.required], ['unresolved', 'unresolved', true], JSON.stringify(runnerManaged));
+  }
+  // After an unresolved report, counts that are present but not fully confirmed do not pass the guard.
+  const r = await stopWith([{ descendants: { state: 'unresolved', boundary: 'runner' } },
+    { descendants: { state: 'not-applicable', runnerManaged: { tracked: 1, confirmed: 0, unresolved: 1 } } }]);
+  assert.deepEqual([r.c.descendants.state, r.c.termination], ['unresolved', 'unresolved']);
+  const partial = await stopWith([{ descendants: { state: 'unobserved', boundary: 'runner' } },
+    { descendants: { state: 'confirmed', boundary: 'runner', runnerManaged: { tracked: 3, confirmed: 2, unresolved: 0 } } }]);
+  assert.equal(partial.c.termination, 'unresolved');
+});

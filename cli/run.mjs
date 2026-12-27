@@ -30,7 +30,7 @@ export function validateExecutionEvidence(evidence) {
   // boundary; counts with unresolved descendants are never confirmed.
   let coherent = state;
   if (rm !== undefined && !rmValid) coherent = 'unresolved';
-  else if (state === 'confirmed' && runnerManaged && (runnerManaged.unresolved > 0 || runnerManaged.confirmed < runnerManaged.tracked)) coherent = 'unresolved';
+  else if (state !== 'unresolved' && runnerManaged && (runnerManaged.unresolved > 0 || runnerManaged.confirmed < runnerManaged.tracked)) coherent = 'unresolved';
   else if (state === 'confirmed' && !runnerManaged && !boundary) coherent = 'unobserved';
   const r = evidence.reconcile && typeof evidence.reconcile === 'object' ? evidence.reconcile : null;
   return {
@@ -240,7 +240,8 @@ export async function runCli(argv, deps) {
         if (!v) return false;
         // Never upgrade an unresolved/unobserved report to confirmed or not-applicable without fully confirmed counts.
         const weaker = ['unresolved', 'unobserved'].includes(reported?.descendants.state);
-        if (weaker && ['confirmed', 'not-applicable'].includes(v.descendants.state) && !v.descendants.runnerManaged) v.descendants = { ...v.descendants, state: reported.descendants.state };
+        const rmFull = v.descendants.runnerManaged && v.descendants.runnerManaged.unresolved === 0 && v.descendants.runnerManaged.confirmed === v.descendants.runnerManaged.tracked;
+        if (weaker && ['confirmed', 'not-applicable'].includes(v.descendants.state) && !rmFull) v.descendants = { ...v.descendants, state: reported.descendants.state };
         reported = { ...v, afterStop: Boolean(stop) };
         return true;
       },
