@@ -1,0 +1,73 @@
+# Distribution strategy
+
+Status: **recommendation (INT-09B)** for INT-09E/F. Nothing here authorizes a
+registry publication, remote release, package installation or global
+configuration change. Implemented today [I]: reviewed source tree, offline
+project/global sidecars, hash manifests and single-level rollback
+([installation guide](guides/installation-configuration.md)). Runtime basis:
+[ADR 0005](adr/0005-cli-and-runtime-architecture.md).
+
+## Principles
+
+One product, one source repository, one version, one public CLI contract. Every
+channel ships the same release artifact content; channels differ only in
+delivery. No channel installs or configures Codex, Claude Code or any external harness.
+
+## Five separate lifecycles
+
+| Lifecycle | Command (target) | Writes | Rollback |
+| --- | --- | --- | --- |
+| Program install/upgrade | channel tool (`brew`, `npm`, archive) | program files only | channel's own downgrade |
+| Harness resources | `aee harness install\|update\|rollback\|remove H --root R` | AEE sidecar in that harness root | sidecar snapshot |
+| Project initialization | `aee project init\|update\|rollback\|remove` | `.aee/` in the project | sidecar snapshot |
+| Optional integration activation | `aee integration enable\|disable X` | sidecar selection, pinned optional dependencies | snapshot; disable |
+| Configuration | `aee config set`, `--config F` | `config.json` through plan/apply | snapshot |
+
+- [T] Upgrading the program never updates installed resources; `aee status` and
+  `aee doctor` report program/resource version skew and the exact `update` command.
+- [T] Native registrations (status line, hooks, profiles) are separate, consented
+  operations recorded with their backup.
+- [T] **Coherent rollback**: each mutating command records one transaction (sidecar
+  snapshot + backups of the native files it touched). `rollback` restores the whole
+  transaction or refuses with exit 4 when any touched native file drifted since it was
+  recorded; it never partially restores. Current single-level `previous` pointers
+  remain readable. [U] depth of retained history.
+
+## Channels
+
+| Channel | Assessment | Recommendation |
+| --- | --- | --- |
+| Release archive (tar.gz/zip) + checksums | Matches current reviewed-source model; channel-independent | **First release** (source of truth for all channels) |
+| npm / `npx` | Natural once the Node entry is canonical; `npx` enables trial without install | **First package channel** after INT-09E. [U] package name/scope |
+| Homebrew (macOS, Linux) | Formula on the release archive with a `node` dependency; own tap first | Second; tap before homebrew-core |
+| PyPI via pipx / uv | Only sensible while Python is the entry point; would ship Node code in a wheel | **Defer**; reconsider only if convergence is not accepted |
+| WinGet / Scoop | Need a stable Windows story (signals, paths) and preferably a standalone binary | INT-09F after Windows qualification |
+| Standalone executables (Node single-executable) | Removes the runtime prerequisite; larger artifacts, per-platform signing | INT-09F where Windows or runtime-less users justify it |
+
+The January 4 progressive-adoption objective is met by the existing reviewed source
+distribution plus INT-09C daily workflow; no package channel is required for it.
+
+## Versions and channels
+
+- [T] SemVer for the program; the CLI contract (`aee.cli/vN`), configuration
+  `schemaVersion` and resource manifest versions are versioned independently and
+  reported by `aee --version --json`.
+- [T] Release channels: `stable` and `prerelease` (`-rc.N`); npm dist-tags
+  `latest`/`next`; Homebrew stable only. No nightly channel.
+- [T] Compatibility window: program N reads resources and configuration of N−1
+  minor; contract deprecation follows the [CLI contract](cli-contract.md#7-compatibility-deprecation-and-migration).
+
+## Supply chain and CI/CD (INT-09E)
+
+- Immutable, tag-addressed artifacts; republishing a version is forbidden.
+- `SHA256SUMS` for every artifact; verified by channel manifests.
+- Signing and provenance: [R] Sigstore keyless signing and SLSA build provenance
+  from CI OIDC; npm provenance on publish. [U] signing identity and key custody.
+- SBOM (CycloneDX [R]) per artifact, including optional pinned dependencies as optional.
+- Reproducible builds: archives from `distribution/files.json`, sorted entries,
+  normalized permissions/owners, `SOURCE_DATE_EPOCH` timestamps; CI rebuilds and
+  compares hashes.
+- CI matrix: macOS, Linux, Windows × Node 22 LTS and current LTS; Python 3.11+
+  while it remains a requirement. Existing `deterministic` check stays required.
+- Publication jobs run only on a human-approved tag and protected environment;
+  the [release checklist](release-checklist.md) and independent gates remain mandatory.

@@ -1,0 +1,285 @@
+# CLI contract
+
+Status: **approved target design (INT-09A)**, not implemented. Baseline
+`d22654d`. The implemented command surface is described in the
+[daily workflow](guides/daily-workflow.md); this document defines the public
+contract that INT-09C–H implement. Runtime decisions are in
+[ADR 0005](adr/0005-cli-and-runtime-architecture.md); packaging in
+[distribution strategy](distribution-strategy.md); delivery in the
+[INT-09 roadmap](../ROADMAP.md#int-09-cli-product-and-v10-preparation).
+
+Labels used below: **[I]** implemented today, **[T]** approved target
+requirement, **[R]** recommendation, **[U]** unresolved decision (owner choice).
+
+## 1. Grammar
+
+```text
+aee [global-options] <domain> <action> [arguments] [options] [-- passthrough]
+aee [global-options] <cross-domain-command> [options]
+```
+
+- [T] Subcommands, not action flags: `aee harness install codex`, never
+  `aee harness --install`.
+- [T] Depth is at most three tokens. A third token is permitted only when a domain
+  manages several distinct resources (`aee quota statusline enable`).
+- [T] Domains are nouns, actions are verbs. Shared verbs keep one meaning
+  everywhere: `list`, `show`, `status` (read-only), `validate` (read-only
+  integrity/schema), `diff` (read-only), `install`/`init`, `update`, `rollback`,
+  `remove`, `enable`/`disable` (explicit activation), `backup`/`restore`.
+- [T] Read-only verbs never write, prompt or contact a provider. Mutating verbs
+  support `--dry-run` and print the same plan the real run applies.
+- [T] Help, version, completion, argument parsing, suggestions and deterministic
+  diagnostics (`doctor`, `status`, `validate`) never invoke an LLM, never generate
+  provider activity and never change model, reasoning effort or permissions.
+
+## 2. Command inventory
+
+Stability: **S** stable at v1.0, **E** experimental (may change in minor releases,
+marked in help), **H** hidden/internal (protocol entry points for native hooks and
+status lines; excluded from help and completion but versioned).
+
+| Domain | Actions | Stability | Notes |
+| --- | --- | --- | --- |
+| *(cross-domain)* | `status`, `doctor`, `help`, `version`, `completion` | S | `status`: one read-only summary across domains; `doctor`: checks with `pass/warn/fail/unknown` and one `next` each |
+| `project` | `init`, `status`, `validate`, `update`, `rollback`, `remove` | S | Project-local `.aee/` sidecar; `init` never installs a harness or activates integrations |
+| `harness` | `list`, `install`, `status`, `validate`, `update`, `rollback`, `remove`, `doctor` | S | AEE resources for `codex`, `claude-code` (future harnesses by adapter). Never installs the external harness CLI. `doctor` = native configuration/trust diagnostics |
+| `mission` | `begin`, `admit`, `status`, `freeze`, `gate`, `override`, `close` | S | Native mission lifecycle (existing semantics) |
+| `workflow` | `run`, `validate`, `show` | S (`run`), E (rest) | Programmatic orchestration of `PLAN.json` |
+| `session` | `list`, `status`, `wait`, `recover`, `reconcile` | S (`list` E) | Execution journal, waiting and recovery |
+| `agent` | `list`, `show`, `validate`, `install`, `remove` | E | Profiles and delegation; native profile registration stays opt-in per project |
+| `rules` | `list`, `show`, `validate`, `diff`, `audit`, `backup`, `restore`, `propose` | E → S | See section 6 |
+| `permissions` | `show`, `check`, `diff`, `explain`, `propose` | E → S | See section 6; read-only plus proposal files |
+| `quota` | `read`, `record`, `status`, `statusline <status\|preview\|enable\|disable\|decline>` | S | Observations only; never refreshes by generating activity |
+| `budget` | `show`, `validate`, `check` | S | `check` = dry admission; recorded admission remains `mission admit` |
+| `evidence` | `list`, `show`, `verify`, `provenance` | E | Curated evidence, fingerprints and provenance |
+| `telemetry` | `status`, `declare`, `report` | E | Optional; consent and ledgers unchanged |
+| `integration` | `list`, `status`, `enable`, `disable` | S | `paseo` refuses (fail-closed); `effect` requires `--experimental`; `rtk`, `context-mode` optional |
+| `config` | `show`, `get`, `set`, `validate`, `diff` | S | AEE configuration only; `set` writes through the plan/apply lifecycle |
+| *(hidden)* | `agent hook`, `quota statusline-hook`, `quota capture` | H | Stable argv protocols for registered native hooks/status lines |
+
+Every mutating domain action shares one lifecycle: validate → plan → (confirm) →
+snapshot → apply → record. `--dry-run` stops after plan.
+
+## 3. Options
+
+### 3.1 Global options (accepted at any position before `--`)
+
+| Option | Meaning | Default / environment |
+| --- | --- | --- |
+| `-h`, `--help` | Contextual help for the current level (root, domain, action) | — |
+| `-V`, `--version` | Program version; root only. With `--json`: program, contract, resource schema and runtime versions | — |
+| `-v`, `--verbose` (`-vv`, `-vvv`) | Progressive diagnostics on stderr: 1 progress steps; 2 resolved paths and decisions; 3 subprocess argv and timings | 0 |
+| `-q`, `--quiet` | Suppress non-error stderr; stdout result and exit code unchanged | off |
+| `--json` | One versioned JSON envelope on stdout (section 4); implies `--no-color` and no spinners | off |
+| `--no-color` | Disable ANSI styling | auto: on when stderr is a TTY and `NO_COLOR` unset |
+| `--non-interactive` | Never prompt; a required confirmation without `--yes` exits 3 with a `next` hint | auto when stdin is not a TTY, or `AEE_NON_INTERACTIVE=1` |
+| `--debug` | `-vvv` plus stack traces and internal timings; redacted | off |
+| `-C`, `--directory DIR` | Resolution root for project-scoped commands (replaces legacy `--project`). Does **not** `chdir` the process or children; they receive explicit paths | current directory |
+
+### 3.2 Contextual options (only where declared)
+
+| Option | Applies to | Rule |
+| --- | --- | --- |
+| `-y`, `--yes` | Mutating commands that would prompt | Satisfies an AEE **confirmation** for the operation the user typed. Never satisfies business authorization, native permissions, approval boundaries, Git protections, fail-closed integrations, drift conflicts or other mandatory controls |
+| `--dry-run` | Every mutating command | Plan only; identical plan to the real run; exit 0 valid plan, 4 conflict |
+| `--timeout DURATION` | `session wait`, `quota read`, `doctor`, `harness doctor`, probes | `250ms`, `30s`, `5m`; bare number = seconds; legacy `--timeout-ms` kept as alias on `session wait`. [U] deadline semantics for `workflow run` |
+| `--harness NAME` | Commands spanning harnesses | `codex`, `claude-code`; repeatable; default from configuration |
+| `--scope SCOPE` | `rules`, `permissions`, `config` | `global`, `project`, `local`, `effective` (rules/permissions) |
+
+Domain-specific options keep their existing names (`--budget`, `--phase`,
+`--candidate`, `--role`, `--verdict`, `--store`, `--file`, `--replace-existing`,
+`--stopped-confirmed`, `--owner-attested`, `--root`).
+
+### 3.3 Placement, inheritance, conflicts and validation
+
+- [T] Global options are parsed anywhere before `--` (intermixed, as the current
+  facade already does with `parse_intermixed_args`). Contextual options belong to
+  the action that declares them; an undeclared option is a usage error (exit 2)
+  with a suggestion. Everything after `--` is passed through verbatim
+  (e.g. `quota read --prefer-manual FILE -- codex`).
+- [T] Inheritance: global options flow to delegated implementations as explicit
+  structured parameters, never as environment mutations or implicit flags.
+- [T] Conflicts (exit 2): `-q` with `-v`/`--debug`; `--json` with interactive-only
+  actions (e.g. `quota statusline configure`); `-V` below root; repeated
+  single-value options with different values. Not conflicts: `--yes` with
+  `--non-interactive`, `--dry-run` with `--yes`.
+- [T] Precedence: command-line > `AEE_*` environment > project configuration >
+  defaults. Model, reasoning effort and native permissions are never read or set
+  through this chain.
+- [T] Validation happens entirely before side effects: enumerations, durations,
+  identifiers, absolute-path requirements (`--node`, `--store` for capture),
+  symlinked-root refusal, JSON inputs against their schema, and existing
+  cross-option rules (e.g. global scope requires harness and root, without
+  project).
+
+## 4. Output, exit codes and interaction
+
+### 4.1 Streams
+
+- [T] stdout carries only the command result (human text or one JSON document).
+  stderr carries progress, warnings, deprecations, prompts and errors.
+- [T] With `--json`, stdout always contains exactly one envelope, including on
+  failure and usage errors; a human diagnostic still goes to stderr unless `-q`.
+- [T] Human output is stable in meaning but not in layout; scripts use `--json`.
+  Non-TTY output contains no ANSI, spinners or cursor control.
+
+### 4.2 Versioned machine output
+
+```json
+{"schema": "aee.cli/v1", "command": "project.status", "ok": true,
+ "exitCode": 0, "data": {"kind": "aee.project.status", "version": 1},
+ "warnings": [], "next": [{"command": "aee project validate", "reason": "..."}],
+ "error": null}
+```
+
+- [T] `error` = `{code, message, details}` with a stable symbolic `code`
+  (`usage`, `refused`, `conflict`, `unavailable`, `failed`, `interrupted`).
+- [T] Within a major schema, changes are additive. Field removal or meaning change
+  requires a new `data.version` and the deprecation policy (section 7).
+- [T] Streaming commands (`session wait --follow`, `workflow run --json`) emit
+  NDJSON events (`schema: "aee.cli.event/v1"`) and finish with one envelope.
+- [I] Legacy command forms keep their current raw JSON shapes unchanged.
+
+### 4.3 Exit codes
+
+| Code | Meaning | Existing source |
+| --- | --- | --- |
+| 0 | Success; requested outcome reached | [I] all routes |
+| 1 | Operation failed (runtime error, failed check) | [I] all routes |
+| 2 | Usage or argument validation error; nothing executed | [I] argparse; hook protocol fail-closed refusal (native contract, kept) |
+| 3 | Not granted or not reached: policy/admission refusal, missing confirmation in non-interactive mode, consent required, wait deadline without terminal state | [I] `mission admit` refusal, `session wait` timeout |
+| 4 | Conflict or integrity failure: managed-file drift, version/schema mismatch, corrupt snapshot | [T] (today exit 1) |
+| 5 | Prerequisite unavailable: runtime, harness, installation or input missing | [T] (today exit 1) |
+| 130 / 143 | Interrupted by SIGINT / terminated by SIGTERM (128 + signal) | [I] runner interruption 130 |
+
+[T] Canonical command forms use this table. Legacy forms keep their current codes
+until removed (section 7).
+
+### 4.4 Prompts, suggestions and help
+
+- [T] Prompts only on a TTY and never in `--json` mode; every prompt has a
+  non-interactive equivalent (explicit argument or `--yes`).
+- [T] Unknown domain/action/option: up to three suggestions (edit distance ≤ 2)
+  and, for legacy spellings, the canonical replacement. Results may include a
+  `next` list (generalizing `mission status` and `claude-quota status`).
+- [T] Help levels: `aee`, `aee -h`, `aee help` (domains and cross-domain
+  commands); `aee <domain> -h`, `aee help <domain>`; `aee <domain> <action> -h`.
+  Action help shows synopsis, arguments, contextual options, inherited global
+  options (summarized), examples, exit codes and stability.
+
+### 4.5 Completion and generated documentation
+
+- [T] `aee completion bash|zsh|fish|powershell` prints a script to stdout,
+  generated from the command registry (ADR 0005). AEE never edits shell startup
+  files; help shows the user's installation line.
+- [T] Completion values are static (registry enumerations, file paths). No
+  completion path executes Node services, reads provider state or contacts the network.
+- [T] Command reference, help text, completion scripts and the exit-code table are
+  generated from the registry; a deterministic check fails CI when they drift.
+
+### 4.6 Signals and interruption
+
+- [I] Delegated routes replace the facade process (`execv`), so signals and exit
+  codes reach the implementation directly.
+- [T] First SIGINT/SIGTERM: stop admitting work, let the current atomic step finish
+  or roll back, persist journal state, terminate children with a bounded grace
+  period, exit 130/143. Second signal: immediate child termination.
+- [T] Interruption never records success, never erases journals and never resets
+  budgets. `session status` reports the interrupted state with one `next` action.
+- [T] Mutating lifecycle writes are atomic per file and snapshot-backed; an
+  interrupted apply leaves a recoverable state reported by `doctor`
+  ([I] limitation: interrupted-write recovery is manual today).
+- [R] Windows: map Ctrl+C/Ctrl+Break and process-tree termination explicitly;
+  `execv` semantics differ there (ADR 0005).
+
+## 5. Mapping from implemented commands
+
+All legacy forms remain supported (section 7). `aee` below is the installed or
+checkout entry point (`python3 aee`, `python3 scripts/aee.py`).
+
+| Implemented [I] | Canonical target [T] |
+| --- | --- |
+| `install --project P` / `install` | `aee -C P project init` |
+| `install --global-harness H --global-root R` | `aee harness install H --root R` |
+| `install … --migrate-from DIR` | `aee project init --migrate-from DIR` / `aee harness install H --root R --migrate-from DIR` |
+| `install/update --dependencies X` | `aee integration enable paseo\|effect` (preparation only; activation rules unchanged) |
+| `install/update --config F`, `--interactive` | `aee project init\|update --config F`; interactive selection on TTY |
+| `update` (project / global) | `aee project update` / `aee harness update H --root R` |
+| `rollback` (project / global) | `aee project rollback` / `aee harness rollback H --root R` |
+| `uninstall` (project / global) | `aee project remove` / `aee harness remove H --root R` |
+| `status` | `aee project status`; cross-domain summary in `aee status` |
+| `validate` | `aee project validate` / `aee harness validate` |
+| `config` | `aee config show` |
+| `version` | `aee --version` (`aee version` kept) |
+| `doctor [--node] [--sdk-root]` | `aee doctor` (runtime section; options kept) |
+| `claude-quota status\|preview\|enable\|disable\|decline [--yes]` | `aee quota statusline <same> --harness claude-code [--yes]` |
+| `claude-quota --interactive` / `configure` | `aee quota statusline configure` (TTY only) |
+| `quota codex [--codex-bin]` | `aee quota read --harness codex [--codex-bin]` |
+| `quota claude --store S` | `aee quota read --harness claude-code --store S` |
+| `quota manual --file F` | `aee quota record --file F` (validate a manual observation) |
+| `quota prefer-manual --file F -- …` | `aee quota read --prefer-manual F -- …` |
+| `quota claude-statusline`, `quota claude-capture` | hidden `aee quota statusline-hook`, `aee quota capture` |
+| `mission begin\|admit\|freeze\|gate\|override\|status\|close` | unchanged |
+| `mission doctor --project P` | `aee harness doctor` (native configuration) and `aee doctor`; `mission doctor` kept |
+| `mission hook` (and direct `mission.mjs hook` registrations) | hidden `aee agent hook`; registered argv paths stay valid |
+| `run PLAN.json [--budget] [--require-gates]` | `aee workflow run PLAN.json …` |
+| `session status\|wait\|recover\|reconcile` | unchanged; `--timeout-ms N` → `--timeout Nms` |
+| `help [mission\|run\|session\|quota]` | `aee help [domain [action]]` |
+| `scripts/candidate.py`, `check-*.py` | maintainer tooling, outside the public CLI |
+| *(none)* | `rules`, `permissions`, `agent`, `budget`, `evidence`, `telemetry`, `integration`, `config get/set/diff`, `completion` — new |
+
+Terminology: the public CLI says **harness resources**. [T] Installed paths
+(`.aee/kit/`), manifests and existing hook/status-line argv keep their names
+through 1.x; renaming them requires a migrated rollback-safe update.
+
+## 6. `rules` and `permissions` (OPT-01 preservation)
+
+The [OPT-01 policy](../security/opt-01-policy.md) remains authoritative. Rules are
+advisory instructions; permissions are technical controls. The two domains never
+share write paths, and neither changes model, effort or native approvals.
+
+**Rules** [T]:
+
+- Sources come from harness adapters: `AGENTS.md` and Codex configuration
+  locations; `CLAUDE.md`, local and user-level Claude Code memory and imports;
+  future harness mechanisms declared by their adapter. Scopes: `global`,
+  `project`, `local`; `effective` is a derived view.
+- `list`/`show` report *configured* rules (files on disk, with size, hash and
+  imports). *Effective* rules are only those a harness evidences as loaded
+  (native diagnostics or recorded session evidence); otherwise `unknown`, never inferred.
+- `validate` checks syntax, broken imports and size thresholds; `diff` compares
+  scopes or a backup; `audit` reports duplicate, conflicting, obsolete and
+  oversized instructions with locations.
+- `backup` writes private snapshots; `restore SNAPSHOT` requires confirmation and
+  refuses (exit 4) if the target changed since the snapshot was taken.
+- `propose` writes a patch file for owner review. AEE never rewrites user rule files.
+
+**Permissions** [T]:
+
+- `show` reports native permission/approval/sandbox configuration per harness and
+  scope with precedence as the harness defines it; `explain ACTION` describes
+  which native control governs an action.
+- `check` compares configuration against mandatory baselines: least privilege,
+  Git protections (no direct push to main, no force push or history rewrite
+  without specific scope), Paseo fail-closed, approval boundaries.
+- `diff` and `propose` produce reviewable proposals only. [U] whether a v1
+  `permissions apply` exists; if it does, it requires interactive confirmation,
+  is never satisfied by `--yes` alone and never weakens a mandatory control.
+
+## 7. Compatibility, deprecation and migration
+
+| Phase | Releases | Legacy forms |
+| --- | --- | --- |
+| Alias | 0.x (INT-09C onward) | Work silently; help and docs show canonical forms |
+| Deprecated | 1.x | Work; one stderr deprecation notice per invocation (suppressed by `-q`, present in JSON `warnings`), never on stdout |
+| Removable | ≥ 2.0 | Only after one full minor-release deprecation period and a changelog entry |
+
+- [T] Legacy forms keep their outputs, exit codes and options through 1.x.
+  Hidden protocol commands and registered native argv paths are never removed
+  without a migration that rewrites registrations through a reviewed, rollback-safe update.
+- [T] Configuration `schemaVersion` and resource manifests migrate forward only
+  through `update`, with a snapshot; downgrade is `rollback`.
+- [T] Program N reads resources and configuration written by N−1 minor; a newer
+  schema than the program understands is a conflict (exit 4), never a silent rewrite.
+- [R] Migration order: registry and aliases first (C), output/exit/signal layer
+  (D), then runtime convergence (B → E) behind unchanged black-box tests.
