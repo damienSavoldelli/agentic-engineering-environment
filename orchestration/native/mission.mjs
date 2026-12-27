@@ -144,10 +144,17 @@ export async function admit(dir, phase, { now, snapshot, via = 'command', observ
 // check-applicable selector), a circular-evidence check, then the validation admission.
 // A candidate must not reference this mission's own state (gates, closure): those records only
 // exist after the candidate is judged, so such a candidate would depend on its own closure.
-export async function freeze(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot,
+export async function freeze(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot, observation, exec, acquireValidation,
   check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
   await readMission(dir);
-  const git = async (...args) => (await run('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  // Optional direct-child tracking (INT-09C.6D3): each child is handed to the caller's supervisor
+  // (`onSpawn`), bounded by its timeout and cancellable by its signal. Never process-group tracking.
+  const spawn = (file, args, options) => {
+    const pending = run(file, args, { ...options, ...(exec?.signal ? { signal: exec.signal } : {}), ...(exec?.timeoutMs ? { timeout: exec.timeoutMs } : {}) });
+    if (exec?.onSpawn && pending.child) exec.onSpawn(pending.child);
+    return pending;
+  };
+  const git = async (...args) => (await spawn('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
   const head = (await git('rev-parse', 'HEAD').catch(() => {
     throw new Error('freeze requires a Git worktree with a commit at the candidate root (structural selection and content binding use Git)');
   })).trim();
@@ -160,14 +167,22 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   // A commit candidate is checked only as the clean HEAD, so the checks see exactly that tree.
   const commit = await git('rev-parse', '--verify', '--quiet', `${candidate}^{commit}`).then(out => out.trim(), () => null);
   if (commit && (commit !== head || !clean)) throw new Error('a commit candidate must be the clean HEAD of the worktree');
+  // Content binding of a non-commit candidate spawns untracked Git children: not offered in tracked mode.
+  if (exec && !commit) throw new Error('tracked freeze supports a commit candidate (the clean HEAD) only; use the native helper for worktree-content candidates');
   const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
   const exclude = markers.filter(m => !path.isAbsolute(m));
   // A non-commit candidate is fingerprinted before and after the checks: content edited while the
   // checks ran was not checked, so the freeze fails instead of binding unchecked content.
   const before = commit ? null : await contentFingerprint(root, { exclude });
   let result;
-  try { result = { code: 0, out: (await run(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
-  catch (error) { result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}` }; }
+  try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
+  catch (error) {
+    result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}`,
+      timedOut: error.killed === true && error.signal === 'SIGTERM' && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' };
+  }
+  // An interrupted or timed-out check is not a check failure of the candidate: nothing is recorded.
+  if (exec?.signal?.aborted) throw new Error('freeze interrupted before any candidate record');
+  if (exec && result.timedOut) throw new Error('freeze checks did not finish within the deadline; nothing recorded');
   const after = commit ? null : await contentFingerprint(root, { exclude });
   // A commit candidate must still be the clean HEAD once the checks finish: output produced while the
   // worktree moved or was modified is not evidence for that commit.
@@ -199,7 +214,10 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
     at: new Date(now ?? Date.now()).toISOString() };
   await append(files(dir).candidates, record);
   const ready = structural.status === 'pass' && !circular.length;
-  const admission = ready && admitValidation ? await admit(dir, 'validation', { now, snapshot }) : null;
+  // Tracked mode: the validation snapshot is acquired by the caller only now, after a ready
+  // candidate record, as in the legacy order (never before preconditions or checks).
+  if (ready && admitValidation && snapshot === undefined && acquireValidation) ({ snapshot, observation } = await acquireValidation());
+  const admission = ready && admitValidation ? await admit(dir, 'validation', { now, snapshot, ...(observation ? { observation } : {}) }) : null;
   return { ...record, structural: { ...structural, summary }, ready, admission };
 }
 

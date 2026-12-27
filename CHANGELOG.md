@@ -6,6 +6,20 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6D3: C/D convergence.
+  - Merges main `06ae9e7` (INT-09D2.1, D2.2, D3 and D4.1) into the C branch.
+  - `workflow run` and `mission freeze` follow the D2.1 execution contract:
+    signal, earliest deadline, handler-reported unobserved descendants and required
+    reconciliation. `mission freeze` gains a tracked mode in the native helper, limited
+    to commit candidates.
+  - `project recover`, native `config rollback` and `config snapshots unpin` use the
+    D2.2 shared resource contracts on the existing C recovery service.
+  - Recovery, transaction rollback and pin changes refuse a marked global sidecar
+    before planning.
+
+  Fixture-qualified: a local stub `codex` on an isolated PATH, with no provider
+  contact.
+
 - INT-09C.6D2:
   - commands: `config set` (all keys, applied through the rc.1 writer), `config
     diff`, `config rollback --to ID [--key KEY]`, `config snapshots list|pin|prune`,
@@ -45,6 +59,35 @@ User-facing changes are recorded here. No release has been published.
   project, configuration, harness registration, rules, transactions and recovery,
   integrations, quota, budget, agents, workflows and missions. Fixture-qualified;
   not yet wired to canonical commands (each still reports `unavailable`).
+
+- INT-09D2.1:
+  - structured interruption evidence through `context.reportExecution`
+    (handler, direct children, descendants, reconciliation); a direct-child exit
+    never implies descendant termination;
+  - orchestrator `run.stopReason: deadline` for dispatcher deadlines (owner
+    authorized, provenance record `int09d2-1`);
+  - registry `providerContact` (none, conditional, required), with mission
+    begin, admit and close marked conditional;
+  - process-group tracking refused by the dispatcher.
+
+- INT-09D4.1: quota observation freshness.
+  - Receipt is kept apart from value change and measurement: activity record
+    schema 3 adds `observedAt`.
+  - Core `claudeFreshness`/`snapshotFreshness` classify captures as fresh,
+    unchanged-unknown, stale, native-unavailable, missing or invalid, each with
+    one next action.
+  - `aee doctor` reports `quota.claude.freshness`.
+  - Stale reads name the state and the recovery.
+  - Thresholds, reserves and fail-closed admission are unchanged. Unchanged
+    Claude readings are still never fresh: the provider exposes no measurement
+    time.
+
+- INT-09D3: read-only `evidence list|show|verify|provenance` over the existing
+  provenance and native mission records. It covers integrity (target hashes,
+  closure fingerprint, candidate binding) and applicability (applicable,
+  superseded, invalidated, content-identical, requalify, unknown), with a
+  deterministic selective requalification summary. Mandatory gates are never
+  replaced by reuse.
 
 - INT-09D2:
   - canonical `session status|wait|recover|reconcile` over the existing runner

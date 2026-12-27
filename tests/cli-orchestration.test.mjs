@@ -92,7 +92,7 @@ test('agent profile registration keeps consent, scope and ownership boundaries (
   assert.equal((await cli(['agent', 'profile', 'remove', 'executor', '--harness', 'claude-code', '--scope', 'project', '--yes'], { cwd: p })).envelope.data.status, 'applied');
 });
 
-test('workflow validate and show are read-only; run stays restricted (C6C-02, C6C-05, C6C-06, C6C-15)', async () => {
+test('workflow validate, show and run --dry-run are read-only; no trusted input is a CLI option (C6C-02, C6C-05, C6C-06, C6C-15, C6D3)', async () => {
   const cwd = fresh();
   writeFileSync(join(cwd, 'input.md'), 'v1\n');
   writeFileSync(join(cwd, 'plan.json'), JSON.stringify(chain()));
@@ -105,9 +105,11 @@ test('workflow validate and show are read-only; run stays restricted (C6C-02, C6
   writeFileSync(join(cwd, 'bad.json'), JSON.stringify({ ...chain(), missions: [mission('a', ['b']), mission('b', ['a'])] }));
   assert.equal((await cli(['workflow', 'validate', 'bad.json'], { cwd })).code, 2);
   assert.equal((await cli(['workflow', 'validate', 'missing.json'], { cwd })).code, 5);
-  const run = await cli(['workflow', 'run', 'plan.json'], { cwd });
-  assert.deepEqual([run.code, run.envelope.error.code], [5, 'unavailable'], 'execution path restricted until the D envelope and deadline dependencies land');
-  assert.match(JSON.stringify(run.envelope.next), /run plan\.json|run PLAN/i);
+  // INT-09C.6D3: run is wired (tests/cli-convergence.test.mjs); its dry run is the read-only readiness.
+  const beforeRun = tree(BASE);
+  const run = await cli(['workflow', 'run', 'plan.json', '--dry-run'], { cwd });
+  assert.deepEqual([run.code, run.envelope.data.status, run.envelope.data.engine, run.envelope.data.dryRun], [0, 'ready', 'programmatic', true]);
+  assert.equal(tree(BASE), beforeRun, 'dry run writes nothing and launches nothing');
   assert.equal(registry.commands.find(c => c.id === 'workflow.run').options?.some?.(o => /engine|adapter|activity|sdk/i.test(String(o.name ?? o))) ?? false, false, 'no trusted input is a CLI option');
 });
 
@@ -159,7 +161,9 @@ test('mission lifecycle: tracked acquisition, recorded decisions, mandatory refu
   const override = await cli(['mission', 'override', '--dir', dir, '--policy', budget], { cwd });
   assert.equal(override.code, 3, 'authorization never satisfied through the CLI');
   assert.equal((await cli(['mission', 'override', '--dir', dir, '--policy', budget, '--yes'], { cwd })).code, 2, '--yes is not even accepted');
-  assert.equal((await cli(['mission', 'freeze', '--dir', dir], { cwd })).code, 5, 'freeze restricted: untracked native children');
+  const freeze = await cli(['mission', 'freeze', '--dir', dir, '--candidate', 'worktree-label'], { cwd });
+  assert.equal(freeze.code, 3, 'tracked freeze binds commit candidates only (C6D3)');
+  assert.match(freeze.envelope.error.message, /commit candidate/);
   assert.doesNotMatch(JSON.stringify([status.envelope, refusal.envelope]), new RegExp(BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '.*claude\\.json'), 'snapshot command paths are not echoed');
 });
 
@@ -243,5 +247,6 @@ test('adapters never enable group tracking or map trusted inputs (C6C-07, C6C-13
   const source = readFileSync(join(ROOT, 'services/orchestration/index.mjs'), 'utf8');
   assert.doesNotMatch(source, /group\s*:\s*true/);
   assert.doesNotMatch(source, /\b(adapters|activity|sdkRoot|ownerAuthorized)\s*:/);
-  assert.doesNotMatch(source, /runWorkflow|resumeWorkflow|missionOverride|missionFreeze/, 'restricted paths are not reachable from the adapters');
+  assert.doesNotMatch(source, /resumeWorkflow|missionOverride/, 'restricted paths are not reachable from the adapters');
+  assert.match(source, /engine: 'programmatic'/, 'workflow run selects the programmatic engine explicitly (C6D3)');
 });

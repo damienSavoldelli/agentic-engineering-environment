@@ -56,6 +56,11 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Diagnose | `doctor [--project DIR] [--session ID]` (`--dir` optional) | Read-only: mission state, hook configuration versus observed session state, instruction/worktree scope, one `next` action ([lifecycle diagnostics](#lifecycle-diagnostics)) |
 | Close | `close --candidate ID [--admit] [--measurement M.json] [--no-quota]` | `--admit` records the closure admission first; fingerprinted `closure.json` plus an unfingerprinted `next`; exit 0 only when `closed` |
 
+The canonical `aee mission freeze` (INT-09C.6D3) calls `freeze` in tracked mode
+(`exec: {signal, onSpawn, timeoutMs}`): each `git` and check child is handed to the CLI
+supervisor, only commit candidates are accepted, an interrupted check records nothing, and the
+validation snapshot is acquired by the caller's tracked child only after a ready candidate record. The legacy command is unchanged.
+
 `freeze` checks the working tree; a commit candidate must be the clean `HEAD`, so the
 checks see exactly that tree. `check-applicable.py` selects every affected mandatory
 check (distribution inventory for added/removed paths; full integration and provenance for
@@ -151,6 +156,59 @@ Claude Code snapshots are re-dated only when the status line renders a changed r
 (a response alone does not prove an unchanged reading fresh); size `maxSnapshotAgeMs`
 accordingly or use the `prefer-manual` owner observation. Codex
 uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
+
+### Quota freshness and recovery (INT-09D4.1)
+
+What each provider evidences:
+
+| Provider | Evidence |
+| --- | --- |
+| Claude Code | The documented status line input carries `used_percentage` and `resets_at`, but **no measurement time**. The stored `capturedAt` is the render that established the value. The activity record (schema 3) adds `observedAt`: the time a status line display observation was received (a UI render). It is neither a provider response nor a provider measurement, and it is kept apart from `changedAt`. |
+| Codex | `account/rateLimits/read` is an explicit query, so its read time is the measurement time. |
+
+Because of this, an unchanged Claude reading is never treated as fresh, and a
+recent receipt is never turned into measurement freshness.
+
+`core/quota-snapshot.mjs` `claudeFreshness` classifies a capture as one of:
+
+- `fresh`;
+- `unchanged-unknown`: the status line keeps receiving the same value;
+- `stale`: no recent receipt;
+- `native-unavailable`: recent observations are older, regressed or expired;
+- `missing`;
+- `invalid`.
+
+Each state has one `next` action. Legacy activity records (schema 2) carry no
+receipt time and stay conservative (`stale`). `aee doctor` reports the state
+(`quota.claude.freshness`). Admission thresholds and reserves are unchanged.
+
+**Recovery when native freshness cannot be established.** Never generate activity
+to refresh a reading.
+
+1. Diagnose with `aee doctor` (or `python3 aee claude-quota status`).
+2. If the mission was begun with
+   `prefer-manual --file M -- claude --store S` and its policy accepts `manual`
+   (`snapshotSources` contains `manual`, or there is an appended owner override
+   `{at, snapshotSources: ["native", "manual"], reason}`):
+   1. In Claude Code, run `/usage`. Read the current session (5-hour) and current
+      week percentages and their reset times.
+   2. Write `M` (mode 0600) with this content:
+      `{"provider":"claude","source":"manual","capturedAt":"<now, ISO UTC>","windows":{"fiveHour":{"usedPercent":N,"resetsAt":"<ISO>"},"weekly":{"usedPercent":N,"resetsAt":"<ISO>"}}}`.
+   3. Validate it with `node scripts/quota-snapshot.mjs manual --file M`.
+   4. Run `admit` again.
+
+   The reading stays `source: manual`. It is never converted into a native
+   reading. `preferManual` uses it only when it is newer than the native capture.
+   The "not lower than the native reading" protection applies only to a window
+   whose `resetsAt` matches the native one exactly, as a string. With a
+   different or approximate reset time (for example one copied from `/usage`,
+   or `…Z` versus `….000Z`), no lower-bound comparison happens. Copy reset
+   times exactly. Broader comparison is an INT-09D4.3 requirement.
+3. If the mission was begun without `prefer-manual`, its acquisition strategy
+   cannot be changed (INT-09D4.3). Two options remain:
+   - wait for a changed reading during normal use;
+   - with owner authorization, begin a new mission whose snapshot command uses
+     `prefer-manual`.
 
 ## Enforcement boundaries
 

@@ -26,7 +26,7 @@ const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
  * directories are resolved normally (e.g. a symlinked dotfiles directory).
  * @returns {Promise<{state: 'absent'|'present'|'symlink'|'unreadable'|'too-large'|'not-file', text?: string}>}
  */
-async function readBounded(file) {
+export async function readBounded(file) {
   let handle;
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
@@ -189,13 +189,17 @@ export async function inspectEnvironment(input) {
     const settings = r.state === 'present' ? projectClaudeSettings(r.value) : null;
     return { scope: f.scope, path: f.path, state: settings && !settings.valid ? 'invalid' : r.state, settings: settings?.valid ? settings : null };
   }));
+  // Native Claude quota capture (default store of the AEE status line) and its activity record; read-only.
+  const quotaStore = path.join(claudeRoot, 'aee-quota', 'claude.json');
+  const [quotaSnapshot, quotaActivity] = await Promise.all([readJson(quotaStore), readJson(`${quotaStore}.activity`)]);
   const codexFile = path.join(codexRoot, 'config.toml');
   const codexText = await readBounded(codexFile);
   return {
     runtime: { node: process.versions.node, nodeMajor: Number(process.versions.node.split('.')[0]), python3 },
     kit: { root: input.kitRoot, version: version.state === 'present' ? (version.text ?? '').trim() : null },
     project: { directory: input.cwd, sidecar: project, config },
-    claude: { root: claudeRoot, scopes: claudeScopes.filter(s => s.scope !== 'managed' || s.state !== 'absent'), globalSidecar: await sidecar(claudeRoot) },
+    claude: { root: claudeRoot, scopes: claudeScopes.filter(s => s.scope !== 'managed' || s.state !== 'absent'), globalSidecar: await sidecar(claudeRoot),
+      quota: { store: quotaStore, state: quotaSnapshot.state, snapshot: quotaSnapshot.value, activity: quotaActivity.state === 'present' ? quotaActivity.value : null } },
     codex: { root: codexRoot, config: { path: codexFile, state: codexText.state, ...(codexText.state === 'present' ? projectCodexConfig(codexText.text) : { approvalPolicy: null, sandboxMode: null, trustedProjects: 0 }) }, globalSidecar: await sidecar(codexRoot) },
   };
 }

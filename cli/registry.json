@@ -276,17 +276,33 @@
       "summary": "Back up and replace a foreign entry (never implied by --yes)",
       "type": "boolean"
     },
+    "transaction": {
+      "summary": "Exact interrupted transaction identifier",
+      "type": "identifier"
+    },
+    "action": {
+      "summary": "Explicit recovery outcome",
+      "type": "enum",
+      "values": [
+        "revert",
+        "accept"
+      ]
+    },
+    "to": {
+      "summary": "Exact rollback snapshot or transaction identifier",
+      "type": "identifier"
+    },
+    "key": {
+      "summary": "AEE configuration key for single-key rollback",
+      "type": "string"
+    },
+    "expected": {
+      "summary": "Expected plan precondition; mismatch refuses apply",
+      "type": "identifier"
+    },
     "adopt": {
       "summary": "Record ownership of a compatible manual registration (no native change; never implied by --yes)",
       "type": "boolean"
-    },
-    "to": {
-      "summary": "Snapshot or transaction identifier to roll back to",
-      "type": "string"
-    },
-    "key": {
-      "summary": "Single configuration key to roll back (other keys unchanged)",
-      "type": "string"
     }
   },
   "commands": [
@@ -903,7 +919,8 @@
         "telemetry",
         "telemetry-reason"
       ],
-      "handler": "mission.begin"
+      "handler": "mission.begin",
+      "providerContact": "conditional"
     },
     {
       "path": [
@@ -922,7 +939,8 @@
         "dir",
         "phase"
       ],
-      "handler": "mission.admit"
+      "handler": "mission.admit",
+      "providerContact": "conditional"
     },
     {
       "path": [
@@ -947,7 +965,7 @@
       ],
       "summary": "Freeze a candidate after structural checks",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": false,
@@ -959,7 +977,8 @@
         "base",
         "no-admit"
       ],
-      "handler": "mission.freeze"
+      "handler": "mission.freeze",
+      "providerContact": "conditional"
     },
     {
       "path": [
@@ -1021,7 +1040,8 @@
         "no-quota",
         "admit"
       ],
-      "handler": "mission.close"
+      "handler": "mission.close",
+      "providerContact": "conditional"
     },
     {
       "path": [
@@ -1047,7 +1067,7 @@
       ],
       "summary": "Execute a programmatic PLAN.json through the existing lifecycle",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": true,
@@ -2121,7 +2141,7 @@
       ],
       "summary": "List curated evidence records",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -2134,7 +2154,7 @@
       ],
       "summary": "Show one evidence record",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -2152,9 +2172,9 @@
         "evidence",
         "verify"
       ],
-      "summary": "Verify evidence fingerprints",
+      "summary": "Verify evidence integrity and applicability; selective requalification summary",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -2165,7 +2185,10 @@
           "required": false
         }
       ],
-      "handler": "evidence.verify"
+      "handler": "evidence.verify",
+      "options": [
+        "candidate"
+      ]
     },
     {
       "path": [
@@ -2174,7 +2197,7 @@
       ],
       "summary": "Show provenance of an evidence record",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -2469,22 +2492,167 @@
       "handler": "config.diff"
     },
     {
-      "path": [
-        "config",
-        "rollback"
-      ],
-      "summary": "Roll back one AEE transaction (--to ID) or one configuration key from a lifecycle snapshot (--key KEY --to snapshot-ID)",
       "owner": "INT-09C",
       "availability": "implemented",
       "stability": "experimental",
       "effect": "write",
       "provider": false,
+      "path": [
+        "project",
+        "recover"
+      ],
+      "summary": "Plan or recover one explicitly selected interrupted transaction",
       "gate": "confirmation",
+      "gateRules": [
+        {
+          "when": {
+            "harness": [
+              "codex",
+              "claude-code"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        },
+        {
+          "when": {
+            "scope": [
+              "project",
+              "local",
+              "global"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        }
+      ],
       "options": [
         "dry-run",
         "yes",
-        "to",
-        "key"
+        {
+          "ref": "transaction",
+          "required": true
+        },
+        {
+          "ref": "action",
+          "required": true
+        },
+        "expected",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "project",
+            "local",
+            "global"
+          ]
+        },
+        "root"
+      ],
+      "handler": "project.recover"
+    },
+    {
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "path": [
+        "config",
+        "rollback"
+      ],
+      "summary": "Roll back an explicit AEE snapshot or transaction; native targets require harness and scope",
+      "gate": "confirmation",
+      "gateRules": [
+        {
+          "when": {
+            "harness": [
+              "codex",
+              "claude-code"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        },
+        {
+          "when": {
+            "scope": [
+              "project",
+              "local",
+              "global"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "to",
+          "required": true
+        },
+        "key",
+        "expected",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "project",
+            "local",
+            "global"
+          ]
+        },
+        "root"
       ],
       "handler": "config.rollback"
     },
@@ -2546,6 +2714,41 @@
         "yes"
       ],
       "handler": "config.snapshots.prune"
+    },
+    {
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "path": [
+        "config",
+        "snapshots",
+        "unpin"
+      ],
+      "summary": "Unpin one exact protected AEE project transaction snapshot",
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "id",
+          "summary": "Exact protected transaction snapshot identifier",
+          "required": true,
+          "type": "identifier"
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "target": {
+        "ownership": "aee",
+        "scope": "project",
+        "resource": {
+          "kind": "snapshot",
+          "argument": "id"
+        }
+      },
+      "handler": "config.snapshots.unpin"
     }
   ],
   "legacy": [

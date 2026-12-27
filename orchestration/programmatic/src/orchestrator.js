@@ -18,6 +18,9 @@ import { lockOwner } from './session.js';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const DIAGNOSTIC_LIMIT = 256 * 1024;
 // Keep the public runner validation entry point and backend guards.
+// INT-09D2.1: a CLI dispatcher deadline aborts with { reason: 'deadline' }; recorded additively as 'deadline'.
+const deadlineAbort = reason => reason?.reason === 'deadline';
+
 export function validatePlan(plan) {
   validateMissionPlan(plan);
   plan.missions.forEach(validateExecution);
@@ -266,7 +269,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         acceptingObservations = false;
         const reason = error.code === 'AEE_BUDGET' ? 'budget' : error.code === 'AEE_TIMEOUT' || control.signal.reason?.code === 'AEE_TIMEOUT' ? 'timeout' : control.signal.aborted ? 'cancel-requested' : 'failure';
         if (execution) await lifecycle.interrupt(execution.executionId, control.signal.aborted);
-        if (!fatal) { fatal = { id: m.id, message: error.message }; fatalReason = reason; }
+        if (!fatal) { fatal = { id: m.id, message: error.message }; fatalReason = reason === 'cancel-requested' && deadlineAbort(control.signal.reason) ? 'deadline' : reason; }
         control.abort(error);
         await emit({ type: 'failure', id: m.id, message: error.message }, contextFor(m, execution), {
           durationMs: Math.max(0, Math.round(performance.now() - measuredStart)),
@@ -309,7 +312,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         }
       }
     }
-    const report = { status, cycles, ...(fatal ? { error: fatal } : {}), ...(control.signal.aborted ? { stopReason: control.signal.reason?.message || 'interrupted' } : {}), missions: Object.fromEntries([...done].map(([id, record]) => [id, record.result])), pending: plan.missions.filter(m => !done.has(m.id)).map(m => m.id), journal: journalPath };
+    const report = { status, cycles, ...(fatal ? { error: fatal } : {}), ...(control.signal.aborted ? { stopReason: deadlineAbort(control.signal.reason) ? 'deadline' : control.signal.reason?.message || 'interrupted' } : {}), missions: Object.fromEntries([...done].map(([id, record]) => [id, record.result])), pending: plan.missions.filter(m => !done.has(m.id)).map(m => m.id), journal: journalPath };
     await emit({ type: 'run-stop', report }, contextFor(), { durationMs: Math.max(0, Math.round(performance.now() - runStarted)) });
     // Deterministic closure from this run's verified records and the durable journal; no dispatch.
     try {
@@ -328,7 +331,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       }).map(m => m.id);
       const categories = new Map(plan.missions.map(m => [hash(JSON.stringify({ cwd, id: m.id })), plan.correction?.checks.includes(m.id) ? 'validation' : 'execution']));
       const closure = buildClosure({ plan, records, cycles, unreconciled,
-        run: { status, stopReason: fatalReason ?? (control.signal.reason?.code === 'AEE_TIMEOUT' ? 'timeout' : signal?.aborted ? 'cancel-requested' : null), failedMission: fatal?.id ?? null },
+        run: { status, stopReason: fatalReason ?? (control.signal.reason?.code === 'AEE_TIMEOUT' ? 'timeout' : signal?.aborted ? (deadlineAbort(signal.reason) ? 'deadline' : 'cancel-requested') : null), failedMission: fatal?.id ?? null },
         // The journaled baseline is workspace-scoped and still applies after plan edits.
         budget: budgetSummary([...scoped.filter(row => row.type === 'budget-baseline'), ...rows], plan.missions.map(m => m.id)), usage: usageByCategory(rows, ref => categories.get(ref)) });
       const files = await persistClosure(directory, closure);

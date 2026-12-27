@@ -4,15 +4,17 @@
 // maps its result to `ok`/`fail`. Gates stay with the dispatcher; consent is derived only
 // from `context.gate.satisfiedBy`. Trusted in-process inputs (adapters, activity, sdkRoot,
 // ownerAuthorized) are never set here. Snapshot acquisition children are registered with
-// `context.track(child)` only, never in process-group mode. `workflow run`, `mission
-// freeze` and `mission hook` stay planned (see cli-contract §9).
+// `context.track(child)` only, never in process-group mode. INT-09C.6D3 wires `workflow
+// run` and `mission freeze` on the INT-09D2.1 execution contract (signal, earliest
+// deadline, handler-reported evidence through `context.reportExecution`); `mission hook`
+// stays the native argv entry point (see cli-contract §9).
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
-import { missionAdmit, missionBegin, missionClose, missionGate, missionStatus } from '../../core/services/mission.mjs';
-import { showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionStatus } from '../../core/services/mission.mjs';
+import { prepareWorkflow, runWorkflow, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
@@ -46,10 +48,29 @@ const profileId = value => `claude-code:agent-profile:aee-${roleOf(value)}`;
 /** Mission directory: explicit `--dir`, resolved against -C. @param {any} request @param {any} context */
 const missionDir = (request, context) => (request.options.dir ? path.resolve(context.cwd, request.options.dir) : null);
 /** Tracked child execution for snapshot acquisition, bounded by the CLI deadline. @param {any} context */
-const exec = context => ({ signal: context.signal, onSpawn: child => context.track(child), timeoutMs: boundedTimeout(context.deadline, 30000) });
+const exec = (context, fallbackMs = 30000) => ({ signal: context.signal, onSpawn: child => context.track(child), timeoutMs: boundedTimeout(context.deadline, fallbackMs) });
+/** Handler-reported evidence (INT-09D2.1): validated and merged by the dispatcher's transitionEvidence. @param {any} context @param {any} evidence */
+const report = (context, evidence) => { if (typeof context.reportExecution === 'function') context.reportExecution(evidence); };
 
-/** @returns {Record<string, { run: Function, render?: Function }>} */
-export function createOrchestrationHandlers() {
+/** Workflow run outcome → CLI class; only a verified completion succeeds. @param {any} result */
+function runResult(result) {
+  const data = envelopeData('aee.workflow.run', result);
+  if (result.status === 'completed') return ok(data);
+  if (result.errors?.length) return respond('aee.workflow.run', result, []);
+  const map = { refused: ['refused', 'run-refused', 'Run refused by session or budget admission'], blocked: ['refused', 'run-blocked', 'Run blocked: missions or gates did not complete'],
+    'completed-unverified': ['failed', 'closure-not-closed', 'Missions completed but the closure did not close'], interrupted: ['failed', 'run-interrupted', 'Run stopped before completion'],
+    failed: ['failed', 'run-failed', 'Run failed'] };
+  const [code, reason, message] = map[result.status] ?? ['failed', 'run-unknown', `Unrecognized run status ${result.status}`];
+  return fail(code, message, { code: reason }, [], [], data);
+}
+
+/**
+ * `freezeRoot` is a trusted in-process injection for fixtures only; the CLI never sets it and
+ * the native helper's default candidate root (the kit checkout, as with the legacy form) applies.
+ * @param {{ freezeRoot?: string }} [deps]
+ * @returns {Record<string, { run: Function, render?: Function }>}
+ */
+export function createOrchestrationHandlers({ freezeRoot } = {}) {
   /** @type {Record<string, { run: Function, render?: Function }>} */
   const table = {
     'agent.list': { run: () => respond('aee.agent.list', listAgents(), ['ok']), render: renderJson },
@@ -77,6 +98,39 @@ export function createOrchestrationHandlers() {
     'workflow.validate': { run: (request, context) => respond('aee.workflow.validate', validateWorkflow({ planFile: path.resolve(context.cwd, request.arguments.plan) }), ['valid']), render: renderJson },
     'workflow.show': {
       run: async (request, context) => respond('aee.workflow.show', await showWorkflow({ planFile: path.resolve(context.cwd, request.arguments.plan), cwd: context.cwd }), ['valid']),
+      render: renderJson,
+    },
+    // Programmatic engine only (explicit); Effect stays programmatic-API-only and experimental.
+    'workflow.run': {
+      run: async (request, context) => {
+        const input = { planFile: path.resolve(context.cwd, request.arguments.plan), cwd: context.cwd, engine: 'programmatic',
+          requireGates: request.options['require-gates'] === true, ...(request.options.budget ? { budgetFile: path.resolve(context.cwd, request.options.budget) } : {}) };
+        if (context.dryRun) return respond('aee.workflow.run', { ...(await prepareWorkflow(input)), dryRun: true }, ['ready']);
+        // Runner-managed native sessions are outside the dispatcher's observation: their
+        // descendants stay unobserved and an interrupted run requires reconciliation.
+        report(context, { descendants: { state: 'unobserved', boundary: 'programmatic runner native sessions',
+          reason: 'The runner stops its harness process groups itself and observes only each leader exit' },
+        reconcile: { required: true, command: 'aee session status', reason: 'Reconcile the runner journal before any rerun' } });
+        const result = await runWorkflow({ ...input, recoverAbandoned: request.options['recover-abandoned'] === true, signal: context.signal,
+          onSpawn: child => context.track(child) });
+        return runResult(result);
+      },
+      render: renderJson,
+    },
+    'mission.freeze': {
+      run: async (request, context) => {
+        const dir = missionDir(request, context);
+        if (!dir) return fail('usage', 'mission freeze requires --dir');
+        if (context.dryRun) return respond('aee.mission.freeze', { ...(await missionStatus({ dir, directory: context.cwd })), dryRun: true }, ['ok']);
+        report(context, { descendants: { state: 'unobserved', boundary: 'mission freeze checks and snapshot acquisition',
+          reason: 'Only direct children are tracked; their descendants are not observed' },
+        reconcile: { required: true, command: `aee mission status --dir ${dir}`, reason: 'Check whether a candidate record or validation admission was written' } });
+        const r = await missionFreeze({ dir, ...(request.options.candidate ? { candidate: request.options.candidate } : {}), ...(request.options.base ? { base: request.options.base } : {}),
+          ...(freezeRoot ? { root: freezeRoot } : {}), admitValidation: request.options['no-admit'] !== true, exec: exec(context, 600000) });
+        if (r.status === 'refused' && r.ready === false) return fail('refused', 'Candidate not frozen: structural or circular-evidence checks failed (recorded)', { code: 'freeze-failed' }, [], [], envelopeData('aee.mission.freeze', r));
+        if (r.status === 'frozen-admission-refused') return fail('refused', 'Candidate frozen; validation admission refused (recorded and mandatory)', { code: 'admission-refused', reasons: r.admission?.reasons ?? [] }, [], [], envelopeData('aee.mission.freeze', r));
+        return respond('aee.mission.freeze', r, ['frozen']);
+      },
       render: renderJson,
     },
     'mission.status': {

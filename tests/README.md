@@ -261,3 +261,51 @@ and bounded child processes:
 - prompts interrupted by a signal;
 - release of listeners and timers;
 - real SIGINT/SIGTERM through the entry point.
+
+`node --test tests/cli-evidence.test.mjs` checks INT-09D3 with a synthetic Git
+repository, synthetic provenance records and a real native closure:
+
+- discovery and inspection;
+- malformed and missing records;
+- supersession chains;
+- unrelated versus relevant changes;
+- candidate identity (applicable, content-identical, requalify);
+- historical verdicts;
+- closure tampering (exit 4);
+- symlink and traversal refusal;
+- read-only access and redaction.
+
+`node --test tests/quota-freshness.test.mjs` checks INT-09D4.1 with deterministic
+clocks and synthetic observations:
+
+- the INT-09D3 incident as a regression scenario;
+- receipt vs measurement;
+- unusable and legacy records;
+- Codex query vs manual source;
+- unchanged fail-closed admission;
+- capture receipt throttling;
+- doctor states;
+- purity (no polling, timer or subprocess).
+
+`node --test tests/execution-contract.test.mjs` checks INT-09D2.1 with synthetic
+processes:
+
+- structured interruption evidence;
+- direct child stopped with unobserved descendants;
+- confirmation only with sufficient evidence;
+- bounded shutdown;
+- redaction;
+- provider contact classification rules;
+- the process-group restriction.
+
+`node --test tests/execution-deadline.test.mjs` checks the INT-09D2.1 deadline
+journal mapping through `orchestrate`, with in-process adapters only.
+
+`node --test tests/execution-evidence.test.mjs` checks the INT-09D2.1-R1 descendant
+evidence rules in memory: no upgrade to `not-applicable`, coherence with a
+tracked child, and preserved legitimate cases.
+
+`node --test tests/execution-transition.test.mjs` checks the INT-09D2.1-R2 evidence
+transition invariant with a 360-case table-driven matrix (previous state ×
+incoming state × counts × boundary) against an independent oracle, plus coverage
+and end-to-end reconciliation cases. Runs in memory.

@@ -327,8 +327,10 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `config show\|get\|validate` | `project.resolveConfiguration`, `installation.inspectInstallation`, `recovery.listSnapshots` | read | implemented | `retention.keep` readable |
 | `config set` | `configuration.planConfigSet` / `applyConfigSet`; `recovery.setRetention` | confirmation | implemented (C.6D2) | all keys through the rc.1 writer; `retention.keep` in `retention.json` |
 | `config diff` | `configuration.diffConfiguration` | read | implemented (C.6D2) | defaults vs project vs effective, with source |
-| `config rollback` | `recovery.planRollback` / `applyRollback`; `configuration.planKeyRollback` / `applyKeyRollback` | confirmation | implemented (C.6D2) | `--to ID` (C journal) or `--key KEY --to snapshot-ID`; native-file journals refused pending a consent form |
-| `config snapshots list\|pin\|prune` | `configuration.listConfigSnapshots`, `recovery.setPin`, `planPrune` / `applyPrune` | read / confirmation | implemented (C.6D2) | `unpin` and recovery forms: owner decision |
+| `config rollback` | `recovery.planRollback` / `applyRollback`; `configuration.planKeyRollback` / `applyKeyRollback` | confirmation / consent (native) | implemented (C.6D2, C.6D3) | `--to ID` (C journal) or `--key KEY --to snapshot-ID`; native-file journals need exact `--harness claude-code --scope project` consent through `authorizeResourcePlan` (C.6D3) |
+| `config snapshots list\|pin\|prune` | `configuration.listConfigSnapshots`, `recovery.setPin`, `planPrune` / `applyPrune` | read / confirmation | implemented (C.6D2) | — |
+| `config snapshots unpin` | `recovery.setPin` via `snapshotUnpinInput`; dry run `recovery.listSnapshots` | consent (exact AEE resource) | implemented (C.6D3) | unpin only; other protections kept |
+| `project recover` | `recovery.planRecovery` / `applyRecovery` via D2.2 `createRecoveryHandler` | confirmation / consent (native) | implemented (C.6D3) | `--transaction`, `--action revert\|accept`; global sidecars refused |
 | `integration list\|status` | `integration.listIntegrations` | read | implemented | — |
 | `integration prepare\|enable\|disable` | `integration.planIntegrationChange` / `applyIntegrationChange` | confirmation (`enable paseo`: refused) | implemented | `--experimental` required for Effect |
 | `quota read` | `quota.readClaudeQuota`, `quota.readCodexQuota` | read (Codex: provider contact) | implemented | `--store` or default Claude dir; Codex needs `--codex-bin`; `--prefer-manual` → 5 |
@@ -339,10 +341,10 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `budget show\|validate\|check` | `budget.showBudget`, `validateBudget`, `checkBudget` | read | implemented | `check` refusal → 3 |
 | `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | implemented (C.6C) | profile `validator` or `aee-validator` |
 | `workflow validate\|show` | `workflow.validateWorkflow`, `showWorkflow` | read | implemented (C.6C) | plan path relative to `-C` |
-| `workflow run` | `workflow.runWorkflow` (`engine: 'programmatic'`) | none, provider | planned | restricted: interrupt-envelope descendant disclosure and deadline journal mapping (cli-contract §9); legacy `run PLAN.json` |
+| `workflow run` | `workflow.runWorkflow` (`engine: 'programmatic'`), `prepareWorkflow` (dry run) | none, provider | implemented (C.6D3) | D2.1 signal, deadline and `reportExecution`; legacy `run PLAN.json` |
 | `mission status\|begin\|admit\|gate\|close` | `mission.*` (tracked snapshot acquisition) | read / none | implemented (C.6C) | recorded admit refusal → 3 (mandatory); close not closed → 3 |
 | `mission override` | — (dispatcher `authorization` gate) | authorization | implemented (C.6C) | always exit 3; service never called |
-| `mission freeze` | `mission.missionFreeze` | none | planned | restricted: untracked `git`/check children inside the native helper; legacy `mission freeze` |
+| `mission freeze` | `mission.missionFreeze` (tracked mode) | none, conditional provider contact | implemented (C.6D3) | commit candidates only; worktree-content candidates: legacy `mission freeze` |
 | `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
 | *(no registry entry)* | `recovery.planRecovery` / `applyRecovery`, `setPin` (unpin) | — | not exposed | consent target model for unpin and recovery forms: owner decision (cli-contract §9) |
 | *(adoption)* | `harness.planHarnessChange` (`adopt`) | consent | implemented (C.6D1) | `register --adopt`; `project-apply.adoptRegistrations` stays the programmatic form |

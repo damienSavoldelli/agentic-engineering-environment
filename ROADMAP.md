@@ -290,8 +290,50 @@ arbitration) and `session list`.
 
 INT-09C.1–C.5 (application services, fixture-qualified) and C.6A (integration
 baseline with D0–D2): services in `core/services/`; command wiring is C.6B–E.
-Open owner decisions: canonical forms for snapshot rollback, recovery, pins,
-retention and prune, and the prune precondition (cli-contract §9).
+C.6B–C.6D2 wired the daily, orchestration, lifecycle and configuration commands, and
+C.6D3 converged with INT-09D2.1/D2.2: `workflow run`, `mission freeze`, `project
+recover`, native `config rollback` and `config snapshots unpin` (cli-contract §9).
+C.6E (live activation qualification and guides) remains. Residual: global sidecars
+created by the legacy form carry no scope marker.
+
+INT-09D3 (evidence engineering): `evidence list|show|verify|provenance`, which
+separate integrity from applicability and expose deterministic selective
+requalification over the existing provenance records and native mission records.
+
+INT-09D4.1 (quota acquisition and freshness reliability) separates observation
+receipt (`observedAt`), value change (`changedAt`), established measurement
+(`capturedAt`) and the provider measurement time, which is unavailable for both
+providers. Its `claudeFreshness` states drive `doctor` and stale reads. Claude
+still exposes no measurement time, so automatic native freshness for unchanged
+readings is **not** solved; the supported recovery is the owner manual
+observation. Requirements 2 and 3 below remain open (D4.2, D4.3).
+
+INT-09D2.1 (execution contract) resolves the four INT-09C.6C dependencies:
+
+- the structured interruption envelope;
+- the `deadline` journal reason, through owner-authorized provenance evolution;
+- `providerContact` classification;
+- unobserved descendant termination for interrupted acquisitions.
+
+Process-group tracking stays refused (SEC-02).
+
+INT-09D4 priority requirements, recorded by the owner on 2026-12-27 during
+INT-09D3 admission:
+
+1. Native Claude quota freshness when the observed values remain unchanged.
+2. Safe quota baseline renewal across provider window resets, for missions that
+   have never been admitted.
+3. Supported, auditable changes to the snapshot acquisition strategy, without
+   manual modification of persisted state.
+   - Priority D4.3 item: `preferManual` compares a manual reading with the native
+     reading only for windows whose `resetsAt` strings are identical. Compare
+     reset instants with a defined tolerance instead, so that an approximate or
+     differently formatted owner reset time cannot bypass the lower-bound check.
+
+Before operational INT-09C integration: core `snapshotFreshness` labels every
+fresh native Codex read `unchanged-fresh`, even when values changed. Its
+semantics and name, for example a fresh explicit query, must be corrected
+before C's `quota status` consumes it. It has no production caller yet.
 
 ### INT-09C contract — Daily adoption & project integration
 

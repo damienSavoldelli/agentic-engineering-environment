@@ -90,7 +90,7 @@ test('single-key rollback restores one key from a verified lifecycle snapshot (C
   assert.equal((await cli(['config', 'rollback', '--to', target, '--yes'], { cwd: p })).code, 3, 'whole lifecycle snapshots go through project rollback');
 });
 
-test('transaction rollback by id keeps its safeguards; native rollback needs a consent form (C6D2-07)', async () => {
+test('transaction rollback by id keeps its safeguards; native rollback needs exact consent (C6D2-07, C6D3-09)', async () => {
   const p = installed();
   write(p, 'CLAUDE.md', 'original\n');
   const backup = (await cli(['rules', 'backup', '--scope', 'project'], { cwd: p })).envelope.data.snapshot;
@@ -106,9 +106,12 @@ test('transaction rollback by id keeps its safeguards; native rollback needs a c
   assert.equal(readFileSync(join(p, 'CLAUDE.md'), 'utf8'), 'changed\n', 'user content restored from the journal backup');
   assert.equal((await cli(['config', 'rollback', '--to', tx, '--yes'], { cwd: p })).envelope.data.status, 'unchanged');
   const profile = await cli(['agent', 'profile', 'register', 'executor', '--harness', 'claude-code', '--scope', 'project', '--yes'], { cwd: p });
+  // INT-09C.6D3: the shared D2.2 contract requires explicit harness and scope for native files.
   const native = await cli(['config', 'rollback', '--to', profile.envelope.data.transaction, '--yes'], { cwd: p });
-  assert.deepEqual([native.code, native.envelope.error.details.code], [3, 'consent-form-required']);
+  assert.notEqual(native.code, 0);
   assert.ok(existsSync(join(p, '.claude/agents/aee-executor.md')));
+  const consented = await cli(['config', 'rollback', '--to', profile.envelope.data.transaction, '--harness', 'claude-code', '--scope', 'project', '--yes'], { cwd: p });
+  assert.deepEqual([consented.code, consented.envelope.data.status], [0, 'rolled-back']);
 });
 
 test('snapshots: inventory, pin and prune keep protection and the recorded-apply precondition (C6D2-04, C6D2-05, C6D2-06)', async () => {

@@ -45,7 +45,7 @@ status lines; excluded from help and completion but versioned).
 | Domain | Actions | Stability | Notes |
 | --- | --- | --- | --- |
 | *(cross-domain)* | `status`, `doctor`, `help`, `version`, `completion` | S | `status`: one read-only summary across domains; `doctor`: checks with `pass/warn/fail/unknown` and one `next` each |
-| `project` | `init`, `status`, `validate`, `update`, `rollback`, `remove` | S | Project-local `.aee/` sidecar; `init` never installs a harness or activates integrations |
+| `project` | `init`, `status`, `validate`, `update`, `rollback`, `remove`, `recover` | S (`recover` E) | Project-local `.aee/` sidecar; `init` never installs a harness or activates integrations |
 | `harness` | `list`, `install`, `status`, `validate`, `update`, `rollback`, `remove`, `doctor`, `hook <list\|show\|register\|remove>` | S (`hook` E) | AEE resources for `codex`, `claude-code` (future harnesses by adapter). Never installs the external harness CLI. `doctor` = native configuration/trust diagnostics. `hook`: section 6.1 |
 | `mission` | `begin`, `admit`, `status`, `freeze`, `gate`, `override`, `close` | S | Native mission lifecycle (existing semantics) |
 | `workflow` | `run`, `validate`, `show` | S (`run`), E (rest) | Programmatic orchestration of `PLAN.json` |
@@ -58,7 +58,7 @@ status lines; excluded from help and completion but versioned).
 | `evidence` | `list`, `show`, `verify`, `provenance` | E | Curated evidence, fingerprints and provenance |
 | `telemetry` | `status`, `declare`, `report` | E | Optional; consent and ledgers unchanged |
 | `integration` | `list`, `status`, `prepare`, `enable`, `disable` | S | `prepare paseo\|effect\|both\|none` writes pinned dependency selections only (legacy `--dependencies`), never loads or activates; `enable paseo` refuses (fail-closed); `enable effect` (not `prepare`) requires `--experimental`; `rtk`, `context-mode` optional |
-| `config` | `show`, `get`, `set`, `validate`, `diff` | S | AEE configuration only; `set` writes through the plan/apply lifecycle |
+| `config` | `show`, `get`, `set`, `validate`, `diff`, `rollback`, `snapshots unpin` | S (`rollback`, `snapshots unpin` E) | AEE configuration; transaction rollback may touch native files and requires explicit native consent |
 | *(hidden)* | `mission hook`, `quota statusline-hook`, `quota capture` | H | Stable argv protocols for registered native hooks/status lines |
 
 Every mutating domain action shares one lifecycle: validate → plan → (confirm) →
@@ -87,7 +87,7 @@ snapshot → apply → record. `--dry-run` stops after plan.
 | `-y`, `--yes` | Mutating commands that would prompt | Satisfies only gates the registry marks `confirmation` or `consent` (see gate classes below) for the operation the user typed |
 | `--dry-run` | Every mutating command | Plan only; identical plan to the real run; exit 0 valid plan, 4 conflict |
 | `--timeout DURATION` | `workflow run`, `session wait`, `quota read`, `doctor`, `harness doctor`, probes | `250ms`, `30s`, `5m`; bare number = seconds; legacy `--timeout-ms` kept as alias on `session wait`. `workflow run`: total elapsed deadline (section 4.6) |
-| `--harness NAME` | Commands spanning harnesses | `codex`, `claude-code`; repeatable; default from configuration |
+| `--harness NAME` | Commands spanning harnesses | `codex`, `claude-code`; repeatable for reads; consent requires one explicit harness, never a configuration default |
 | `--scope SCOPE` | `rules`, `permissions`, `config` | `global`, `project`, `local`, `effective` (rules/permissions) |
 
 [T] All existing domain options are kept verbatim (e.g. mission `--dir`, `--budget`,
@@ -102,9 +102,10 @@ Mission `--dir` (mission state directory) is distinct from `-C`. New: `--root`
 
 - `confirmation` — AEE-local, reversible, snapshot-backed change in an explicitly
   selected scope; satisfied by a prompt or `--yes`.
-- `consent` — a native registration or global-scope write (e.g. Claude status
-  line); satisfied by `--yes` only together with the explicit target (`--root`,
-  `--harness`, scope) on the command line.
+- `consent` — a native registration, global-scope write, or protected AEE
+  resource operation; satisfied by `--yes` only together with its exact target.
+  Native targets preserve harness, scope and applicable root requirements; AEE
+  resource targets use the resource identity and the action's fixed scope.
 - `authorization` — business authority, publication, Git/remote actions, security
   policy, mandatory controls; never satisfied by `--yes`, a prompt answer in
   non-interactive mode, or any environment variable. Fail-closed integrations
@@ -354,7 +355,7 @@ and the legacy option inventory. Tests:
   `consent`. `none` keeps existing no-prompt semantics, such as mission
   lifecycle records, journals and proposal files. A missing or unknown class
   fails registry validation. `mission override` is `authorization`.
-- **Consent targets.** Consent requires an explicit single `--harness` (or a
+- **Native consent targets.** Consent for native resources requires an explicit single `--harness` (or a
   harness argument) and a scope. The scope is either typed with `--scope` or
   fixed by an action that has a single scope (the `quota statusline` actions are
   `global`). `--root` is required for out-of-project writes, either always
@@ -364,6 +365,16 @@ and the legacy option inventory. Tests:
   time. `--claude-dir` is accepted as an alias of `--root` only on
   `quota statusline` actions. Legacy `claude-quota` default-directory consent is
   unchanged through 1.x.
+- **AEE resource consent (D2.2).** `target.ownership: "aee"` selects one resource
+  through `resource: {kind, argument|option}` and a fixed project scope. The
+  selector is one exact `identifier` (1–200 ASCII letters/digits/dot/underscore/
+  hyphen, starting with a letter/digit); wildcard and path selectors are refused.
+  Domain services retain their narrower identifier validation. Native targets
+  default to `ownership: "native"` for compatibility. Missing resource identity,
+  ambiguous ownership or missing scope fails registry validation. Snapshot unpin
+  is `aee config snapshots unpin ID --yes`: no artificial harness identity.
+  Its gate binds the command, exact snapshot, fixed project scope and resolved
+  project directory. It is an invocation-local decision, never reusable authority.
 - **Authorization.** No `authorization` gate can be satisfied through the
   v1.0 CLI: not by `--yes`, a TTY prompt, an environment variable or
   `--dry-run`. Such commands exit 3 with an owner `next`. `refused` behaves the
@@ -377,6 +388,40 @@ and the legacy option inventory. Tests:
 - **Unimplemented commands.** A `planned` canonical command exits 5
   (`unavailable`) without invoking anything, and names its legacy form in
   `next` when one exists.
+
+### Resource recovery and rollback contracts (INT-09D2.2)
+
+Shared grammar and adapter interfaces are implemented and synthetically tested;
+the following operational entries remain `planned` on the D branch until C.6D3
+wires its canonical services. No combined C/D operational qualification is claimed.
+
+```text
+aee project recover --transaction ID --action revert|accept [--expected HASH] [--dry-run] [--yes]
+aee config rollback --to ID [--key KEY] [--expected HASH] [--dry-run] [--yes]
+aee config snapshots unpin ID [--dry-run] [--yes]
+```
+
+Recovery and transaction rollback additionally accept `--harness NAME --scope SCOPE`
+for native resources. Both are explicit, even on dry-run; `effective` is not a
+mutation scope. `--root` remains required for global scope, but the inspected C
+transaction service supports only Claude Code project native files. The shared
+adapter refuses other native harnesses/scopes and external roots. It never infers
+scope from ambient configuration or migrates a legacy global sidecar.
+
+Recovery plans one exact transaction with C's `planRecovery`, validates an
+interrupted state, available outcome and complete precondition, then calls C's
+`applyRecovery` with `outcome: action` and `expected: plan.precondition`.
+`--expected` is an optional additional caller precondition; mismatch is exit 4.
+C revalidates state and journals at apply, retaining drift/conflict evidence.
+Unknown, missing or incomplete state blocks apply. A confirmation alone never
+supplies native consent: the plan's stronger gate is rechecked after planning.
+
+Dry-run calls no mutation service, supplies no mutation consent and never consumes
+authorization. AEE configuration and native configuration remain distinct: a native
+selection cannot authorize an AEE-only plan, and a native plan without explicit
+harness/scope cannot apply. AEE key rollback remains C's configuration service;
+snapshot selection, protected evidence, retention and lifecycle history stay there.
+Confirmation, technical consent and business authorization remain separate.
 - **Exit codes.**
   - Registration: refusal → 3, collision or drift → 4 (§6.1).
   - `workflow run` deadline: `interrupted` with reason `deadline` → 3,
@@ -430,6 +475,36 @@ and the legacy option inventory. Tests:
 - **Deadlines.** The earliest deadline wins and is never extended. Recording the
   journal reason `deadline` for `workflow run` needs an orchestrator change
   (reserved for C/D arbitration).
+
+### INT-09D3 additions
+
+- **Implemented.** `evidence list|show|verify|provenance` (read-only), built on
+  the existing provenance records and native mission records
+  ([services](../services/README.md#evidence-int-09d3)).
+- **`evidence verify [record] [--candidate REF]`.**
+  - Reports integrity and applicability separately, plus a selective
+    requalification summary.
+  - Exit codes: a requested record with a closure fingerprint mismatch or a
+    malformed record exits 4 (`conflict`). Applicability results exit 0.
+  - An unknown or invalid record id exits 5 or 2.
+- **Reuse rule.** Evidence reuse never satisfies the mandatory independent gates
+  or the applicable structural checks.
+
+### INT-09D2.1 additions
+
+- **Interruption envelope.** Structured interruption evidence (`handler`,
+  `directChildren`, `descendants`, `reconciliation`), reported by handlers with
+  `context.reportExecution`. Unknown descendant termination is never confirmed.
+  See the [CLI README](../cli/README.md#structured-interruption-contract-int-09d21).
+- **Registry `providerContact`.** Values `none`, `conditional` or `required`,
+  where `required` holds if and only if `provider: true`. `mission begin`,
+  `admit` and `close` are `conditional`, because they can run the mission's
+  authorized snapshot command. This is capability classification only; it never
+  authorizes or triggers an acquisition.
+- **Deadline journal.** `workflow run` deadline aborts are journaled as
+  `deadline`. The owner authorized the change to the provenance-pinned
+  orchestrator; see
+  [INT-09D2.1 record](../qualification/int09d2-1.md).
 
 ## 9. INT-09C reconciliation (C.6A, C.6B, C.6C)
 
@@ -643,10 +718,9 @@ sidecar, kept with the configuration that governs their retention.
 - **`config rollback --to ID`** rolls back one committed C transaction, using the
   existing journal integrity, current-state fingerprint and backup safeguards.
   - Whole rc.1 lifecycle snapshots are refused, with `next: aee project rollback`.
-  - [U] A transaction that changed native harness files (`.claude/`) needs a
-    consent-gated form with explicit harness and scope, which this confirmation-gated
-    command cannot express. It is refused (`consent-form-required`) pending an owner
-    decision.
+  - A transaction that changed native harness files (`.claude/`) needs explicit
+    harness and scope consent. Resolved in C.6D3 through the INT-09D2.2 contract (see
+    below); the C.6D2 `consent-form-required` refusal is superseded.
 - **`config rollback --key KEY --to snapshot-ID`** reads the key from an
   integrity-verified rc.1 lifecycle snapshot and applies it as an ordinary change to the
   current configuration. Every other key is unchanged, and the result is validated
@@ -659,12 +733,9 @@ sidecar, kept with the configuration that governs their retention.
 - **`config snapshots pin ID`** requires `confirmation`. **`config snapshots prune`**
   requires `confirmation` and keeps the service-layer recorded-apply precondition and all
   protections.
-- [U] `config snapshots unpin` is not registered. The ROADMAP requires a `consent` gate,
-  but D0's consent model needs `--harness`, which does not apply to snapshots. The owner
-  must decide on a consent target or a gate class.
-- [U] Recovery of interrupted transactions has no canonical form yet; the proposed list
-  has none, and the same consent-target question applies. The recovery service stays
-  available and fail-closed.
+- `config snapshots unpin` and the recovery form were unresolved in C.6D2. INT-09D2.2
+  defined their shared contracts (an exact AEE resource consent target, and
+  `project recover`); C.6D3 wires them (see below).
 - **`rules diff SNAPSHOT`** is read-only. **`rules propose SOURCE SECTION --file FILE`**
   writes only a proposal under `.aee/rules/proposals/` and never edits the rule file;
   `--dry-run` writes nothing and `--output` is refused. Rule restoration keeps the §6
@@ -693,3 +764,71 @@ sidecar, kept with the configuration that governs their retention.
   - Global rc.1 operations take no AEE lock and keep no C journal. Concurrent global
     operations on one root are not serialized by AEE, and their recovery is rc.1
     `rollback` (single `previous` pointer).
+
+### INT-09C.6D3 additions (C/D convergence)
+
+Merges main `06ae9e7` (INT-09D2.1, D2.2, D3, D4.1) and wires the remaining operational
+entries on the accepted contracts. C services are reused unchanged in their engines; no
+execution, consent, recovery or orchestration mechanism is duplicated.
+
+- **`workflow run PLAN`** (INT-09D2.1):
+  - always runs the `programmatic` engine, selected explicitly. Effect stays
+    programmatic-API only and experimental; Paseo stays disabled and fail-closed;
+  - forwards `context.signal`, so a dispatcher deadline (`--timeout`, earliest wins) is
+    journaled by the runner as `run.stopReason: deadline`;
+  - tracks the runner's budget snapshot child with `context.track(child)`;
+  - before running, reports through `context.reportExecution`:
+    - descendants `unobserved` at the boundary `programmatic runner native sessions`,
+      because the runner stops its harness process groups itself and observes only each
+      leader exit;
+    - a required reconciliation (`aee session status`).
+
+    An interrupted run therefore never reports `termination: confirmed`. The
+    dispatcher's `transitionEvidence` remains the only transition rule;
+  - only a verified completion (closure closed) exits 0. `completed-unverified` and
+    `failed` exit 1; `refused` and `blocked` exit 3;
+  - `--dry-run` is the read-only `prepareWorkflow` readiness and launches nothing;
+  - unreconciled executions of the plan still block a run (`runMission`).
+- **`mission freeze --dir DIR`**:
+  - **Tracked mode in the native helper.** The helper gains optional direct-child
+    tracking: `git` and `check-applicable.py` are handed to `context.track`, bounded and
+    cancellable. The validation snapshot is acquired by the same tracked child path as
+    `mission admit`, only after a ready candidate record (legacy order): a refused or
+    failed freeze never runs the snapshot command. A failed acquisition is recorded as a
+    refusal with its observation.
+  - **Commit candidates only.** Tracked mode binds commit candidates (the clean HEAD) only,
+    because the content binding of a worktree candidate spawns untracked children. That
+    form stays with the legacy helper.
+  - **Interruption.** An interrupted or timed-out check records nothing (it is not a
+    permanent candidate failure). The handler reports unobserved descendants and a
+    required reconciliation (`aee mission status --dir DIR`).
+  - **Candidate root.** The kit checkout, as with the legacy form.
+  - **Registry.** `providerContact: conditional`.
+- **`project recover --transaction ID --action revert|accept`**:
+  - the D2.2 `createRecoveryHandler`, bound statically to C's `planRecovery` and
+    `applyRecovery`;
+  - native reverts need `--harness claude-code --scope project`, including dry runs.
+    `accept` and reverts of AEE-owned files need confirmation.
+- **`config rollback --to TRANSACTION`**:
+  - `authorizeResourcePlan` runs on every ready plan before `applyRollback`, which
+    receives its `expected`, `confirmed` and optional `consent` for the same directory and
+    transaction;
+  - native files need exactly `--harness claude-code --scope project`, including dry
+    runs. Other harnesses, scopes and `--root` are refused. Native selection on an
+    AEE-owned plan conflicts (4), and `--expected` mismatch conflicts (4);
+  - `--key` with `--harness`, `--scope` or `--root` is a usage error. Key rollback and the
+    lifecycle-snapshot restriction are unchanged.
+- **`config snapshots unpin ID`**:
+  - `snapshotUnpinInput` with the exact AEE project resource target, and `consent` through
+    `--yes`;
+  - the dry run uses the read-only `listSnapshots` and never calls `setPin`. It reports the
+    protection that remains (`incomplete`, `evidence`, `unreadable`,
+    `recovery-evidence`), because unpin removes the pin only.
+- **Global sidecars.** `planRollback`, `applyRollback`, `planRecovery`, `applyRecovery` and
+  `setPin` refuse a sidecar carrying `global-scope.json` (`global-sidecar`) before any
+  journal is read or plan is built, and the unpin and pin dry runs do the same. Nothing
+  is migrated, no marker is created and no scope is inferred.
+  - Exit codes: through the shared recovery adapter the refusal exits 3; through
+    `config rollback` it exits 4 (conflict).
+  - Residual: global sidecars created by the legacy form carry no marker and remain
+    indistinguishable from a project sidecar.

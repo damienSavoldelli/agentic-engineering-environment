@@ -14,12 +14,14 @@ import { fail, ok } from '../../cli/result.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { CONFIG_KEYS, inspectInstallation, validateConfig } from '../../core/services/installation.mjs';
 import { discoverProject, inspectRegistrations, planConfigChange, planProjectRegistration, resolveConfiguration, HOOK_ID } from '../../core/services/project.mjs';
-import { applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalHarness, planProjectLifecycle } from '../../core/services/sidecar.mjs';
+import { applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalHarness, planProjectLifecycle, readGlobalMarker } from '../../core/services/sidecar.mjs';
+// INT-09D2.2 shared resource contracts (D-owned): reused exactly, never duplicated.
+import { authorizeResourcePlan, createRecoveryHandler, snapshotUnpinInput } from '../../cli/resource-contracts.mjs';
 import { registerProject } from '../../core/services/project-apply.mjs';
 import { HARNESS_CAPABILITIES, applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { applyRuleRestore, auditRules, backupRules, diffRules, listRules, planRuleRestore, proposeRuleSection, showRule, validateRules } from '../../core/services/rules.mjs';
 import { applyIntegrationChange, applyProjectRollback, listIntegrations, planIntegrationChange, planProjectRollback } from '../../core/services/integration.mjs';
-import { applyPrune, applyRollback, listSnapshots, planPrune, planRollback, setPin, setRetention } from '../../core/services/recovery.mjs';
+import { applyPrune, applyRecovery, applyRollback, listSnapshots, planPrune, planRecovery, planRollback, setPin, setRetention } from '../../core/services/recovery.mjs';
 import { applyConfigSet, applyKeyRollback, diffConfiguration, listConfigSnapshots, planConfigSet, planKeyRollback } from '../../core/services/configuration.mjs';
 import { quotaStatus, readClaudeQuota, readCodexQuota, validateManualObservation } from '../../core/services/quota.mjs';
 import { checkBudget, showBudget, validateBudget } from '../../core/services/budget.mjs';
@@ -339,26 +341,31 @@ export function createDailyHandlers({ home, env }) {
     'config.diff': { run: (_r, context) => respond('aee.config.diff', diffConfiguration({ directory: context.cwd }), ['ok', 'drifted']), render: renderJson },
     'config.rollback': {
       run: async (request, context) => {
-        const to = request.options.to;
+        const { to, key, expected } = request.options;
         if (!to) return fail('usage', 'config rollback requires --to ID');
-        const key = request.options.key;
-        if (key) {
+        if (key !== undefined) {
+          // AEE configuration key rollback: never combined with native resource selection or an external root.
+          if (request.options.harness !== undefined || request.options.scope !== undefined || request.options.root !== undefined) {
+            return fail('usage', '--key selects AEE configuration and cannot be combined with --harness, --scope or --root', { code: 'key-native-combination' });
+          }
           const plan = planKeyRollback({ directory: context.cwd, key, to });
+          if (plan.status === 'ready' && expected !== undefined && expected !== /** @type {any} */ (plan).precondition) {
+            return fail('conflict', 'Expected state does not match the current plan', { code: 'stale-plan' });
+          }
           if (context.dryRun || plan.status !== 'ready') return respond('aee.config.rollback', { ...plan, dryRun: context.dryRun });
           return respond('aee.config.rollback', await applyKeyRollback({ directory: context.cwd, key, to, expected: /** @type {any} */ (plan).precondition, confirmed: gateSatisfied(context), exec: exec(context, 60000) }));
         }
         if (/^snapshot-/.test(to)) {
           return fail('refused', 'Whole lifecycle snapshots roll back only to the previous one', { code: 'use-project-rollback' }, [{ command: 'aee project rollback', reason: 'rc.1 whole-sidecar rollback to the previous snapshot' }]);
         }
+        // The service refuses a global sidecar (global-scope.json) before building any plan.
         const plan = planRollback({ directory: context.cwd, transaction: to });
-        // Journals that touch native harness files need a consent-gated form with an explicit
-        // harness and scope, which this confirmation-gated command lacks (owner decision pending).
-        if (plan.status === 'ready' && plan.gate === 'consent') {
-          return fail('refused', 'This transaction changed native harness files; its rollback needs harness consent, which config rollback cannot express', { code: 'consent-form-required' },
-            [{ command: 'aee harness hook remove | aee agent profile remove', reason: 'Remove the AEE-owned native registration explicitly' }]);
-        }
-        if (context.dryRun || plan.status !== 'ready') return respond('aee.config.rollback', { ...plan, dryRun: context.dryRun });
-        return respond('aee.config.rollback', applyRollback({ directory: context.cwd, transaction: to, expected: /** @type {string} */ (plan.precondition), confirmed: gateSatisfied(context) }), ['rolled-back']);
+        if (plan.status !== 'ready') return respond('aee.config.rollback', { ...plan, dryRun: context.dryRun });
+        // INT-09D2.2: every ready plan is authorized by the shared contract (expected state,
+        // confirmation, exact native consent for claude-code project files). Never from the gate alone.
+        const flags = await authorizeResourcePlan(request, context, plan);
+        if (context.dryRun) return respond('aee.config.rollback', { ...plan, dryRun: true });
+        return respond('aee.config.rollback', applyRollback({ directory: context.cwd, transaction: to, ...flags }), ['rolled-back']);
       },
       render: renderJson,
     },
@@ -366,6 +373,7 @@ export function createDailyHandlers({ home, env }) {
     'config.snapshots.pin': {
       run: (request, context) => {
         if (context.dryRun) {
+          if (readGlobalMarker(path.join(context.cwd, '.aee')) !== null) return fail('conflict', 'This is a global harness sidecar; project snapshots are not changed in it', { code: 'global-sidecar' });
           const listed = /** @type {any} */ (listSnapshots({ directory: context.cwd }));
           const known = (listed.snapshots ?? []).some(t => t.id === request.arguments.id);
           if (!known) return fail('usage', 'Unknown transaction snapshot', { code: 'transaction-invalid' });
@@ -375,6 +383,29 @@ export function createDailyHandlers({ home, env }) {
       },
       render: renderJson,
     },
+    // INT-09D2.2: one exact protected AEE project snapshot. Unpin removes the pin only;
+    // unreadable, incomplete, evidence and recovery snapshots stay protected.
+    'config.snapshots.unpin': {
+      run: (request, context) => {
+        const input = snapshotUnpinInput(request, context);
+        if (context.dryRun) {
+          // Read-only: the existing listing validates and displays the exact resource; setPin is never called.
+          if (readGlobalMarker(path.join(context.cwd, '.aee')) !== null) return fail('conflict', 'This is a global harness sidecar; project snapshots are not changed in it', { code: 'global-sidecar' });
+          const listed = /** @type {any} */ (listSnapshots({ directory: context.cwd }));
+          if (listed.status === 'refused') return respond('aee.config.snapshots.unpin', { ...listed, dryRun: true });
+          const entry = (listed.snapshots ?? []).find(t => t.id === input.transaction);
+          if (!entry) return fail('usage', 'Unknown transaction snapshot', { code: 'transaction-invalid' });
+          const pinned = entry.reasons.includes('pinned');
+          const remaining = entry.reasons.filter(r => r !== 'pinned');
+          return ok(envelopeData('aee.config.snapshots.unpin', { status: pinned ? 'dry-run' : 'unchanged', dryRun: true, transaction: entry.id, pinned,
+            protectedAfter: remaining.length > 0, reasonsAfter: remaining }));
+        }
+        return respond('aee.config.snapshots.unpin', setPin(/** @type {any} */ (input)), ['unpinned', 'unchanged']);
+      },
+      render: renderJson,
+    },
+    // INT-09D2.2 recovery adapter, statically bound to the existing C recovery service.
+    'project.recover': createRecoveryHandler({ planRecovery, applyRecovery }),
     'config.snapshots.prune': {
       run: (_request, context) => {
         const plan = planPrune({ directory: context.cwd });

@@ -32,6 +32,19 @@ function projectBase(directory) {
 }
 const NOT_INSTALLED = () => refused('not-installed', 'An explicit absolute directory with an installed project sidecar is required');
 
+/**
+ * INT-09C.6D3: a sidecar carrying the global-scope marker (`harness install`) is a global
+ * harness sidecar, never a project. Transaction rollback, recovery and pin changes are
+ * refused before any plan is built; scope is never inferred and no marker is created.
+ * @param {string} base
+ */
+function globalScopeRefusal(base) {
+  try {
+    return lstatSync(join(base, '.aee', 'global-scope.json'), { throwIfNoEntry: false })
+      ? refused('global-sidecar', 'This is a global harness sidecar; project transactions are not planned or applied in it') : null;
+  } catch { return refused('unsafe-path', 'Sidecar not accessible'); }
+}
+
 /** Creation time encoded in the identifier (base36 milliseconds). @param {string} id */
 const createdAt = id => {
   const ms = parseInt(id.split('-')[0], 36);
@@ -195,7 +208,7 @@ function buildRollback(base, transaction) {
  */
 export function planRollback({ directory, transaction }) {
   const base = projectBase(directory);
-  return base ? buildRollback(base, transaction).plan : NOT_INSTALLED();
+  return base ? globalScopeRefusal(base) ?? buildRollback(base, transaction).plan : NOT_INSTALLED();
 }
 
 /**
@@ -207,6 +220,8 @@ export function planRollback({ directory, transaction }) {
 export function applyRollback(input) {
   const base = projectBase(input.directory);
   if (!base) return NOT_INSTALLED();
+  const scope = globalScopeRefusal(base);
+  if (scope) return scope;
   const { plan, internal } = buildRollback(base, input.transaction);
   if (plan.status !== 'ready') return plan;
   if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'State or snapshot changed since the plan; re-plan') };
@@ -247,7 +262,7 @@ function buildRecovery(base, transaction) {
  */
 export function planRecovery({ directory, transaction }) {
   const base = projectBase(directory);
-  return base ? buildRecovery(base, transaction).plan : NOT_INSTALLED();
+  return base ? globalScopeRefusal(base) ?? buildRecovery(base, transaction).plan : NOT_INSTALLED();
 }
 
 /**
@@ -274,6 +289,8 @@ function linkedRecoveries(home, id) {
 export function applyRecovery(input) {
   const base = projectBase(input.directory);
   if (!base) return NOT_INSTALLED();
+  const scope = globalScopeRefusal(base);
+  if (scope) return scope;
   const home = join(base, '.aee');
   const { plan, internal, read } = buildRecovery(base, input.transaction);
   if (plan.status !== 'ready') return plan;
@@ -338,6 +355,8 @@ function writeMetadata(home, name, expected, value, operation) {
 export function setPin({ directory, transaction, pinned, confirmed = false, consent }) {
   const base = projectBase(directory);
   if (!base) return NOT_INSTALLED();
+  const scope = globalScopeRefusal(base);
+  if (scope) return scope;
   const home = join(base, '.aee');
   const read = readJournal(home, transaction);
   // A journal-less directory (interrupted preparation) may be pinned as evidence; nothing else.

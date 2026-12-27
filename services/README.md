@@ -41,6 +41,10 @@ Reading rules:
 What the diagnostics never do:
 
 - write, spawn processes, contact a network or repair anything;
+- refresh quota observations. `quota.claude.freshness` reads the AEE status line
+  store and its activity record, and classifies them with the core
+  `claudeFreshness` (diagnostic default 15 min; missions apply their own policy).
+  It never generates activity;
 - probe the runtime. The SQLite/Effect capability is reported `unknown`; the
   legacy `python3 aee doctor` probes it;
 - verify managed-file integrity. It is reported `unknown`; that is `project validate`,
@@ -108,3 +112,52 @@ lifecycle as tracked asynchronous children. It also maps `--adopt` and
 list|pin|prune`, `rules diff` and `rules propose` to
 [`core/services/configuration.mjs`](../core/services/configuration.mjs) and the existing
 recovery and rules services. All configuration writes share one rc.1 writer.
+
+## Convergence adapters (INT-09C.6D3)
+
+- [`orchestration/index.mjs`](orchestration/index.mjs) wires `workflow run`
+  (programmatic engine, `context.signal`, handler-reported runner boundary) and
+  `mission freeze` (tracked mode of the native helper, commit candidates only) on the
+  INT-09D2.1 execution contract.
+- [`adoption/index.mjs`](adoption/index.mjs) wires `project recover`,
+  `config snapshots unpin` and native transaction rollback through the shared
+  [`cli/resource-contracts.mjs`](../cli/resource-contracts.mjs) (INT-09D2.2), bound to the
+  existing C recovery service.
+
+## Evidence (INT-09D3)
+
+[evidence](evidence/index.mjs) is a thin adapter over the existing records:
+
+- curated provenance: `qualification/*-provenance.json`, plus the
+  `qualification/provenance.json` components;
+- native mission records: `.aee/missions/<name>/`.
+
+It reuses `verifyBinding` and the canonical JSON form from
+`core/evidence-provenance.mjs` (the native closure fingerprint), and the bounded
+reader from diagnostics.
+
+Reading rules:
+
+- two fixed directories, one level deep, at most 200 missions;
+- record ids are validated, never used as paths;
+- report bodies are never loaded, only referenced by path and size;
+- each target is hashed at most once per operation;
+- the only subprocess is read-only `git` (`rev-parse`, `diff --name-only`, and for HEAD `diff-index --cached`, `diff-files`, `ls-files --others`), always with `-c core.fsmonitor=false`, which removes that execution path. This is not a general guarantee for arbitrary hostile repositories.
+
+Results:
+
+| Field | Values |
+| --- | --- |
+| Integrity | record present or malformed; target hashes checked; closure fingerprint `established` (internally consistent; not a keyed signature, so not proof of authenticity) or `mismatch`; candidate binding (`verifyBinding`) |
+| Applicability of a curated record | depends only on its own targets: `applicable`, `superseded` (a later record continues the `previousSha256` chain), `invalidated`, `missing-target`, `unknown` (unreadable or symlinked target, malformed record) |
+| Applicability of a mission | a verdict applies only to its gated commit (the binding captured at freeze, never today's resolution of a recorded name such as `HEAD`); the fingerprinted closure gates are authoritative (journal rows not attested by the closure → `unknown`); verifying HEAD inspects staged, unstaged and untracked changes (`workingTree`): a dirty or inconclusive working tree gives `applicable-commit-only`, never `applicable`; an inspection failure is `unknown`, never `clean`: `applicable`, `content-identical` (same tree under a new commit, for example a squash merge), `requalify` (bounded changed-path delta), `not-applicable` (closed as blocked or incomplete: historical only), `unknown` |
+
+Notes:
+
+- Gates on earlier candidates are labelled `superseded-candidate` and kept.
+- Cross-mission relationships are reported as not recorded (GOV-03 deferred).
+- `verify` without an id summarizes reusable, commit-only (working tree not covered), content-identical, superseded,
+  affected (with changed paths), missing, unresolved, requalify-candidate and
+  historical-only records, plus the mandatory controls, which reuse never
+  replaces.
+- Nothing is executed.

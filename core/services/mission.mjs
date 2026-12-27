@@ -121,10 +121,21 @@ export async function missionAdmit({ dir, phase, snapshot, directory, now, exec 
  * recorded by the native helper.
  * @param {{ dir: string, candidate?: string, base?: string, root?: string, admitValidation?: boolean, snapshot?: unknown, now?: number }} input
  */
-export async function missionFreeze({ dir, candidate, base, root, admitValidation, snapshot, now }) {
+export async function missionFreeze({ dir, candidate, base, root, admitValidation, snapshot, now, exec }) {
   try {
+    // INT-09C.6D3 tracked mode (`exec`): the validation snapshot is acquired by the caller's tracked
+    // child (same path as missionAdmit) and every helper child is handed to the supervisor.
+    // Called by the helper only after a ready candidate record. An interrupted acquisition leaves
+    // the candidate record without a validation decision; a failed one is a recorded refusal.
+    const acquireValidation = exec ? async () => {
+      const mission = await readMission(dir);
+      const acquired = await acquireSnapshot(mission.snapshotCommand, exec);
+      if (acquired.error === 'acquisition interrupted') throw new Error('validation acquisition interrupted after the candidate record; no admission recorded');
+      return acquired.snapshot ? { snapshot: acquired.snapshot } : { snapshot: null, observation: { acquisition: 'unavailable', error: acquired.error } };
+    } : undefined;
     const result = await freeze(dir, { ...(candidate ? { candidate } : {}), ...(base ? { base } : {}), ...(root ? { root } : {}),
-      ...(admitValidation !== undefined ? { admitValidation } : {}), ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}) });
+      ...(admitValidation !== undefined ? { admitValidation } : {}), ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}),
+      ...(acquireValidation ? { acquireValidation } : {}), ...(exec ? { exec } : {}) });
     const status = !result.ready ? 'refused' : result.admission && !result.admission.admit ? 'frozen-admission-refused' : 'frozen';
     return { status, candidate: result.candidate, ready: result.ready, structural: result.structural?.status ?? null, circular: result.circular,
       admission: result.admission ? { admit: result.admission.admit, reasons: result.admission.reasons } : null, errors: [] };
