@@ -41,7 +41,7 @@ function oracle(prevKey, state, countsKey, boundaryKey) {
   const first = oracleFirst(state, countsKey, boundaryKey);
   const prev = PREVIOUS[prevKey];
   if (!prev || !['unresolved', 'unobserved'].includes(prev.state)) return first;
-  if (['unresolved', 'unobserved'].includes(first)) return first;
+  if (['unresolved', 'unobserved'].includes(first)) return prev.state === 'unresolved' || first === 'unresolved' ? 'unresolved' : 'unobserved'; // strongest kept
   const resolves = first === 'confirmed' && countsKey === 'complete' && prev.boundary && BOUNDARY[boundaryKey] === prev.boundary;
   return resolves ? 'confirmed' : prev.state;
 }
@@ -113,4 +113,38 @@ test('R2 end to end: zero counts, not-applicable and uncovered boundaries never 
   assert.deepEqual([c.descendants.state, c.termination, c.reconciliation.required, c.descendants.source], ['confirmed', 'confirmed', false, 'handler-reported']);
   c = await stopWith([{ descendants: { state: 'not-applicable' } }]); // legitimate initial not-applicable, no boundary
   assert.deepEqual([c.descendants.state, c.termination], ['not-applicable', 'confirmed']);
+});
+
+// R2 correction: uncertainty accumulates across sequences of three or more reports.
+const seq = reports => reports.reduce((prev, r) => transitionEvidence(prev, report(...r)), null);
+test('R2 correction: intermediate uncertain reports never reset carried boundaries or tracked floor', () => {
+  const C1 = { tracked: 1, confirmed: 1, unresolved: 0 };
+  const cases = {
+    'boundary switch': [['unresolved', undefined, 'runner'], ['unobserved', undefined, 'app-server'], ['confirmed', C1, 'app-server']],
+    'boundary aliasing with counts': [['unresolved', { tracked: 5, confirmed: 0, unresolved: 5 }, 'A'], ['unresolved', undefined, 'B'], ['confirmed', C1, 'B']],
+    'count lowering': [['unresolved', { tracked: 5, confirmed: 0, unresolved: 5 }, 'runner'], ['unresolved', { tracked: 1, confirmed: 0, unresolved: 1 }, 'runner'], ['confirmed', C1, 'runner']],
+    'count laundering without counts': [['unresolved', { tracked: 5, confirmed: 0, unresolved: 5 }, 'A'], ['unobserved', undefined, 'A'], ['confirmed', C1, 'A']],
+    'null boundary laundering': [['unobserved', undefined, undefined], ['unobserved', undefined, 'x'], ['confirmed', C1, 'x']],
+  };
+  for (const [name, reports] of Object.entries(cases)) {
+    const d = seq(reports);
+    assert.ok(['unresolved', 'unobserved'].includes(d.state), `${name}: ${d.state}`);
+  }
+  // Strongest state is kept; unresolved is never weakened to unobserved by a later report.
+  assert.equal(seq([['unresolved', undefined, 'A'], ['unobserved', undefined, 'A']]).state, 'unresolved');
+  // Legitimate resolution of the carried boundary at the carried floor.
+  const ok5 = seq([['unresolved', { tracked: 5, confirmed: 0, unresolved: 5 }, 'A'], ['unobserved', undefined, 'A'], ['confirmed', { tracked: 5, confirmed: 5, unresolved: 0 }, 'A']]);
+  assert.equal(ok5.state, 'confirmed');
+});
+
+test('R2 correction: a required reconciliation is never suppressed by a later report', async () => {
+  const c = await stopWith([
+    { descendants: { state: 'confirmed', boundary: 'A', runnerManaged: { tracked: 1, confirmed: 1, unresolved: 0 } }, reconcile: { required: true, command: 'aee session reconcile PLAN.json --mission m1 --failed', reason: 'recorded side effects' } },
+    { descendants: { state: 'confirmed', boundary: 'A', runnerManaged: { tracked: 1, confirmed: 1, unresolved: 0 } } },
+  ]);
+  assert.deepEqual([c.termination, c.reconciliation.required, c.reconciliation.command], ['confirmed', true, 'aee session reconcile PLAN.json --mission m1 --failed']);
+  // End to end: the R2 multi-report bypasses keep reconciliation mandatory.
+  const e = await stopWith([{ descendants: { state: 'unresolved', boundary: 'A', runnerManaged: { tracked: 5, confirmed: 0, unresolved: 5 } } },
+    { descendants: { state: 'unresolved', boundary: 'B' } }, { descendants: { state: 'confirmed', boundary: 'B', runnerManaged: { tracked: 1, confirmed: 1, unresolved: 0 } } }], { trackChild: true });
+  assert.deepEqual([e.descendants.state, e.termination, e.reconciliation.required], ['unresolved', 'unresolved', true]);
 });

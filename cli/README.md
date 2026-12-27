@@ -278,6 +278,10 @@ How descendant evidence is gathered:
   - it covers the same named boundary;
   - it tracks at least as many executions as the previous report.
 
+  Uncertainty accumulates. Successive uncertain reports merge their boundaries,
+  keep the highest tracked count and keep the strongest state; several
+  boundaries, or an unnamed one, can never be resolved. A required
+  reconciliation stays required.
   None of the following erases established uncertainty: `not-applicable`;
   absent, zero, partial or invalid counts; a different or missing boundary.
   A first report is validated on its own: zero counts establish nothing, and a

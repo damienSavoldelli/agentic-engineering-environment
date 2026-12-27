@@ -45,19 +45,31 @@ export function validateExecutionEvidence(evidence) {
 export const fullyConfirmed = rm => Boolean(rm) && rm.tracked > 0 && rm.confirmed === rm.tracked && rm.unresolved === 0;
 const UNCERTAIN = ['unresolved', 'unobserved'];
 
+/** Accumulated uncertainty of a report: carried boundaries (null = unnamed, never resolvable) and tracked floor. */
+const carryOf = d => d.uncertainty ?? { boundaries: [d.boundary ?? null], trackedFloor: d.runnerManaged?.tracked ?? 0 };
+
 /**
- * Single transition rule for successive descendant reports (INT-09D2.1-R2). Once evidence is uncertain
- * (unresolved/unobserved), only a `confirmed` report with fully confirmed, strictly positive counts that cover the
- * same named boundary (and at least the previously tracked count) may resolve it. Anything else — not-applicable,
- * absent, zero, partial or invalid counts, another or missing boundary — keeps the previous uncertainty.
- * A first report, or one following resolved evidence, is taken as validated.
+ * Single transition rule for successive descendant reports (INT-09D2.1-R2). Uncertainty accumulates and never
+ * resets: successive unresolved/unobserved reports merge their boundaries and keep the highest tracked count, and the
+ * strongest state (unresolved over unobserved). Only a `confirmed` report with fully confirmed, strictly positive
+ * counts that covers the single carried, named boundary and at least the carried tracked floor resolves it.
+ * Anything else — not-applicable, absent, zero, partial or invalid counts, another, missing or several boundaries —
+ * keeps the uncertainty. A first report, or one following resolved evidence, is taken as validated.
+ * @returns the effective descendants (uncertain ones carry `uncertainty: { boundaries, trackedFloor }`)
  */
 export function transitionEvidence(previous, next) {
-  if (!previous || !UNCERTAIN.includes(previous.state)) return next;
-  if (UNCERTAIN.includes(next.state)) return next;
-  const covers = next.state === 'confirmed' && fullyConfirmed(next.runnerManaged) && previous.boundary !== null && next.boundary === previous.boundary
-    && (!previous.runnerManaged || next.runnerManaged.tracked >= previous.runnerManaged.tracked);
-  return covers ? next : { ...previous, reason: `resolution rejected: insufficient evidence for boundary ${previous.boundary ?? '(unnamed)'}` };
+  const uncertain = d => Boolean(d) && UNCERTAIN.includes(d.state);
+  if (!uncertain(previous)) return uncertain(next) ? { ...next, uncertainty: carryOf(next) } : next;
+  const carried = carryOf(previous);
+  if (uncertain(next)) {
+    const incoming = carryOf(next);
+    return { ...next, state: previous.state === 'unresolved' || next.state === 'unresolved' ? 'unresolved' : 'unobserved',
+      uncertainty: { boundaries: [...new Set([...carried.boundaries, ...incoming.boundaries])], trackedFloor: Math.max(carried.trackedFloor, incoming.trackedFloor) } };
+  }
+  const [only] = carried.boundaries;
+  const covers = next.state === 'confirmed' && fullyConfirmed(next.runnerManaged) && carried.boundaries.length === 1 && only !== null
+    && next.boundary === only && next.runnerManaged.tracked >= carried.trackedFloor;
+  return covers ? next : { ...previous, reason: `resolution rejected: insufficient evidence for ${carried.boundaries.map(b => b ?? '(unnamed)').join(', ')}` };
 }
 
 /**
@@ -259,7 +271,11 @@ export async function runCli(argv, deps) {
         const v = validateExecutionEvidence(evidence);
         if (!v) return false;
         // One transition rule: uncertainty is only cleared by covering, fully confirmed, positive evidence.
-        reported = { ...v, descendants: transitionEvidence(reported?.descendants ?? null, v.descendants), afterStop: Boolean(stop) };
+        // Reconciliation is monotonic: once required it stays required (an earlier command is kept unless replaced).
+        const reconcile = reported?.reconcile?.required
+          ? { ...reported.reconcile, ...(v.reconcile?.required && v.reconcile.command ? { command: v.reconcile.command, reason: v.reconcile.reason } : {}), required: true }
+          : v.reconcile;
+        reported = { ...v, reconcile, descendants: transitionEvidence(reported?.descendants ?? null, v.descendants), afterStop: Boolean(stop) };
         return true;
       },
     });
