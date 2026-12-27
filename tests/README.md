@@ -195,3 +195,14 @@ manual provenance, missing Node, integrity refusal, delegated PID/SIGTERM handli
 and disposable Claude statusline
 registration/relocation with consent. No provider, real global installation or live
 mission is exercised. Existing A–D test evidence is reused outside the affected scope.
+
+`node --test tests/cli-foundation.test.mjs` checks the INT-09D0 CLI foundation with
+synthetic registries and spy handlers:
+
+- registry integrity and rejection of malformed definitions;
+- parsing, help, gates, consent targets, `--root` and dry-run;
+- JSON envelope purity and exit-code mapping;
+- facade routing that leaves legacy forms unchanged;
+- drift between the legacy option inventory and the existing parsers.
+
+No provider, LLM or network is involved.
