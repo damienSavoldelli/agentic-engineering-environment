@@ -59,9 +59,12 @@ export function ok(data, extra = {}) {
   return { ok: true, data, warnings: extra.warnings ?? [], next: extra.next ?? [], error: null };
 }
 
-/** Failed service result. */
-export function fail(code, message, details = {}, next = [], warnings = []) {
-  return { ok: false, data: null, warnings, next, error: { code: ERROR_CODES.includes(code) ? code : 'failed', message, details } };
+/**
+ * Failed service result. `data` (optional, with kind/version) carries a diagnostic report whose
+ * outcome is a failure, e.g. `doctor` with failed checks; it is additive to the aee.cli/v1 envelope.
+ */
+export function fail(code, message, details = {}, next = [], warnings = [], data = null) {
+  return { ok: false, data, warnings, next, error: { code: ERROR_CODES.includes(code) ? code : 'failed', message, details } };
 }
 
 /** Explicit unknown value: never represent an unmeasured quantity as zero. */
@@ -71,6 +74,7 @@ export function unknown(reason) {
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const nextValid = n => Array.isArray(n) && n.every(x => isObject(x) && typeof x.command === 'string' && typeof x.reason === 'string');
+const dataValid = d => isObject(d) && typeof d.kind === 'string' && Number.isInteger(d.version);
 
 /** Validate a handler's return value; a contract violation is an operational failure. */
 export function normalizeResult(result) {
@@ -78,32 +82,79 @@ export function normalizeResult(result) {
   const warnings = Array.isArray(result.warnings) && result.warnings.every(w => typeof w === 'string') ? result.warnings : null;
   if (!warnings || !nextValid(result.next ?? [])) return fail('failed', 'handler returned invalid warnings or next actions');
   if (result.ok) {
-    const d = result.data;
-    if (!isObject(d) || typeof d.kind !== 'string' || !Number.isInteger(d.version) || result.error) return fail('failed', 'handler returned data without kind/version');
-    return { ok: true, data: d, warnings, next: result.next ?? [], error: null };
+    if (!dataValid(result.data) || result.error) return fail('failed', 'handler returned data without kind/version');
+    return { ok: true, data: result.data, warnings, next: result.next ?? [], error: null };
   }
   const e = result.error;
   if (!isObject(e) || !ERROR_CODES.includes(e.code) || typeof e.message !== 'string') return fail('failed', 'handler returned an invalid error');
-  return { ok: false, data: null, warnings, next: result.next ?? [], error: { code: e.code, message: e.message, details: isObject(e.details) ? e.details : {} } };
+  if (result.data != null && !dataValid(result.data)) return fail('failed', 'handler returned failure data without kind/version');
+  return { ok: false, data: result.data ?? null, warnings, next: result.next ?? [], error: { code: e.code, message: e.message, details: isObject(e.details) ? e.details : {} } };
 }
 
-// Exact credential-like key names only (e.g. `token`, `apiKey`, `accessToken`); measurement keys such as
-// `inputTokens`/`maxTokens` and status objects such as `authorization: {status}` are never masked.
-const SENSITIVE = /^(token|(access|refresh|id|auth|bearer|session)[-_]?token|secret|client[-_]?secret|password|passwd|credentials?|api[-_]?key|private[-_]?key|cookie|set[-_]?cookie)$/i;
-const SECRET_TEXT = /\b(token|secret|password|passwd|api[-_]?key|authorization)(\s*[=:]\s*|\s+)(bearer\s+)?[^\s'",;]+/gi;
+// ---------------------------------------------------------------------------------------------
+// Redaction (defense in depth; services must still never return secrets).
+// Guarantees: every string written by the CLI (stdout result, JSON envelope including nested error
+// details, warnings, next, stderr diagnostics, verbose/debug output) passes through redactText; values
+// under secret-bearing keys are masked whatever their shape. Limitations: pattern-based, not universal
+// secret detection; an unlabeled secret with no known shape in free text is not recognized.
 
-/** Mask credential-like assignments in free text (stack traces, diagnostics). */
+// Secret-bearing key words, matched against the last word(s) of a key split on case, `_`, `-`, `.`.
+// `inputTokens`, `maxTokens`, `tokenCount`, `authorizationStatus` are not secret-bearing.
+const SECRET_LAST = new Set(['token', 'secret', 'password', 'passwd', 'passphrase', 'pwd', 'credential', 'credentials',
+  'cookie', 'authorization', 'auth', 'bearer', 'signature', 'apikey', 'privatekey', 'secretkey', 'accesskey', 'clientsecret',
+  'sessionkey', 'sessionid', 'dsn', 'connectionstring']);
+
+function keyWords(key) {
+  return String(key).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** True when a key name labels a secret-bearing value. */
+export function sensitiveKey(key) {
+  const w = keyWords(key);
+  if (!w.length) return false;
+  const last = w[w.length - 1];
+  const pair = w.length > 1 ? w[w.length - 2] + last : '';
+  return SECRET_LAST.has(last) || SECRET_LAST.has(pair) || (last === 'key' && ['api', 'private', 'secret', 'access', 'signing', 'encryption'].includes(w[w.length - 2] ?? ''));
+}
+
+const KEY_NAME = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|passphrase|pwd|credentials?|cookie|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|client[-_]?secret|signature|dsn)`;
+const TEXT_RULES = [
+  // PEM private key blocks.
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted private key]'],
+  // HTTP authorization schemes.
+  [/\b(Bearer|Basic|Token|Digest)\s+[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
+  // URL userinfo passwords: scheme://user:pass@host
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s@/]+@/gi, '$1:[redacted]@'],
+  // Labelled assignments: key=value, key: value, "key": "value" (separator required; prose untouched).
+  // `authorization` labels are covered by the scheme rule above (prose like "authorization: required" stays).
+  [new RegExp(String.raw`(["']?\b${KEY_NAME}["']?\s*[:=]\s*)(?!(?:(?:Bearer|Basic|Token|Digest)\s+)?\[redacted)(?:"[^"]*"|'[^']*'|(?:(?:Bearer|Basic|Token)\s+)?[^\s,;"'}\]]+)`, 'gi'), '$1[redacted]'],
+  // Well-known credential shapes.
+  [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
+  // JSON Web Tokens.
+  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[redacted]'],
+];
+
+/** Mask credential-like content in free text (errors, diagnostics, stack traces, rendered output). */
 export function redactText(text) {
-  return String(text).replace(SECRET_TEXT, (_, key, sep) => `${key}${sep}[redacted]`);
+  let out = String(text);
+  for (const [re, replacement] of TEXT_RULES) out = out.replace(re, replacement);
+  return out;
 }
 
-/** Defense in depth: services must not return secrets; credential-like string values are masked anyway. */
+/** Recursively redact a structured value: secret-bearing keys are masked, every string is text-redacted. */
 export function redact(value, depth = 0) {
   if (depth > 32) return '[truncated]';
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return redactText(value);
   if (Array.isArray(value)) return value.map(v => redact(v, depth + 1));
   if (isObject(value)) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SENSITIVE.test(k) && typeof v === 'string' ? '[redacted]' : redact(v, depth + 1)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => {
+      if (sensitiveKey(k) && v !== null && typeof v !== 'boolean') {
+        if (typeof v !== 'object') return [k, '[redacted]'];
+        // Status objects stay visible; their own leaves are still checked.
+        return [k, Array.isArray(v) ? v.map(() => '[redacted]') : redact(v, depth + 1)];
+      }
+      return [redactText(k), redact(v, depth + 1)];
+    }));
   }
   return value;
 }
@@ -116,7 +167,7 @@ export function envelope(command, result) {
   const exitCode = result.ok ? EXIT.success : exitCodeFor(result.error);
   return redact({
     schema: ENVELOPE_SCHEMA, command, ok: result.ok, exitCode,
-    data: result.ok ? result.data : null,
+    data: result.data ?? null,
     warnings: result.warnings ?? [], next: result.next ?? [],
     error: result.ok ? null : result.error,
   });

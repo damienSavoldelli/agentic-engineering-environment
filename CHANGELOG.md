@@ -6,6 +6,12 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09D1: consistent output redaction (structured envelope plus text patterns
+  on every stdout and stderr path), duplicate-key rejection for the CLI registry,
+  and read-only canonical `status`, `doctor` and
+  `permissions show|check|diff|explain` [diagnostics](services/README.md).
+  Nothing is written, spawned or sent over the network.
+
 - INT-09D0: [CLI foundation](cli/README.md). A JSON command registry with strict
   validation, a registry-driven parser and dispatcher, contextual help, the
   `aee.cli/v1` envelope, exit-code mapping and gate classification for every

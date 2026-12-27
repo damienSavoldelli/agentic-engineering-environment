@@ -395,3 +395,17 @@ and the legacy option inventory. Tests:
     `config`, `mission`, `session`, `quota`, …) and bare `aee`. Their canonical
     meanings are reachable through `node cli/aee.mjs` until INT-09C/D switch the
     alias phase.
+
+### INT-09D1 additions
+
+- **Implemented.** `status`, `doctor` and `permissions show|check|diff|explain`
+  ([services](../services/README.md)). `permissions explain` accepts a
+  multi-word action, up to 4 tokens. `permissions propose` remains planned.
+- **Failures with data.** A failure envelope may carry `data` when the result is
+  a diagnostic report. `doctor` or `permissions check` with a failed check exits
+  1, with `error.code` `failed`.
+- **Output redaction.** All output is redacted by key and by text pattern. The
+  guarantees and limitations are documented in the
+  [CLI README](../cli/README.md#output-redaction-int-09d1).
+- **Registry integrity.** Duplicate JSON object keys at any depth, and malformed
+  JSON, fail registry loading (exit 4).

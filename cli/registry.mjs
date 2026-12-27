@@ -262,15 +262,68 @@ function deepFreeze(value) {
   return value;
 }
 
-/** Load and validate the shipped registry. @param {{ path?: string, handlers?: Record<string, unknown> }} [opts] */
-export function loadRegistry(opts = {}) {
+/**
+ * Duplicate object keys at any depth, as JSON paths. JSON.parse keeps only the last duplicate,
+ * so a silently overwritten definition would otherwise pass validation. Input must be valid JSON.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function duplicateKeys(text) {
+  const found = [];
+  const stack = []; // {type: 'object'|'array', keys?: Set<string>, path: string, index?: number, expectKey?: boolean, key?: string}
+  const pathOf = () => {
+    const top = stack[stack.length - 1];
+    return top ? (top.type === 'object' ? `${top.path}.${top.key}` : `${top.path}[${top.index}]`) : '$';
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const top = stack[stack.length - 1];
+    if (ch === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (top?.type === 'object' && top.expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1));
+        if (top.keys.has(key)) found.push(`${top.path}.${key}`);
+        top.keys.add(key);
+        top.key = key;
+        top.expectKey = false;
+      }
+      i = j;
+    } else if (ch === '{' || ch === '[') {
+      const path = pathOf();
+      stack.push(ch === '{' ? { type: 'object', keys: new Set(), path, expectKey: true, key: '' } : { type: 'array', path, index: 0 });
+    } else if (ch === '}' || ch === ']') {
+      stack.pop();
+    } else if (ch === ',' && top) {
+      if (top.type === 'object') top.expectKey = true;
+      else top.index++;
+    }
+  }
+  return found;
+}
+
+/** Strict registry JSON: syntax errors and duplicate keys fail closed. @param {string} text */
+export function parseRegistryText(text) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync(opts.path ?? REGISTRY_PATH, 'utf8'));
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new RegistryError([`malformed registry JSON (${error.message})`]);
+  }
+  const duplicates = duplicateKeys(text);
+  if (duplicates.length) throw new RegistryError(duplicates.map(p => `duplicate key ${p}`));
+  return raw;
+}
+
+/** Load and validate the shipped registry. @param {{ path?: string, handlers?: Record<string, unknown> }} [opts] */
+export function loadRegistry(opts = {}) {
+  let text;
+  try {
+    text = readFileSync(opts.path ?? REGISTRY_PATH, 'utf8');
   } catch (error) {
     throw new RegistryError([`cannot read registry (${error.message})`]);
   }
-  return validateRegistry(raw, opts);
+  return validateRegistry(parseRegistryText(text), opts);
 }
 
 /** Non-hidden actions under a prefix (help, suggestions, completion). */

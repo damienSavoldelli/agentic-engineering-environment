@@ -17,7 +17,7 @@ change. Every other input, including invalid input, keeps its legacy behavior.
 | [run.mjs](run.mjs) | Dispatcher, gate enforcement, `-C`/`--root` resolution and output (one result on stdout) |
 | [result.mjs](result.mjs) | Service result shape, `CliError`, exit-code mapping, `aee.cli/v1` envelope and redaction |
 | [help.mjs](help.mjs) | Root, group and action help generated from registry metadata |
-| [handlers.mjs](handlers.mjs) | The trusted handler table (static imports only) |
+| [handlers.mjs](handlers.mjs) | The trusted handler table: static imports only, built by `createHandlers({home, env, managedPaths})` so tests can inject synthetic roots |
 | [aee.mjs](aee.mjs) | Process entry: streams, TTY detection, signal → `AbortSignal` |
 
 ## Dispatch order
@@ -94,3 +94,53 @@ Not yet implemented (INT-09D work):
 - completion scripts (D0 provides only `completionModel`);
 - generated reference docs and the drift check;
 - NDJSON events, color and deprecation notices.
+
+## Output redaction (INT-09D1)
+
+Covered output paths. Every byte the CLI writes passes through redaction:
+
+- the JSON envelope, redacted structurally, including nested `error.details`,
+  `warnings` and `next`;
+- human stdout;
+- every stderr line: errors, suggestions, warnings, `next`, `-v…-vvv` diagnostics,
+  `--debug` stack traces.
+
+Two layers apply:
+
+1. **Keys.** A key is secret-bearing when its last word or words match a
+   secret-bearing term. The key is split on case, `_`, `-` and `.`. Matching
+   terms include:
+   - `token`, `secret`, `password`, `passphrase`;
+   - `credential(s)`, `cookie`, `authorization`, `auth`, `bearer`, `signature`;
+   - `api key`, `private key`, `secret key`, `access key`, `client secret`;
+   - `session id/key`, `dsn`, `connection string`.
+
+   A primitive value under such a key is masked. An object under such a key is
+   still traversed, so status objects such as `authorization: {status}` stay
+   visible. Measurement keys are not masked: `inputTokens`, `maxTokens`,
+   `tokenCount`.
+2. **Text.** Applied to every string:
+   - PEM private key blocks;
+   - `Bearer|Basic|Token|Digest <value>`;
+   - URL userinfo passwords;
+   - labelled assignments (`key=value`, `key: value`, `"key": "value"`, which
+     need a separator, so prose such as "invalid session token format" is kept);
+   - well-known token shapes (`sk-…`, `ghp_…`, `github_pat_…`, `xox?-…`,
+     `glpat-…`, `AKIA…`, `AIza…`);
+   - JWTs.
+
+Limitations:
+
+- This is pattern-based defense in depth, not universal secret detection.
+- An unlabeled secret with no known shape in free text is not recognized.
+- A value labelled with a secret-bearing word (for example `token: missing`) is
+  masked even when it is harmless.
+- Services remain responsible for never returning secrets.
+
+## Failure results with data (INT-09D1)
+
+`fail(code, message, details, next, warnings, data)` may carry a report (with
+`kind` and `version`) whose outcome is a failure. Example: `doctor` or
+`permissions check` with failed checks exits 1 with `data` populated and
+`error.code` `failed`. This is additive to `aee.cli/v1`. In human mode the
+report is rendered on stdout as well.

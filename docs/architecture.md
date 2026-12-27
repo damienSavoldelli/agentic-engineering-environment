@@ -17,6 +17,7 @@ concrete native adapters without a speculative universal abstraction.
 | Observability and AI FinOps | Sanitized measurement and resource accounting | `observability/` |
 | Extensions | Optional capabilities with explicit prerequisites | `extensions/` |
 | Operations | Offline project-local lifecycle, distribution inventory and repository checks | `scripts/` |
+| CLI and application services | Registry-driven canonical CLI and adapter-neutral services | `cli/`, `services/` |
 | Learning and verification | Sanitized examples, tests and scoped qualification evidence | `examples/`, `tests/`, `qualification/` |
 | Human documentation | Guides, decisions and selective translations | `docs/` |
 

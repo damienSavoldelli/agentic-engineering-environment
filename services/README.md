@@ -1,0 +1,50 @@
+# Application services
+
+Services shared by the CLI and the future SDK/MCP adapters (ADR 0005, decision 2).
+They take explicit inputs and return plain data. They never parse argv, print,
+prompt, read `process.env` directly, or exit. The CLI wires them through the
+trusted handler table in [cli/handlers.mjs](../cli/handlers.mjs).
+
+## Diagnostics (INT-09D1)
+
+[inspect.mjs](diagnostics/inspect.mjs) gathers local evidence once and reads only
+these files:
+
+- `-C/.aee/{manifest,config}.json`
+- Claude Code settings:
+  - managed (macOS and Linux paths)
+  - `-C/.claude/settings.local.json`
+  - `-C/.claude/settings.json`
+  - `<root>/settings.json`, where the root is `$CLAUDE_CONFIG_DIR` or `~/.claude`
+- `<root>/config.toml`, where the root is `$CODEX_HOME` or `~/.codex`
+- the global AEE sidecar manifests under each harness root
+- package metadata under an explicit `--sdk-root`
+
+Reading rules:
+
+- Files are bounded to 1 MiB.
+- Symbolic links are reported, never followed.
+- Settings are reduced to a safe projection: permission mode and rules, hook
+  counts, AEE ownership, the sandbox flag and the `statusLine` ownership.
+- `env`, MCP servers, hook commands and unrecognized values are never output.
+- Codex keys are read by a top-level line scan, not by a TOML parser.
+
+[index.mjs](diagnostics/index.mjs) builds `status`, `doctor` and the read-only
+`permissions show|check|diff|explain` results from that evidence.
+
+What the diagnostics never do:
+
+- write, spawn processes, contact a network or repair anything;
+- probe the runtime. The SQLite/Effect capability is reported `unknown`; the
+  legacy `python3 aee doctor` probes it;
+- verify managed-file integrity. It is reported `unknown`; that is `project validate`,
+  owned by INT-09C.
+
+How results are reported:
+
+- Registration, activation (`enabled`) and qualification are separate fields.
+- When there is no evidence, the value is `unknown`, never `no`.
+- Qualification only points to the scoped record in `qualification/`. It is not
+  a claim of maturity.
+- Permission results describe the configuration. They are not proof that a
+  control is effective, and harness defaults that are not set are not evaluated.

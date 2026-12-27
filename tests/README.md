@@ -206,3 +206,13 @@ synthetic registries and spy handlers:
 - drift between the legacy option inventory and the existing parsers.
 
 No provider, LLM or network is involved.
+
+`node --test tests/cli-diagnostics.test.mjs` checks INT-09D1 with synthetic
+secrets and synthetic home and project roots:
+
+- redaction on every output path;
+- duplicate-key and malformed-registry rejection;
+- status capability states;
+- doctor and permissions outcomes and exit codes;
+- read-only behavior (the file tree is unchanged after each command);
+- no subprocess, write or network use in the diagnostics services.
