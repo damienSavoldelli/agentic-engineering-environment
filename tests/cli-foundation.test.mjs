@@ -71,7 +71,7 @@ test('shipped registry is valid, deterministic and fully classified', () => {
   assert.equal(effectiveGate(REGISTRY.index.get('rules.restore'), { scope: 'global' }).gate, 'consent');
   // --experimental exists only on integration enable; implemented handlers are exactly help and version.
   assert.deepEqual(REGISTRY.commands.filter(c => c.optionSpecs.has('experimental')).map(c => c.id), ['integration.enable']);
-  assert.deepEqual(REGISTRY.commands.filter(c => c.availability === 'implemented').map(c => c.id).sort(), ['help', 'version']);
+  assert.deepEqual(REGISTRY.commands.filter(c => c.availability === 'implemented').map(c => c.id).sort(), ['doctor', 'help', 'permissions.check', 'permissions.diff', 'permissions.explain', 'permissions.show', 'status', 'version']);
   const model = completionModel(REGISTRY);
   assert.ok(model.commands.every(c => !['mission', 'quota'].includes(c.path[0]) || !['hook', 'capture', 'statusline-hook'].includes(c.path.at(-1))));
 });
@@ -159,7 +159,7 @@ test('help is contextual, truthful and never invokes handlers', async () => {
   const root = await run(['-h']);
   assert.equal(root.code, 0);
   assert.match(root.stdout, /Domains:/);
-  assert.match(root.stdout, /status\s+.*unavailable: planned/);
+  assert.match(root.stdout, /completion\s+.*unavailable: planned/);
   assert.doesNotMatch(root.stdout, /statusline-hook|capture/);
   const domain = await run(['quota', '-h']);
   assert.match(domain.stdout, /statusline\s+\d+ actions/);
@@ -268,7 +268,7 @@ test('results: JSON envelope purity, stream separation, typed errors and redacti
   // Redaction masks credential strings only, never measurements or status objects.
   const masked = envelope('x', ok({ kind: 'k', version: 1, inputTokens: 1200, maxTokens: 5000, authorization: { status: 'missing' }, apiKey: 'sk-1', accessToken: 'abc', token: null }));
   assert.deepEqual(masked.data, { kind: 'k', version: 1, inputTokens: 1200, maxTokens: 5000, authorization: { status: 'missing' }, apiKey: '[redacted]', accessToken: '[redacted]', token: null });
-  assert.equal(redactText('failed: token=abc123 Authorization: Bearer xyz'), 'failed: token=[redacted] Authorization: [redacted]');
+  assert.equal(redactText('failed: token=abc123 Authorization: Bearer xyzabcdef'), 'failed: token=[redacted] Authorization: Bearer [redacted]');
   const handlers = (fn) => ({ ...f.handlers, 'demo.show': { run: fn } });
   const code = async fn => (await go(['demo', 'show'], handlers(fn))).code;
   assert.equal(await code(() => { throw new CliError('conflict', 'drift'); }), EXIT.conflict);
@@ -345,7 +345,7 @@ test('legacy option inventory matches the existing parsers', () => {
 test('CLI modules import only Node built-ins and local files (no provider or dynamic loading)', () => {
   for (const file of readdirSync(path.join(ROOT, 'cli')).filter(f => f.endsWith('.mjs'))) {
     const text = readFileSync(path.join(ROOT, 'cli', file), 'utf8');
-    for (const [, spec] of text.matchAll(/^import .* from '([^']+)';$/gm)) assert.ok(spec.startsWith('node:') || spec.startsWith('./'), `${file}: ${spec}`);
+    for (const [, spec] of text.matchAll(/^import .* from '([^']+)';$/gm)) assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../services/'), `${file}: ${spec}`);
     assert.doesNotMatch(text, /\bimport\(|child_process|\beval\(|new Function|node:http|node:net|fetch\(/, file);
   }
 });

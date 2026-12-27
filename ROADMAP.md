@@ -273,6 +273,11 @@ Still open:
 - the INT-09C registration and rollback reservations;
 - the INT-09D deadline-precedence reservation.
 
+INT-09D1 (security, integrity and diagnostics): resolves the D0 follow-ups for
+JSON and sensitive-key redaction and for duplicate registry keys. It also adds
+read-only `status`, `doctor` and `permissions` diagnostics. Handler interruption
+enforcement remains INT-09D signal/deadline work.
+
 ### INT-09C contract — Daily adoption & project integration
 
 - Owns: registry entries (including help text, examples, legacy aliases) and

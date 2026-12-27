@@ -17,7 +17,7 @@ change. Every other input, including invalid input, keeps its legacy behavior.
 | [run.mjs](run.mjs) | Dispatcher, gate enforcement, `-C`/`--root` resolution and output (one result on stdout) |
 | [result.mjs](result.mjs) | Service result shape, `CliError`, exit-code mapping, `aee.cli/v1` envelope and redaction |
 | [help.mjs](help.mjs) | Root, group and action help generated from registry metadata |
-| [handlers.mjs](handlers.mjs) | The trusted handler table (static imports only) |
+| [handlers.mjs](handlers.mjs) | The trusted handler table: static imports only, built by `createHandlers({home, env, managedPaths})` so tests can inject synthetic roots |
 | [aee.mjs](aee.mjs) | Process entry: streams, TTY detection, signal → `AbortSignal` |
 
 ## Dispatch order
@@ -94,3 +94,72 @@ Not yet implemented (INT-09D work):
 - completion scripts (D0 provides only `completionModel`);
 - generated reference docs and the drift check;
 - NDJSON events, color and deprecation notices.
+
+## Output redaction (INT-09D1)
+
+Covered output paths. Everything `runCli` and the entry point's early failures write passes through redaction:
+
+- the JSON envelope, redacted structurally, including nested `error.details`,
+  `warnings` and `next`;
+- human stdout;
+- every stderr line: errors, suggestions, warnings, `next`, `-v…-vvv` diagnostics,
+  `--debug` stack traces.
+
+Two layers apply:
+
+1. **Keys.** A key is secret-bearing when its last word or words match a
+   secret-bearing term. The key is split on case, `_`, `-` and `.`. Matching
+   terms include:
+   - `token`, `secret`, `password`, `passphrase`;
+   - `credential(s)`, `cookie`, `authorization`, `auth`, `bearer`, `signature`;
+   - `api key`, `private key`, `secret key`, `access key`, `client secret`;
+   - `session id/key`, `dsn`, `connection string`.
+
+   The list also includes:
+   - adjacent pairs such as `authHeader`, `privateKeyPem`, `refreshTokens` and
+     `apiKeys`;
+   - `<word>_KEY` names. Plain names such as `sortKey` and `primaryKey` are
+     excluded.
+   - `pass` and `pat` count only in separator-delimited compounds (`DB_PASS`,
+     `GITHUB_PAT`). They never count alone (the `pass` diagnostic counter stays
+     visible) or in camelCase counters (`testsPass`).
+
+   Under such a key, every string or number leaf is masked at any depth. Only
+   explicit status fields stay visible (`status`, `state`, `present`,
+   `configured`, `available`, `reason`, `source`, `kind`, `version`, `scope`,
+   `updatedAt`, `expiresAt`), so `authorization: {status: "missing"}` is still
+   readable. Measurement keys are never secret-bearing: plural counts
+   (`inputTokens`, `cachedTokens`), `tokenCount`, and singular limits
+   (`maxToken`, `minToken`). Other qualified singular keys stay secret-bearing
+   (`cachedToken`, `usageToken`, `inputPassword`).
+2. **Text.** Applied to every string:
+   - PEM private key blocks;
+   - `Bearer|Basic|Token|Digest <value>`;
+   - URL userinfo passwords;
+   - labelled assignments (`key=value`, `key: value`, `"key": "value"`, with
+     escaped quotes handled). A separator is required, so prose such as
+     "invalid session token format" is kept;
+   - `--token VALUE` style flags, including at the start of a string;
+   - secret URL query parameters (`?key=`, `&token=`, …);
+   - well-known token shapes (`sk-…`, `ghp_…`, `github_pat_…`, `xox?-…`,
+     `glpat-…`, `npm_…`, `AKIA…`, `AIza…`);
+   - JWTs.
+
+Limitations:
+
+- This is pattern-based defense in depth, not universal secret detection.
+- An unlabeled secret with no known shape in free text is not recognized.
+  Examples: `mysql -pVALUE`, or an `authorization: VALUE` header with no scheme.
+- Uncaught errors that Node itself prints before the CLI starts are not
+  redacted.
+- A value labelled with a secret-bearing word (for example `token: missing`) is
+  masked even when it is harmless.
+- Services remain responsible for never returning secrets.
+
+## Failure results with data (INT-09D1)
+
+`fail(code, message, details, next, warnings, data)` may carry a report (with
+`kind` and `version`) whose outcome is a failure. Example: `doctor` or
+`permissions check` with failed checks exits 1 with `data` populated and
+`error.code` `failed`. This is additive to `aee.cli/v1`. In human mode the
+report is rendered on stdout as well.

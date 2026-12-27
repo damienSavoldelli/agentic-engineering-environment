@@ -87,7 +87,10 @@ export async function enforceGate(command, parsed, io, interactive) {
  * @returns {Promise<number>} exit code
  */
 export async function runCli(argv, deps) {
-  const { registry, handlers, io } = deps;
+  const { registry, handlers } = deps;
+  // Every human-readable byte (stdout text, stderr diagnostics, verbose/debug) is text-redacted.
+  // The JSON envelope is redacted structurally in envelope() and written unaltered (stays valid JSON).
+  const io = { ...deps.io, stderr: s => deps.io.stderr(redactText(s)), stdoutText: s => deps.io.stdout(redactText(s)), stdoutJson: s => deps.io.stdout(s) };
   const env = deps.env ?? {};
   let parsed = null;
   let commandId = null;
@@ -98,13 +101,13 @@ export async function runCli(argv, deps) {
     const json = parsed?.globals.json ?? jsonRequested;
     const quiet = parsed?.globals.quiet ?? quietRequested;
     const env_ = envelope(commandId, normalized);
-    if (json) io.stdout(JSON.stringify(env_) + '\n');
-    else if (normalized.ok) io.stdout(render ? render(env_.data) : JSON.stringify(env_.data, null, 2) + '\n');
+    if (json) io.stdoutJson(JSON.stringify(env_) + '\n');
+    else if (env_.data) io.stdoutText(render ? render(env_.data) : JSON.stringify(env_.data, null, 2) + '\n');
     if (!quiet) for (const w of env_.warnings) io.stderr(`warning: ${w}\n`);
     if (!normalized.ok) {
       const e = env_.error;
       if (!quiet || !json) {
-        io.stderr(`aee: ${e.code}: ${redactText(e.message)}\n`);
+        io.stderr(`aee: ${e.code}: ${e.message}\n`);
         if (e.details?.suggestions?.length) io.stderr(`did you mean: ${e.details.suggestions.join(', ')}?\n`);
       }
     }
@@ -157,7 +160,7 @@ export async function runCli(argv, deps) {
       if (commandId === null && typeof error.commandId === 'string') commandId = error.commandId;
       return emit(fail(error.code, error.message, error.details, error.next));
     }
-    if (parsed?.globals.debug && error?.stack) io.stderr(`${redactText(error.stack)}\n`);
+    if (parsed?.globals.debug && error?.stack) io.stderr(`${error.stack}\n`);
     return emit(fail('failed', error?.message ?? String(error)));
   }
 }

@@ -25,6 +25,6 @@ jobs:
       - name: Deterministic tests
         run: |
           python3 -m unittest discover -s tests -p '*_test.py'
-          node --test tests/integration.test.mjs tests/cli-foundation.test.mjs
+          node --test tests/integration.test.mjs tests/cli-foundation.test.mjs tests/cli-diagnostics.test.mjs
       - name: Whitespace
         run: git diff --check
