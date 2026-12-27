@@ -164,6 +164,7 @@
   "tests/budget-gate.test.mjs",
   "tests/claude_quota_test.py",
   "tests/effect-workflow.test.mjs",
+  "tests/fixtures/claude-quota-store.json",
   "tests/integration.test.mjs",
   "tests/lifecycle_test.py",
   "tests/mission-closure.test.mjs",
