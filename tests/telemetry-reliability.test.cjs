@@ -224,3 +224,20 @@ test('an input that becomes unreadable after the attribution read is unverifiabl
     assert.deepEqual(result.inputConsistency.unverifiable, { 'native-bindings': 1 });
   } finally { ctx.report = original; await fs.chmod(bindings, 0o600); }
 });
+
+test('duplicates compare by JSON meaning: key order is ignored, values and array order still conflict', async () => {
+  const base = claude('a', '2026-12-27T01:00:00Z', { extra: { list: [1, { x: 1, y: 2 }], nested: { p: 1, q: { r: 1, s: 2 } } } });
+  const reordered = Object.fromEntries(Object.entries(base).reverse());
+  reordered.extra = { nested: { q: { s: 2, r: 1 }, p: 1 }, list: [1, { y: 2, x: 1 }] };
+  const same = await ledgerFixture(encode([base, reordered]));
+  const rows = await ctx.report({ ledgerDir: same.ledgerDir, rollouts: [], declarations: same.store, from, until });
+  assert.equal(rows.length, 1);
+  for (const extra of [{ nested: { p: 2, q: { r: 1, s: 2 } } }, { list: [{ x: 1, y: 2 }, 1] }]) {
+    const f = await ledgerFixture(encode([base, { ...reordered, extra: { ...reordered.extra, ...extra } }]));
+    await assert.rejects(ctx.report({ ledgerDir: f.ledgerDir, rollouts: [], declarations: f.store, from, until }), /Conflicting ledger duplicates/);
+  }
+  const m = meta('t1'), reorderedMeta = { payload: { cwd: '/synthetic', timestamp: m.payload.timestamp, id: 't1' }, type: m.type };
+  const r = await ledgerFixture('', { rollouts: { 'rollout-a-t1.jsonl': JSON.stringify(m) + '\n', 'rollout-b-t1.jsonl': JSON.stringify(reorderedMeta) + '\n' } });
+  const coverage = await ctx.report({ ledgerDir: r.ledgerDir, rollouts: r.rollouts, declarations: r.store, from, until, coverage: true });
+  assert.equal(coverage.sourceResponses, 0);
+});
