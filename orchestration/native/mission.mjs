@@ -157,12 +157,18 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   // A commit candidate is checked only as the clean HEAD, so the checks see exactly that tree.
   const commit = await git('rev-parse', '--verify', '--quiet', `${candidate}^{commit}`).then(out => out.trim(), () => null);
   if (commit && (commit !== head || !clean)) throw new Error('a commit candidate must be the clean HEAD of the worktree');
+  const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
+  const exclude = markers.filter(m => !path.isAbsolute(m));
+  // A non-commit candidate is fingerprinted before and after the checks: content edited while the
+  // checks ran was not checked, so the freeze fails instead of binding unchecked content.
+  const before = commit ? null : await contentFingerprint(root, { exclude });
   let result;
   try { result = { code: 0, out: (await run(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
   catch (error) { result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}` }; }
-  const tail = result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
-  const structural = { status: result.code === 0 ? 'pass' : 'fail', exitCode: result.code, summary: tail, outputSha256: hash(result.out) };
-  const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
+  const after = commit ? null : await contentFingerprint(root, { exclude });
+  const moved = Boolean(before) && before.sha256 !== after.sha256;
+  const tail = moved ? 'candidate content changed during freeze checks' : result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
+  const structural = { status: result.code === 0 && !moved ? 'pass' : 'fail', exitCode: result.code, summary: tail, outputSha256: hash(result.out) };
   const mergeBase = (await git('merge-base', base, 'HEAD')).trim();
   const changed = new Set((await git('diff', '--name-only', '--no-renames', '--diff-filter=d', mergeBase)).split('\n').filter(Boolean));
   for (const name of (await git('ls-files', '--others', '--exclude-standard')).split('\n').filter(Boolean)) changed.add(name);
@@ -173,13 +179,13 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   }
   // Provenance captured now, never reconstructed later: a non-commit candidate is bound to its
   // content (re-verified before a pass verdict and at closure); hooks and flags are hashes/values only.
-  const exclude = markers.filter(m => !path.isAbsolute(m));
-  const binding = commit ? { kind: 'commit', commit } : { kind: 'worktree-content', ...await contentFingerprint(root, { exclude }) };
+  const binding = commit ? { kind: 'commit', commit } : { kind: 'worktree-content', ...before };
   const provenance = { baseline: { ref: base, mergeBase }, binding, hooks: await hookFingerprint(root),
     flags: { admitValidation, check: check.length === 3 && check[1] === path.join(root, 'scripts/check-applicable.py') ? 'check-applicable' : 'custom' },
     evidence: { structuralOutputSha256: structural.outputSha256 },
     scope: 'tracked and untracked non-ignored files at freeze; ignored files and the mission state excluded' };
-  const record = { type: 'candidate', candidate, head, clean, base, structural, circular, root, exclude, provenance,
+  // The root is stored relative to the private mission directory, not as an absolute path.
+  const record = { type: 'candidate', candidate, head, clean, base, structural, circular, root: path.relative(dir, root) || '.', exclude, provenance,
     at: new Date(now ?? Date.now()).toISOString() };
   await append(files(dir).candidates, record);
   const ready = structural.status === 'pass' && !circular.length;
@@ -194,7 +200,7 @@ async function candidateChecks(dir, candidate) {
   const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length);
   const last = rows.at(-1);
   // Freezes recorded before binding capture stay `not-captured`; provenance is never backfilled.
-  const binding = await verifyBinding(last.provenance?.binding, last.root, last.exclude ?? []);
+  const binding = await verifyBinding(last.provenance?.binding, path.resolve(dir, last.root ?? '.'), last.exclude ?? []);
   return { status: failed.length ? 'fail' : 'pass', freezes: rows.length, failed: failed.length,
     structural: last.structural.status, circular: [...new Set(rows.flatMap(c => c.circular))].sort(), binding };
 }
@@ -211,7 +217,8 @@ export async function recordGate(dir, { role, verdict, candidate, now = Date.now
   if (verdict === 'pass' && ['changed', 'unverifiable'].includes(checks.binding?.status)) {
     throw new Error(`candidate content ${checks.binding.status} since freeze; freeze again and renew the independent checks`);
   }
-  const record = { type: 'gate', role, verdict, candidate, at: new Date(now).toISOString() };
+  // Stamped with the freeze it judged: a later refreeze of the same label invalidates the verdict.
+  const record = { type: 'gate', role, verdict, candidate, freeze: checks.freezes ?? 0, at: new Date(now).toISOString() };
   await append(files(dir).gates, record);
   return record;
 }
@@ -277,8 +284,13 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const decisions = await lines(files(dir).decisions);
   const gateRows = await lines(files(dir).gates);
   const reasons = new Set();
+  const checks = await candidateChecks(dir, candidate);
+  // Verdicts count only for the latest freeze; unstamped (earlier) verdicts only without a captured binding.
+  const current = g => g.freeze === undefined ? ['not-captured', undefined].includes(checks.binding?.status) : g.freeze === (checks.freezes ?? 0);
+  const superseded = gateRows.filter(g => g.candidate === candidate && !current(g)).map(g => g.role);
+  if (superseded.length) reasons.add(`verdicts before the latest freeze ignored: ${[...new Set(superseded)].sort().join(', ')}`);
   const verdicts = mission.gates.map(role => {
-    const last = gateRows.filter(g => g.role === role && g.candidate === candidate).at(-1);
+    const last = gateRows.filter(g => g.role === role && g.candidate === candidate && current(g)).at(-1);
     const verdict = last?.verdict ?? 'missing';
     if (verdict !== 'pass') reasons.add(`${role}: ${verdict}`);
     return { role, verdict };
@@ -289,7 +301,6 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const lastDecision = decisions.at(-1)?.decision ?? null;
   if (!decisions.length) reasons.add('no budget admission recorded');
   if (lastDecision && !lastDecision.admit) reasons.add(`last admission refused (${lastDecision.phase}): ${lastDecision.reasons.join('; ')}`);
-  const checks = await candidateChecks(dir, candidate);
   const accepted = checks.status === 'pass' || (!mission.requireFreeze && checks.status === 'not-recorded');
   if (checks.status === 'fail') reasons.add('candidate failed its freeze checks');
   else if (!accepted) reasons.add('candidate not frozen');

@@ -125,3 +125,15 @@ test('missing helpers make declare a typed unavailable result (exit 4), never an
   assert.deepEqual(JSON.parse(cli.stdout), { state: 'unavailable', reason: 'helpers-unavailable', detail: 'helper-file-missing' });
   await assert.rejects(fs.stat(f.store), { code: 'ENOENT' });
 });
+
+test('an unreadable helper file is a typed permission result, not ready', async t => {
+  if (process.getuid?.() === 0) return t.skip('root ignores file modes');
+  const f = await helperFixture();
+  await fs.chmod(path.join(f.lib, 'consent.cjs'), 0o000);
+  try {
+    assert.throws(() => ctx.helperDirectory(f.env), error => error.code === 'TELEMETRY_PERMISSION' && /readable/.test(error.message));
+    const result = await ctx.preflight({ store: f.store, env: f.env });
+    assert.equal(result.state, 'unavailable');
+    assert.equal(result.checks.find(c => c.check === 'helpers').reason, 'permission-denied');
+  } finally { await fs.chmod(path.join(f.lib, 'consent.cjs'), 0o600); }
+});

@@ -271,8 +271,9 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
 - Counters: invalid mission counters add `invalid-counters` and make it `incomplete`.
   Each per-tool field states `availability`: `measured`, `partial`, `unavailable` or
   `no-rows` (Codex fields exclude `cache_write_1h`), so a missing counter is never zero.
-- Incomplete input: an unparsable unterminated final partition line marks the partition
-  `incomplete` (`incomplete-partition-tail`, not refused); incomplete rollout tails and
+- Incomplete input: an unparsable unterminated final partition line adds
+  `incomplete-partition-tail` and makes the result `incomplete`, not refused (the partition
+  state is `incomplete` only when it has no complete row), also when only the second read sees it; incomplete rollout tails and
   legacy rollout formats (`incomplete-rollout-tail`, `unsupported-rollout-format`) also make
   the result `incomplete`; unsupported tools add `unsupported-tool-rows` (`unsupported` counts).
 - Freshness: last mission row time and lag to `until` (ledger-wide last row reported

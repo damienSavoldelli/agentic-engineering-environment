@@ -79,7 +79,11 @@ already loaded by a running session are not observed) and the candidate binding.
 candidate is bound to its commit. A non-commit candidate is bound to the SHA-256 of its
 tracked and untracked non-ignored files (mission state excluded): a `pass` verdict and closure
 are refused while the content differs (`candidate content changed since freeze`); refreeze and
-renew the independent checks. Freezes recorded before this binding report `not-captured`;
+renew the independent checks. Each verdict is stamped with the freeze it judged; closure counts
+only verdicts on the latest freeze of that candidate (`verdicts before the latest freeze ignored`),
+so refreezing changed content requires new gates. Content edited while the freeze checks run
+fails the freeze. The candidate root is recorded relative to the mission directory.
+Freezes recorded before this binding report `not-captured`;
 provenance is never reconstructed. `freeze` outside a Git worktree fails with an actionable
 error. Mission records are validated on read and before every append: a truncated,
 malformed or mis-shaped line fails closed with its file and line, and nothing is repaired.

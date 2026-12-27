@@ -177,6 +177,8 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   if (classes.notEvaluated) gaps.push('attribution-not-evaluated');
   if (coverage.unsupportedToolRows) gaps.push('unsupported-tool-rows');
   if (coverage.incomplete.rolloutTailLines) gaps.push('incomplete-rollout-tail');
+  // Partitions are read twice: a tail excluded only by the attribution read is still incomplete input.
+  if (coverage.incomplete.ledgerTailLines && !scan.integrity.incompleteTailLines) gaps.push('incomplete-partition-tail');
   if (coverage.incomplete.unsupportedRolloutFormats) gaps.push('unsupported-rollout-format');
   if (coverage.sourceWithoutLedger) gaps.push('source-responses-missing-from-ledger');
   if (mission.some(r => roleOf(r) === 'unknown')) gaps.push('unknown-agent-role');
@@ -194,6 +196,7 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   if (freshness.state === 'stale' || freshness.state === 'no-rows') gaps.push(`freshness-${freshness.state}`);
 
   const incomplete = missing.length || coverage.sourceWithoutLedger || invalidCounters || scan.integrity.incompleteTailLines ||
+    coverage.incomplete.ledgerTailLines ||
     coverage.incomplete.rolloutTailLines || coverage.incomplete.unsupportedRolloutFormats ||
     ['stale', 'no-rows'].includes(freshness.state);
   return {

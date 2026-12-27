@@ -99,3 +99,22 @@ test('truncated or malformed mission records fail closed with file and line', as
   await assert.rejects(recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: 'c1' }), /invalid record/);
   assert.equal(await readFile(path.join(dir, 'candidates.jsonl'), 'utf8'), before, 'valid records are preserved');
 });
+
+test('refreezing a label invalidates earlier verdicts; edits during the checks fail the freeze', async () => {
+  const r = await repo();
+  const dir = await mission(r.root);
+  await writeFile(path.join(r.root, 'work.md'), 'reviewed\n');
+  await freeze(dir, { candidate: 'wip-1', root: r.root, check: pass, admitValidation: false, now: T0 + 60000 });
+  await recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: 'wip-1' });
+  await writeFile(path.join(r.root, 'work.md'), 'unreviewed\n');
+  await freeze(dir, { candidate: 'wip-1', root: r.root, check: pass, admitValidation: false, now: T0 + 60000 });
+  const laundered = await close(dir, { candidate: 'wip-1', snapshot: null });
+  assert.notEqual(laundered.status, 'closed');
+  assert.deepEqual(laundered.gates, [{ role: 'reviewer', verdict: 'missing' }]);
+  assert.ok(laundered.reasons.includes('verdicts before the latest freeze ignored: reviewer'));
+  assert.doesNotMatch(await readFile(path.join(dir, 'candidates.jsonl'), 'utf8'), new RegExp(r.root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'no absolute root');
+  const editing = [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(path.join(r.root, 'work.md'))}, 'during\\n')`];
+  const moved = await freeze(dir, { candidate: 'wip-2', root: r.root, check: editing, admitValidation: false, now: T0 + 60000 });
+  assert.equal(moved.ready, false);
+  assert.equal(moved.structural.summary, 'candidate content changed during freeze checks');
+});

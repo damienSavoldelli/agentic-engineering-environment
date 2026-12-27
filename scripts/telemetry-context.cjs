@@ -27,7 +27,13 @@ function helperDirectory(env = process.env) {
     throw new TelemetryHelpersError('helper-directory-missing', 'AEE_AIDD_TELEMETRY_LIB does not exist; install/review the AIDD helpers or record telemetry unavailable');
   }
   if (!fs.statSync(root).isDirectory()) throw new TelemetryHelpersError('helper-directory-missing', 'AEE_AIDD_TELEMETRY_LIB is not a directory');
-  const missing = HELPER_FILES.filter(name => !fs.existsSync(path.join(root, name)));
+  const missing = HELPER_FILES.filter(name => {
+    try { const file = path.join(root, name); fs.accessSync(file, fs.constants.R_OK); return !fs.statSync(file).isFile(); }
+    catch (error) {
+      if (DENIED.has(error?.code)) throw new TelemetryPermissionError(`helper file ${name}`, error);
+      return true;
+    }
+  });
   if (missing.length) {
     throw new TelemetryHelpersError('helper-file-missing', `AIDD telemetry helper files missing: ${missing.join(', ')}`);
   }
@@ -130,7 +136,8 @@ function worktreeContext(cwd, env = process.env) {
 class TelemetryPermissionError extends Error {
   constructor(operation, error) {
     super(`Telemetry declaration not permitted (${error.code} on ${operation}); record telemetry unavailable, ` +
-      'or have the owner select a writable private --store inside the workspace');
+      (operation.startsWith('helper') ? 'or have the owner make the reviewed helper installation readable'
+        : 'or have the owner select a writable private --store inside the workspace'));
     this.code = 'TELEMETRY_PERMISSION'; this.cause = error.code; this.operation = operation;
   }
 }
@@ -193,7 +200,7 @@ async function preflight({ rollout, worktree, store, env = process.env }) {
   const record = (check, status, reason) => checks.push({ check, status, reason });
   const attempt = (check, action) => {
     try { const reason = action(); record(check, reason?.status ?? 'ok', reason?.reason ?? null); }
-    catch (error) { record(check, 'fail', error.reason ?? (DENIED.has(error?.code) ? 'permission-denied' : error.message)); }
+    catch (error) { record(check, 'fail', error.reason ?? (DENIED.has(error?.code) || error?.code === 'TELEMETRY_PERMISSION' ? 'permission-denied' : error.message)); }
   };
   attempt('helpers', () => { helperDirectory(env); });
   attempt('thread-identity', () => { if (!env.CODEX_THREAD_ID) throw new Error('codex-thread-id-missing'); });

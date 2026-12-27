@@ -25,15 +25,23 @@ here is live qualification.
 | Missing vs zero | A partly or wholly null counter summed to 0 | Per-tool field `availability`: `measured`, `partial`, `unavailable`, `no-rows` |
 | Helpers | Missing helpers produced an untyped module error | Typed `helpers-unavailable` (exit 4) and a read-only `preflight` (no helper code, no writes) with sandbox-boundary warnings |
 | Provenance | Freeze recorded no baseline, flags, hooks or content identity | Merge base, flags, structural output hash, project hook hashes and candidate binding captured at freeze |
-| Binding | A non-commit candidate label stayed `pass` after its files changed | Content fingerprint re-verified before a `pass` verdict and at closure |
+| Binding | A non-commit candidate label stayed `pass` after its files changed | Content fingerprint re-verified before a `pass` verdict and at closure; verdicts stamped with the freeze they judged, so a refreeze needs new gates; edits during freeze checks fail the freeze |
 | Structural | Links/JSON were checked only when provenance-pinned files changed; invalid JSON raised | Scoped link and JSON/TOML checks for changed files and inbound links to deleted paths; parse errors reported |
 | Records | Truncated mission records raised raw parse errors; appends after a truncated line could merge records | Read and pre-append validation with file and line; nothing repaired |
 
 ## Checks
 
-Node.js 22.14.0, Python 3, Darwin arm64. Results are in the commit's closure report;
-new suites: `tests/telemetry-reliability.test.cjs`, `tests/evidence-provenance.test.mjs`,
+Node.js 22.14.0, Python 3, Darwin arm64, 2026-12-27, synthetic fixtures only:
+`node --test tests/*.test.mjs tests/*.test.cjs observability/test/portability.test.cjs`
+174 tests, 167 pass, 0 fail, 7 skipped (pre-existing optional SDK); Python unittest 28 OK;
+foundation, integration, distribution and applicable checks PASS; `git diff --check` clean.
+New suites: `tests/telemetry-reliability.test.cjs`, `tests/evidence-provenance.test.mjs`,
 `tests/structural_checks_test.py`.
+
+Independent gates on the first candidate: Validator `pass`, Reviewer `fail` (refreezing a
+label reused earlier verdicts). One correction cycle fixed it together with freeze-check
+TOCTOU, a second-read ledger tail gap, NUL-separated Git paths in check selection, typed
+unreadable helper files and a relative candidate root; the corrected candidate is re-gated.
 
 ## Remaining qualification reservations
 
@@ -46,6 +54,11 @@ new suites: `tests/telemetry-reliability.test.cjs`, `tests/evidence-provenance.t
 - Content binding covers tracked and untracked non-ignored files; ignored files are out of
   scope. Candidates outside a Git worktree are refused, not bound.
 - Collection completeness, subscription quota attribution and API cost remain unqualified.
+- Known non-blocking limits: a mission whose supported counters are all null still reports
+  `measured` (field `availability` is the explicit signal); duplicate comparison is
+  key-order sensitive (fails closed); library `report()` without `onIncomplete` gives no tail
+  notice; scoped inbound detection misses links to a deleted directory; content binding
+  ignores mode-only changes.
 
 ## Integration requirements
 

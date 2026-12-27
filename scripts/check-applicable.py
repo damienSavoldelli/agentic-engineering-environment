@@ -21,8 +21,10 @@ def main():
     base = sys.argv[1] if len(sys.argv) == 2 else 'main'
     merge_base = git('merge-base', base, 'HEAD').strip()
     # Committed and working-tree changes plus untracked, non-ignored files.
-    changes = [line.split('\t') for line in git('diff', '--name-status', '--no-renames', merge_base).splitlines()]
-    untracked = set(git('ls-files', '--others', '--exclude-standard').splitlines())
+    # NUL-separated output: names are never quoted (core.quotePath), so non-ASCII paths are kept.
+    fields = git('diff', '--name-status', '--no-renames', '-z', merge_base).split('\0')[:-1]
+    changes = [fields[i:i + 2] for i in range(0, len(fields), 2)]
+    untracked = set(filter(None, git('ls-files', '--others', '--exclude-standard', '-z').split('\0')))
     added = {c[1] for c in changes if c[0] in {'A', 'D'}} | untracked
     inventory = any(c[1] == 'distribution/files.json' for c in changes)
     # Provenance-pinned files require an evolution record, verified by the integration check.
