@@ -12,6 +12,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, PHASES, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
+import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
+
+export { GATE_PROFILES };
 
 const VERSION = 1;
 const ROLES = ['validator', 'reviewer'];
@@ -259,6 +262,9 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   if (checks.status === 'fail') reasons.add('candidate failed its freeze checks');
   else if (!accepted) reasons.add('candidate not frozen');
   const hooks = await hookObservations(decisions, { env });
+  // Role metadata of hook launches is advisory: counted by classification, never treated as identity.
+  const roles = {};
+  for (const d of decisions) if (d.via === 'hook' && d.observation?.role) roles[d.observation.role.classification] = (roles[d.observation.role.classification] ?? 0) + 1;
   let quota = { status: 'not-requested' };
   if (snapshot !== null) {
     let current = snapshot;
@@ -271,12 +277,13 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
     : verdicts.every(v => v.verdict === 'pass') && decisions.length && accepted ? 'closed' : 'incomplete';
   const body = { version: VERSION, task: mission.task, status, reasons: [...reasons].sort(), candidate, gates: verdicts, candidateChecks: checks,
     // Recorded decisions are not proof of enforcement: only transcript-verified hook observations count.
-    budget: { ...budget, enforced: false, enforcement: hooks.verified ? 'hook-subagent-launch-only' : 'advisory', hookObservations: hooks, correctionsUsed: decisions.filter(d => d.decision.phase === 'correction' && d.decision.admit).length },
+    budget: { ...budget, enforced: false, enforcement: hooks.verified ? 'hook-subagent-launch-only' : 'advisory', hookObservations: hooks, ...(Object.keys(roles).length ? { roleClassification: roles } : {}), correctionsUsed: decisions.filter(d => d.decision.phase === 'correction' && d.decision.admit).length },
     quota, measurement: measured, prerequisites: mission.prerequisites,
     limitations: ['Native admission is enforced only where a registered native hook calls it; otherwise it is advisory.',
       'Quota movement is account-level and includes concurrent sessions; it is not mission attribution.',
       'Gate verdicts are recorded by the coordinating session; independence relies on native fresh contexts.'] };
   const closure = { ...body, fingerprint: hash(canonical(body)), closedAt: new Date(now).toISOString() };
+  closure.next = nextAction({ decisions, candidates: await lines(files(dir).candidates), gates: gateRows, declared: mission.gates, closure, remainingMs: Date.parse(mission.policy.deadline) - now });
   await writeAtomic(files(dir).closure, `${JSON.stringify(closure, null, 2)}\n`);
   return closure;
 }
@@ -285,25 +292,36 @@ export async function status(dir, { now = Date.now() } = {}) {
   const mission = await readMission(dir);
   const decisions = await lines(files(dir).decisions);
   const gateRows = await lines(files(dir).gates);
+  const candidates = await lines(files(dir).candidates);
+  const closure = await readFile(files(dir).closure, 'utf8').then(JSON.parse, () => null);
+  const remainingMs = Date.parse(mission.policy.deadline) - now;
   return { task: mission.task, startedAt: mission.startedAt, deadline: mission.policy.deadline,
-    remainingMs: Date.parse(mission.policy.deadline) - now, admissions: decisions.length,
-    lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites };
+    remainingMs, admissions: decisions.length,
+    lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites,
+    closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs }) };
 }
 
-// Registered AEE Claude Code profile names (integrations/harnesses/claude-code/profiles) -> gate role.
-export const GATE_PROFILES = { 'aee-validator': 'validator', 'aee-reviewer': 'reviewer' };
-// Validation only for an exact registered gate profile name whose role the mission declared.
-// Prompt, description and any other model text are never read; everything else is execution,
-// the stricter threshold. The type is still model-selected: classification is not identity proof.
+// Synchronous name-only view kept for callers: validation only for an exact gate profile name whose
+// role the mission declared. The hook itself uses classifyRole (doctor.mjs), which additionally
+// requires project registration, a frozen candidate and one launch per role and candidate.
 export function hookPhase(input, gates) {
   const type = input?.tool_input?.subagent_type;
   const role = typeof type === 'string' && Object.hasOwn(GATE_PROFILES, type) ? GATE_PROFILES[type] : null;
   return role && gates.includes(role) ? 'validation' : 'execution';
 }
 
+// Latest candidate whose every freeze passed; null when none (no validation privilege before freeze).
+async function frozenCandidate(dir) {
+  const rows = await lines(files(dir).candidates);
+  const failed = new Set(rows.filter(c => c.structural.status !== 'pass' || c.circular.length).map(c => c.candidate));
+  const last = rows.at(-1);
+  return last && !failed.has(last.candidate) ? last.candidate : null;
+}
+
 // Claude Code PreToolUse adapter for subagent launches. Exit 2 blocks the tool call natively.
 // No active mission (none begun, or closed) in the directory: pass through outside AEE missions.
-export async function hook(dir, input, { now } = {}) {
+// projectDir (CLAUDE_PROJECT_DIR) locates registered profiles; without it no launch is classified validation.
+export async function hook(dir, input, { now, projectDir = process.env.CLAUDE_PROJECT_DIR } = {}) {
   // Only a missing mission passes through; any other inspection error fails closed.
   try { await lstat(files(dir).mission); } catch (error) {
     if (error.code === 'ENOENT') return { code: 0, message: '' };
@@ -311,17 +329,35 @@ export async function hook(dir, input, { now } = {}) {
   }
   try {
     await privateDir(dir, false);
-    const phase = hookPhase(input, (await readMission(dir)).gates);
+    const mission = await readMission(dir);
     const closed = await readFile(files(dir).closure, 'utf8').then(text => JSON.parse(text).status === 'closed', () => false);
     if (closed) return { code: 0, message: '' };
+    const used = (await lines(files(dir).decisions)).filter(d => d.via === 'hook' && d.observation?.role?.phase === 'validation')
+      .map(d => d.observation.role);
+    const role = await classifyRole(input, { gates: mission.gates, projectDir: projectDir ?? null, frozen: await frozenCandidate(dir), used });
+    const phase = role.phase;
     const observation = { event: input?.hook_event_name ?? null, tool: input?.tool_name ?? null,
-      toolUseId: input?.tool_use_id ?? null, transcript: input?.transcript_path ?? null, session: input?.session_id ?? null };
+      toolUseId: input?.tool_use_id ?? null, transcript: input?.transcript_path ?? null, session: input?.session_id ?? null, role };
     const decision = await admit(dir, phase, { now, via: 'hook', observation });
     return decision.admit ? { code: 0, message: '' }
-      : { code: 2, message: `AEE budget admission refused ${phase}: ${decision.reasons.join('; ')}. Stop new delegation; report to the owner.` };
+      : { code: 2, message: `AEE budget admission refused ${phase}: ${decision.reasons.join('; ')} (declared role ${role.classification}, advisory). Stop new delegation; report to the owner.` };
   } catch (error) {
-    return { code: 2, message: `AEE budget admission unavailable (${error.message}); delegation refused (fail closed).` };
+    return { code: 2, message: `AEE budget admission unavailable (${error.message}); delegation refused (fail closed). Next: mission.mjs doctor --dir ${dir}.` };
   }
+}
+
+// Read-only lifecycle diagnosis: mission state (when DIR holds one), hook configuration versus the
+// observed running session, and instruction/worktree scope. Never changes configuration or trust.
+export async function doctor(dir, { projectDir, session = null, env = process.env, now = Date.now() } = {}) {
+  const mission = dir ? await status(dir, { now }).catch(error => (error.code === 'ENOENT' ? { state: 'none' } : { state: 'unreadable', error: error.message })) : { state: 'not-supplied' };
+  const decisions = dir && mission.task !== undefined ? await lines(files(dir).decisions).catch(() => []) : [];
+  const hooks = await hookState({ projectDir, decisions, session, env });
+  const scope = await preflight(projectDir);
+  const next = mission.state === 'unreadable'
+    ? `Mission state unreadable (${mission.error}): the hook refuses launches; the owner repairs or moves the directory (a truncated decisions.jsonl line must be removed).`
+    : hooks.issues.length || hooks.current.restartRequired || hooks.current.effective === 'stale-active' ? hooks.next
+      : scope.issues.length ? scope.next : mission.next ?? hooks.next;
+  return { mission, hooks, instructions: scope, codex: { hook: 'unsupported (admission advisory)' }, next };
 }
 
 const USAGE = `usage: mission.mjs <command> --dir DIR [options]
@@ -333,7 +369,8 @@ const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   override --policy POLICY.json                                 (appended owner overrides only)
   status
   close    --candidate ID [--measurement MEASUREMENT.json] [--no-quota] [--admit]   (--admit records the closure admission first; exit 0 closed, 3 otherwise)
-  hook     (Claude Code PreToolUse stdin; exit 2 blocks the subagent launch)`;
+  hook     (Claude Code PreToolUse stdin; exit 2 blocks the subagent launch)
+  doctor   [--project DIR (default: Git root of the current directory)] [--session SESSION_ID]   (read-only; --dir optional)`;
 
 function options(args) {
   const out = {};
@@ -350,6 +387,12 @@ function options(args) {
 async function main([command, ...rest]) {
   let o;
   try { o = options(rest); } catch (error) { if (command === 'hook') { process.stderr.write(`${error.message}; delegation refused (fail closed).\n`); return 2; } throw error; }
+  if (command === 'doctor') {
+    const projectDir = o.project ? path.resolve(o.project) : await run('git', ['rev-parse', '--show-toplevel']).then(r => r.stdout.trim(), () => process.cwd());
+    const d = await doctor(o.dir ? path.resolve(o.dir) : null, { projectDir, session: o.session ?? null });
+    process.stdout.write(`${JSON.stringify(d, null, 2)}\n`);
+    return 0;
+  }
   if (!o.dir) { if (command === 'hook') { process.stderr.write('AEE hook requires --dir; delegation refused (fail closed).\n'); return 2; } throw new Error(USAGE); }
   const dir = path.resolve(o.dir);
   const json = async file => JSON.parse(await readFile(file, 'utf8'));

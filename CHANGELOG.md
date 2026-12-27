@@ -6,6 +6,13 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-08C: read-only native lifecycle diagnostics (`mission.mjs doctor`): configured,
+  installed and observed Claude Code hook state, restart requirements (a removed
+  registration is never reported inactive), duplicate/user-scope/cross-worktree hook
+  registrations, instruction and worktree scope preflight without trust approval, and
+  one deterministic `next` action in `status`, `close` and `doctor`. Hook role
+  classification is recorded as advisory; `validation` now also requires a project
+  registered gate profile, a frozen candidate and one launch per role and candidate.
 - INT-07F: integrated programmatic launch: session admission before any lock or
   dispatch, opt-in recovery of provably abandoned locks without attestation, journaled
   baseline acquisition from the first admission snapshot, and a final report carrying

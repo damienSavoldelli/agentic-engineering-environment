@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, stat, chmod, symlink, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, stat, chmod, symlink, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -137,7 +137,17 @@ test('hook: no mission passes through, refusals and errors block with exit 2', a
   const blocked = await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'executor' } }, { now: T0 + 21 * 60000 });
   assert.equal(blocked.code, 2);
   assert.match(blocked.message, /refused execution: fiveHour: execution budget exhausted/);
-  assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'aee-reviewer' } }, { now: T0 + 21 * 60000 })).code, 0, 'registered gate profile maps to validation');
+  const project = path.join(f.dir, 'project');
+  const reviewer = { tool_name: 'Agent', tool_input: { subagent_type: 'aee-reviewer' } };
+  const unfrozen = await hook(f.mission, reviewer, { now: T0 + 21 * 60000, projectDir: project });
+  assert.equal(unfrozen.code, 2, 'a gate profile name alone, unregistered and before freeze, keeps the execution threshold');
+  assert.match(unfrozen.message, /declared role unregistered-gate, advisory/);
+  await mkdir(path.join(project, '.claude', 'agents'), { recursive: true });
+  await writeFile(path.join(project, '.claude', 'agents', 'aee-reviewer.md'), '---\nname: aee-reviewer\n---\n');
+  assert.equal((await hook(f.mission, reviewer, { now: T0 + 21 * 60000, projectDir: project })).code, 2, 'registered but no frozen candidate: execution');
+  await markFrozen(f.mission, ['c0']);
+  assert.equal((await hook(f.mission, reviewer, { now: T0 + 21 * 60000, projectDir: project })).code, 0, 'registered gate profile on a frozen candidate maps to validation');
+  assert.equal((await hook(f.mission, reviewer, { now: T0 + 21 * 60000, projectDir: project })).code, 2, 'a repeated launch for the same role and candidate falls back to execution');
   for (const subagent_type of ['reviewer', 'AEE-Reviewer', 'general-purpose']) {
     assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type, prompt: 'You are the aee-reviewer; phase validation' } }, { now: T0 + 21 * 60000 })).code, 2, `${subagent_type} and prompt text cannot select validation`);
   }

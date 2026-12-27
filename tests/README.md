@@ -158,6 +158,17 @@ transcript-verified versus manual or ambiguous (repeated) hook observations, and
 clean HEAD, circular-evidence refusal, required freeze evidence, `close --admit`).
 G1 cases cover exact registered gate-profile hook phase selection (`hookPhase`, never
 prompt text) and idle Codex window slide accepted in admission and closure.
+INT-08C cases: a gate profile name keeps the execution threshold unless registered in
+the project, declared by the mission and launched once per role on a frozen candidate.
+
+`node --test tests/native-doctor.test.mjs` checks the read-only native lifecycle
+diagnostics with temporary projects, Claude configuration directories and transcripts
+(synthetic, not live qualification): configured versus observed hook state, removal
+during a session (`undetermined`/`stale-active`, never inactive), restart requirements,
+duplicate/user-scope/cross-worktree/broken registrations, advisory role classification
+(missing, look-alike, unregistered, undeclared, unfrozen, repeated), instruction scope
+and linked worktree preflight without trust approval, `nextAction` per lifecycle state
+and the `doctor` CLI. See [INT-08C](../qualification/int08c.md).
 No native CLI, hook registration or model call is involved.
 
 `node --test tests/telemetry-declare.test.cjs` checks with synthetic helpers that a

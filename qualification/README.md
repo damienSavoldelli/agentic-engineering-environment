@@ -28,6 +28,7 @@
 - [INT-07 session](int07-session.md): derived session states, event-driven waiting, dead-owner lock recovery and mandatory-gate refusal with synthetic adapters; no native session qualified.
 - [INT-07 quota](int07-quota.md): live Codex native quota acquisition driving runner admission; Claude Code limited to documented interactive status line input plus manual fallback.
 - [INT-07E native](int07-native.md): native mission lifecycle helper (entry baseline, per-phase admission, candidate-bound closure) and opt-in Claude Code hook; synthetic plus one live native admission, hook registration unqualified.
+- [INT-08C native lifecycle](int08c.md): read-only hook/instruction diagnostics (configured versus observed, restart requirements), advisory role classification and next actions; synthetic only, live restart behaviour unqualified.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,
