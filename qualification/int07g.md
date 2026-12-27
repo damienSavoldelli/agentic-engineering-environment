@@ -74,7 +74,7 @@ Reported total: 100,924 tokens. Executor duration: 72 seconds.
   missing) and session `reconciliation-required`. At the Q3 run (baseline `8bee4dc`),
   reconciliation existed only as a library call requiring a trusted observation with
   a provider session identifier, which `codex exec` did not expose; no CLI path existed.
-  Since G2 (`1e43ac2`), `node src/cli.js reconcile` exists (see
+  Since G2 (`1d7f2cf`), `orchestration/programmatic/src/cli.js reconcile` exists (see
   [Rejected results and reconciliation](../orchestration/programmatic/README.md#rejected-results-and-reconciliation));
   Q3 was not re-run with it and remains blocked.
 - The Deliver output was not gated by the runner, and no independent verdict is
@@ -108,7 +108,9 @@ Open limitations, outside this integration's scope:
   admitted after `begin` only through the internal `admit` function. The integration
   therefore used an owner-confirmed manual baseline under a policy accepting `native`
   and `manual` sources.
-- Q3 remains blocked. The integration closure's quota delta of 0 came from one fixed
+- Q3 remains blocked. The integration closure's quota delta of 0
+  (`.aee/int07g-integration-2/state/closure.json`, SHA-256
+  `e15cf27951d6d28eaea87020ac7dabab5caad1af8078492fa29cb421074ec67a`) came from one fixed
   owner reading and is not a measured consumption.
 
 ## Differential operational qualification (2026-12-27, candidate base `ee7a651`)
@@ -123,12 +125,15 @@ journal (`0a7a0f01ca33983e1e4640c2a23c5c8ee1c21fce5c260e8c476b33cd5257c441`).
 | --- | --- | --- |
 | G1 idle Codex window to active | Unqualified | Codex five-hour window was already active (36% used); no idle window was naturally available |
 | G2 real runner execution | Qualified: rejection diagnostics | One Codex-backed launch (`--budget --require-gates`), 40 s, 1 admitted, 0 refused; Deliver result rejected with content-free violations (evidence entries were free text, not declared output paths); diagnostic retained the final message, violations and output snapshot; closure `blocked`, session `reconciliation-required` |
-| G2 reconciliation | Partially qualified | `reconcile --result` refused (`mission inputs or dependencies changed since execution`) because Deliver edits files it also reads; execution stayed unknown. `reconcile --failed` recorded failure (state `blocked`, next `owner-review`); a repeat and a later `--result` were refused (`no outstanding execution`). No relaunch |
-| G3 live hook observation | Qualified | Temporary project-local, untracked PreToolUse hook (`Agent\|Task`); one live subagent launch admitted via hook and classified `verified` by the transcript check (1 verified, 0 unverified, 0 ambiguous); hook removed afterwards |
+| G2 reconciliation | Partially qualified | `reconcile --result` refused (`mission inputs or dependencies changed since execution`) because Deliver edits files it also reads; execution stayed unknown. `reconcile --failed` recorded failure (state `blocked`, next `owner-review`); a repeat `--failed` was refused (`no outstanding execution`). No relaunch |
+| G3 live hook observation | Qualified | Temporary project-local, untracked PreToolUse hook (`Agent\|Task`); a live probe launch (09:45:52Z) was admitted via the hook and classified `verified` by the transcript check (0 unverified, 0 ambiguous) |
 | G3 Codex sandbox telemetry permission | Unqualified | No owner-designated AIDD helper directory (`telemetry-dir.cjs`, `git.cjs`, `consent.cjs`) is installed; the declaration cannot run, so the permission path was not exercised |
 
-Native Codex quota moved from 36% to 37% (five-hour) during the runner phase;
-account-level, not attributed. The Deliver documentation edits were accepted into
+Native Codex snapshot output (printed, not retained) moved from 36% to 37% (five-hour)
+during the runner phase; account-level, not attributed. The hook settings file was
+deleted at 09:47Z, but the running Claude Code session kept invoking the hook: the
+later independent-gate launches in that session were also hook-admitted and verified.
+Deleting the file restores only new sessions; a running session must be restarted. The Deliver documentation edits were accepted into
 this candidate after supervisor review, not through runner gates. Positive
 reconciliation of edit-in-place missions (outputs that are also inputs) is not
 possible by design of the mission key; this is recorded, not changed.
