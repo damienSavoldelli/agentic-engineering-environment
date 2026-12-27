@@ -137,3 +137,32 @@ test('an unreadable helper file is a typed permission result, not ready', async 
     assert.equal(result.checks.find(c => c.check === 'helpers').reason, 'permission-denied');
   } finally { await fs.chmod(path.join(f.lib, 'consent.cjs'), 0o600); }
 });
+
+test('entirely unavailable usage counters are incomplete, never fully measured', async () => {
+  const nulls = { input: null, output: null, cache_read: null, cache_write: null };
+  const f = await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z', nulls)]));
+  const result = await measure({ task: 'SYNTH', ledgerDir: f.ledgerDir, nativeBindings: f.nativeBindings, store: f.store, from, until });
+  assert.equal(result.status, 'incomplete');
+  assert.ok(result.gaps.includes('unavailable-counters'));
+  assert.deepEqual(result.consumption.counterGaps, { rowsWithoutCounters: 1, whollyUnavailable: ['claude-code.input', 'claude-code.output'] });
+  const partial = await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z'), claude('b', '2026-12-27T02:00:00Z', { output: null })]));
+  const ok = await measure({ task: 'SYNTH', ledgerDir: partial.ledgerDir, nativeBindings: partial.nativeBindings, store: partial.store, from, until });
+  assert.ok(!ok.gaps.includes('unavailable-counters'), 'partly available counters stay an availability signal');
+});
+
+test('rows and coverage come from one read; a partition changed after the scan is incomplete', async () => {
+  const f = await ledgerFixture(encode([claude('a', '2026-12-27T01:00:00Z')]));
+  const original = ctx.report;
+  let calls = 0;
+  ctx.report = async options => {
+    calls++;
+    await fs.appendFile(path.join(f.ledgerDir, '2026-12-27.jsonl'), encode([claude('late', '2026-12-27T03:00:00Z')]));
+    return original(options);
+  };
+  try {
+    const result = await measure({ task: 'SYNTH', ledgerDir: f.ledgerDir, nativeBindings: f.nativeBindings, store: f.store, from, until });
+    assert.equal(calls, 1, 'single attribution read');
+    assert.equal(result.status, 'incomplete');
+    assert.ok(result.gaps.includes('inputs-changed-during-measurement'));
+  } finally { ctx.report = original; }
+});

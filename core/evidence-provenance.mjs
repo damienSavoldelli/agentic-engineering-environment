@@ -49,11 +49,31 @@ export async function hookFingerprint(root) {
     limitations: ['user, managed and command-line settings not observed', 'a running session may keep previously loaded hooks'] };
 }
 
-// Re-verifies a recorded binding; commits are immutable identities and need no rehash.
-export async function verifyBinding(binding, root, exclude) {
+// Statuses that refuse a pass verdict and closure, with their diagnostic wording.
+export const UNBOUND = { changed: 'content changed', unverifiable: 'content unverifiable',
+  'reference-changed': 'reference changed', 'baseline-changed': 'baseline changed' };
+
+// Re-verifies a recorded binding. Mutable Git names are re-resolved: a commit candidate label must
+// still name the frozen commit, and the recorded baseline ref must still give the recorded merge base
+// (the structural selection scope). Commits are immutable, so their content is not rehashed.
+export async function verifyBinding(binding, root, exclude, { candidate, baseline } = {}) {
   if (!binding) return { status: 'not-captured' };
-  if (binding.kind === 'commit') return { status: 'commit', commit: binding.commit };
-  let current;
-  try { current = await contentFingerprint(root, { exclude }); } catch { return { status: 'unverifiable' }; }
-  return { status: current.sha256 === binding.sha256 ? 'verified' : 'changed', files: current.files };
+  const git = async (...args) => (await run('git', args, { cwd: root })).stdout.trim();
+  let result;
+  if (binding.kind === 'commit') {
+    const resolved = candidate === undefined ? binding.commit
+      : await git('rev-parse', '--verify', '--quiet', `${candidate}^{commit}`).catch(() => null);
+    if (resolved !== binding.commit) return { status: 'reference-changed', commit: binding.commit };
+    result = { status: 'commit', commit: binding.commit };
+  } else {
+    let current;
+    try { current = await contentFingerprint(root, { exclude }); } catch { return { status: 'unverifiable' }; }
+    if (current.sha256 !== binding.sha256) return { status: 'changed', files: current.files };
+    result = { status: 'verified', files: current.files };
+  }
+  if (baseline?.ref && baseline.mergeBase) {
+    const base = await git('merge-base', baseline.ref, binding.kind === 'commit' ? binding.commit : 'HEAD').catch(() => null);
+    if (base !== baseline.mergeBase) return { ...result, status: 'baseline-changed' };
+  }
+  return result;
 }

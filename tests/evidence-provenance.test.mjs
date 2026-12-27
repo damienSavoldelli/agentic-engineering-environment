@@ -118,3 +118,36 @@ test('refreezing a label invalidates earlier verdicts; edits during the checks f
   assert.equal(moved.ready, false);
   assert.equal(moved.structural.summary, 'candidate content changed during freeze checks');
 });
+
+test('mutable Git candidate and baseline references are re-resolved before verdicts and closure', async () => {
+  const r = await repo();
+  const dir = await mission(r.root);
+  await writeFile(path.join(r.root, 'work.md'), 'v1\n'); await r.git('add', '.'); await r.git('commit', '-q', '-m', 'v1');
+  const frozen = await freeze(dir, { candidate: 'feature', root: r.root, check: pass, admitValidation: false, now: T0 + 60000 });
+  assert.equal(frozen.provenance.binding.kind, 'commit');
+  await writeFile(path.join(r.root, 'work.md'), 'unchecked\n'); await r.git('commit', '-qam', 'v2');
+  await assert.rejects(recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: 'feature' }), /reference changed since freeze/);
+  const moved = await close(dir, { candidate: 'feature', snapshot: null });
+  assert.equal(moved.candidateChecks.binding.status, 'reference-changed');
+  assert.ok(moved.reasons.includes('candidate reference changed since freeze'));
+  // The immutable SHA stays valid until its baseline ref is rewritten.
+  await r.git('checkout', '-q', 'HEAD~1');
+  const sha = (await r.git('rev-parse', 'HEAD')).stdout.trim();
+  await freeze(dir, { candidate: sha, root: r.root, check: pass, admitValidation: false, now: T0 + 60000 });
+  await recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: sha });
+  await r.git('branch', '-f', 'main', sha);
+  await assert.rejects(recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate: sha }), /baseline changed since freeze/);
+  assert.equal((await close(dir, { candidate: sha, snapshot: null })).candidateChecks.binding.status, 'baseline-changed');
+});
+
+test('raw structural check output is returned for diagnosis but never persisted', async () => {
+  const r = await repo();
+  const dir = await mission(r.root);
+  const noisy = [process.execPath, '-e', 'console.log("SYNTHETIC_RAW_OUTPUT_MARKER"); process.exit(1)'];
+  const result = await freeze(dir, { candidate: 'c1', root: r.root, check: noisy, admitValidation: false, now: T0 + 60000 });
+  assert.match(result.structural.summary, /SYNTHETIC_RAW_OUTPUT_MARKER/);
+  assert.equal(result.structural.reason, 'check-failed');
+  const persisted = await readFile(path.join(dir, 'candidates.jsonl'), 'utf8');
+  assert.doesNotMatch(persisted, /SYNTHETIC_RAW_OUTPUT_MARKER|"summary"/);
+  assert.equal(JSON.parse(persisted).structural.outputSha256, result.structural.outputSha256);
+});

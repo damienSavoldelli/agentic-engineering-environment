@@ -56,13 +56,15 @@ async function prepareWindow({ task, from, until, nativeBindings, store }) {
 
 // Inventory and integrity scan of relevant partitions; counts only, no row content retained in output.
 async function scanPartitions(ledgerDir, start, end, hash) {
-  const partitions = [], seen = new Map();
+  const partitions = [], seen = new Map(), digests = {};
   const integrity = { malformedLines: 0, incompleteTailLines: 0, rowsOutsideWindow: 0, exactDuplicates: 0, conflictingDuplicates: 0 };
   const conflicted = new Set();
   for (const date of ctx.partitionDates(start, end)) {
     const file = path.join(ledgerDir, `${date}.jsonl`);
     if (!fs.existsSync(file)) { partitions.push({ date, state: 'missing', rows: 0, rowsInWindow: 0 }); continue; }
-    frame(hash, `partition/${date}`, fs.readFileSync(file));
+    const bytes = fs.readFileSync(file);
+    frame(hash, `partition/${date}`, bytes);
+    digests[date] = createHash('sha256').update(bytes).digest('hex');
     let rows = 0, inWindow = 0;
     const tail = { incomplete: 0 };
     // An unterminated, unparsable final line is an in-progress native append: incomplete, not malformed.
@@ -82,7 +84,7 @@ async function scanPartitions(ledgerDir, start, end, hash) {
     integrity.incompleteTailLines += tail.incomplete;
     partitions.push({ date, state: rows ? 'present' : tail.incomplete ? 'incomplete' : 'empty', rows, rowsInWindow: inWindow });
   }
-  return { partitions, integrity, uniqueRows: seen.size };
+  return { partitions, integrity, uniqueRows: seen.size, digests };
 }
 
 function fingerprintFile(hash, label, file) {
@@ -150,8 +152,14 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
 
   const options = { ledgerDir, rollouts, declarations: store, nativeBindings, from: window.from, until: window.until,
     skipMissingPartitions: true };
-  const rows = await ctx.report(options);
-  const coverage = await ctx.report({ ...options, coverage: true });
+  // Rows and coverage come from one attribution read; partitions changed since the integrity scan
+  // (for example a native append) make the observation inconsistent, hence incomplete.
+  const { rows, coverage } = await ctx.report({ ...options, coverage: true, includeRows: true });
+  const changedPartitions = Object.entries(scan.digests).filter(([date, digest]) => {
+    const file = path.join(ledgerDir, `${date}.jsonl`);
+    return !fs.existsSync(file) || createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest;
+  }).length + scan.partitions.filter(p => p.state === 'missing' && fs.existsSync(path.join(ledgerDir, `${p.date}.jsonl`))).length;
+  if (changedPartitions) gaps.push('inputs-changed-during-measurement');
   const classOf = row => {
     const a = row.attribution;
     if (a.state === 'declared') return a.context?.task === task ? 'mission' : 'otherTask';
@@ -177,7 +185,6 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   if (classes.notEvaluated) gaps.push('attribution-not-evaluated');
   if (coverage.unsupportedToolRows) gaps.push('unsupported-tool-rows');
   if (coverage.incomplete.rolloutTailLines) gaps.push('incomplete-rollout-tail');
-  // Partitions are read twice: a tail excluded only by the attribution read is still incomplete input.
   if (coverage.incomplete.ledgerTailLines && !scan.integrity.incompleteTailLines) gaps.push('incomplete-partition-tail');
   if (coverage.incomplete.unsupportedRolloutFormats) gaps.push('unsupported-rollout-format');
   if (coverage.sourceWithoutLedger) gaps.push('source-responses-missing-from-ledger');
@@ -185,6 +192,14 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   const total = consumption(mission);
   const invalidCounters = Object.values(total.invalid).some(Boolean);
   if (invalidCounters) gaps.push('invalid-counters');
+  // Entirely unavailable usage is missing measurement, not zero: rows without any valid counter,
+  // or a tool whose input or output counter is unavailable on every mission row.
+  const fieldsOf = row => TOOL_FIELDS[row.tool] ?? FIELDS;
+  const counterGaps = { rowsWithoutCounters: mission.filter(r => !fieldsOf(r).some(f => validCounter(r[f]))).length,
+    whollyUnavailable: Object.entries(byTool).flatMap(([tool, t]) => ['input', 'output']
+      .filter(f => t.availability[f] === 'unavailable').map(f => `${tool}.${f}`)) };
+  const unavailableCounters = counterGaps.rowsWithoutCounters > 0 || counterGaps.whollyUnavailable.length > 0;
+  if (unavailableCounters) gaps.push('unavailable-counters');
 
   const latest = subset => subset.length ? Math.max(...subset.map(r => ctx.instant(r.at))) : null;
   const iso = ms => ms === null ? null : new Date(ms).toISOString();
@@ -196,6 +211,7 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
   if (freshness.state === 'stale' || freshness.state === 'no-rows') gaps.push(`freshness-${freshness.state}`);
 
   const incomplete = missing.length || coverage.sourceWithoutLedger || invalidCounters || scan.integrity.incompleteTailLines ||
+    unavailableCounters || changedPartitions ||
     coverage.incomplete.ledgerTailLines ||
     coverage.incomplete.rolloutTailLines || coverage.incomplete.unsupportedRolloutFormats ||
     ['stale', 'no-rows'].includes(freshness.state);
@@ -207,7 +223,7 @@ async function measure({ task, ledgerDir, nativeBindings, store, rollouts = [], 
     codexSourceJoin: rollouts.length ? { sourceResponses: coverage.sourceResponses,
       sourceWithoutLedger: coverage.sourceWithoutLedger, ledgerWithoutSource: coverage.ledgerWithoutSource,
       conflictingSourceResponses: coverage.conflictingSourceResponses } : 'not-supplied',
-    consumption: { scope: 'rows-attributed-to-task', total, byTool },
+    consumption: { scope: 'rows-attributed-to-task', total, byTool, counterGaps },
     quota: await quotaContext(quotaSnapshots, window.start, window.end),
     ...limitations(nativeBindings),
   };
@@ -220,7 +236,7 @@ function limitations(nativeBindings) {
       reason: 'native rows record the role but not individual subagent identity; main rows combine direct work and coordination' },
     claudeAttribution: nativeBindings === undefined ? 'not-evaluated' : 'native-session-bindings',
     collectionCompleteness: 'unqualified', estimatedApiCost: 'not-computed',
-    inputStability: 'partitions are read twice (scan, then attribution); keep inputs stable during measurement',
+    inputStability: 'partitions are scanned, then attributed in one read; a partition changed in between makes the result incomplete',
   };
 }
 

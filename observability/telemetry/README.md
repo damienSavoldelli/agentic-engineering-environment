@@ -271,9 +271,12 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
 - Counters: invalid mission counters add `invalid-counters` and make it `incomplete`.
   Each per-tool field states `availability`: `measured`, `partial`, `unavailable` or
   `no-rows` (Codex fields exclude `cache_write_1h`), so a missing counter is never zero.
+  A mission row with no valid counter, or a tool whose `input` or `output` is unavailable on
+  every mission row, adds `unavailable-counters` (`consumption.counterGaps`) and makes the
+  result `incomplete`; partly available fields remain an `availability` signal.
 - Incomplete input: an unparsable unterminated final partition line adds
   `incomplete-partition-tail` and makes the result `incomplete`, not refused (the partition
-  state is `incomplete` only when it has no complete row), also when only the second read sees it; incomplete rollout tails and
+  state is `incomplete` only when it has no complete row); incomplete rollout tails and
   legacy rollout formats (`incomplete-rollout-tail`, `unsupported-rollout-format`) also make
   the result `incomplete`; unsupported tools add `unsupported-tool-rows` (`unsupported` counts).
 - Freshness: last mission row time and lag to `until` (ledger-wide last row reported
@@ -286,7 +289,9 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
   `collectionCompleteness` remains `unqualified` and `estimatedApiCost` `not-computed`.
 
 AIDD writes no partition for an idle day, so a missing partition cannot be told
-apart from lost evidence and keeps the result `incomplete`. Partitions are read
-twice; keep inputs stable during measurement. Output contains counts, the task label and timestamps only — no session identity,
+apart from lost evidence and keeps the result `incomplete`. Partitions are scanned,
+then attributed once (rows and coverage from the same read); a partition whose bytes changed
+between the two (for example a native append) adds `inputs-changed-during-measurement` and
+makes the result `incomplete`. Rollouts are read once by the attribution read. Output contains counts, the task label and timestamps only — no session identity,
 path, branch or model — but stays private by default. Native ingestion must have run
 after final usage (`aidd telemetry ingest`, separately authorized) for rows to exist.

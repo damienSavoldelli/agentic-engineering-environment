@@ -41,7 +41,15 @@ New suites: `tests/telemetry-reliability.test.cjs`, `tests/evidence-provenance.t
 Independent gates on the first candidate: Validator `pass`, Reviewer `fail` (refreezing a
 label reused earlier verdicts). One correction cycle fixed it together with freeze-check
 TOCTOU, a second-read ledger tail gap, NUL-separated Git paths in check selection, typed
-unreadable helper files and a relative candidate root; the corrected candidate is re-gated.
+unreadable helper files and a relative candidate root.
+
+Gates on the corrected candidate `bd0a02a`: Validator `pass` (non-blocking findings),
+Reviewer `fail` (a commit candidate named by a mutable ref, such as a branch, kept its verdict
+after the ref moved). An owner-authorized second correction re-resolves candidate labels and
+the baseline merge base before verdicts and closure, derives rows and coverage from one
+attribution read with changed partitions reported as incomplete, makes entirely unavailable
+counters incomplete, and stops persisting raw structural check output. Verdicts on that final
+candidate are recorded in its commit report, not in this file, to avoid self-reference.
 
 ## Remaining qualification reservations
 
@@ -54,11 +62,11 @@ unreadable helper files and a relative candidate root; the corrected candidate i
 - Content binding covers tracked and untracked non-ignored files; ignored files are out of
   scope. Candidates outside a Git worktree are refused, not bound.
 - Collection completeness, subscription quota attribution and API cost remain unqualified.
-- Known non-blocking limits: a mission whose supported counters are all null still reports
-  `measured` (field `availability` is the explicit signal); duplicate comparison is
+- Known non-blocking limits: duplicate comparison is
   key-order sensitive (fails closed); library `report()` without `onIncomplete` gives no tail
   notice; scoped inbound detection misses links to a deleted directory; content binding
-  ignores mode-only changes.
+  ignores mode-only changes; an edit reverted while freeze checks run is not detected; a
+  candidate merged into its baseline ref before closure reports `baseline-changed`.
 
 ## Integration requirements
 

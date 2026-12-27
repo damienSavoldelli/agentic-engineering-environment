@@ -445,7 +445,7 @@ async function* ledgerLines(ledger, ledgerDir, start, end, skipMissing = false, 
 // `skipMissingPartitions` is a library-only option for callers that report missing
 // partitions themselves (telemetry-measure.cjs); the CLI always fails closed.
 async function report({ ledger, ledgerDir, rollouts, declarations, nativeBindings, from, until, coverage = false,
-  skipMissingPartitions = false, onIncomplete }) {
+  skipMissingPartitions = false, onIncomplete, includeRows = false }) {
   if ((ledger !== undefined) === (ledgerDir !== undefined)) {
     throw new Error('Exactly one ledger input is required: --ledger or --ledger-dir');
   }
@@ -500,7 +500,7 @@ async function report({ ledger, ledgerDir, rollouts, declarations, nativeBinding
     const subset = claude.filter(row => (claudeAgents.has(row.agent) ? row.agent : 'unknown') === kind);
     return [kind, { rows: subset.length, measured: counterSummary(subset, claudeFields).measured }];
   }));
-  return {
+  const summary = {
     version: 1, scope: 'supplied-codex-evidence-and-native-ledger-rows', from, until,
     sourceResponses: facts.size, ledgerResponses: codex.length,
     sourceWithoutLedger: [...facts.keys()].filter(key => !keys.has(key)).length,
@@ -520,6 +520,8 @@ async function report({ ledger, ledgerDir, rollouts, declarations, nativeBinding
     // Completeness of the supplied set cannot prove discovery of all threads.
     collectionCompleteness: 'unqualified',
   };
+  // One read for rows and coverage (library callers needing a consistent observation).
+  return includeRows ? { rows, coverage: summary } : summary;
 }
 
 async function main(args) {

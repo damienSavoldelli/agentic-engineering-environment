@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, PHASES, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
-import { contentFingerprint, hookFingerprint, verifyBinding } from '../../core/evidence-provenance.mjs';
+import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 
 const VERSION = 1;
 const ROLES = ['validator', 'reviewer'];
@@ -167,8 +167,11 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   catch (error) { result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}` }; }
   const after = commit ? null : await contentFingerprint(root, { exclude });
   const moved = Boolean(before) && before.sha256 !== after.sha256;
-  const tail = moved ? 'candidate content changed during freeze checks' : result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
-  const structural = { status: result.code === 0 && !moved ? 'pass' : 'fail', exitCode: result.code, summary: tail, outputSha256: hash(result.out) };
+  // Persistent evidence keeps only status, exit code, a reason code and the output hash; the raw
+  // output tail is returned to the caller for diagnosis and never written to mission state.
+  const summary = moved ? 'candidate content changed during freeze checks' : result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
+  const structural = { status: result.code === 0 && !moved ? 'pass' : 'fail', exitCode: result.code,
+    reason: moved ? 'content-changed-during-checks' : result.code === 0 ? null : 'check-failed', outputSha256: hash(result.out) };
   const mergeBase = (await git('merge-base', base, 'HEAD')).trim();
   const changed = new Set((await git('diff', '--name-only', '--no-renames', '--diff-filter=d', mergeBase)).split('\n').filter(Boolean));
   for (const name of (await git('ls-files', '--others', '--exclude-standard')).split('\n').filter(Boolean)) changed.add(name);
@@ -190,7 +193,7 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   await append(files(dir).candidates, record);
   const ready = structural.status === 'pass' && !circular.length;
   const admission = ready && admitValidation ? await admit(dir, 'validation', { now, snapshot }) : null;
-  return { ...record, ready, admission };
+  return { ...record, structural: { ...structural, summary }, ready, admission };
 }
 
 // Every freeze observation is kept: one failed freeze fails the candidate permanently.
@@ -200,7 +203,8 @@ async function candidateChecks(dir, candidate) {
   const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length);
   const last = rows.at(-1);
   // Freezes recorded before binding capture stay `not-captured`; provenance is never backfilled.
-  const binding = await verifyBinding(last.provenance?.binding, path.resolve(dir, last.root ?? '.'), last.exclude ?? []);
+  const binding = await verifyBinding(last.provenance?.binding, path.resolve(dir, last.root ?? '.'), last.exclude ?? [],
+    { candidate, baseline: last.provenance?.baseline });
   return { status: failed.length ? 'fail' : 'pass', freezes: rows.length, failed: failed.length,
     structural: last.structural.status, circular: [...new Set(rows.flatMap(c => c.circular))].sort(), binding };
 }
@@ -214,8 +218,8 @@ export async function recordGate(dir, { role, verdict, candidate, now = Date.now
   if (verdict === 'pass' && (checks.status === 'fail' || (mission.requireFreeze && checks.status !== 'pass'))) {
     throw new Error(`candidate freeze evidence is ${checks.status}; a pass verdict cannot be recorded for it`);
   }
-  if (verdict === 'pass' && ['changed', 'unverifiable'].includes(checks.binding?.status)) {
-    throw new Error(`candidate content ${checks.binding.status} since freeze; freeze again and renew the independent checks`);
+  if (verdict === 'pass' && Object.hasOwn(UNBOUND, checks.binding?.status ?? '')) {
+    throw new Error(`candidate ${UNBOUND[checks.binding.status]} since freeze; freeze again and renew the independent checks`);
   }
   // Stamped with the freeze it judged: a later refreeze of the same label invalidates the verdict.
   const record = { type: 'gate', role, verdict, candidate, freeze: checks.freezes ?? 0, at: new Date(now).toISOString() };
@@ -304,8 +308,8 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const accepted = checks.status === 'pass' || (!mission.requireFreeze && checks.status === 'not-recorded');
   if (checks.status === 'fail') reasons.add('candidate failed its freeze checks');
   else if (!accepted) reasons.add('candidate not frozen');
-  const unbound = ['changed', 'unverifiable'].includes(checks.binding?.status);
-  if (unbound) reasons.add(`candidate content ${checks.binding.status} since freeze`);
+  const unbound = Object.hasOwn(UNBOUND, checks.binding?.status ?? '');
+  if (unbound) reasons.add(`candidate ${UNBOUND[checks.binding.status]} since freeze`);
   const hooks = await hookObservations(decisions, { env });
   let quota = { status: 'not-requested' };
   if (snapshot !== null) {

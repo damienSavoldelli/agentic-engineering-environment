@@ -73,10 +73,15 @@ evidence (for example `scripts/candidate.py`) are reported as `not-recorded`.
 
 Each freeze captures minimal provenance at that moment (private `candidates.jsonl`):
 baseline ref and merge base, effective flags (validation admission, check selector),
-structural output hash, a hash of the project Claude Code `hooks` settings (per file:
+structural status, exit code, reason code and output hash (the raw output tail is returned
+to the caller, never persisted), a hash of the project Claude Code `hooks` settings (per file:
 `absent`, `no-hooks`, `invalid` or `present` + SHA-256; user/managed settings and hooks
 already loaded by a running session are not observed) and the candidate binding. A commit
-candidate is bound to its commit. A non-commit candidate is bound to the SHA-256 of its
+candidate is bound to its commit, and its label (for example a branch or `HEAD`) is
+re-resolved before a `pass` verdict and at closure: a label naming another commit is
+`reference-changed`. The recorded baseline ref must still give the recorded merge base,
+otherwise `baseline-changed` (for example a rewritten base). Both refuse a `pass` verdict and
+closure; refreeze and renew the gates. A non-commit candidate is bound to the SHA-256 of its
 tracked and untracked non-ignored files (mission state excluded): a `pass` verdict and closure
 are refused while the content differs (`candidate content changed since freeze`); refreeze and
 renew the independent checks. Each verdict is stamped with the freeze it judged; closure counts
