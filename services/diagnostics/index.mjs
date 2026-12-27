@@ -1,5 +1,6 @@
 // @ts-check
 // Diagnostic application services (INT-09D1): status, doctor and read-only permissions.
+import { claudeFreshness } from '../../core/quota-snapshot.mjs';
 // Pure functions over evidence from inspect.mjs; they return plain data, never print, prompt or exit.
 // Registration is not activation, and neither is qualification: each is reported separately.
 
@@ -16,6 +17,7 @@ const QUALIFICATION = {
   'context-mode': { status: 'experimental', record: 'qualification/extensions.md' },
 };
 const SCOPE_ORDER = ['managed', 'local', 'project', 'user']; // Claude Code precedence, highest first
+export const QUOTA_MAX_AGE_MS = 900000; // diagnostic default (15 min), not a mission policy
 const LEGACY = { install: 'python3 aee install --project DIR', validate: 'python3 aee validate', missionDoctor: 'python3 aee mission doctor --project DIR' };
 
 const yn = (v, evidence) => ({ value: v === null || v === undefined ? 'unknown' : v === 'n/a' ? 'n/a' : v ? 'yes' : 'no', evidence });
@@ -150,6 +152,16 @@ export function doctor(ev, meta, options = {}) {
   for (const c of permissionChecks(ev, meta)) checks.push({ ...c, id: `permissions.${c.id}` });
   const reg = claudeRegistration(ev);
   if (reg.missionHook) checks.push(check('harness.claude-code.mission-hook', 'unknown', 'mission hook registered; activation is not verified by doctor', LEGACY.missionDoctor));
+  // Native Claude quota freshness (INT-09D4.1): the default policy age is used for diagnosis only; missions apply their own.
+  const q = ev.claude.quota;
+  if (q) {
+    const f = q.state === 'absent' ? { state: 'missing' } : q.state !== 'present' ? { state: 'invalid' }
+      : claudeFreshness({ snapshot: q.snapshot, activity: q.activity, now: options.now ?? Date.now(), maxAgeMs: QUOTA_MAX_AGE_MS });
+    const status = { fresh: 'pass', missing: 'unknown', invalid: 'fail' }[f.state] ?? 'warn';
+    const detail = f.measuredAt ? `; value established ${f.measuredAt}${f.receivedAt ? `, last received ${f.receivedAt}` : ''}` : '';
+    checks.push(check('quota.claude.freshness', status, `native Claude quota capture ${f.state}${detail} (provider measurement time unavailable)`,
+      f.state === 'fresh' ? null : (f.next ?? 'Inspect with aee claude-quota status')));
+  }
   const sel = ev.project.config.selection;
   checks.push(check('telemetry', sel?.telemetry ? 'unknown' : 'pass', sel?.telemetry ? 'telemetry requested; consent and ingestion not verified by doctor' : 'telemetry not requested'));
   for (const c of checks) if (c.status !== 'pass' && !c.next) c.next = 'Review the summary; no automatic repair is performed';

@@ -241,3 +241,15 @@ repository, synthetic provenance records and a real native closure:
 - closure tampering (exit 4);
 - symlink and traversal refusal;
 - read-only access and redaction.
+
+`node --test tests/quota-freshness.test.mjs` checks INT-09D4.1 with deterministic
+clocks and synthetic observations:
+
+- the INT-09D3 incident as a regression scenario;
+- receipt vs measurement;
+- unusable and legacy records;
+- Codex query vs manual source;
+- unchanged fail-closed admission;
+- capture receipt throttling;
+- doctor states;
+- purity (no polling, timer or subprocess).

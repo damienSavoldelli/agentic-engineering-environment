@@ -292,6 +292,14 @@ INT-09D3 (evidence engineering): `evidence list|show|verify|provenance`, which
 separate integrity from applicability and expose deterministic selective
 requalification over the existing provenance records and native mission records.
 
+INT-09D4.1 (quota acquisition and freshness reliability) separates observation
+receipt (`observedAt`), value change (`changedAt`), established measurement
+(`capturedAt`) and the provider measurement time, which is unavailable for both
+providers. Its `claudeFreshness` states drive `doctor` and stale reads. Claude
+still exposes no measurement time, so automatic native freshness for unchanged
+readings is **not** solved; the supported recovery is the owner manual
+observation. Requirements 2 and 3 below remain open (D4.2, D4.3).
+
 INT-09D4 priority requirements, recorded by the owner on 2026-12-27 during
 INT-09D3 admission:
 
@@ -300,6 +308,15 @@ INT-09D3 admission:
    have never been admitted.
 3. Supported, auditable changes to the snapshot acquisition strategy, without
    manual modification of persisted state.
+   - Priority D4.3 item: `preferManual` compares a manual reading with the native
+     reading only for windows whose `resetsAt` strings are identical. Compare
+     reset instants with a defined tolerance instead, so that an approximate or
+     differently formatted owner reset time cannot bypass the lower-bound check.
+
+Before operational INT-09C integration: core `snapshotFreshness` labels every
+fresh native Codex read `unchanged-fresh`, even when values changed. Its
+semantics and name, for example a fresh explicit query, must be corrected
+before C's `quota status` consumes it. It has no production caller yet.
 
 ### INT-09C contract — Daily adoption & project integration
 

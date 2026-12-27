@@ -6,6 +6,18 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09D4.1: quota observation freshness.
+  - Receipt is kept apart from value change and measurement: activity record
+    schema 3 adds `observedAt`.
+  - Core `claudeFreshness`/`snapshotFreshness` classify captures as fresh,
+    unchanged-unknown, stale, native-unavailable, missing or invalid, each with
+    one next action.
+  - `aee doctor` reports `quota.claude.freshness`.
+  - Stale reads name the state and the recovery.
+  - Thresholds, reserves and fail-closed admission are unchanged. Unchanged
+    Claude readings are still never fresh: the provider exposes no measurement
+    time.
+
 - INT-09D3: read-only `evidence list|show|verify|provenance` over the existing
   provenance and native mission records. It covers integrity (target hashes,
   closure fingerprint, candidate binding) and applicability (applicable,

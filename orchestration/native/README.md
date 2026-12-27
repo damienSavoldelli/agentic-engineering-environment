@@ -152,6 +152,59 @@ Claude Code snapshots are re-dated only when the status line renders a changed r
 accordingly or use the `prefer-manual` owner observation. Codex
 uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
 
+### Quota freshness and recovery (INT-09D4.1)
+
+What each provider evidences:
+
+| Provider | Evidence |
+| --- | --- |
+| Claude Code | The documented status line input carries `used_percentage` and `resets_at`, but **no measurement time**. The stored `capturedAt` is the render that established the value. The activity record (schema 3) adds `observedAt`: the time a status line display observation was received (a UI render). It is neither a provider response nor a provider measurement, and it is kept apart from `changedAt`. |
+| Codex | `account/rateLimits/read` is an explicit query, so its read time is the measurement time. |
+
+Because of this, an unchanged Claude reading is never treated as fresh, and a
+recent receipt is never turned into measurement freshness.
+
+`core/quota-snapshot.mjs` `claudeFreshness` classifies a capture as one of:
+
+- `fresh`;
+- `unchanged-unknown`: the status line keeps receiving the same value;
+- `stale`: no recent receipt;
+- `native-unavailable`: recent observations are older, regressed or expired;
+- `missing`;
+- `invalid`.
+
+Each state has one `next` action. Legacy activity records (schema 2) carry no
+receipt time and stay conservative (`stale`). `aee doctor` reports the state
+(`quota.claude.freshness`). Admission thresholds and reserves are unchanged.
+
+**Recovery when native freshness cannot be established.** Never generate activity
+to refresh a reading.
+
+1. Diagnose with `aee doctor` (or `python3 aee claude-quota status`).
+2. If the mission was begun with
+   `prefer-manual --file M -- claude --store S` and its policy accepts `manual`
+   (`snapshotSources` contains `manual`, or there is an appended owner override
+   `{at, snapshotSources: ["native", "manual"], reason}`):
+   1. In Claude Code, run `/usage`. Read the current session (5-hour) and current
+      week percentages and their reset times.
+   2. Write `M` (mode 0600) with this content:
+      `{"provider":"claude","source":"manual","capturedAt":"<now, ISO UTC>","windows":{"fiveHour":{"usedPercent":N,"resetsAt":"<ISO>"},"weekly":{"usedPercent":N,"resetsAt":"<ISO>"}}}`.
+   3. Validate it with `node scripts/quota-snapshot.mjs manual --file M`.
+   4. Run `admit` again.
+
+   The reading stays `source: manual`. It is never converted into a native
+   reading. `preferManual` uses it only when it is newer than the native capture.
+   The "not lower than the native reading" protection applies only to a window
+   whose `resetsAt` matches the native one exactly, as a string. With a
+   different or approximate reset time (for example one copied from `/usage`,
+   or `…Z` versus `….000Z`), no lower-bound comparison happens. Copy reset
+   times exactly. Broader comparison is an INT-09D4.3 requirement.
+3. If the mission was begun without `prefer-manual`, its acquisition strategy
+   cannot be changed (INT-09D4.3). Two options remain:
+   - wait for a changed reading during normal use;
+   - with owner authorization, begin a new mission whose snapshot command uses
+     `prefer-manual`.
+
 ## Enforcement boundaries
 
 | Control | Codex native | Claude Code native |
