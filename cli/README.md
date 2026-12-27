@@ -15,6 +15,7 @@ change. Every other input, including invalid input, keeps its legacy behavior.
 | [registry.mjs](registry.mjs) | Strict validation (fail closed), lookup and static completion model |
 | [parse.mjs](parse.mjs) | Grammar, global/contextual options, exact matching, conflicts and conditions |
 | [run.mjs](run.mjs) | Dispatcher, gate enforcement, `-C`/`--root` resolution and output (one result on stdout) |
+| [resource-contracts.mjs](resource-contracts.mjs) | D2.2 recovery adapter factory and exact resource consent inputs for C-owned services |
 | [result.mjs](result.mjs) | Service result shape, `CliError`, exit-code mapping, `aee.cli/v1` envelope and redaction |
 | [help.mjs](help.mjs) | Root, group and action help generated from registry metadata |
 | [handlers.mjs](handlers.mjs) | The trusted handler table: static imports only, built by `createHandlers({home, env, managedPaths})` so tests can inject synthetic roots |
@@ -34,7 +35,7 @@ handler that ignores it is not forcibly stopped yet (INT-09D shutdown lifecycle)
 | --- | --- |
 | `none` | AEE-local write with existing no-prompt semantics; service policy applies (for example budget admission) |
 | `confirmation` | `--yes`, or a TTY prompt answered `yes`; otherwise exit 3. `--dry-run` passes with `dryRun: true` |
-| `consent` | `--yes` only (no prompt, contract §3.2), together with an explicit target: `--harness` (exactly one), scope (`--scope`, or fixed by the action, for example the status line is `global`), and `--root` when the write leaves the project. A missing target is exit 2 |
+| `consent` | `--yes` only (no prompt, contract §3.2). Native target: explicit harness, scope and applicable root. AEE target: exact resource identity and fixed project scope. A missing target is exit 2 |
 | `authorization` | Always exit 3, even with `--yes`, a TTY prompt, any environment variable or `--dry-run` |
 | `refused` | Always exit 3. Fail-closed, for example `integration enable paseo` |
 

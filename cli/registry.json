@@ -275,6 +275,30 @@
     "replace-existing": {
       "summary": "Back up and replace a foreign entry (never implied by --yes)",
       "type": "boolean"
+    },
+    "transaction": {
+      "summary": "Exact interrupted transaction identifier",
+      "type": "identifier"
+    },
+    "action": {
+      "summary": "Explicit recovery outcome",
+      "type": "enum",
+      "values": [
+        "revert",
+        "accept"
+      ]
+    },
+    "to": {
+      "summary": "Exact rollback snapshot or transaction identifier",
+      "type": "identifier"
+    },
+    "key": {
+      "summary": "AEE configuration key for single-key rollback",
+      "type": "string"
+    },
+    "expected": {
+      "summary": "Expected plan precondition; mismatch refuses apply",
+      "type": "identifier"
     }
   },
   "commands": [
@@ -2437,6 +2461,206 @@
       "effect": "read",
       "provider": false,
       "handler": "config.diff"
+    },
+    {
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "path": [
+        "project",
+        "recover"
+      ],
+      "summary": "Plan or recover one explicitly selected interrupted transaction",
+      "gate": "confirmation",
+      "gateRules": [
+        {
+          "when": {
+            "harness": [
+              "codex",
+              "claude-code"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        },
+        {
+          "when": {
+            "scope": [
+              "project",
+              "local",
+              "global"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "transaction",
+          "required": true
+        },
+        {
+          "ref": "action",
+          "required": true
+        },
+        "expected",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "project",
+            "local",
+            "global"
+          ]
+        },
+        "root"
+      ],
+      "handler": "project.recover"
+    },
+    {
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "path": [
+        "config",
+        "rollback"
+      ],
+      "summary": "Roll back an explicit AEE snapshot or transaction; native targets require harness and scope",
+      "gate": "confirmation",
+      "gateRules": [
+        {
+          "when": {
+            "harness": [
+              "codex",
+              "claude-code"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        },
+        {
+          "when": {
+            "scope": [
+              "project",
+              "local",
+              "global"
+            ]
+          },
+          "gate": "consent",
+          "reason": "Explicit native resource selection requires harness and scope",
+          "target": {
+            "ownership": "native",
+            "require": [
+              "harness",
+              "scope"
+            ],
+            "rootWhen": {
+              "scope": [
+                "global"
+              ]
+            }
+          }
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        {
+          "ref": "to",
+          "required": true
+        },
+        "key",
+        "expected",
+        "harness",
+        {
+          "ref": "scope",
+          "values": [
+            "project",
+            "local",
+            "global"
+          ]
+        },
+        "root"
+      ],
+      "handler": "config.rollback"
+    },
+    {
+      "owner": "INT-09C",
+      "availability": "planned",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "path": [
+        "config",
+        "snapshots",
+        "unpin"
+      ],
+      "summary": "Unpin one exact protected AEE project transaction snapshot",
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "id",
+          "summary": "Exact protected transaction snapshot identifier",
+          "required": true,
+          "type": "identifier"
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "target": {
+        "ownership": "aee",
+        "scope": "project",
+        "resource": {
+          "kind": "snapshot",
+          "argument": "id"
+        }
+      },
+      "handler": "config.snapshots.unpin"
     }
   ],
   "legacy": [

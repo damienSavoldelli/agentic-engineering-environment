@@ -45,7 +45,7 @@ status lines; excluded from help and completion but versioned).
 | Domain | Actions | Stability | Notes |
 | --- | --- | --- | --- |
 | *(cross-domain)* | `status`, `doctor`, `help`, `version`, `completion` | S | `status`: one read-only summary across domains; `doctor`: checks with `pass/warn/fail/unknown` and one `next` each |
-| `project` | `init`, `status`, `validate`, `update`, `rollback`, `remove` | S | Project-local `.aee/` sidecar; `init` never installs a harness or activates integrations |
+| `project` | `init`, `status`, `validate`, `update`, `rollback`, `remove`, `recover` | S (`recover` E) | Project-local `.aee/` sidecar; `init` never installs a harness or activates integrations |
 | `harness` | `list`, `install`, `status`, `validate`, `update`, `rollback`, `remove`, `doctor`, `hook <list\|show\|register\|remove>` | S (`hook` E) | AEE resources for `codex`, `claude-code` (future harnesses by adapter). Never installs the external harness CLI. `doctor` = native configuration/trust diagnostics. `hook`: section 6.1 |
 | `mission` | `begin`, `admit`, `status`, `freeze`, `gate`, `override`, `close` | S | Native mission lifecycle (existing semantics) |
 | `workflow` | `run`, `validate`, `show` | S (`run`), E (rest) | Programmatic orchestration of `PLAN.json` |
@@ -58,7 +58,7 @@ status lines; excluded from help and completion but versioned).
 | `evidence` | `list`, `show`, `verify`, `provenance` | E | Curated evidence, fingerprints and provenance |
 | `telemetry` | `status`, `declare`, `report` | E | Optional; consent and ledgers unchanged |
 | `integration` | `list`, `status`, `prepare`, `enable`, `disable` | S | `prepare paseo\|effect\|both\|none` writes pinned dependency selections only (legacy `--dependencies`), never loads or activates; `enable paseo` refuses (fail-closed); `enable effect` (not `prepare`) requires `--experimental`; `rtk`, `context-mode` optional |
-| `config` | `show`, `get`, `set`, `validate`, `diff` | S | AEE configuration only; `set` writes through the plan/apply lifecycle |
+| `config` | `show`, `get`, `set`, `validate`, `diff`, `rollback`, `snapshots unpin` | S (`rollback`, `snapshots unpin` E) | AEE configuration; transaction rollback may touch native files and requires explicit native consent |
 | *(hidden)* | `mission hook`, `quota statusline-hook`, `quota capture` | H | Stable argv protocols for registered native hooks/status lines |
 
 Every mutating domain action shares one lifecycle: validate → plan → (confirm) →
@@ -87,7 +87,7 @@ snapshot → apply → record. `--dry-run` stops after plan.
 | `-y`, `--yes` | Mutating commands that would prompt | Satisfies only gates the registry marks `confirmation` or `consent` (see gate classes below) for the operation the user typed |
 | `--dry-run` | Every mutating command | Plan only; identical plan to the real run; exit 0 valid plan, 4 conflict |
 | `--timeout DURATION` | `workflow run`, `session wait`, `quota read`, `doctor`, `harness doctor`, probes | `250ms`, `30s`, `5m`; bare number = seconds; legacy `--timeout-ms` kept as alias on `session wait`. `workflow run`: total elapsed deadline (section 4.6) |
-| `--harness NAME` | Commands spanning harnesses | `codex`, `claude-code`; repeatable; default from configuration |
+| `--harness NAME` | Commands spanning harnesses | `codex`, `claude-code`; repeatable for reads; consent requires one explicit harness, never a configuration default |
 | `--scope SCOPE` | `rules`, `permissions`, `config` | `global`, `project`, `local`, `effective` (rules/permissions) |
 
 [T] All existing domain options are kept verbatim (e.g. mission `--dir`, `--budget`,
@@ -102,9 +102,10 @@ Mission `--dir` (mission state directory) is distinct from `-C`. New: `--root`
 
 - `confirmation` — AEE-local, reversible, snapshot-backed change in an explicitly
   selected scope; satisfied by a prompt or `--yes`.
-- `consent` — a native registration or global-scope write (e.g. Claude status
-  line); satisfied by `--yes` only together with the explicit target (`--root`,
-  `--harness`, scope) on the command line.
+- `consent` — a native registration, global-scope write, or protected AEE
+  resource operation; satisfied by `--yes` only together with its exact target.
+  Native targets preserve harness, scope and applicable root requirements; AEE
+  resource targets use the resource identity and the action's fixed scope.
 - `authorization` — business authority, publication, Git/remote actions, security
   policy, mandatory controls; never satisfied by `--yes`, a prompt answer in
   non-interactive mode, or any environment variable. Fail-closed integrations
@@ -349,7 +350,7 @@ and the legacy option inventory. Tests:
   `consent`. `none` keeps existing no-prompt semantics, such as mission
   lifecycle records, journals and proposal files. A missing or unknown class
   fails registry validation. `mission override` is `authorization`.
-- **Consent targets.** Consent requires an explicit single `--harness` (or a
+- **Native consent targets.** Consent for native resources requires an explicit single `--harness` (or a
   harness argument) and a scope. The scope is either typed with `--scope` or
   fixed by an action that has a single scope (the `quota statusline` actions are
   `global`). `--root` is required for out-of-project writes, either always
@@ -359,6 +360,16 @@ and the legacy option inventory. Tests:
   time. `--claude-dir` is accepted as an alias of `--root` only on
   `quota statusline` actions. Legacy `claude-quota` default-directory consent is
   unchanged through 1.x.
+- **AEE resource consent (D2.2).** `target.ownership: "aee"` selects one resource
+  through `resource: {kind, argument|option}` and a fixed project scope. The
+  selector is one exact `identifier` (1–200 ASCII letters/digits/dot/underscore/
+  hyphen, starting with a letter/digit); wildcard and path selectors are refused.
+  Domain services retain their narrower identifier validation. Native targets
+  default to `ownership: "native"` for compatibility. Missing resource identity,
+  ambiguous ownership or missing scope fails registry validation. Snapshot unpin
+  is `aee config snapshots unpin ID --yes`: no artificial harness identity.
+  Its gate binds the command, exact snapshot, fixed project scope and resolved
+  project directory. It is an invocation-local decision, never reusable authority.
 - **Authorization.** No `authorization` gate can be satisfied through the
   v1.0 CLI: not by `--yes`, a TTY prompt, an environment variable or
   `--dry-run`. Such commands exit 3 with an owner `next`. `refused` behaves the
@@ -372,6 +383,40 @@ and the legacy option inventory. Tests:
 - **Unimplemented commands.** A `planned` canonical command exits 5
   (`unavailable`) without invoking anything, and names its legacy form in
   `next` when one exists.
+
+### Resource recovery and rollback contracts (INT-09D2.2)
+
+Shared grammar and adapter interfaces are implemented and synthetically tested;
+the following operational entries remain `planned` on the D branch until C.6D3
+wires its canonical services. No combined C/D operational qualification is claimed.
+
+```text
+aee project recover --transaction ID --action revert|accept [--expected HASH] [--dry-run] [--yes]
+aee config rollback --to ID [--key KEY] [--expected HASH] [--dry-run] [--yes]
+aee config snapshots unpin ID [--dry-run] [--yes]
+```
+
+Recovery and transaction rollback additionally accept `--harness NAME --scope SCOPE`
+for native resources. Both are explicit, even on dry-run; `effective` is not a
+mutation scope. `--root` remains required for global scope, but the inspected C
+transaction service supports only Claude Code project native files. The shared
+adapter refuses other native harnesses/scopes and external roots. It never infers
+scope from ambient configuration or migrates a legacy global sidecar.
+
+Recovery plans one exact transaction with C's `planRecovery`, validates an
+interrupted state, available outcome and complete precondition, then calls C's
+`applyRecovery` with `outcome: action` and `expected: plan.precondition`.
+`--expected` is an optional additional caller precondition; mismatch is exit 4.
+C revalidates state and journals at apply, retaining drift/conflict evidence.
+Unknown, missing or incomplete state blocks apply. A confirmation alone never
+supplies native consent: the plan's stronger gate is rechecked after planning.
+
+Dry-run calls no mutation service, supplies no mutation consent and never consumes
+authorization. AEE configuration and native configuration remain distinct: a native
+selection cannot authorize an AEE-only plan, and a native plan without explicit
+harness/scope cannot apply. AEE key rollback remains C's configuration service;
+snapshot selection, protected evidence, retention and lifecycle history stay there.
+Confirmation, technical consent and business authorization remain separate.
 - **Exit codes.**
   - Registration: refusal → 3, collision or drift → 4 (§6.1).
   - `workflow run` deadline: `interrupted` with reason `deadline` → 3,
