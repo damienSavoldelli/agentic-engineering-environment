@@ -167,3 +167,53 @@ test('roles come from the native ledger agent, with Codex rollout evidence as fa
   assert.equal(roleOf({ tool: 'codex', observed: { rollout: null } }), 'unknown');
   assert.equal(roleOf({ tool: 'claude-code', agent: 'coordinator' }), 'unknown');
 });
+
+test('duplicates compare by JSON meaning: reordered keys deduplicate, nested values and array order still refuse', async () => {
+  const base = row('main-1', '2026-12-26T23:00:00Z', { extra: { list: [1, { x: 1, y: 2 }], nested: { p: 1, q: { r: 1, s: 2 } } } });
+  const reordered = { ...Object.fromEntries(Object.entries(base).reverse()),
+    extra: { nested: { q: { s: 2, r: 1 }, p: 1 }, list: [1, { y: 2, x: 1 }] } };
+  const files = extra => ({ '2026-12-26.jsonl': encode([base]), '2026-12-27.jsonl': encode([{ ...reordered, ...extra }]) });
+  await fixture(async options => {
+    const result = await measure(options);
+    assert.notEqual(result.status, 'refused');
+    assert.equal(result.integrity.exactDuplicates, 1);
+    assert.equal(result.integrity.conflictingDuplicates, 0);
+  }, { files: files({}) });
+  for (const extra of [{ nested: { p: 2, q: { r: 1, s: 2 } } }, { list: [{ x: 1, y: 2 }, 1] }]) {
+    await fixture(async options => {
+      const result = await measure(options);
+      assert.equal(result.status, 'refused');
+      assert.deepEqual(result.gaps, ['conflicting-duplicates']);
+      assert.equal(result.integrity.conflictingDuplicates, 1);
+    }, { files: files({ extra: { ...reordered.extra, ...extra } }) });
+  }
+});
+
+test('source responses from duplicate rollouts with reordered keys are not conflicting', async () => {
+  const at = '2026-12-27T01:00:00Z', thread = 'synthetic-child';
+  const codex = { tool: 'codex', key: 'synthetic-response', session_id: thread, at, agent: 'subagent',
+    input: 10, cache_read: 20, cache_write: 0, output: 3, reasoning: null };
+  const usage = { type: 'token_usage_record', timestamp: at, payload: { response_id: codex.key, thread_id: thread, session_id: thread } };
+  const meta = subagent => ({ type: 'session_meta', payload: { id: thread, timestamp: at, cwd: '/private/synthetic', source: { subagent } } });
+  const rollouts = { [`rollout-a-${thread}.jsonl`]: encode([meta({ other: { name: 'review', depth: 1 } }), usage]),
+    [`rollout-b-${thread}.jsonl`]: encode([meta({ other: { depth: 1, name: 'review' } }), { payload: { session_id: thread, thread_id: thread, response_id: codex.key }, timestamp: at, type: usage.type }]) };
+  const conflicting = { ...rollouts, [`rollout-b-${thread}.jsonl`]: encode([meta({ other: { depth: 1, name: 'review' } }),
+    { ...usage, payload: { ...usage.payload, session_id: 'synthetic-other' } }]) };
+  const conflictingMeta = { ...rollouts, [`rollout-b-${thread}.jsonl`]: encode([meta({ other: { depth: 2, name: 'review' } }), usage]) };
+  for (const [sources, expected] of [[rollouts, 0], [conflicting, 1], [conflictingMeta, /Conflicting rollout metadata/]]) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aee-measure-rollouts-'));
+    try {
+      const files = [];
+      for (const [name, content] of Object.entries(sources)) {
+        files.push(path.join(dir, name)); await fs.writeFile(files.at(-1), content);
+      }
+      await fixture(async options => {
+        if (expected instanceof RegExp) return assert.rejects(measure({ ...options, rollouts: files }), expected);
+        const result = await measure({ ...options, rollouts: files });
+        assert.notEqual(result.status, 'refused');
+        assert.equal(result.codexSourceJoin.sourceResponses, 1);
+        assert.equal(result.codexSourceJoin.conflictingSourceResponses, expected);
+      }, { files: { '2026-12-27.jsonl': encode([codex]) } });
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  }
+});

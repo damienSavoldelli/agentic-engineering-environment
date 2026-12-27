@@ -6,6 +6,12 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-08F: consolidated Codex and Claude Code live qualifications. Native closure
+  records the measurement's declared `interface`; mission measurement treats
+  reordered-key duplicate ledger rows as exact duplicates while value and array-order
+  differences still refuse. Scoped inbound links to removed directories are checked.
+  Owner-reported results and deferred findings in [record](qualification/int08f.md).
+
 - INT-08E: portable `python3 aee` entry point, deterministic routing for mission,
   runner/session and quota commands, validated `config` inspection, absolute Claude
   configuration roots and prioritized statusline diagnostics. Consolidated daily

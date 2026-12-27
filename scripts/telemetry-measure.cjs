@@ -16,6 +16,9 @@ const frame = (hash, label, bytes = Buffer.alloc(0)) => {
   const data = Buffer.isBuffer(bytes) ? bytes : Buffer.from(String(bytes));
   hash.update(`${Buffer.byteLength(label)}:${label}${data.length}:`).update(data);
 };
+// Same duplicate semantics as telemetry-context.cjs: object keys sorted recursively, array order kept.
+const canonical = value => JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
 // Native ledger `agent` first; Codex rows lacking it fall back to supplied rollout evidence.
 function roleOf(row) {
   if (ctx.claudeAgents.has(row.agent)) return row.agent;
@@ -76,7 +79,7 @@ async function scanPartitions(ledgerDir, start, end, hash) {
       const at = ctx.instant(row.at);
       if (at < start || at >= end) { integrity.rowsOutsideWindow++; continue; }
       inWindow++;
-      const key = `${row.tool}\0${row.key}`, text = JSON.stringify(row);
+      const key = `${row.tool}\0${row.key}`, text = canonical(row);
       if (!seen.has(key)) seen.set(key, text);
       else if (seen.get(key) === text) integrity.exactDuplicates++;
       else if (!conflicted.has(key)) { conflicted.add(key); integrity.conflictingDuplicates++; }

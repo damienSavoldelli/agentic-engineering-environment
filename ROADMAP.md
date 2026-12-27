@@ -21,7 +21,7 @@
 | INT-07 | Partial real-world adoption; C/D entry-contract corrections, native telemetry diagnosis and global/local adoption procedures; provider correlation and comparable optimization remain open; [evidence](qualification/int07cd.md) |
 | INT-08A–D | Integrated through PR #23; candidate `b9d211e` Validator and Reviewer pass reported by owner, historical A reservation retained; [provenance](qualification/int08-integration.md#reported-final-integration-gates) |
 | INT-08E | CLI facade, installed resource portability, quota/recovery workflow and operational documentation; [bounded qualification](qualification/int08e.md) |
-| INT-08F | Planned owner-operated live qualification: native trust/hooks, provider schema compatibility, flat Claude observations, external-project native freeze, measured supervision/consumption; no live campaign in E |
+| INT-08F | Codex and Claude Code live qualifications consolidated with closure measurement and duplicate-comparison corrections; owner-reported results, reservations and deferred findings in [record](qualification/int08f.md) |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
 | Candidates | Mistral Vibe, OpenCode and alternative methodologies; no implementation commitment |

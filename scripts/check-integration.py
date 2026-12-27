@@ -32,9 +32,10 @@ def links_of(content):
 
 
 def inbound(files, deleted):
-    """Markdown files whose local links resolve to a deleted path."""
+    """Markdown files linking to deleted paths or their now-absent directories."""
+    affected = deleted | {parent for path in deleted for parent in path.parents if not parent.exists()}
     return [source for source in files if source.suffix == ".md" and source.is_file() and any(
-        (source.parent / target).resolve() in deleted for _, target in links_of(source.read_text(encoding="utf-8")))]
+        (source.parent / target).resolve() in affected for _, target in links_of(source.read_text(encoding="utf-8")))]
 
 
 def artifact_errors(selected, public):
@@ -110,7 +111,8 @@ def main(argv=None):
                 "orchestration/programmatic/src/cli.js", "orchestration/programmatic/src/orchestrator.js"}),
                ("int08b-provenance.json", "INT-08B", {"integrations/harnesses/native-adapters.js",
                 "orchestration/programmatic/src/cli.js", "orchestration/programmatic/src/orchestrator.js"}),
-               ("int08d-provenance.json", "INT-08D", {"scripts/telemetry-context.cjs"})]
+               ("int08d-provenance.json", "INT-08D", {"scripts/telemetry-context.cjs"}),
+               ("int08f-provenance.json", "INT-08F", {"scripts/telemetry-context.cjs"})]
     chain = []
     for name, label, scope in records:
         targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]

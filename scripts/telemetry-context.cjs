@@ -362,6 +362,12 @@ function counterSummary(rows, fields) {
   };
 }
 
+// Duplicate records are compared by JSON meaning: object keys sorted recursively, array order kept.
+function canonical(value) {
+  return JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item);
+}
+
 // `stats`: incomplete rollout tails and rollouts whose usage events use only an unsupported format
 // (legacy `token_count` without `token_usage_record` response identities).
 async function evidence(rollouts, from, until, stats = { incompleteTail: 0, unsupportedFormat: 0 }) {
@@ -369,7 +375,7 @@ async function evidence(rollouts, from, until, stats = { incompleteTail: 0, unsu
   const sources = await Promise.all(rollouts.map(async file => ({ file, meta: await metadata(file) })));
   const metas = new Map();
   for (const { meta } of sources) {
-    if (metas.has(meta.id) && JSON.stringify(metas.get(meta.id)) !== JSON.stringify(meta)) {
+    if (metas.has(meta.id) && canonical(metas.get(meta.id)) !== canonical(meta)) {
       throw new Error('Conflicting rollout metadata');
     }
     metas.set(meta.id, meta);
@@ -412,7 +418,7 @@ async function evidence(rollouts, from, until, stats = { incompleteTail: 0, unsu
         identity_valid: Boolean(identityValid), parent_chain_known: !spawn || root !== null,
       };
       const previous = found.get(p.response_id);
-      if (previous && JSON.stringify(previous) !== JSON.stringify(value)) found.set(p.response_id, { conflict: true });
+      if (previous && canonical(previous) !== canonical(value)) found.set(p.response_id, { conflict: true });
       else if (!previous) found.set(p.response_id, value);
     }
     stats.incompleteTail += tail.incomplete;
@@ -461,7 +467,7 @@ async function report({ ledger, ledgerDir, rollouts, declarations, nativeBinding
     const row = JSON.parse(line);
     if (instant(row.at) < start || instant(row.at) >= end) continue;
     const key = `${row.tool}\0${requireText(row.key, 'ledger key')}`;
-    if (seen.has(key) && JSON.stringify(seen.get(key)) !== JSON.stringify(row)) {
+    if (seen.has(key) && canonical(seen.get(key)) !== canonical(row)) {
       throw new Error('Conflicting ledger duplicates; counting refused');
     }
     seen.set(key, row);
