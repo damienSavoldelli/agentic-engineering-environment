@@ -197,9 +197,25 @@ listeners are released after the result.
 Guarantees and limits:
 
 - Confirmed termination covers in-process work and tracked children.
-- In group mode (`track(child, {group: true})`), termination is confirmed only
-  when the leader has exited and no group member remains. Surviving members are
-  SIGKILLed, and the group is probed within the bound.
+- In group mode (`track(child, {group: true})`, INT-09D2-R1), a group is
+  signalled only while it is still owned:
+  - **Owned:** while Node has not observed the leader's exit. The leader is not
+    yet reaped, so the OS cannot reallocate its pid, which is also the PGID.
+  - **Exit checkpoint:** when the leader's exit is observed, the group is probed
+    once, synchronously:
+    - empty → `gone`, permanently invalidated;
+    - members present and a termination already requested → one SIGKILL to the
+      group in the same step, then `released`;
+    - members present and no termination requested → `released` with no signal.
+      Descendants are never killed merely because their leader exited.
+  - **After the checkpoint:** only signal-0 probes are sent, because a PGID that
+    exists is not proof of ownership. A group that has disappeared is confirmed.
+    A group still present is reported `unresolved`. At normal completion this
+    adds a result warning and sends no signal.
+  - **Residual OS race:** the group could empty at the instant the leader is
+    reaped, and its PGID could be reallocated to a new group leader before the
+    synchronous checkpoint probe. The window is one event-loop callback, and only
+    during an active termination.
 - `terminated-by-exit` means the entry ends the process immediately after
   writing the single result.
 - Races resolve conservatively. A stop observed while a handler completes is
@@ -223,8 +239,11 @@ The `workflow run` handler must:
 2. Compute the run deadline with
    `resolveDeadline({start, inherited: context.deadline, workflowDeadline, missionTimeoutMs: plan.timeoutMs})`.
    The earliest deadline wins.
-3. Track every child it spawns directly with `context.track`. The native
-   adapters' own children stay under the runner's existing termination.
+3. Track every child it spawns directly with `context.track`, using
+   `{group: true}` for children spawned `detached` that start subprocesses.
+   Ownership rules as above: descendants that outlive an untracked leader exit
+   are reported, not killed. The native adapters' own children stay under the
+   runner's existing termination.
 4. Never retry or replay after an interruption. Recovery stays `session recover`
    and `session reconcile`.
 

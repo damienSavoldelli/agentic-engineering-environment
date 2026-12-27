@@ -103,7 +103,7 @@ export async function runCli(argv, deps) {
   const killMs = deps.killMs ?? 2000;
   const startedAt = Date.now();
   const controller = new AbortController();
-  const supervisor = createSupervisor({ graceMs, killMs });
+  const supervisor = createSupervisor({ graceMs, killMs, ...(deps.signalProcess ? { signalProcess: deps.signalProcess } : {}) });
   let stop = null;
   let forced = false;
   let wakeForce = () => {};
@@ -192,9 +192,13 @@ export async function runCli(argv, deps) {
     const aborted = new Promise(resolve => { if (signal.aborted) resolve(null); else signal.addEventListener('abort', () => resolve(null), { once: true }); });
     const outcome = await Promise.race([settled, aborted]);
     if (outcome && !stop) {
-      if (supervisor.size) await supervisor.terminate(); // cleanup of children still tracked at completion
+      // Cleanup of children still tracked at completion; an unconfirmed group is reported, never guessed.
+      const cleanup = supervisor.size ? await supervisor.terminate() : { unresolved: 0 };
       if (outcome.error) throw outcome.error;
-      return emit(outcome.value, entry.render);
+      const value = cleanup.unresolved && outcome.value && Array.isArray(outcome.value.warnings)
+        ? { ...outcome.value, warnings: [...outcome.value.warnings, `${cleanup.unresolved} tracked process(es) or group(s) not confirmed terminated; ownership could not be established, no signal sent`] }
+        : outcome.value;
+      return emit(value, entry.render);
     }
     // Stop requested while the handler runs: request → acknowledge (bounded) → confirm termination.
     const children = supervisor.terminate({ force: forced });

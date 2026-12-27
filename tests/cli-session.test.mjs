@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -32,13 +33,13 @@ function harness(handlers, extraCommands = []) {
 }
 
 // Drive runCli with a controllable signal source; `signals` = [[delayMs, name], ...].
-async function drive(argv, h, { signals = [], graceMs = 100, killMs = 500, exitOnUnresolved = false, tty = false, confirm, cwd = ROOT } = {}) {
+async function drive(argv, h, { signals = [], graceMs = 100, killMs = 500, exitOnUnresolved = false, tty = false, confirm, cwd = ROOT, signalProcess } = {}) {
   let stdout = '', stderr = '';
   const listeners = new Set();
   let settledInfo = null;
   const timers = signals.map(([ms, name]) => setTimeout(() => listeners.forEach(l => l(name)), ms));
   const started = Date.now();
-  const code = await runCli(argv, { registry: h.registry, handlers: h.handlers, env: {}, cwd, graceMs, killMs, exitOnUnresolved,
+  const code = await runCli(argv, { registry: h.registry, handlers: h.handlers, env: {}, cwd, graceMs, killMs, exitOnUnresolved, signalProcess,
     onSignal: l => { listeners.add(l); return () => listeners.delete(l); }, onSettled: o => { settledInfo = o; },
     io: { stdout: s => { stdout += s; }, stderr: s => { stderr += s; }, stdinIsTTY: tty, stderrIsTTY: tty, confirm } });
   timers.forEach(clearTimeout);
@@ -151,6 +152,81 @@ test('D2.4 correction: a tracked process group is confirmed only when no member 
   } finally {
     for (const pid of grand) { try { process.kill(pid, 'SIGKILL'); } catch {} }
   }
+});
+
+// Simulated OS for PGID ownership: groups keyed by PGID with an owner label; only injected signals.
+function fakeOs() {
+  const groups = new Map();
+  const destructive = [];
+  const signalProcess = (pid, signal) => {
+    const g = groups.get(-pid);
+    if (pid >= 0 || !g) { const e = new Error('ESRCH'); e.code = 'ESRCH'; throw e; }
+    if (signal === 0) return;
+    destructive.push({ pgid: -pid, signal, owner: g.owner });
+    if (signal === 'SIGKILL') groups.delete(-pid);
+    if (signal === 'SIGTERM') g.onTerm?.();
+  };
+  return { groups, destructive, signalProcess };
+}
+function fakeLeader(pid) {
+  const child = new EventEmitter();
+  Object.assign(child, { pid, exitCode: null, signalCode: null, kill() {} });
+  child.die = () => { child.exitCode = 0; child.emit('exit', 0, null); };
+  return child;
+}
+
+test('D2-R1 process-group ownership: stale PGIDs are never signalled', async () => {
+  // 1. Group disappears before completion, then its PGID is reused by an unrelated group.
+  let os = fakeOs(); let s = createSupervisor({ graceMs: 30, killMs: 60, signalProcess: os.signalProcess });
+  let leader = fakeLeader(4001);
+  os.groups.set(4001, { owner: 'ours' });
+  s.track(leader, { group: true });
+  os.groups.delete(4001); leader.die();
+  assert.equal(s.ownership(leader), 'gone');
+  os.groups.set(4001, { owner: 'foreign' });
+  assert.deepEqual(await s.terminate({ force: true }), { tracked: 1, confirmed: 1, unresolved: 0 });
+  assert.deepEqual(os.destructive, []);
+  s.dispose();
+  // 2/3. Leader exits with surviving descendants: nothing is killed; a later stale PGID stays unresolved.
+  os = fakeOs(); s = createSupervisor({ graceMs: 30, killMs: 60, signalProcess: os.signalProcess });
+  leader = fakeLeader(4002);
+  os.groups.set(4002, { owner: 'ours' });
+  s.track(leader, { group: true });
+  leader.die();
+  assert.equal(s.ownership(leader), 'released');
+  assert.deepEqual(os.destructive, []); // survivors not killed merely because the leader exited
+  os.groups.set(4002, { owner: 'foreign' }); // survivors gone, PGID reused
+  assert.deepEqual(await s.terminate(), { tracked: 1, confirmed: 0, unresolved: 1 });
+  assert.deepEqual(await s.terminate({ force: true }), { tracked: 1, confirmed: 0, unresolved: 1 });
+  assert.deepEqual(os.destructive, []);
+  s.dispose();
+  // 6. Already reaped when tracked with a live PGID: ownership never established → probe only, unresolved.
+  os = fakeOs(); s = createSupervisor({ graceMs: 30, killMs: 60, signalProcess: os.signalProcess });
+  leader = fakeLeader(4003); leader.exitCode = 0;
+  os.groups.set(4003, { owner: 'foreign' });
+  s.track(leader, { group: true });
+  assert.equal(s.ownership(leader), 'released');
+  assert.deepEqual(await s.terminate(), { tracked: 1, confirmed: 0, unresolved: 1 });
+  assert.deepEqual(os.destructive, []);
+  s.dispose();
+  // 5. Cancellation while owned: SIGTERM to the owned group; the leader exits leaving a survivor; the exit
+  //    checkpoint (termination requested) SIGKILLs the still-owned group once; confirmed by disappearance.
+  os = fakeOs(); s = createSupervisor({ graceMs: 200, killMs: 200, signalProcess: os.signalProcess });
+  leader = fakeLeader(4004);
+  os.groups.set(4004, { owner: 'ours', onTerm: () => setTimeout(() => leader.die(), 5) });
+  s.track(leader, { group: true });
+  assert.deepEqual(await s.terminate(), { tracked: 1, confirmed: 1, unresolved: 0 });
+  assert.deepEqual(os.destructive, [{ pgid: 4004, signal: 'SIGTERM', owner: 'ours' }, { pgid: 4004, signal: 'SIGKILL', owner: 'ours' }]);
+  assert.equal(s.ownership(leader), 'gone');
+  s.dispose();
+  // 4. Normal completion cleanup through the dispatcher: a released group is reported, never signalled.
+  os = fakeOs();
+  const handler = { run: (_, c) => { const l = fakeLeader(4005); os.groups.set(4005, { owner: 'ours' }); c.track(l, { group: true }); l.die(); os.groups.set(4005, { owner: 'foreign' }); return ok({ kind: 'k', version: 1 }); } };
+  const r = await drive(['--json', 'demo', 'run'], harness({ 'demo.run': handler }), { signalProcess: os.signalProcess, killMs: 60 });
+  const env = oneJson(r.stdout);
+  assert.equal(r.code, 0);
+  assert.match(env.warnings[0], /not confirmed terminated; ownership could not be established, no signal sent/);
+  assert.deepEqual(os.destructive, []);
 });
 
 test('D2.3 deadlines: interrupted/deadline exit 3 with backstop for handlers that own their deadline', async () => {
