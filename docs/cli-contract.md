@@ -362,7 +362,10 @@ and the legacy option inventory. Tests:
 - **Authorization.** No `authorization` gate can be satisfied through the
   v1.0 CLI: not by `--yes`, a TTY prompt, an environment variable or
   `--dry-run`. Such commands exit 3 with an owner `next`. `refused` behaves the
-  same way. No environment variable satisfies any gate.
+  same way. No environment variable satisfies any gate. A TTY prompt can satisfy
+  only a `confirmation` gate. `consent` requires `--yes` with the explicit target.
+  Interactive consent flows (`quota statusline configure`) need a reviewed contract
+  update before INT-09C implements them.
 - **Abbreviations.** Prefix abbreviation is rejected for canonical forms only.
   Legacy facade forms keep argparse parsing, including its abbreviations, until
   they are removed.

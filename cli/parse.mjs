@@ -145,13 +145,23 @@ export function parseArgv(argv, registry) {
     if (resolved.error && !resolved.partial) throw resolved.error;
     return { kind: 'help', path: resolved.partial ?? resolved.command?.path ?? [], command: resolved.command ?? null, globals, args: {}, options: {}, passthrough: [] };
   }
+  const stray = raw.find(r => !r.known);
   if (!positionals.length) {
+    if (stray) throw usage(`unknown option ${stray.flag}`, { suggestions: suggest(stray.name, [...arityTable(registry).keys(), ...Object.keys(GLOBAL_OPTIONS)]).map(n => `--${n}`) });
     if (raw.length || passthrough.length) throw usage('a command is required before contextual options');
     return { kind: 'root', path: [], command: null, globals, args: {}, options: {}, passthrough: [] };
   }
-  const stray = raw.find(r => !r.known);
   if (resolved.error && stray) throw usage(`unknown option ${stray.flag}`, { suggestions: suggest(stray.name, [...arityTable(registry).keys(), ...Object.keys(GLOBAL_OPTIONS)]).map(n => `--${n}`) });
   if (resolved.error) throw resolved.error;
+  try {
+    return finish(resolved, positionals, raw, globals, passthrough);
+  } catch (error) {
+    if (error instanceof CliError) error.commandId = resolved.command.id;
+    throw error;
+  }
+}
+
+function finish(resolved, positionals, raw, globals, passthrough) {
   const command = resolved.command;
   const operands = positionals.slice(resolved.consumed);
 

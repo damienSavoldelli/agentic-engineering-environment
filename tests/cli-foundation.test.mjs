@@ -11,7 +11,7 @@ import { RegistryError, completionModel, loadRegistry, validateRegistry } from '
 import { parseArgv, parseDuration, suggest } from '../cli/parse.mjs';
 import { effectiveGate, runCli } from '../cli/run.mjs';
 import { HANDLERS } from '../cli/handlers.mjs';
-import { CliError, EXIT, envelope, exitCodeFor, fail, ok } from '../cli/result.mjs';
+import { CliError, EXIT, envelope, exitCodeFor, fail, ok, redactText } from '../cli/result.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RAW = JSON.parse(readFileSync(path.join(ROOT, 'cli/registry.json'), 'utf8'));
@@ -98,6 +98,7 @@ test('registry validation rejects malformed definitions', () => {
     'required after optional': r => { r.commands.find(c => c.path.join('.') === 'config.set').arguments[0].required = false; },
     'unknown domain': r => { r.commands[5].path = ['nodomain', 'x']; },
     'bad schema': r => { r.schema = 'aee.cli.registry/v2'; },
+    'weakening gate rule': r => { r.commands.find(c => c.path.join('.') === 'mission.override').gateRules = [{ when: { phase: ['execution'] }, gate: 'none', reason: 'x' }]; },
   };
   for (const [name, mutate] of Object.entries(cases)) {
     const raw = clone();
@@ -227,6 +228,10 @@ test('dispatch: availability, gates, consent targets, root and dry-run', async (
     assert.equal((await go(['demo', 'register', '--yes', '--harness', 'codex', '--scope', 'global', '--root', path.join(dir, 'link')])).code, EXIT.refused);
     assert.equal(f.calls.length, 0);
     assert.equal((await go(['demo', 'register', '--harness', 'codex', '--scope', 'global', '--root', path.join(dir, 'real')])).code, EXIT.refused);
+    // Consent is never satisfied by a bare TTY prompt (contract §3.2).
+    r = await go(['demo', 'register', '--harness', 'codex', '--scope', 'global', '--root', path.join(dir, 'real')], { tty: true, confirm: true });
+    assert.equal(r.code, EXIT.refused);
+    assert.equal(r.prompts.length, 0);
     r = await go(['demo', 'register', '--yes', '--harness', 'codex', '--scope', 'global', '--root', path.join(dir, 'real')]);
     assert.equal(r.code, 0);
     assert.deepEqual(f.calls.at(-1).context.root, { path: path.join(dir, 'real'), real: path.join(dir, 'real'), exists: true });
@@ -257,6 +262,13 @@ test('results: JSON envelope purity, stream separation, typed errors and redacti
     if (!argv.includes('-q')) assert.match(r.stderr, /aee: /);
     else assert.equal(r.stderr, '');
   }
+  // Envelope names the resolved command on post-resolution usage errors; unknown options win over "command required".
+  assert.equal(oneJson((await go(['--json', 'demo', 'show', '--bogus'])).stdout).command, 'demo.show');
+  assert.match(oneJson((await go(['--json', '--bogus'])).stdout).error.message, /unknown option --bogus/);
+  // Redaction masks credential strings only, never measurements or status objects.
+  const masked = envelope('x', ok({ kind: 'k', version: 1, inputTokens: 1200, maxTokens: 5000, authorization: { status: 'missing' }, apiKey: 'sk-1', accessToken: 'abc', token: null }));
+  assert.deepEqual(masked.data, { kind: 'k', version: 1, inputTokens: 1200, maxTokens: 5000, authorization: { status: 'missing' }, apiKey: '[redacted]', accessToken: '[redacted]', token: null });
+  assert.equal(redactText('failed: token=abc123 Authorization: Bearer xyz'), 'failed: token=[redacted] Authorization: [redacted]');
   const handlers = (fn) => ({ ...f.handlers, 'demo.show': { run: fn } });
   const code = async fn => (await go(['demo', 'show'], handlers(fn))).code;
   assert.equal(await code(() => { throw new CliError('conflict', 'drift'); }), EXIT.conflict);

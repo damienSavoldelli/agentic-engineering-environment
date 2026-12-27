@@ -21,6 +21,7 @@ export const GLOBAL_OPTIONS = Object.freeze({
   directory: { short: 'C', type: 'path' },
 });
 
+// Ordered weakest → strongest; gate rules may only strengthen the command's gate.
 export const GATES = Object.freeze(['none', 'confirmation', 'consent', 'authorization', 'refused']);
 export const EFFECTS = Object.freeze(['read', 'write']);
 const STABILITY = ['stable', 'experimental', 'hidden'];
@@ -176,6 +177,9 @@ export function validateRegistry(raw, opts = {}) {
         if (!isObject(r) || !GATES.includes(r.gate) || typeof r.reason !== 'string' || !conditionValid(r.when, args, raw.options, optionSpecs) ||
             keysWithin(r, ['when', 'gate', 'reason', 'target']).length) fail(`command ${where}: invalid gate rule`);
         if (r.target !== undefined) checkTarget(r.target, r.gate, where, args, optionSpecs, fail);
+      }
+      for (const r of Array.isArray(rules) ? rules : []) {
+        if (GATES.includes(r?.gate) && GATES.includes(c.gate) && GATES.indexOf(r.gate) < GATES.indexOf(c.gate)) fail(`command ${where}: gate rule cannot weaken ${c.gate} to ${r.gate}`);
       }
       const gates = [c.gate, ...(Array.isArray(rules) ? rules.map(r => r.gate) : [])];
       const promptable = gates.some(g => g === 'confirmation' || g === 'consent');

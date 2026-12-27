@@ -5,7 +5,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgv } from './parse.mjs';
 import { helpModel, renderHelp } from './help.mjs';
-import { CliError, EXIT, envelope, exitCodeFor, fail, normalizeResult, redact } from './result.mjs';
+import { CliError, EXIT, envelope, exitCodeFor, fail, normalizeResult, redactText } from './result.mjs';
 
 /**
  * Effective gate for the parsed invocation. Unknown or missing classifications fail closed.
@@ -68,10 +68,11 @@ export async function enforceGate(command, parsed, io, interactive) {
   if (gate === 'none') return { class: gate, satisfiedBy: null };
   if (dryRun) return { class: gate, satisfiedBy: 'dry-run' };
   if (parsed.options.yes === true) return { class: gate, satisfiedBy: 'yes' };
-  if (interactive && io.confirm) {
-    const accepted = await io.confirm(`${gate === 'consent' ? 'Consent' : 'Confirm'}: aee ${id}${values.root ? ` (root ${values.root})` : ''}? Type yes: `);
+  // Contract §3.2: consent is satisfied by --yes together with the explicit target, never by a bare prompt.
+  if (gate === 'confirmation' && interactive && io.confirm) {
+    const accepted = await io.confirm(`Confirm: aee ${id}? Type yes: `);
     if (accepted) return { class: gate, satisfiedBy: 'prompt' };
-    throw new CliError('refused', `aee ${id} was not ${gate === 'consent' ? 'consented to' : 'confirmed'}; nothing changed`, { gate });
+    throw new CliError('refused', `aee ${id} was not confirmed; nothing changed`, { gate });
   }
   throw new CliError('refused', `aee ${id} requires ${gate}; rerun with --yes${gate === 'consent' ? ' and the explicit target' : ''} (use --dry-run to see the plan)`,
     { gate }, [{ command: `aee ${id} --dry-run`, reason: 'Review the plan first' }]);
@@ -103,7 +104,7 @@ export async function runCli(argv, deps) {
     if (!normalized.ok) {
       const e = env_.error;
       if (!quiet || !json) {
-        io.stderr(`aee: ${e.code}: ${e.message}\n`);
+        io.stderr(`aee: ${e.code}: ${redactText(e.message)}\n`);
         if (e.details?.suggestions?.length) io.stderr(`did you mean: ${e.details.suggestions.join(', ')}?\n`);
       }
     }
@@ -152,8 +153,11 @@ export async function runCli(argv, deps) {
     }
     return emit(result, entry.render);
   } catch (error) {
-    if (error instanceof CliError) return emit(fail(error.code, error.message, error.details, error.next));
-    if (parsed?.globals.debug && error?.stack) io.stderr(`${redact(error.stack)}\n`);
+    if (error instanceof CliError) {
+      if (commandId === null && typeof error.commandId === 'string') commandId = error.commandId;
+      return emit(fail(error.code, error.message, error.details, error.next));
+    }
+    if (parsed?.globals.debug && error?.stack) io.stderr(`${redactText(error.stack)}\n`);
     return emit(fail('failed', error?.message ?? String(error)));
   }
 }

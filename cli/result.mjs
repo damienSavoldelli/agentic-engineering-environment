@@ -87,14 +87,23 @@ export function normalizeResult(result) {
   return { ok: false, data: null, warnings, next: result.next ?? [], error: { code: e.code, message: e.message, details: isObject(e.details) ? e.details : {} } };
 }
 
-const SENSITIVE = /(token|secret|password|passwd|credential|authorization|cookie|api[-_]?key|private[-_]?key|session[-_]?key|transcript)/i;
+// Exact credential-like key names only (e.g. `token`, `apiKey`, `accessToken`); measurement keys such as
+// `inputTokens`/`maxTokens` and status objects such as `authorization: {status}` are never masked.
+const SENSITIVE = /^(token|(access|refresh|id|auth|bearer|session)[-_]?token|secret|client[-_]?secret|password|passwd|credentials?|api[-_]?key|private[-_]?key|cookie|set[-_]?cookie)$/i;
+const SECRET_TEXT = /\b(token|secret|password|passwd|api[-_]?key|authorization)(\s*[=:]\s*|\s+)(bearer\s+)?[^\s'",;]+/gi;
 
-/** Defense in depth: services must not return secrets; known sensitive keys are masked anyway. */
+/** Mask credential-like assignments in free text (stack traces, diagnostics). */
+export function redactText(text) {
+  return String(text).replace(SECRET_TEXT, (_, key, sep) => `${key}${sep}[redacted]`);
+}
+
+/** Defense in depth: services must not return secrets; credential-like string values are masked anyway. */
 export function redact(value, depth = 0) {
   if (depth > 32) return '[truncated]';
+  if (typeof value === 'string') return value;
   if (Array.isArray(value)) return value.map(v => redact(v, depth + 1));
   if (isObject(value)) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SENSITIVE.test(k) && v !== null && typeof v !== 'boolean' ? '[redacted]' : redact(v, depth + 1)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SENSITIVE.test(k) && typeof v === 'string' ? '[redacted]' : redact(v, depth + 1)]));
   }
   return value;
 }

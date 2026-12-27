@@ -24,14 +24,17 @@ change. Every other input, including invalid input, keeps its legacy behavior.
 
 parse (exit 2) → help/version → `-C` exists (exit 5) → availability (`planned` → 5,
 no handler) → `--root` validation (absolute, not a symlink; symlink → 3) → gate →
-handler → one result. Help and version never reach availability checks, gates or
-services.
+handler → one result. Help (`-h`, bare `aee`) short-circuits before all of these.
+`-V`/`version` is a read command whose only handler reads `VERSION`; it passes the
+harmless `-C` and availability checks and never reaches a gate or a service.
+Signal listeners in `aee.mjs` abort `context.signal` while a handler runs; a
+handler that ignores it is not forcibly stopped yet (INT-09D shutdown lifecycle).
 
 | Gate | Behavior |
 | --- | --- |
 | `none` | AEE-local write with existing no-prompt semantics; service policy applies (for example budget admission) |
 | `confirmation` | `--yes`, or a TTY prompt answered `yes`; otherwise exit 3. `--dry-run` passes with `dryRun: true` |
-| `consent` | As for `confirmation`, plus an explicit target: `--harness` (exactly one), scope (`--scope`, or fixed by the action, for example the status line is `global`), and `--root` when the write leaves the project. A missing target is exit 2 |
+| `consent` | `--yes` only (no prompt, contract §3.2), together with an explicit target: `--harness` (exactly one), scope (`--scope`, or fixed by the action, for example the status line is `global`), and `--root` when the write leaves the project. A missing target is exit 2 |
 | `authorization` | Always exit 3, even with `--yes`, a TTY prompt, any environment variable or `--dry-run` |
 | `refused` | Always exit 3. Fail-closed, for example `integration enable paseo` |
 
