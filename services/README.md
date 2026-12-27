@@ -77,3 +77,41 @@ How results are reported:
   separate fields.
 
 It never dispatches, retries or infers success.
+
+## Evidence (INT-09D3)
+
+[evidence](evidence/index.mjs) is a thin adapter over the existing records:
+
+- curated provenance: `qualification/*-provenance.json`, plus the
+  `qualification/provenance.json` components;
+- native mission records: `.aee/missions/<name>/`.
+
+It reuses `verifyBinding` and the canonical JSON form from
+`core/evidence-provenance.mjs` (the native closure fingerprint), and the bounded
+reader from diagnostics.
+
+Reading rules:
+
+- two fixed directories, one level deep, at most 200 missions;
+- record ids are validated, never used as paths;
+- report bodies are never loaded, only referenced by path and size;
+- each target is hashed at most once per operation;
+- the only subprocess is read-only `git` (`rev-parse`, `diff --name-only`, and for HEAD `diff-index --cached`, `diff-files`, `ls-files --others`), always with `-c core.fsmonitor=false`, which removes that execution path. This is not a general guarantee for arbitrary hostile repositories.
+
+Results:
+
+| Field | Values |
+| --- | --- |
+| Integrity | record present or malformed; target hashes checked; closure fingerprint `established` (internally consistent; not a keyed signature, so not proof of authenticity) or `mismatch`; candidate binding (`verifyBinding`) |
+| Applicability of a curated record | depends only on its own targets: `applicable`, `superseded` (a later record continues the `previousSha256` chain), `invalidated`, `missing-target`, `unknown` (unreadable or symlinked target, malformed record) |
+| Applicability of a mission | a verdict applies only to its gated commit (the binding captured at freeze, never today's resolution of a recorded name such as `HEAD`); the fingerprinted closure gates are authoritative (journal rows not attested by the closure → `unknown`); verifying HEAD inspects staged, unstaged and untracked changes (`workingTree`): a dirty or inconclusive working tree gives `applicable-commit-only`, never `applicable`; an inspection failure is `unknown`, never `clean`: `applicable`, `content-identical` (same tree under a new commit, for example a squash merge), `requalify` (bounded changed-path delta), `not-applicable` (closed as blocked or incomplete: historical only), `unknown` |
+
+Notes:
+
+- Gates on earlier candidates are labelled `superseded-candidate` and kept.
+- Cross-mission relationships are reported as not recorded (GOV-03 deferred).
+- `verify` without an id summarizes reusable, commit-only (working tree not covered), content-identical, superseded,
+  affected (with changed paths), missing, unresolved, requalify-candidate and
+  historical-only records, plus the mandatory controls, which reuse never
+  replaces.
+- Nothing is executed.

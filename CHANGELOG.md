@@ -6,6 +6,13 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09D3: read-only `evidence list|show|verify|provenance` over the existing
+  provenance and native mission records. It covers integrity (target hashes,
+  closure fingerprint, candidate binding) and applicability (applicable,
+  superseded, invalidated, content-identical, requalify, unknown), with a
+  deterministic selective requalification summary. Mandatory gates are never
+  replaced by reuse.
+
 - INT-09D2:
   - canonical `session status|wait|recover|reconcile` over the existing runner
     journal;

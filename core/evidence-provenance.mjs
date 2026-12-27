@@ -8,15 +8,17 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 const run = promisify(execFile);
+// Inspection never runs a configured fsmonitor command (INT-09D3-R1). Not a general hostile-repository guarantee.
+const SAFE = ['-c', 'core.fsmonitor=false'];
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+export const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 
 // Binds a non-commit candidate to its content: every tracked or untracked non-ignored file
 // (path + SHA-256, symbolic links by target, deleted tracked files marked), excluding the given
 // workspace-relative directories (the mission's own state). Ignored files are outside the scope.
 export async function contentFingerprint(root, { exclude = [] } = {}) {
-  const { stdout } = await run('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, maxBuffer: 1 << 26 });
+  const { stdout } = await run('git', [...SAFE, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, maxBuffer: 1 << 26 });
   const skip = name => exclude.some(dir => name === dir || name.startsWith(`${dir}/`));
   const names = [...new Set(stdout.split('\0').filter(Boolean))].filter(name => !skip(name)).sort();
   const hash = createHash('sha256');
@@ -58,7 +60,7 @@ export const UNBOUND = { changed: 'content changed', unverifiable: 'content unve
 // (the structural selection scope). Commits are immutable, so their content is not rehashed.
 export async function verifyBinding(binding, root, exclude, { candidate, baseline } = {}) {
   if (!binding) return { status: 'not-captured' };
-  const git = async (...args) => (await run('git', args, { cwd: root })).stdout.trim();
+  const git = async (...args) => (await run('git', [...SAFE, ...args], { cwd: root })).stdout.trim();
   let result;
   if (binding.kind === 'commit') {
     const resolved = candidate === undefined ? binding.commit

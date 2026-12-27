@@ -26,7 +26,7 @@ const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
  * directories are resolved normally (e.g. a symlinked dotfiles directory).
  * @returns {Promise<{state: 'absent'|'present'|'symlink'|'unreadable'|'too-large'|'not-file', text?: string}>}
  */
-async function readBounded(file) {
+export async function readBounded(file) {
   let handle;
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));

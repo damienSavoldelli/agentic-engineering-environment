@@ -288,6 +288,19 @@ INT-09D2 (session lifecycle and execution reliability):
 Still open: the journal reason `deadline` in the pinned orchestrator (C/D
 arbitration) and `session list`.
 
+INT-09D3 (evidence engineering): `evidence list|show|verify|provenance`, which
+separate integrity from applicability and expose deterministic selective
+requalification over the existing provenance records and native mission records.
+
+INT-09D4 priority requirements, recorded by the owner on 2026-12-27 during
+INT-09D3 admission:
+
+1. Native Claude quota freshness when the observed values remain unchanged.
+2. Safe quota baseline renewal across provider window resets, for missions that
+   have never been admitted.
+3. Supported, auditable changes to the snapshot acquisition strategy, without
+   manual modification of persisted state.
+
 ### INT-09C contract — Daily adoption & project integration
 
 - Owns: registry entries (including help text, examples, legacy aliases) and

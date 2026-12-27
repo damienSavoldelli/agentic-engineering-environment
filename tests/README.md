@@ -228,3 +228,16 @@ and bounded child processes:
 - prompts interrupted by a signal;
 - release of listeners and timers;
 - real SIGINT/SIGTERM through the entry point.
+
+`node --test tests/cli-evidence.test.mjs` checks INT-09D3 with a synthetic Git
+repository, synthetic provenance records and a real native closure:
+
+- discovery and inspection;
+- malformed and missing records;
+- supersession chains;
+- unrelated versus relevant changes;
+- candidate identity (applicable, content-identical, requalify);
+- historical verdicts;
+- closure tampering (exit 4);
+- symlink and traversal refusal;
+- read-only access and redaction.
