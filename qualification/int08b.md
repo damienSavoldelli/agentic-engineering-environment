@@ -36,7 +36,14 @@ are append-only shared registries.
   (external SDK or environment not supplied).
 - `python3 scripts/check-applicable.py` and `git diff --check`.
 
-A synthetic pass does not establish live native qualification.
+Independent gates (fresh contexts, no peer report): Validator `pass` on `a7d9e84`
+(all ten criteria). Reviewer `pass` on `a7d9e84` with two low findings (reuse event key;
+status options for workspace-less legacy rows), corrected in `dd3f9c5`; delta re-review
+`pass` on `dd3f9c5`. Reviewer limitation, by design: `--owner-attested` relies on the
+owner's attestation, which is not mechanically verified.
+
+A synthetic pass does not establish live native qualification. Whether Codex
+`--output-schema` and Claude `--json-schema` accept the per-mission `enum` is unverified.
 
 ## Proposed live qualification (not run)
 
