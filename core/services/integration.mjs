@@ -15,7 +15,7 @@ import { acquireLock, fileState, interruptedTransactions } from './transaction.m
 import { runChild } from './child.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const LIFECYCLE = join(ROOT, 'scripts/aee.py');
+export const LIFECYCLE = join(ROOT, 'scripts/aee.py');
 
 /** Dependency selections combine as sets: none ⊂ {paseo, effect} ⊂ both. */
 const DEPS = { none: [], paseo: ['paseo'], effect: ['effect'], both: ['paseo', 'effect'] };
@@ -139,7 +139,7 @@ export function planIntegrationChange({ directory, operation, name, experimental
  * @param {() => any} check
  * @param {{ timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} [exec]
  */
-async function lifecycle(base, args, python, operation, check, exec = {}) {
+export async function lifecycle(base, args, python, operation, check, exec = {}) {
   const home = join(base, '.aee');
   const lock = acquireLock(home, operation);
   if (!lock.ok) return { ok: false, result: lock.result };

@@ -275,6 +275,10 @@
     "replace-existing": {
       "summary": "Back up and replace a foreign entry (never implied by --yes)",
       "type": "boolean"
+    },
+    "adopt": {
+      "summary": "Record ownership of a compatible manual registration (no native change; never implied by --yes)",
+      "type": "boolean"
     }
   },
   "commands": [
@@ -444,7 +448,7 @@
       ],
       "summary": "Update the project sidecar from the reviewed distribution",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": false,
@@ -483,7 +487,7 @@
       ],
       "summary": "Remove the project sidecar resources (history retained)",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": false,
@@ -515,7 +519,7 @@
       ],
       "summary": "Install AEE harness resources in an explicit harness root (never installs the harness CLI)",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": false,
@@ -555,7 +559,7 @@
       ],
       "summary": "Status of AEE harness resources",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "read",
       "provider": false,
@@ -582,7 +586,7 @@
       ],
       "summary": "Validate AEE harness resources",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "read",
       "provider": false,
@@ -610,7 +614,7 @@
       ],
       "summary": "Update AEE harness resources in an explicit root",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": false,
@@ -646,7 +650,7 @@
       ],
       "summary": "Roll back AEE harness resources in an explicit root",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": false,
@@ -681,7 +685,7 @@
       ],
       "summary": "Remove AEE harness resources from an explicit root",
       "owner": "INT-09C",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "write",
       "provider": false,
@@ -806,7 +810,9 @@
             "local"
           ]
         },
-        "root"
+        "root",
+        "adopt",
+        "replace-existing"
       ],
       "target": {
         "require": [
@@ -1312,7 +1318,9 @@
             "local"
           ]
         },
-        "root"
+        "root",
+        "adopt",
+        "replace-existing"
       ],
       "target": {
         "require": [

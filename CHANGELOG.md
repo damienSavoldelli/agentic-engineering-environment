@@ -6,6 +6,15 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6D1: canonical `project update|remove` and global `harness
+  install|update|rollback|remove|status|validate` (Claude Code and Codex, explicit
+  `--root`), through the rc.1 lifecycle as tracked children. Project removal keeps
+  history and evidence and is refused while AEE owns native registrations. Global commands
+  refuse roots holding project state. `--adopt` and `--replace-existing` (bound to the
+  fingerprint observed at run time, with a journal backup) are added for hook and agent profile
+  registration. Codex native registration and global-scope native registration stay
+  explicitly unsupported. Fixture-qualified.
+
 - INT-09C.6C: canonical `agent list|show|validate`, `agent profile
   list|show|register|remove`, `workflow validate|show` and `mission
   status|begin|admit|gate|close`, plus a fail-closed `mission override`. Budget

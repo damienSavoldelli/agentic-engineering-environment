@@ -93,3 +93,11 @@ and `mission status|begin|admit|gate|close|override` to the INT-09C services. Bu
 snapshot acquisition runs as a child tracked with `context.track(child)` (never in
 process-group mode). `workflow run` and `mission freeze` stay `planned`; see
 [cli-contract §9](../docs/cli-contract.md#9-int-09c-reconciliation-c6a-c6b-c6c).
+
+## Lifecycle adapters (INT-09C.6D1)
+
+`adoption/index.mjs` also wires `project update|remove` and the global `harness
+install|update|rollback|remove|status|validate` commands to
+[`core/services/sidecar.mjs`](../core/services/sidecar.mjs), which reuses the rc.1
+lifecycle as tracked asynchronous children. It also maps `--adopt` and
+`--replace-existing` for hook and agent profile registration.

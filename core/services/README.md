@@ -314,11 +314,12 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `project status`, `project validate` | `project.discoverProject`, `installation.inspectInstallation` | read | implemented | absent → 5, drift/invalid → 4 |
 | `project init` | `project.planProjectRegistration`, `project-apply.registerProject` | confirmation | implemented | `--config`/`--migrate-from` → 5, use legacy `install` |
 | `project rollback` | `integration.planProjectRollback` / `applyProjectRollback` | confirmation | implemented | whole-sidecar rc.1 rollback |
-| `project update`, `project remove` | rc.1 `update` / `uninstall` | confirmation | planned | no C service (C.6D) |
-| `harness install\|update\|rollback\|remove\|status\|validate\|doctor` | rc.1 global lifecycle | consent / read | planned | no C service (global sidecar; C.6D) |
+| `project update`, `project remove` | `sidecar.planProjectLifecycle` / `applyProjectLifecycle` (rc.1 `update` / `uninstall`) | confirmation | implemented (C.6D1) | remove refused while AEE owns native registrations; keeps history, ledger, journals, backups |
+| `harness install\|update\|rollback\|remove\|status\|validate` | `sidecar.planGlobalHarness` / `applyGlobalHarness` / `inspectGlobalHarness` (rc.1 global lifecycle) | consent / read | implemented (C.6D1) | explicit `--root`; Codex and Claude Code |
+| `harness doctor` | — | read | planned | INT-09D |
 | `harness list` | `harness.HARNESS_CAPABILITIES` / `listHarnesses` | read | implemented | — |
 | `harness hook list\|show` | `harness.listHarnesses` | read | implemented | entry `mission-admission`; `--scope global`/`--root` refused |
-| `harness hook register\|remove` | `harness.planHarnessChange` / `applyHarnessChange` | consent | implemented | Codex and global scope refused; registry has no `--adopt`/`--replace-existing` option on hooks |
+| `harness hook register\|remove` | `harness.planHarnessChange` / `applyHarnessChange` | consent | implemented | `--adopt`, `--replace-existing` (C.6D1); Codex and global scope refused |
 | `agent profile list\|show\|register\|remove` | `harness.listHarnesses` / `planHarnessChange` / `applyHarnessChange` | read / consent | implemented (C.6C) | project scope, Claude Code; Codex and global refused; activation `unknown` |
 | `rules list\|show\|validate\|audit` | `rules.listRules`, `showRule`, `validateRules`, `auditRules` | read | implemented | `rules show` content passes D1 redaction |
 | `rules backup`, `rules restore` | `rules.backupRules`, `planRuleRestore` / `applyRuleRestore` | none / confirmation | implemented | `--scope project\|local` required; global refused |
@@ -342,4 +343,4 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `mission freeze` | `mission.missionFreeze` | none | planned | restricted: untracked `git`/check children inside the native helper; legacy `mission freeze` |
 | `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
 | *(no registry entry)* | `recovery.listSnapshots`, `planRollback`/`applyRollback`, `planRecovery`/`applyRecovery`, `setPin`, `planPrune`/`applyPrune` | — | not exposed | canonical forms must follow ADR 0005 and the registry (cli-contract §9) |
-| *(no registry entry)* | `project-apply.adoptRegistrations` | — | not exposed | needs an `--adopt` registry option |
+| *(adoption)* | `harness.planHarnessChange` (`adopt`) | consent | implemented (C.6D1) | `register --adopt`; `project-apply.adoptRegistrations` stays the programmatic form |

@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { fail, ok } from '../../cli/result.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { CONFIG_KEYS, inspectInstallation, validateConfig } from '../../core/services/installation.mjs';
-import { discoverProject, planConfigChange, planProjectRegistration, resolveConfiguration, HOOK_ID } from '../../core/services/project.mjs';
+import { discoverProject, inspectRegistrations, planConfigChange, planProjectRegistration, resolveConfiguration, HOOK_ID } from '../../core/services/project.mjs';
+import { applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalHarness, planProjectLifecycle } from '../../core/services/sidecar.mjs';
 import { registerProject } from '../../core/services/project-apply.mjs';
 import { HARNESS_CAPABILITIES, applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { applyRuleRestore, auditRules, backupRules, listRules, planRuleRestore, showRule, validateRules } from '../../core/services/rules.mjs';
@@ -26,11 +27,11 @@ const KIT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const LIFECYCLE = path.join(KIT_ROOT, 'scripts/aee.py');
 
 /** Service error codes mapped to CLI error classes (contract §4.3). */
-const CONFLICT = new Set(['collision', 'drifted', 'drift', 'managed-drift', 'stale-plan', 'snapshot-modified', 'snapshot-invalid', 'version-skew',
+const CONFLICT = new Set(['lifecycle-conflict', 'harness-mismatch', 'project-sidecar', 'collision', 'drifted', 'drift', 'managed-drift', 'stale-plan', 'snapshot-modified', 'snapshot-invalid', 'version-skew',
   'duplicate', 'invalid', 'ledger-invalid', 'ledger-unknown-entry', 'config-drift', 'manifest-shape', 'manifest-json', 'manifest-entry', 'manifest-hash',
   'unmanaged', 'collision-unmanaged', 'symlink', 'unsafe-path', 'journal-invalid', 'config-json', 'config-keys', 'config-schema', 'settings-invalid']);
-const UNAVAILABLE = new Set(['not-installed', 'directory-missing', 'no-history', 'missing', 'journal-missing', 'config-unavailable']);
-const USAGE = new Set(['unknown-entry', 'ids-required', 'entries-required', 'section-invalid', 'content-invalid', 'source-invalid', 'snapshot-invalid-id',
+const UNAVAILABLE = new Set(['not-installed', 'lifecycle-refused', 'directory-missing', 'no-history', 'missing', 'journal-missing', 'config-unavailable']);
+const USAGE = new Set(['root-invalid', 'unknown-entry', 'ids-required', 'entries-required', 'section-invalid', 'content-invalid', 'source-invalid', 'snapshot-invalid-id',
   'phase-invalid', 'path-invalid', 'retention-invalid', 'config-key', 'config-value', 'changes-empty', 'operation-unsupported', 'integration-unsupported',
   'replace-invalid', 'option-invalid', 'manual-invalid', 'manual-time', 'codex-bin-invalid', 'claude-dir-invalid', 'max-age-invalid', 'source-ambiguous', 'json-invalid']);
 
@@ -70,6 +71,21 @@ const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
 /** Unsupported option for this canonical form: exit 5 with the legacy form as next. @param {string} what @param {string} legacy */
 const unsupported = (what, legacy) => fail('unavailable', `${what} is not supported by this canonical command in this version; nothing was executed`, {},
   [{ command: `aee ${legacy}`, reason: 'Existing legacy form (compatibility facade)' }]);
+
+/**
+ * INT-09C.6D1 registration options. `--adopt` records ownership of a compatible manual
+ * entry (ledger only). `--replace-existing` names the unowned entry's fingerprint as
+ * observed now; the transaction re-verifies it under its lock and backs up the replaced
+ * bytes. Neither is implied by `--yes`.
+ * @param {any} request @param {any} context @param {string} id @param {'register'|'remove'} operation
+ */
+export function registrationOptions(request, context, id, operation) {
+  if (operation !== 'register') return {};
+  const adopt = request.options.adopt === true;
+  if (request.options['replace-existing'] !== true) return { adopt };
+  const entry = inspectRegistrations({ directory: context.cwd }).entries.find(e => e.id === id);
+  return { adopt, replace: entry?.status === 'collision' && entry.fingerprint ? { [id]: entry.fingerprint } : {} };
+}
 
 /** Hook entry names accepted on the command line. @param {string} entry */
 const hookId = entry => (entry === 'mission-admission' || entry === HOOK_ID ? HOOK_ID : entry);
@@ -155,6 +171,26 @@ export function createDailyHandlers({ home, env }) {
       },
       render: renderJson,
     },
+    // INT-09C.6D1: rc.1 project and global sidecar lifecycle.
+    'project.update': {
+      run: async (request, context) => {
+        const configFile = request.options.config ? path.resolve(context.cwd, request.options.config) : undefined;
+        const input = { directory: context.cwd, operation: /** @type {'update'} */ ('update'), configFile, exec: exec(context, 60000) };
+        const plan = await planProjectLifecycle(input);
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.project.update', { ...plan, dryRun: context.dryRun });
+        return respond('aee.project.update', await applyProjectLifecycle({ ...input, expected: plan.precondition, confirmed: gateSatisfied(context) }), ['updated']);
+      },
+      render: renderJson,
+    },
+    'project.remove': {
+      run: async (_request, context) => {
+        const input = { directory: context.cwd, operation: /** @type {'remove'} */ ('remove'), exec: exec(context, 60000) };
+        const plan = await planProjectLifecycle(input);
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.project.remove', { ...plan, dryRun: context.dryRun });
+        return respond('aee.project.remove', await applyProjectLifecycle({ ...input, expected: plan.precondition, confirmed: gateSatisfied(context) }), ['removed']);
+      },
+      render: renderJson,
+    },
     'harness.list': { run: (_r, c) => ok({ kind: 'aee.harness.list', version: 1, capabilities: HARNESS_CAPABILITIES, ...listHarnesses({ directory: c.cwd }) }), render: renderJson },
     'harness.hook.list': {
       run: (request, context) => {
@@ -184,7 +220,8 @@ export function createDailyHandlers({ home, env }) {
       run: (request, context) => {
         const s = projectScope(request, context);
         if (s.error) return s.error;
-        const input = { directory: context.cwd, harness: oneHarness(request) ?? '', scope: s.scope, operation, ids: [hookId(request.arguments.entry)] };
+        const id = hookId(request.arguments.entry);
+        const input = { directory: context.cwd, harness: oneHarness(request) ?? '', scope: s.scope, operation, ids: [id], ...registrationOptions(request, context, id, operation) };
         const plan = planHarnessChange(/** @type {any} */ (input));
         if (context.dryRun || plan.status !== 'ready') return respond(`aee.harness.hook.${operation}`, { ...plan, dryRun: context.dryRun });
         const consent = gateSatisfied(context) ? { harness: input.harness, scope: input.scope } : undefined;
@@ -340,6 +377,34 @@ export function createDailyHandlers({ home, env }) {
     },
   });
 
+  for (const action of ['status', 'validate']) {
+    table[`harness.${action}`] = {
+      run: (request, context) => {
+        if (!context.root) return fail('usage', `harness ${action} requires an explicit --root`);
+        const r = inspectGlobalHarness({ harness: request.arguments.harness, root: context.root.real ?? context.root.path });
+        if (action === 'status') return respond('aee.harness.status', r, ['installed', 'absent', 'uninstalled']);
+        return respond('aee.harness.validate', r.status === 'installed' && !r.drifted.length ? r : { ...r, status: 'invalid',
+          errors: r.errors.length ? r.errors : [{ code: r.drifted.length ? 'managed-drift' : 'not-installed', message: r.drifted.length ? 'Managed files changed: ' + r.drifted.join(', ') : 'No sidecar for this harness under the root' }] }, ['installed']);
+      },
+      render: renderJson,
+    };
+  }
+  for (const operation of ['install', 'update', 'rollback', 'remove']) {
+    table[`harness.${operation}`] = {
+      run: async (request, context) => {
+        if (!context.root) return fail('usage', `harness ${operation} requires an explicit --root`);
+        const root = context.root.real ?? context.root.path;
+        const input = { operation: /** @type {any} */ (operation), harness: request.arguments.harness, root,
+          ...(request.options.config ? { configFile: path.resolve(context.cwd, request.options.config) } : {}),
+          ...(request.options['migrate-from'] ? { migrateFrom: path.resolve(context.cwd, request.options['migrate-from']) } : {}), exec: exec(context, 60000) };
+        const plan = await planGlobalHarness(input);
+        if (context.dryRun || plan.status !== 'ready') return respond(`aee.harness.${operation}`, { ...plan, dryRun: context.dryRun });
+        const consent = gateSatisfied(context) ? { harness: input.harness, root } : undefined;
+        return respond(`aee.harness.${operation}`, await applyGlobalHarness({ ...input, expected: plan.precondition, consent }));
+      },
+      render: renderJson,
+    };
+  }
   for (const action of ['status', 'preview', 'enable', 'disable', 'decline']) {
     table[`quota.statusline.${action}`] = {
       run: async (request, context) => {

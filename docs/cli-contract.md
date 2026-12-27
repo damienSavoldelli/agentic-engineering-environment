@@ -567,3 +567,53 @@ Other reconciled rules:
   - **Registry classification.** `mission begin|admit|close` are `provider: false`, but
     the owner's snapshot command may contact a provider (for example Codex). The
     classification needs review (D0 registry).
+
+### INT-09C.6D1 additions (multi-harness and project lifecycle)
+
+Wired through the rc.1 lifecycle (`scripts/aee.py`). Each plan is the lifecycle's own
+`--dry-run`, and each apply is the same command run as a tracked, asynchronous child:
+- `project update|remove`;
+- `harness install|update|rollback|remove|status|validate HARNESS --root ROOT`.
+
+| Capability | Claude Code | Codex |
+| --- | --- | --- |
+| Global AEE sidecar (`harness install\|update\|rollback\|remove\|status\|validate`, explicit `--root`) | supported | supported |
+| Project registration and lifecycle (`project init\|update\|rollback\|remove`) | supported | supported (harness-neutral sidecar) |
+| Native profile and hook registration, project scope | supported (`.claude/agents/aee-<role>.md`, `.claude/settings.local.json`) | unsupported: placement depends on the installed Codex version and is not qualified (`harness-unsupported`) |
+| Native registration, global scope | unsupported: the documented contract is project scope; no global hooks (`scope-unsupported`) | unsupported |
+| Effective activation | `unknown` | `unknown` |
+
+- **Project update** refreshes only manifest-listed AEE resources and keeps the current
+  configuration unless `--config FILE` is given. The plan binds the file's content.
+  History, the ownership ledger, journals, rules backups and user files are kept.
+  Managed-file drift refuses (exit 4).
+- **Project remove** runs rc.1 `uninstall`. It deletes only manifest-listed AEE files and
+  keeps history, the ownership ledger, transaction journals, rules backups, mission state
+  and every other file. It never deletes the project directory or native settings. It is
+  refused (`owned-registrations-present`, exit 3) while the ledger still records AEE-owned
+  native registrations; remove those first with `harness hook remove` or `agent profile
+  remove`. A drifted or duplicate owned entry cannot be removed by AEE: first restore its
+  recorded bytes, or clean it up manually so that it becomes `missing` (then `remove`
+  forgets it).
+- **Global operations** require the harness argument, `--root` (absolute, not a symbolic
+  link) and `--yes`. The registry `consent` gate is checked by the dispatcher, and the
+  service re-checks the harness and root. Another harness's sidecar in the same root is a
+  conflict (exit 4). So is a root holding INT-09C project state (ownership ledger,
+  journals, lock, rules snapshots, pins or retention): `project-sidecar`, exit 4, use the
+  project commands. Global sidecars carry no C ledger or journals, so no AEE lock is taken
+  there. A failure after the lifecycle child started exits 1 (rc.1 apply is not atomic).
+  Success is verified against the expected sidecar state.
+- **`--adopt`** (new registry option, on `harness hook register` and `agent profile
+  register`) records ownership of a compatible manual entry. It writes only the ledger and
+  never edits native files or takes over an incompatible entry.
+- **`--replace-existing`** binds to the unowned entry's fingerprint observed when the
+  applying command plans, not to an earlier `--dry-run`. The transaction re-verifies it under its lock (`stale-plan` otherwise)
+  and backs up the replaced bytes in its journal. Neither option is implied by `--yes`.
+- **Activation.** Registration and configuration never prove that a running harness loaded
+  a resource. The minimal C.6E qualification is one live Claude Code session per
+  registered resource:
+  - for the hook, a transcript-verified PreToolUse observation (`mission close`
+    `hookObservations`);
+  - for profiles, the native agent listing.
+
+  For Codex it first needs a documented native placement.

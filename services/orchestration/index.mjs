@@ -14,6 +14,7 @@ import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core
 import { missionAdmit, missionBegin, missionClose, missionGate, missionStatus } from '../../core/services/mission.mjs';
 import { showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
+import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
 
 const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
@@ -151,7 +152,8 @@ export function createOrchestrationHandlers() {
     table[`agent.profile.${operation}`] = {
       run: (request, context) => {
         if ((request.options.scope && request.options.scope !== 'project') || context.root) return fail('refused', 'Only the project scope is supported for agent profiles', { code: 'scope-unsupported' });
-        const input = { directory: context.cwd, harness: oneHarness(request) ?? '', scope: request.options.scope ?? 'project', operation, ids: [profileId(request.arguments.profile)] };
+        const id = profileId(request.arguments.profile);
+        const input = { directory: context.cwd, harness: oneHarness(request) ?? '', scope: request.options.scope ?? 'project', operation, ids: [id], ...registrationOptions(request, context, id, operation) };
         const plan = planHarnessChange(/** @type {any} */ (input));
         if (context.dryRun || plan.status !== 'ready') return respond(`aee.agent.profile.${operation}`, { ...plan, dryRun: context.dryRun }, ['ready', 'unchanged']);
         const consent = gateSatisfied(context) ? { harness: input.harness, scope: input.scope } : undefined;

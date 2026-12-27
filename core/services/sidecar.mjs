@@ -1,0 +1,183 @@
+// @ts-check
+// INT-09C.6D1 sidecar lifecycle services over the rc.1 lifecycle (scripts/aee.py):
+// project update/remove and global harness install/update/rollback/remove/status/
+// validate. No new installer: every plan is the lifecycle's own `--dry-run`, every apply
+// is the same lifecycle command run as a tracked, asynchronous child with its existing
+// 60 s bound, after the plan's precondition is re-verified.
+//
+// Project removal (`uninstall`) deletes only manifest-listed AEE files; history, the
+// ownership ledger, transaction journals, rules backups and mission state stay. It is
+// refused while AEE still owns native registrations (remove them first), while a lock
+// is held or a transaction is interrupted. It never deletes the project directory.
+import { lstatSync, readFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { inspectInstallation, sha256 } from './installation.mjs';
+import { LIFECYCLE, lifecycle } from './integration.mjs';
+import { discoverHarnessInstallations, readLedger } from './project.mjs';
+import { runChild } from './child.mjs';
+
+export const GLOBAL_HARNESSES = Object.freeze(['codex', 'claude-code']);
+
+/** @param {string} code @param {string} message */
+const diag = (code, message) => ({ code, message });
+/** @param {string} code @param {string} message */
+const refused = (code, message) => ({ status: 'refused', errors: [diag(code, message)] });
+
+/** Content fingerprint of an optional input file (binds the plan to its bytes). @param {string|undefined} p */
+const contentSha = p => { if (!p) return null; try { return sha256(readFileSync(p)); } catch { return 'unreadable'; } };
+
+/** @param {unknown} p */
+function realDirectory(p) {
+  if (typeof p !== 'string' || !isAbsolute(p)) return null;
+  try {
+    const stat = lstatSync(p);
+    return stat.isSymbolicLink() || !stat.isDirectory() ? null : resolve(p);
+  } catch { return null; }
+}
+
+/**
+ * Runs the lifecycle `--dry-run` for `args` and returns its parsed plan.
+ * @param {string[]} args @param {{ python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} exec
+ */
+async function dryRun(args, exec) {
+  try {
+    const { stdout } = await runChild(exec.python ?? 'python3', [LIFECYCLE, ...args, '--dry-run'], { timeoutMs: exec.timeoutMs ?? 60000, signal: exec.signal, onSpawn: exec.onSpawn });
+    return { plan: JSON.parse(stdout) };
+  } catch (error) {
+    const failure = /** @type {any} */ (error);
+    if (failure.aborted) return { error: diag('interrupted', 'Planning interrupted') };
+    const line = String(failure.stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || (failure.killed ? 'Lifecycle timed out' : 'Lifecycle refused');
+    return { error: diag(/drift|changed|conflict|unmanaged|mismatch|symlink/i.test(line) ? 'lifecycle-conflict' : 'lifecycle-refused', line) };
+  }
+}
+
+/**
+ * @typedef {{ python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} Exec
+ */
+
+/** Lifecycle arguments for a project operation. @param {'update'|'remove'} operation @param {string} base @param {string|undefined} configFile */
+const projectArgs = (operation, base, configFile) => [operation === 'remove' ? 'uninstall' : 'update', '--project', base, ...(configFile ? ['--config', configFile] : [])];
+
+/**
+ * Plans `project update` (kit refresh, optional `--config`) or `project remove`.
+ * @param {{ directory: string, operation: 'update'|'remove', configFile?: string, exec?: Exec }} input
+ */
+export async function planProjectLifecycle({ directory, operation, configFile, exec = {} }) {
+  const base = realDirectory(directory);
+  if (!base) return refused('directory-invalid', 'An explicit absolute, non-symlinked project directory is required');
+  if (configFile !== undefined && (typeof configFile !== 'string' || !isAbsolute(configFile))) return refused('path-invalid', '--config must resolve to an absolute file');
+  if (operation === 'remove' && configFile) return refused('option-invalid', '--config applies to update only');
+  const home = join(base, '.aee');
+  const installation = inspectInstallation(home);
+  if (installation.status !== 'installed') return refused(installation.status === 'absent' ? 'not-installed' : installation.status === 'uninstalled' ? 'not-installed' : (installation.errors[0]?.code ?? 'invalid'), 'Requires an installed, managed project sidecar');
+  if (installation.drifted.length) return refused('managed-drift', 'Managed files changed: ' + installation.drifted.join(', '));
+  if (operation === 'remove') {
+    const ledger = readLedger(home);
+    if (ledger.status === 'invalid') return refused('ledger-invalid', 'Invalid registration ledger; ownership cannot be established');
+    const owned = Object.keys(ledger.entries);
+    if (owned.length) return refused('owned-registrations-present', `AEE still owns native registrations (${owned.join(', ')}); remove them first with harness hook / agent profile remove (a drifted or duplicate entry must first be restored to its recorded bytes, or cleaned up manually and then forgotten)`);
+  }
+  const lifecyclePlan = await dryRun(projectArgs(operation, base, configFile), exec);
+  if (lifecyclePlan.error) return { status: 'refused', errors: [lifecyclePlan.error] };
+  const plan = lifecyclePlan.plan;
+  const unchanged = !plan.write?.length && !plan.remove?.length;
+  const precondition = sha256(JSON.stringify([installation.fingerprint, contentSha(configFile), plan]));
+  return { status: unchanged ? 'unchanged' : 'ready', gate: 'confirmation', operation, version: plan.version, write: plan.write ?? [], remove: plan.remove ?? [],
+    kept: operation === 'remove' ? ['history', 'registrations ledger', 'transaction journals', 'rules backups', 'mission state', 'all non-manifest files'] : undefined,
+    precondition, errors: [] };
+}
+
+/**
+ * Applies a planned project update/remove through the rc.1 lifecycle, under the AEE
+ * lock, after re-verifying the plan.
+ * @param {{ directory: string, operation: 'update'|'remove', configFile?: string, expected: string, confirmed?: boolean, exec?: Exec }} input
+ */
+export async function applyProjectLifecycle(input) {
+  const exec = input.exec ?? {};
+  const plan = await planProjectLifecycle(input);
+  if (plan.status !== 'ready') return plan;
+  if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Installation changed since the plan; re-plan') };
+  if (input.confirmed !== true) return { ...plan, ...refused('confirmation-required', `Project ${input.operation} requires confirmation`) };
+  const base = /** @type {string} */ (realDirectory(input.directory));
+  const run = await lifecycle(base, projectArgs(input.operation, base, input.configFile), exec.python ?? 'python3', `project-${input.operation}`,
+    async () => ((await planProjectLifecycle(input)).precondition === plan.precondition ? null : refused('stale-plan', 'Installation changed since the plan; re-plan')), exec);
+  if (!run.ok) return { ...plan, ...run.result };
+  const after = inspectInstallation(join(base, '.aee'));
+  const expectedStatus = input.operation === 'remove' ? 'uninstalled' : 'installed';
+  if (after.status !== expectedStatus || after.drifted.length) return { ...plan, status: 'failed', errors: [diag('verification-failed', `Sidecar is ${after.status} after ${input.operation}`)] };
+  return { ...plan, status: input.operation === 'remove' ? 'removed' : 'updated', installation: after.status, installedVersion: after.version };
+}
+
+/** Lifecycle arguments for a global harness operation. */
+function globalArgs(operation, harness, root, { configFile, migrateFrom } = {}) {
+  const command = { install: 'install', update: 'update', rollback: 'rollback', remove: 'uninstall' }[operation];
+  return [command, '--global-harness', harness, '--global-root', root,
+    ...(configFile ? ['--config', configFile] : []), ...(migrateFrom ? ['--migrate-from', migrateFrom] : [])];
+}
+
+/**
+ * Read-only status/validate of one global harness sidecar under an explicit root.
+ * @param {{ harness: string, root: string }} input
+ */
+export function inspectGlobalHarness({ harness, root }) {
+  if (!GLOBAL_HARNESSES.includes(harness)) return refused('harness-unsupported', 'Unsupported harness');
+  if (!realDirectory(root)) return refused('root-invalid', 'An explicit absolute, non-symlinked existing root is required');
+  const [entry] = discoverHarnessInstallations([{ harness, root }]);
+  const installation = entry.installation;
+  return { status: entry.status, harness, configured: installation?.config ?? null, version: installation?.version ?? null,
+    drifted: installation?.drifted ?? [], native: { registration: 'not managed by the sidecar', activation: 'unknown' }, errors: entry.errors };
+}
+
+/**
+ * Plans a global harness lifecycle operation (explicit harness and root).
+ * @param {{ operation: 'install'|'update'|'rollback'|'remove', harness: string, root: string, configFile?: string, migrateFrom?: string, exec?: Exec }} input
+ */
+export async function planGlobalHarness({ operation, harness, root, configFile, migrateFrom, exec = {} }) {
+  if (!GLOBAL_HARNESSES.includes(harness)) return refused('harness-unsupported', 'Unsupported harness');
+  const base = realDirectory(root);
+  if (!base) return refused('root-invalid', 'An explicit absolute, non-symlinked existing root is required');
+  for (const p of [configFile, migrateFrom]) if (p !== undefined && (typeof p !== 'string' || !isAbsolute(p))) return refused('path-invalid', 'Option paths must resolve to absolute paths');
+  const home = join(base, '.aee');
+  const installation = inspectInstallation(home);
+  if (installation.status === 'installed' && installation.config?.harness !== harness) return refused('harness-mismatch', 'The root holds a sidecar for another harness');
+  // A root carrying INT-09C project state (ownership ledger, journals, lock, rules
+  // snapshots) is a project sidecar: global operations would bypass the project
+  // safeguards (owned registrations, AEE lock). Use the project commands instead.
+  const projectState = ['registrations.json', 'transactions', 'lock', 'rules', 'retention.json', 'pins.json'].filter(n => lstatSync(join(home, n), { throwIfNoEntry: false }));
+  if (projectState.length) return refused('project-sidecar', `The root holds project state (${projectState.join(', ')}); use project update|rollback|remove`);
+  const lifecyclePlan = await dryRun(globalArgs(operation, harness, base, { configFile, migrateFrom }), exec);
+  if (lifecyclePlan.error) return { status: 'refused', errors: [lifecyclePlan.error] };
+  const plan = lifecyclePlan.plan;
+  const unchanged = !plan.write?.length && !plan.remove?.length;
+  const precondition = sha256(JSON.stringify([installation.fingerprint, contentSha(configFile), migrateFrom ?? null, plan]));
+  return { status: unchanged ? 'unchanged' : 'ready', gate: 'consent', operation, harness, version: plan.version, write: plan.write ?? [], remove: plan.remove ?? [],
+    native: { registration: 'unchanged: the sidecar holds AEE resources only', activation: 'unknown' }, precondition, errors: [] };
+}
+
+/**
+ * Applies a planned global harness operation after re-verifying the plan. The rc.1
+ * global sidecar carries no C ownership ledger or journals, so no AEE lock is taken there.
+ * @param {Parameters<typeof planGlobalHarness>[0] & { expected: string, consent?: { harness: string, root: string } }} input
+ */
+export async function applyGlobalHarness(input) {
+  const exec = input.exec ?? {};
+  const plan = await planGlobalHarness(input);
+  if (plan.status !== 'ready') return plan;
+  if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Root state changed since the plan; re-plan') };
+  const base = /** @type {string} */ (realDirectory(input.root));
+  if (input.consent?.harness !== input.harness || input.consent?.root !== base) return { ...plan, ...refused('consent-required', 'Global changes require consent naming the explicit harness and root') };
+  try {
+    await runChild(exec.python ?? 'python3', [LIFECYCLE, ...globalArgs(input.operation, input.harness, base, input)], { timeoutMs: exec.timeoutMs ?? 60000, signal: exec.signal, onSpawn: exec.onSpawn });
+  } catch (error) {
+    const failure = /** @type {any} */ (error);
+    // The child started and rc.1 apply is not atomic: this is a failure, not a refusal.
+    if (failure.aborted) return { ...plan, status: 'failed', errors: [diag('interrupted', 'Lifecycle interrupted after start; inspect harness status before retrying')] };
+    return { ...plan, status: 'failed', errors: [diag('lifecycle-failed', String(failure.stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || (failure.killed ? 'Lifecycle timed out' : 'Lifecycle failed'))] };
+  }
+  const after = inspectGlobalHarness({ harness: input.harness, root: base });
+  const expected = input.operation === 'remove' ? ['uninstalled'] : input.operation === 'rollback' ? ['installed', 'uninstalled'] : ['installed'];
+  if (!expected.includes(after.status) || after.drifted.length) {
+    return { ...plan, status: 'failed', errors: [diag('verification-failed', `Sidecar is ${after.status} after ${input.operation}`)] };
+  }
+  return { ...plan, status: 'applied', installation: after.status, installedVersion: after.version };
+}
