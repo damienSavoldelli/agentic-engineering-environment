@@ -48,6 +48,29 @@ only read. If the owner's helper installation itself needs writes outside the
 workspace, enabling that is an owner prerequisite (sandbox writable root); AEE
 changes no sandbox or global configuration.
 
+Missing or incomplete helpers are typed too: `declare` returns
+`{"state":"unavailable","reason":"helpers-unavailable","detail":...}` with exit code 4
+(`helper-directory-not-configured`, `helper-directory-missing`, `helper-file-missing`,
+`unsupported-helper-interface`); nothing is discovered, installed or substituted.
+Before declaring, the read-only preflight diagnoses each prerequisite without loading
+helper code or writing anything:
+
+```sh
+AEE_AIDD_TELEMETRY_LIB="$AIDD_HELPERS" node scripts/telemetry-context.cjs preflight --rollout "$CODEX_ROLLOUT" --worktree "$TASK_WORKTREE" --store .aee/telemetry/context-bindings.jsonl
+```
+
+It reports `ready` (exit 0) or `unavailable` (exit 4) with per-check `ok`, `warn`, `fail`
+or `not-checked`: `helpers` (configured absolute directory with `telemetry-dir.cjs`,
+`git.cjs`, `consent.cjs`), `thread-identity` (`CODEX_THREAD_ID`), `rollout` (under the
+Codex sessions directory, matching identity), `store` (writable nearest directory, no
+leftover lock; `warn` outside the workspace), `native-consent-ledger` (readable, native
+telemetry not disabled) and `native-telemetry-writes` (`warn` when the native telemetry
+directory, resolved by the documented precedence, is outside the workspace: native
+`aidd telemetry task` writes bindings there and a `workspace-write` sandbox denies it
+unless the owner configured a writable root). Access checks cannot observe sandbox
+policy: `ready` is a diagnosis, not a permission qualification, and `declare` remains
+fail-closed.
+
 Run only after explicitly authorizing collection/consultation of those private
 files. No automatic declaration or global telemetry activation is configured. The
 [activation record](activation.example.json) is advisory documentation, not a loaded
@@ -145,8 +168,14 @@ node scripts/telemetry-context.cjs coverage --ledger-dir "$NATIVE_LEDGER_DIR" --
 Directory mode reads every UTC date intersecting `[from, until)`. An exclusive
 midnight end does not require that next day's partition. Rows are still filtered
 by their event timestamps, including the start and excluding the end, and duplicate
-tool/response keys are reconciled across partitions. Conflicting duplicates fail
-closed. A missing required partition fails explicitly with its UTC date. An
+tool/response keys are reconciled across partitions. Each ledger and rollout file is
+read up to its size at open; a final unterminated line that does not parse is an
+in-progress native append and is excluded and counted (`coverage.incomplete`, `report`
+stderr), never treated as a row; a malformed terminated line still fails closed. Rollout
+usage records are matched by their top-level type independent of key order; a rollout
+holding only legacy `token_count` events counts as `unsupportedRolloutFormats`; rows of
+tools other than Codex and Claude Code count as `unsupportedToolRows`. Conflicting
+duplicates fail closed. A missing required partition fails explicitly with its UTC date. An
 existing empty partition is valid and supplies no rows for that day; it does not
 prove complete collection or zero consumption. Inputs are never changed. Keep
 all supplied files stable during the read; no atomic multi-file snapshot is claimed.
@@ -240,6 +269,16 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
   Codex rows without it fall back to supplied rollout evidence.
   Coordination is `not-separable` and subagent identity `unavailable`; none is invented.
 - Counters: invalid mission counters add `invalid-counters` and make it `incomplete`.
+  Each per-tool field states `availability`: `measured`, `partial`, `unavailable` or
+  `no-rows` (Codex fields exclude `cache_write_1h`), so a missing counter is never zero.
+  A mission row with no valid counter, or a tool whose `input` or `output` is unavailable on
+  every mission row, adds `unavailable-counters` (`consumption.counterGaps`) and makes the
+  result `incomplete`; partly available fields remain an `availability` signal.
+- Incomplete input: an unparsable unterminated final partition line adds
+  `incomplete-partition-tail` and makes the result `incomplete`, not refused (the partition
+  state is `incomplete` only when it has no complete row); incomplete rollout tails and
+  legacy rollout formats (`incomplete-rollout-tail`, `unsupported-rollout-format`) also make
+  the result `incomplete`; unsupported tools add `unsupported-tool-rows` (`unsupported` counts).
 - Freshness: last mission row time and lag to `until` (ledger-wide last row reported
   separately); `stale`/`no-rows` make it `incomplete`.
   Without `--max-lag-seconds` freshness is `unevaluated`.
@@ -250,7 +289,13 @@ nativeBindings, store, rollouts, from, until, maxLagSeconds, quotaSnapshots })`.
   `collectionCompleteness` remains `unqualified` and `estimatedApiCost` `not-computed`.
 
 AIDD writes no partition for an idle day, so a missing partition cannot be told
-apart from lost evidence and keeps the result `incomplete`. Partitions are read
-twice; keep inputs stable during measurement. Output contains counts, the task label and timestamps only — no session identity,
+apart from lost evidence and keeps the result `incomplete`. Partitions are scanned,
+then attributed once (rows and coverage from the same read). Afterwards every fingerprinted
+input is revalidated against digests taken before any read: ledger partitions (changed, removed
+or newly present), native session bindings, the declaration store, rollouts and quota
+snapshots. A changed, added, removed or replaced input adds `inputs-changed-during-measurement`;
+an input that can no longer be read adds `inputs-unverifiable`; both make the result
+`incomplete`. `inputConsistency` reports categories and counts only, never paths. Nothing is
+retried. Output contains counts, the task label and timestamps only — no session identity,
 path, branch or model — but stays private by default. Native ingestion must have run
 after final usage (`aidd telemetry ingest`, separately authorized) for rows to exist.

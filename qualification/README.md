@@ -31,6 +31,7 @@
 - [INT-07E native](int07-native.md): native mission lifecycle helper (entry baseline, per-phase admission, candidate-bound closure) and opt-in Claude Code hook; synthetic plus one live native admission, hook registration unqualified.
 - [INT-08B runner recovery](int08b.md): native result schema transport, edit-in-place reconciliation, partial-result and interrupted-execution recovery; synthetic only, live scenario proposed.
 - [INT-08C native lifecycle](int08c.md): read-only hook/instruction diagnostics (configured versus observed, restart requirements), advisory role classification and next actions; synthetic only, live restart behaviour unqualified.
+- [INT-08D](int08d.md): telemetry incomplete-input/unsupported-format reporting, helper preflight, candidate content binding, freeze provenance and affected structural checks; synthetic only.
 - [Provenance](provenance.json): source hashes/revisions, authorization and transformations.
 
 Only curated summaries are tracked. A pass establishes its stated scope, not runtime,

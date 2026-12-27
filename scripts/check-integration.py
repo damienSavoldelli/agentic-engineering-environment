@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Read-only integration artifact checks; no native processes or network."""
+"""Read-only integration artifact checks; no native processes or network.
+
+Without arguments every local link and JSON/TOML file is checked. With --changed/--deleted
+(selected by check-applicable.py) link and JSON/TOML validation is scoped to the affected files:
+changed or added Markdown/JSON/TOML files plus Markdown files linking to a deleted path. Provenance
+hashes, required artifacts and configuration invariants are always checked (fixed, small set).
+"""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -17,36 +24,69 @@ def repository_files():
     return sorted({ROOT / p.decode() for p in output.split(b"\0") if p})
 
 
-def main():
+def links_of(content):
+    for destination in re.findall(r"\[[^\]\n]*\]\(([^)\s]+)\)", content):
+        parsed = urlsplit(destination.strip("<>"))
+        if not (parsed.scheme or parsed.netloc or not parsed.path):
+            yield destination, unquote(parsed.path)
+
+
+def inbound(files, deleted):
+    """Markdown files whose local links resolve to a deleted path."""
+    return [source for source in files if source.suffix == ".md" and source.is_file() and any(
+        (source.parent / target).resolve() in deleted for _, target in links_of(source.read_text(encoding="utf-8")))]
+
+
+def artifact_errors(selected, public):
+    """Link and JSON/TOML validation of the selected files; returns (errors, links, templates)."""
     errors = []
-    files = repository_files()
-    public = {source.resolve() for source in files}
-    for name in ("observability/telemetry/README.md", "observability/telemetry/activation.example.json"):
-        if (ROOT / name).resolve() not in public:
-            errors.append("Required public integration artifact is ignored/missing: " + name)
     links = templates = 0
-    for source in files:
+    for source in selected:
         if not source.is_file():
             errors.append("Missing repository artifact: " + source.relative_to(ROOT).as_posix())
             continue
         content = source.read_text(encoding="utf-8")
-        if source.suffix == ".json":
-            json.loads(content)
-            templates += 1
-        elif source.suffix == ".toml":
-            tomllib.loads(content)
-            templates += 1
+        try:
+            if source.suffix == ".json":
+                json.loads(content)
+                templates += 1
+            elif source.suffix == ".toml":
+                tomllib.loads(content)
+                templates += 1
+        except ValueError as error:  # JSONDecodeError and TOMLDecodeError
+            errors.append("Invalid {}: {} ({})".format(source.suffix[1:].upper(), source.relative_to(ROOT), error))
         if source.suffix != ".md":
             continue
-        for destination in re.findall(r"\[[^\]\n]*\]\(([^)\s]+)\)", content):
-            parsed = urlsplit(destination.strip("<>"))
-            if parsed.scheme or parsed.netloc or not parsed.path:
-                continue
-            target = (source.parent / unquote(parsed.path)).resolve()
+        for destination, relative in links_of(content):
+            target = (source.parent / relative).resolve()
             if (not target.is_relative_to(ROOT) or not target.exists()
                     or (target.is_file() and target not in public)):
                 errors.append("Broken/escaping/unpackaged local link: {} -> {}".format(source.relative_to(ROOT), destination))
             links += 1
+    return errors, links, templates
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--changed", nargs="*")
+    parser.add_argument("--deleted", nargs="*")
+    args = parser.parse_args(argv)
+    scoped = args.changed is not None or args.deleted is not None
+    errors = []
+    files = repository_files()
+    selected = files
+    if scoped:
+        changed = {(ROOT / name).resolve() for name in args.changed or []}
+        deleted = {(ROOT / name).resolve() for name in args.deleted or []}
+        selected = [f for f in files if f.resolve() in changed]
+        if deleted:
+            selected += [f for f in inbound(files, deleted) if f not in selected]
+    public = {source.resolve() for source in files}
+    for name in ("observability/telemetry/README.md", "observability/telemetry/activation.example.json"):
+        if (ROOT / name).resolve() not in public:
+            errors.append("Required public integration artifact is ignored/missing: " + name)
+    found, links, templates = artifact_errors(selected, public)
+    errors += found
     provenance = json.loads((ROOT / "qualification/provenance.json").read_text())
     # Evolution records apply in order; each may only change its declared scope.
     records = [("int06a-provenance.json", "INT-06A", {"orchestration/programmatic/src/orchestrator.js"}),
@@ -69,7 +109,8 @@ def main():
                ("int07g2-provenance.json", "INT-07G2", {"integrations/harnesses/native-adapters.js",
                 "orchestration/programmatic/src/cli.js", "orchestration/programmatic/src/orchestrator.js"}),
                ("int08b-provenance.json", "INT-08B", {"integrations/harnesses/native-adapters.js",
-                "orchestration/programmatic/src/cli.js", "orchestration/programmatic/src/orchestrator.js"})]
+                "orchestration/programmatic/src/cli.js", "orchestration/programmatic/src/orchestrator.js"}),
+               ("int08d-provenance.json", "INT-08D", {"scripts/telemetry-context.cjs"})]
     chain = []
     for name, label, scope in records:
         targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]
@@ -107,7 +148,8 @@ def main():
     if errors:
         print("\n".join("FAIL: " + error for error in errors))
         return 1
-    print(f"PASS: {len(files)} artifacts, {links} local Markdown links, {templates} JSON/TOML files; provenance hashes and dormant-extension/model-selection invariants.")
+    scope = f"{len(selected)} affected of {len(files)} artifacts" if scoped else f"{len(files)} artifacts"
+    print(f"PASS: {scope}, {links} local Markdown links, {templates} JSON/TOML files; provenance hashes and dormant-extension/model-selection invariants.")
     print("Scope: packaging and contracts only; no native permission/runtime qualification.")
     return 0
 

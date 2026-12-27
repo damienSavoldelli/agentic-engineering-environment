@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, PHASES, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
+import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
 
 export { GATE_PROFILES };
@@ -42,11 +43,27 @@ async function writeAtomic(file, text) {
   await rename(temp, file).catch(async error => { await unlink(temp).catch(() => {}); throw error; });
 }
 
-const append = (file, record) => appendFile(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+// Validates existing records first: appending after a truncated line would corrupt the next record.
+const append = async (file, record) => { await lines(file); await appendFile(file, `${JSON.stringify(record)}\n`, { mode: 0o600 }); };
+// Read-side validation: a truncated, malformed or mis-shaped record fails closed with its file and
+// line; valid records are preserved and nothing is repaired or skipped.
+const SHAPES = {
+  'decisions.jsonl': r => r.decision && typeof r.decision === 'object' && typeof r.decision.admit === 'boolean',
+  'gates.jsonl': r => r.type === 'gate' && ROLES.includes(r.role) && VERDICTS.includes(r.verdict) && typeof r.candidate === 'string',
+  'candidates.jsonl': r => r.type === 'candidate' && typeof r.candidate === 'string' && typeof r.structural?.status === 'string' && Array.isArray(r.circular),
+};
 async function lines(file) {
   let text;
   try { text = await readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-  return text.split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const name = path.basename(file), valid = SHAPES[name] ?? (() => true);
+  const fail = (line, what) => { throw new Error(`${what} record in ${name} line ${line}; preserve the file and inspect manually`); };
+  if (text && !text.endsWith('\n')) fail(text.split('\n').length, 'truncated');
+  return text.split('\n').map((line, index) => [line, index + 1]).filter(([line]) => line).map(([line, number]) => {
+    let row;
+    try { row = JSON.parse(line); } catch { fail(number, 'malformed'); }
+    if (!row || typeof row !== 'object' || !valid(row)) fail(number, 'invalid');
+    return row;
+  });
 }
 
 // Same budget file as the runner: { policy, snapshotCommand: [absolute executable, ...args], baseline? }.
@@ -131,7 +148,9 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
   await readMission(dir);
   const git = async (...args) => (await run('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
-  const head = (await git('rev-parse', 'HEAD')).trim();
+  const head = (await git('rev-parse', 'HEAD').catch(() => {
+    throw new Error('freeze requires a Git worktree with a commit at the candidate root (structural selection and content binding use Git)');
+  })).trim();
   const clean = !(await git('status', '--porcelain')).trim();
   if (candidate === undefined) {
     if (!clean) throw new Error('freeze without --candidate requires a clean worktree (candidate = HEAD)');
@@ -141,24 +160,43 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   // A commit candidate is checked only as the clean HEAD, so the checks see exactly that tree.
   const commit = await git('rev-parse', '--verify', '--quiet', `${candidate}^{commit}`).then(out => out.trim(), () => null);
   if (commit && (commit !== head || !clean)) throw new Error('a commit candidate must be the clean HEAD of the worktree');
+  const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
+  const exclude = markers.filter(m => !path.isAbsolute(m));
+  // A non-commit candidate is fingerprinted before and after the checks: content edited while the
+  // checks ran was not checked, so the freeze fails instead of binding unchecked content.
+  const before = commit ? null : await contentFingerprint(root, { exclude });
   let result;
   try { result = { code: 0, out: (await run(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
   catch (error) { result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}` }; }
-  const tail = result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
-  const structural = { status: result.code === 0 ? 'pass' : 'fail', exitCode: result.code, summary: tail, outputSha256: hash(result.out) };
-  const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
-  const changed = new Set((await git('diff', '--name-only', '--no-renames', '--diff-filter=d', (await git('merge-base', base, 'HEAD')).trim())).split('\n').filter(Boolean));
+  const after = commit ? null : await contentFingerprint(root, { exclude });
+  const moved = Boolean(before) && before.sha256 !== after.sha256;
+  // Persistent evidence keeps only status, exit code, a reason code and the output hash; the raw
+  // output tail is returned to the caller for diagnosis and never written to mission state.
+  const summary = moved ? 'candidate content changed during freeze checks' : result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
+  const structural = { status: result.code === 0 && !moved ? 'pass' : 'fail', exitCode: result.code,
+    reason: moved ? 'content-changed-during-checks' : result.code === 0 ? null : 'check-failed', outputSha256: hash(result.out) };
+  const mergeBase = (await git('merge-base', base, 'HEAD')).trim();
+  const changed = new Set((await git('diff', '--name-only', '--no-renames', '--diff-filter=d', mergeBase)).split('\n').filter(Boolean));
   for (const name of (await git('ls-files', '--others', '--exclude-standard')).split('\n').filter(Boolean)) changed.add(name);
   const circular = [];
   for (const name of [...changed].sort()) {
     const text = await readFile(path.join(root, name), 'utf8').catch(() => '');
     if (markers.some(m => text.includes(m))) circular.push(name);
   }
-  const record = { type: 'candidate', candidate, head, clean, base, structural, circular, at: new Date(now ?? Date.now()).toISOString() };
+  // Provenance captured now, never reconstructed later: a non-commit candidate is bound to its
+  // content (re-verified before a pass verdict and at closure); hooks and flags are hashes/values only.
+  const binding = commit ? { kind: 'commit', commit } : { kind: 'worktree-content', ...before };
+  const provenance = { baseline: { ref: base, mergeBase }, binding, hooks: await hookFingerprint(root),
+    flags: { admitValidation, check: check.length === 3 && check[1] === path.join(root, 'scripts/check-applicable.py') ? 'check-applicable' : 'custom' },
+    evidence: { structuralOutputSha256: structural.outputSha256 },
+    scope: 'tracked and untracked non-ignored files at freeze; ignored files and the mission state excluded' };
+  // The root is stored relative to the private mission directory, not as an absolute path.
+  const record = { type: 'candidate', candidate, head, clean, base, structural, circular, root: path.relative(dir, root) || '.', exclude, provenance,
+    at: new Date(now ?? Date.now()).toISOString() };
   await append(files(dir).candidates, record);
   const ready = structural.status === 'pass' && !circular.length;
   const admission = ready && admitValidation ? await admit(dir, 'validation', { now, snapshot }) : null;
-  return { ...record, ready, admission };
+  return { ...record, structural: { ...structural, summary }, ready, admission };
 }
 
 // Every freeze observation is kept: one failed freeze fails the candidate permanently.
@@ -166,8 +204,12 @@ async function candidateChecks(dir, candidate) {
   const rows = (await lines(files(dir).candidates)).filter(c => c.candidate === candidate);
   if (!rows.length) return { status: 'not-recorded' };
   const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length);
+  const last = rows.at(-1);
+  // Freezes recorded before binding capture stay `not-captured`; provenance is never backfilled.
+  const binding = await verifyBinding(last.provenance?.binding, path.resolve(dir, last.root ?? '.'), last.exclude ?? [],
+    { candidate, baseline: last.provenance?.baseline });
   return { status: failed.length ? 'fail' : 'pass', freezes: rows.length, failed: failed.length,
-    structural: rows.at(-1).structural.status, circular: [...new Set(rows.flatMap(c => c.circular))].sort() };
+    structural: last.structural.status, circular: [...new Set(rows.flatMap(c => c.circular))].sort(), binding };
 }
 
 export async function recordGate(dir, { role, verdict, candidate, now = Date.now() }) {
@@ -179,7 +221,11 @@ export async function recordGate(dir, { role, verdict, candidate, now = Date.now
   if (verdict === 'pass' && (checks.status === 'fail' || (mission.requireFreeze && checks.status !== 'pass'))) {
     throw new Error(`candidate freeze evidence is ${checks.status}; a pass verdict cannot be recorded for it`);
   }
-  const record = { type: 'gate', role, verdict, candidate, at: new Date(now).toISOString() };
+  if (verdict === 'pass' && Object.hasOwn(UNBOUND, checks.binding?.status ?? '')) {
+    throw new Error(`candidate ${UNBOUND[checks.binding.status]} since freeze; freeze again and renew the independent checks`);
+  }
+  // Stamped with the freeze it judged: a later refreeze of the same label invalidates the verdict.
+  const record = { type: 'gate', role, verdict, candidate, freeze: checks.freezes ?? 0, at: new Date(now).toISOString() };
   await append(files(dir).gates, record);
   return record;
 }
@@ -245,8 +291,13 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const decisions = await lines(files(dir).decisions);
   const gateRows = await lines(files(dir).gates);
   const reasons = new Set();
+  const checks = await candidateChecks(dir, candidate);
+  // Verdicts count only for the latest freeze; unstamped (earlier) verdicts only without a captured binding.
+  const current = g => g.freeze === undefined ? ['not-captured', undefined].includes(checks.binding?.status) : g.freeze === (checks.freezes ?? 0);
+  const superseded = gateRows.filter(g => g.candidate === candidate && !current(g)).map(g => g.role);
+  if (superseded.length) reasons.add(`verdicts before the latest freeze ignored: ${[...new Set(superseded)].sort().join(', ')}`);
   const verdicts = mission.gates.map(role => {
-    const last = gateRows.filter(g => g.role === role && g.candidate === candidate).at(-1);
+    const last = gateRows.filter(g => g.role === role && g.candidate === candidate && current(g)).at(-1);
     const verdict = last?.verdict ?? 'missing';
     if (verdict !== 'pass') reasons.add(`${role}: ${verdict}`);
     return { role, verdict };
@@ -257,10 +308,11 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const lastDecision = decisions.at(-1)?.decision ?? null;
   if (!decisions.length) reasons.add('no budget admission recorded');
   if (lastDecision && !lastDecision.admit) reasons.add(`last admission refused (${lastDecision.phase}): ${lastDecision.reasons.join('; ')}`);
-  const checks = await candidateChecks(dir, candidate);
   const accepted = checks.status === 'pass' || (!mission.requireFreeze && checks.status === 'not-recorded');
   if (checks.status === 'fail') reasons.add('candidate failed its freeze checks');
   else if (!accepted) reasons.add('candidate not frozen');
+  const unbound = Object.hasOwn(UNBOUND, checks.binding?.status ?? '');
+  if (unbound) reasons.add(`candidate ${UNBOUND[checks.binding.status]} since freeze`);
   const hooks = await hookObservations(decisions, { env });
   // Role metadata of hook launches is advisory: counted by classification, never treated as identity.
   const roles = {};
@@ -274,7 +326,7 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
   const measured = measurement ? { schema: measurement.schema ?? null, status: measurement.status ?? null, gaps: measurement.gaps ?? [],
     inputFingerprint: measurement.inputFingerprint ?? null } : { status: 'not-supplied' };
   const status = verdicts.some(v => v.verdict === 'blocked') || (lastDecision && !lastDecision.admit) ? 'blocked'
-    : verdicts.every(v => v.verdict === 'pass') && decisions.length && accepted ? 'closed' : 'incomplete';
+    : verdicts.every(v => v.verdict === 'pass') && decisions.length && accepted && !unbound ? 'closed' : 'incomplete';
   const body = { version: VERSION, task: mission.task, status, reasons: [...reasons].sort(), candidate, gates: verdicts, candidateChecks: checks,
     // Recorded decisions are not proof of enforcement: only transcript-verified hook observations count.
     budget: { ...budget, enforced: false, enforcement: hooks.verified ? 'hook-subagent-launch-only' : 'advisory', hookObservations: hooks, ...(Object.keys(roles).length ? { roleClassification: roles } : {}), correctionsUsed: decisions.filter(d => d.decision.phase === 'correction' && d.decision.admit).length },

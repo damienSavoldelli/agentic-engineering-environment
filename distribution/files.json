@@ -22,6 +22,7 @@
   "core/README.md",
   "core/budget-gate.mjs",
   "core/engine-ownership.mjs",
+  "core/evidence-provenance.mjs",
   "core/mission-closure.mjs",
   "core/mission-contract.mjs",
   "core/mission-evidence.mjs",
@@ -139,6 +140,8 @@
   "qualification/int08b-provenance.json",
   "qualification/int08b.md",
   "qualification/int08c.md",
+  "qualification/int08d-provenance.json",
+  "qualification/int08d.md",
   "qualification/kit-01a.md",
   "qualification/kit-01b-candidate.json",
   "qualification/kit-01b-review.md",
@@ -173,6 +176,7 @@
   "tests/budget-gate.test.mjs",
   "tests/claude_quota_test.py",
   "tests/effect-workflow.test.mjs",
+  "tests/evidence-provenance.test.mjs",
   "tests/fixtures/claude-quota-store.json",
   "tests/integration.test.mjs",
   "tests/lifecycle_test.py",
@@ -190,9 +194,11 @@
   "tests/runner-recovery.test.mjs",
   "tests/session-automation.test.mjs",
   "tests/session-lifecycle.test.mjs",
+  "tests/structural_checks_test.py",
   "tests/telemetry-claude.test.cjs",
   "tests/telemetry-coverage.test.cjs",
   "tests/telemetry-declare.test.cjs",
   "tests/telemetry-measure.test.cjs",
-  "tests/telemetry-multiday.test.cjs"
+  "tests/telemetry-multiday.test.cjs",
+  "tests/telemetry-reliability.test.cjs"
 ]
