@@ -10,6 +10,7 @@ import { helpModel, renderHelp } from './help.mjs';
 import { fail, ok } from './result.mjs';
 import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS } from '../services/diagnostics/inspect.mjs';
 import * as session from '../services/session/index.mjs';
+import * as evidenceRecords from '../services/evidence/index.mjs';
 import { remaining } from '../services/execution/index.mjs';
 import { doctor, permissionChecks, permissionsDiff, permissionsExplain, permissionsShow, status, summarize } from '../services/diagnostics/index.mjs';
 
@@ -154,6 +155,48 @@ export function createHandlers(deps = {}) {
         const data = { kind: 'aee.session.reconcile', version: 1, ...r, dryRun: Boolean(r.dryRun) };
         if (r.reconciled || r.wouldAttempt) return ok(data);
         return fail('refused', `reconciliation refused: ${r.reason}`, {}, [{ command: 'aee session status', reason: 'Review recorded evidence; nothing was changed' }], [], data);
+      },
+      render: renderJson,
+    },
+    'evidence.list': {
+      run: async (_request, context) => {
+        const records = (await evidenceRecords.listRecords(context.cwd)).map(evidenceRecords.summarize);
+        return ok({ kind: 'aee.evidence.list', version: 1, records }, records.length ? {} : { warnings: ['No evidence records found under qualification/ or .aee/missions/'] });
+      },
+      render: data => `${data.records.map(r => [r.id.padEnd(34), r.type.padEnd(10), r.state === 'present' ? (r.verdict ?? `${r.targets} target(s)`) : r.state].join(' ')).join('\n')}\n`,
+    },
+    'evidence.show': {
+      run: async (request, context) => {
+        const found = await evidenceRecords.findRecord(context.cwd, request.arguments.record);
+        if (found.error) return fail(found.error === 'invalid-id' ? 'usage' : 'unavailable', `evidence record ${found.error === 'invalid-id' ? 'id is invalid' : 'not found'}: ${request.arguments.record}`, {}, [{ command: 'aee evidence list', reason: 'List known records' }]);
+        return ok(await evidenceRecords.show(context.cwd, found.record));
+      },
+      render: renderJson,
+    },
+    'evidence.verify': {
+      run: async (request, context) => {
+        const id = request.arguments.record ?? null;
+        if (id !== null && !(await evidenceRecords.findRecord(context.cwd, id)).record) {
+          return fail('unavailable', `evidence record not found or invalid: ${id}`, {}, [{ command: 'aee evidence list', reason: 'List known records' }]);
+        }
+        const data = await evidenceRecords.verify(context.cwd, { id, candidate: request.options.candidate ?? null });
+        // Integrity failures of a requested record are conflicts (exit 4); applicability changes are information.
+        const broken = id !== null && data.records.some(r => r.integrity?.closure === 'mismatch' || ['malformed', 'invalid'].includes(r.integrity?.record));
+        return broken ? fail('conflict', `evidence integrity not established for ${id}`, {}, [], [], data) : ok(data);
+      },
+      render: data => {
+        if (!data.requalification) return renderJson(data);
+        const q = data.requalification;
+        return [`reusable: ${q.reusable.length}  content-identical: ${q.contentIdentical.length}  superseded: ${q.superseded.length}  affected: ${q.affected.length}  missing: ${q.missing.length}  unresolved: ${q.unresolved.length}  requalify-candidate: ${q.requalifyCandidate.length}  historical-only: ${q.historicalOnly.length}`,
+          ...q.affected.map(a => `affected ${a.id}: ${a.paths.join(', ')}`), ...q.requalifyCandidate.map(id => `requalify ${id}: delta review and renewed gates`),
+          ...data.mandatory.map(m => `mandatory: ${m}`), ''].join('\n');
+      },
+    },
+    'evidence.provenance': {
+      run: async (request, context) => {
+        const found = await evidenceRecords.findRecord(context.cwd, request.arguments.record);
+        if (found.error) return fail(found.error === 'invalid-id' ? 'usage' : 'unavailable', `evidence record ${found.error === 'invalid-id' ? 'id is invalid' : 'not found'}: ${request.arguments.record}`);
+        return ok(await evidenceRecords.provenance(context.cwd, found.record));
       },
       render: renderJson,
     },

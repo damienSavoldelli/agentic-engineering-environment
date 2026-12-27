@@ -2085,7 +2085,7 @@
       ],
       "summary": "List curated evidence records",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -2098,7 +2098,7 @@
       ],
       "summary": "Show one evidence record",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -2116,9 +2116,9 @@
         "evidence",
         "verify"
       ],
-      "summary": "Verify evidence fingerprints",
+      "summary": "Verify evidence integrity and applicability; selective requalification summary",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
@@ -2129,7 +2129,10 @@
           "required": false
         }
       ],
-      "handler": "evidence.verify"
+      "handler": "evidence.verify",
+      "options": [
+        "candidate"
+      ]
     },
     {
       "path": [
@@ -2138,7 +2141,7 @@
       ],
       "summary": "Show provenance of an evidence record",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,

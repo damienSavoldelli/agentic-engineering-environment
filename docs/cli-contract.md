@@ -425,3 +425,17 @@ and the legacy option inventory. Tests:
 - **Deadlines.** The earliest deadline wins and is never extended. Recording the
   journal reason `deadline` for `workflow run` needs an orchestrator change
   (reserved for C/D arbitration).
+
+### INT-09D3 additions
+
+- **Implemented.** `evidence list|show|verify|provenance` (read-only), built on
+  the existing provenance records and native mission records
+  ([services](../services/README.md#evidence-int-09d3)).
+- **`evidence verify [record] [--candidate REF]`.**
+  - Reports integrity and applicability separately, plus a selective
+    requalification summary.
+  - Exit codes: a requested record with a closure fingerprint mismatch or a
+    malformed record exits 4 (`conflict`). Applicability results exit 0.
+  - An unknown or invalid record id exits 5 or 2.
+- **Reuse rule.** Evidence reuse never satisfies the mandatory independent gates
+  or the applicable structural checks.

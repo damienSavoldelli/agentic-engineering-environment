@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const run = promisify(execFile);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+export const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 
 // Binds a non-commit candidate to its content: every tracked or untracked non-ignored file
