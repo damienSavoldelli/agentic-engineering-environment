@@ -45,5 +45,5 @@ explicit owner authorization, add it to the project-local, untracked
 Then `begin --dir .aee/native/current` per mission (move or remove the directory
 after closure to start the next one). AEE registers nothing. The hook covers subagent launches only: direct
 work in the main session, correction phase selection and in-flight interruption
-stay advisory. Its decision logic is tested with synthetic hook input; registration
-against a live Claude Code session has not been qualified.
+stay advisory. Its decision logic is tested with synthetic hook input; one live admission and
+one live refusal were recorded in INT-07G ([record](../../../qualification/int07g.md)).

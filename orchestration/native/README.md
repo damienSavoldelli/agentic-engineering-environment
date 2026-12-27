@@ -82,8 +82,9 @@ removes it; the hook then refuses launches (fail safe). Example budget, with abs
   "snapshotCommand": ["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"] }
 ```
 
-Window ceilings and reserves are percentage points consumed since the baseline,
-not absolute window usage.
+Window ceilings are percentage points consumed since the baseline, not absolute
+usage; reserves are held back from the ceiling and from the provider window's
+remaining capacity.
 Claude Code snapshots refresh only when the status line renders (interactive
 subscriber session, after a response); size `maxSnapshotAgeMs` accordingly. Codex
 uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
@@ -92,7 +93,7 @@ uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
 
 | Control | Codex native | Claude Code native |
 | --- | --- | --- |
-| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); not live-qualified; the phase follows the model-selected subagent type (advisory) |
+| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); live admission and refusal qualified in INT-07G (subagent launches only); the phase follows the model-selected subagent type (advisory) |
 | Admission at other boundaries (checks, correction, closure, direct work) | Advisory (`admit`) | Advisory (`admit`) |
 | Stop on refusal | Advisory | Blocked subagent launch only; the main session can continue direct work |
 | Deadline / correction allowance | Decided by `admit`, advisory | Same; hook applies execution/validation thresholds |

@@ -1,22 +1,28 @@
 # INT-07G — Operational qualification
 
-Status: Q1 live hook admission/refusal recorded; Q2 native Codex closure recorded.
-Baseline: `8bee4dc`. Scope: supplied Q1/Q2 evidence only.
-Source: `.aee/int07g/q3/evidence.json`, SHA-256
-`886dd0fabb7cb74f0aa6deeb5258aa12647557a3bb4ce50602ea358de2460b2b`.
+Status: Q1 live hook admission/refusal, Q2 native Codex closure, Q3 programmatic run
+blocked, Q4 measurement. Baseline: `8bee4dc`. Private sources (untracked):
+`.aee/int07g/q3/evidence.json` (Q1/Q2, SHA-256 `39b5c962b15686e5759b8ae0ff672dddeed909418511bf0f0e94a5c667edd032`),
+`.aee/int07g/q3/completion.json` and run timestamps (Q3), `.aee/int07g/measurement.json` (Q4).
 
 ## Live hook admission and refusal (Q1)
 
 - Claude Code hook registration was project-local and untracked, with an absolute
   Node.js path and matcher `Agent|Task`.
-- One live subagent launch was admitted through the hook (a second admission was a
-  manual invocation of the same hook command); one live launch was refused with
-  `execution deadline expired`.
+- One live subagent launch was admitted through the hook. A second `via: hook`
+  admission came from a supervisor command-line invocation of the hook (recorded in
+  evidence.json); the ledger cannot distinguish the two.
+- One live launch was refused with `execution deadline expired`, induced by a
+  disposable mission whose time reserves exceeded the remaining time.
 - Claude Code blocked the Agent tool call (`PreToolUse` exit 2); the main session
   continued direct work. This demonstrates subagent-launch refusal only.
 - The supervisor initially misconfigured INT-07G, then corrected it through an
   appended override: policy ceilings mean percentage points consumed since the
   baseline, not absolute window usage.
+
+- The INT-07G Validator and Reviewer launches were admitted live by the hook as
+  `execution`, not `validation`: their subagent type was `general-purpose` because
+  AEE profiles are not registered, confirming the phase is model-selected (advisory).
 
 ## Native Codex closure (Q2)
 
@@ -64,14 +70,14 @@ Reported total: 100,924 tokens. Executor duration: 72 seconds.
   call requiring a trusted observation with a provider session identifier, which
   `codex exec` does not expose; no CLI path exists, so Q3 remains blocked.
 - The Deliver output was not gated by the runner; it was instead submitted to the
-  INT-07G Validator and Reviewer below.
+  INT-07G Validator and Reviewer; their verdicts are in the INT-07G closure.
 
 ## Measurement and closure (Q4)
 
 `aidd telemetry ingest` then `telemetry-measure.cjs` (task INT-07G, window
 2026-12-27T00:01:39.224Z to 2026-12-27T00:14:48Z): status `measured-with-gaps` (unresolved-attribution).
-Attributed Claude Code rows: 61; Codex rows `unknown`: 45 (missing rollout
-evidence). Measured tokens: input 126, output 39,906, reasoning 16,109,
+Attributed Claude Code rows: 61; rows `unknown`: 45 (missing rollout evidence;
+attributed to Codex sessions by inference only). Measured tokens: input 126, output 39,906, reasoning 16,109,
 cache read 5,601,261, cache write 81,702. Subscription quota is not derived
 from tokens. Supervisor lifecycle commands and owner interventions are listed in the
 final INT-07G closure report; coordination cost is not separable.
