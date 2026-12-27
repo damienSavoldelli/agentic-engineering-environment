@@ -16,6 +16,7 @@ import { performance } from 'node:perf_hooks';
 import { lockOwner } from './session.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
+const DIAGNOSTIC_LIMIT = 256 * 1024;
 // Keep the public runner validation entry point and backend guards.
 export function validatePlan(plan) {
   validateMissionPlan(plan);
@@ -151,6 +152,18 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       await emit({ type: 'budget', id: m.id, decision }, contextFor(m));
       if (!decision.admit) throw Object.assign(new Error(`budget refused ${phase}: ${decision.reasons.join('; ')}`), { code: 'AEE_BUDGET' });
     };
+    // Private diagnostic for a rejected result: bounded final message and declared-output snapshot.
+    const rejectResult = async ({ m, execution, key, error, retained }) => {
+      const outputs = await Promise.all(m.outputs.map(async file => (await snapshot(cwd, [file]).catch(() => [{ path: file, sha256: null }]))[0]));
+      const bytes = Buffer.from(retained.finalMessage);
+      const diagnostic = { missionId: m.id, executionId: execution.executionId, key, completion: retained.completion, violations: error.violations ?? [error.message],
+        finalMessage: { sha256: hash(bytes), bytes: bytes.length, truncated: bytes.length > DIAGNOSTIC_LIMIT, text: bytes.subarray(0, DIAGNOSTIC_LIMIT).toString('utf8') }, outputs };
+      const relative = path.join('diagnostics', `${execution.executionId}.json`);
+      const content = JSON.stringify(diagnostic, null, 2);
+      await mkdir(path.join(directory, 'diagnostics'), { recursive: true, mode: 0o700 });
+      await writeFile(path.join(directory, relative), content, { flag: 'wx', mode: 0o600 });
+      await emit({ type: 'result-rejected', id: m.id, executionId: execution.executionId, violations: diagnostic.violations, diagnostic: relative, diagnosticSha256: hash(content), outputs }, contextFor(m, execution));
+    };
     const done = new Map();
     let fatal, fatalReason;
     const identities = new Map();
@@ -188,7 +201,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         cancel = () => { void lifecycle.requestCancellation(execution.executionId).catch(() => {}); };
         control.signal.addEventListener('abort', cancel, { once: true });
         if (control.signal.aborted) { cancel(); throw control.signal.reason; }
-        await emit({ type: 'start', id: m.id, key, contractHash: hash(JSON.stringify(m)) }, contextFor(m, execution));
+        await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)) }, contextFor(m, execution));
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id
           ? correctionFeedback : [];
@@ -204,7 +217,27 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           if (!acceptingObservations) throw new Error('execution observation window closed');
           return emit({ type: 'observation', id: m.id }, contextFor(m, execution), { observation: observation(value) });
         };
-        const result = validateResult(await adapter({ observe, mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath, outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) }), m);
+        // Process completion, result acceptance and output verification are recorded separately.
+        let retained;
+        const retain = async ({ exitCode = null, finalMessage, providerSession = null } = {}) => {
+          if (!acceptingObservations || retained) throw new Error('execution retention window closed');
+          if (typeof finalMessage !== 'string' || (providerSession !== null && !(typeof providerSession?.source === 'string' && /^[a-f0-9]{64}$/.test(providerSession?.ref)))) throw new Error('invalid retained execution evidence');
+          retained = { finalMessage, completion: 'process-exit' };
+          await emit({ type: 'process-exit', id: m.id, executionId: execution.executionId, exitCode, providerSession }, contextFor(m, execution));
+        };
+        let result;
+        try {
+          const raw = await adapter({ observe, retain, mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath, outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
+          if (!retained) {
+            // Injected adapters report completion by returning; their return value is the final message.
+            retained = { finalMessage: JSON.stringify(raw) ?? 'undefined', completion: 'adapter-return' };
+            await emit({ type: 'process-exit', id: m.id, executionId: execution.executionId, exitCode: null, providerSession: null }, contextFor(m, execution));
+          }
+          result = validateResult(raw, m);
+        } catch (error) {
+          if (error.code === 'AEE_INVALID_RESULT' && retained) await rejectResult({ m, execution, key, error, retained });
+          throw error;
+        }
         acceptingObservations = false;
         if (control.signal.aborted) throw control.signal.reason;
         if (key !== await keyFor(m)) throw new Error('mission inputs changed during execution');

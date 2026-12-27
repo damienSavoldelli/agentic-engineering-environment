@@ -7,6 +7,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
+import { validateResult } from '../../../core/mission-policy.mjs';
+import { snapshot, validEvidence, missionKey, validateEvidenceRecord } from '../../../core/mission-evidence.mjs';
+import { correlation, metricEvent, opaque } from '../../../observability/metrics.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const terminal = state => ['succeeded', 'failed', 'cancelled'].includes(state);
@@ -174,4 +177,83 @@ export async function recoverSession({ cwd = process.cwd(), journalDir = '.orche
   }
   const { state, next, outstanding: pending } = await inspectSession({ cwd, journalDir });
   return { recovered: true, markedUnknown: marked, state, next, ...(pending ? { outstanding: pending } : {}) };
+}
+
+// Owner-invoked reconciliation of one unknown native execution from evidence the runner itself
+// recorded for that exact execution. Never dispatches, retries or infers provider state.
+// `failed` needs an observed process completion. `succeeded` also needs a rejected result whose
+// declared outputs are unchanged, an unchanged mission key and an owner result that passes the
+// strict contract unmodified. Anything missing or ambiguous refuses and leaves the state unknown.
+export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.orchestration', plan, missionId, outcome, result } = {}) {
+  const { validatePlan } = await import('./orchestrator.js');
+  validatePlan(plan);
+  if (!['failed', 'succeeded'].includes(outcome) || (outcome === 'succeeded') !== (result !== undefined)) throw new Error('reconcile requires --failed or --result');
+  const mission = plan.missions.find(m => m.id === missionId);
+  if (!mission) throw new Error('mission not in plan');
+  cwd = await realpath(cwd);
+  const ref = hash(JSON.stringify({ cwd, id: missionId }));
+  const refuse = (reason, status) => ({ reconciled: false, reason, ...(status ? { state: status.state, next: status.next } : {}) });
+  const status = await inspectSession({ cwd, journalDir });
+  if (status.state !== 'reconciliation-required' || !status.outstanding.includes(ref)) return refuse(`no outstanding execution of ${missionId}`, status);
+  const directory = path.resolve(cwd, journalDir);
+  const lockPath = path.join(directory, 'lock');
+  let lock;
+  try { lock = await open(lockPath, 'wx', 0o600); } catch { return refuse('journal locked'); }
+  let lifecycle;
+  try {
+    await lock.writeFile(JSON.stringify(lockOwner()));
+    lifecycle = await openSessionLifecycle(path.join(directory, 'lifecycle'));
+    const record = lifecycle.get(ref);
+    // `running` is never reconciled here: an owner first proves the runner stopped (recover).
+    if (!record || !['unknown', 'cancel-requested'].includes(record.state)) return refuse(`execution state is ${record?.state ?? 'unrecorded'}; only a stopped unknown execution can be reconciled`);
+    const journalPath = path.join(directory, 'journal.jsonl');
+    const journal = await text(journalPath);
+    if (journal && !journal.endsWith('\n')) return refuse('truncated journal');
+    const scoped = rows(journal).filter(row => row.workspace === cwd);
+    const mine = type => scoped.filter(row => row.type === type && row.id === missionId && row.executionId === record.executionId);
+    const [start] = mine('start'), exits = mine('process-exit'), rejected = mine('result-rejected');
+    if (!start || exits.length !== 1) return refuse('no single recorded process completion for this execution');
+    const planHash = hash(JSON.stringify({ plan, cwd }));
+    const runId = randomUUID();
+    const context = correlation({ runId, missionId: ref, executionId: record.executionId, harness: mission.adapter, backend: 'native', role: 'unspecified' });
+    const rowFor = (event, sequence) => JSON.stringify({ ...event, telemetryId: opaque(`${runId}:${sequence}`), telemetry: metricEvent(context, event.type),
+      planHash, policyHash: hash(JSON.stringify(plan.correction ?? null)), workspace: cwd, runId, at: new Date().toISOString() }) + '\n';
+    let appended = '';
+    if (outcome === 'succeeded') {
+      if (Object.hasOwn(mission, 'executionBackend') && mission.executionBackend !== 'native') return refuse('only native executions can be reconciled as succeeded');
+      if (rejected.length !== 1) return refuse('no single recorded result rejection for this execution');
+      const diagnostic = await text(path.join(directory, rejected[0].diagnostic));
+      if (diagnostic === undefined || hash(diagnostic) !== rejected[0].diagnosticSha256) return refuse('rejection diagnostic missing or altered');
+      if (start.contractHash !== hash(JSON.stringify(mission))) return refuse('mission contract changed since execution');
+      try { validateResult(result, mission); } catch (error) { return refuse(error.message); }
+      if (result.status !== 'completed') return refuse('only a completed result can reconcile an execution as succeeded');
+      const outputs = rejected[0].outputs;
+      if (outputs.some(o => o.sha256 === null) || !await validEvidence(cwd, outputs)) return refuse('declared outputs missing or changed since the rejection');
+      // Dependencies from accepted journal results; the key must equal the one the execution started with.
+      const done = new Map();
+      for (const row of scoped) if (row.type === 'result') {
+        const dep = plan.missions.find(m => m.id === row.id);
+        if (dep && mission.dependsOn.includes(row.id) && row.contractHash === hash(JSON.stringify(dep))) done.set(row.id, row);
+      }
+      if (!mission.dependsOn.every(id => done.has(id))) return refuse('dependency results unavailable');
+      let key;
+      try { key = await missionKey(cwd, mission, done); } catch (error) { return refuse(error.message); }
+      if (key !== start.key) return refuse('mission inputs or dependencies changed since execution');
+      const evidence = await snapshot(cwd, result.evidence);
+      const accepted = validateEvidenceRecord({ type: 'result', id: missionId, key, contractHash: start.contractHash, result, evidence }, mission);
+      appended += rowFor(accepted, 0);
+    }
+    appended += rowFor({ type: 'reconciliation', id: missionId, executionId: record.executionId, outcome,
+      basis: outcome === 'succeeded' ? ['process-exit', 'result-rejected', 'outputs-unchanged', 'key-unchanged', 'owner-result-valid'] : ['process-exit'] }, 1);
+    // Journal first: a crash before the lifecycle write leaves the execution unknown and retryable here.
+    const handle = await open(journalPath, 'a', 0o600);
+    try { await handle.writeFile(appended); await handle.sync(); } finally { await handle.close(); }
+    await lifecycle.reconcile(record.executionId, current => ({ executionId: current.executionId, providerSessionId: current.providerSessionId, state: outcome }));
+  } finally {
+    await lifecycle?.close();
+    await lock.close();
+    await rm(lockPath, { force: true });
+  }
+  const after = await inspectSession({ cwd, journalDir });
+  return { reconciled: true, outcome, state: after.state, next: after.next };
 }

@@ -338,13 +338,60 @@ legacy unfinished starts. Errors and interruptions remain uncertain until explic
 exact-execution reconciliation; cancellation intent does not confirm termination.
 No automatic retry or resume of uncertain work is allowed. Interrupted missions can
 have side effects: review partial files and reconcile actual execution before any
-authorized retry. There is no supplied native or Paseo remote reconciliation probe.
+authorized retry. There is no native or Paseo remote reconciliation probe; native
+executions can be reconciled from runner-recorded evidence (below).
 This is evidence-based reuse, not exactly-once execution or rollback. Do not edit
 the workspace concurrently.
 Verify a previous runner and its children are stopped before manually removing a
 stale lock. Corrupt/truncated journals fail closed; preserve a private copy and
 recover only a reviewed complete prefix. Do not delete journals or edit correction
 policies to evade exhausted budgets. See [reused evidence](../../qualification/orchestration.md).
+
+## Rejected results and reconciliation
+
+Four facts are journaled separately per `executionId`: process completion
+(`process-exit`: a native CLI exited 0, or an injected adapter returned), result
+acceptance (`result`, or `result-rejected` with content-free `violations` such as
+`unexpected property (3)` or `evidence[1] is not a declared output`), output
+verification (the declared-output snapshot on rejection, evidence hashes on
+acceptance) and reconciliation (`reconciliation`, plus the lifecycle transition).
+The strict result contract is unchanged. A rejection writes a private diagnostic,
+`.orchestration/diagnostics/<executionId>.json` (0600, never overwritten), holding
+the violations, the declared-output snapshot and the final provider message (first
+256 KiB, with its full SHA-256 and size). The execution stays unknown and every
+relaunch refuses it (`duplicate-prevented`); nothing is retried automatically.
+
+```sh
+node src/cli.js reconcile plan.json --mission ID --failed
+node src/cli.js reconcile plan.json --mission ID --result result.json
+```
+
+Reconciliation is owner-invoked, takes the journal and lifecycle locks, and applies
+only to a stopped (`unknown` or `cancel-requested`) execution with exactly one
+recorded process completion; `running` executions first need `recover`. `--failed`
+records failure: a later launch re-dispatches as a journaled `retry`, so first
+review the files the rejected run wrote. `--result` accepts an owner-supplied result
+for a native execution only when there is exactly one rejection with an unaltered
+diagnostic, the contract and mission key (inputs, dependencies) are unchanged, every
+declared output still matches the rejection snapshot, and the result passes the
+strict contract as `completed`. It then journals an ordinary `result` record, so the
+next launch reuses it and continues to the independent gates. Missing, ambiguous or
+changed evidence refuses and leaves the execution unknown; legacy starts without an
+`executionId` cannot be reconciled this way. The owner result is an attestation
+recorded with its basis, not a provider result.
+
+Provider session identity: Claude `--output-format json` returns `session_id`; only
+its SHA-256 is journaled in `process-exit` (`claude-json-session_id`). Plain `codex
+exec` emits none (`--json` would emit a thread identifier, but its event stream
+counts against the 1 MiB output cap and is not used), so Codex identity is `null`.
+Identity is evidence for correlation only and never becomes the lifecycle
+`providerSessionId`, which is fixed at reservation.
+
+Claude `-p` cannot prompt for approval. The adapter passes `--allowedTools` with one
+`Edit(./OUTPUT)` rule per declared output (edits only; reads follow native defaults)
+and refuses outputs that cannot be expressed as such a rule. It never passes a
+permission mode or bypass flag; Codex sandboxing remains the owner's configuration.
+Neither change is live-qualified.
 
 ## Local execution metrics
 

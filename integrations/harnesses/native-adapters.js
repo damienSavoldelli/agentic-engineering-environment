@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 export const resultSchema = {
@@ -49,13 +50,28 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
   });
 }
 
+// Claude `-p` cannot ask for approval: grant only edits of the mission's declared outputs,
+// as explicit cwd-relative permission rules. No permission mode or bypass is changed.
+export function claudePermissionArgs(outputs) {
+  if (!outputs.every(file => /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(file) && !file.split('/').includes('..'))) {
+    throw new Error('declared output cannot be expressed as a least-privilege permission rule');
+  }
+  return ['--allowedTools', ...outputs.map(file => `Edit(./${file})`)];
+}
+
+// Provider session identity only from a supported, provider-emitted field; never invented.
+const sessionRef = (source, id) => typeof id === 'string' && id
+  ? { source, ref: createHash('sha256').update(id).digest('hex') } : null;
+const unparsable = () => Object.assign(new Error('invalid structured result: final message is not JSON'), { code: 'AEE_INVALID_RESULT', violations: ['final message is not JSON'] });
+
 export function nativeAdapter(kind, { run = processRun } = {}) {
   if (!['codex', 'claude'].includes(kind)) throw new Error('unknown adapter');
-  return async ({ prompt, cwd, signal, timeoutMs, schemaPath, outputPath }) => {
+  return async ({ prompt, cwd, signal, timeoutMs, schemaPath, outputPath, mission, retain = () => {} }) => {
     const forbidden = /^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY)$/;
     if (Object.entries(process.env).some(([key, value]) => value && forbidden.test(key))) {
       throw new Error('API credentials or provider overrides are forbidden; use native subscription login');
     }
+    const permissions = kind === 'claude' ? claudePermissionArgs(mission?.outputs ?? []) : [];
     const started = Date.now();
     const options = { cwd, signal, timeoutMs };
     const auth = await run(kind, kind === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'], options);
@@ -71,10 +87,16 @@ export function nativeAdapter(kind, { run = processRun } = {}) {
     if (kind === 'codex') {
       await run('codex', ['exec', '--output-schema', schemaPath, '--output-last-message', outputPath, '-'], execution);
       const { readFile } = await import('node:fs/promises');
-      return JSON.parse(await readFile(outputPath, 'utf8'));
+      // Plain `codex exec` emits no session identifier; `--json` would, but is not used (see README).
+      const finalMessage = await readFile(outputPath, 'utf8');
+      await retain({ exitCode: 0, finalMessage, providerSession: null });
+      try { return JSON.parse(finalMessage); } catch { throw unparsable(); }
     }
-    const result = await run('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(resultSchema)], execution);
-    const envelope = JSON.parse(result.stdout);
+    const result = await run('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(resultSchema), ...permissions], execution);
+    let envelope;
+    try { envelope = JSON.parse(result.stdout); } catch { await retain({ exitCode: 0, finalMessage: result.stdout, providerSession: null }); throw unparsable(); }
+    await retain({ exitCode: 0, providerSession: sessionRef('claude-json-session_id', envelope?.session_id),
+      finalMessage: JSON.stringify({ subtype: envelope?.subtype ?? null, is_error: envelope?.is_error ?? null, result: envelope?.result ?? null, structured_output: envelope?.structured_output ?? null }) });
     if (envelope.is_error || envelope.subtype !== 'success') throw new Error('Claude execution failed');
     return envelope.structured_output;
   };

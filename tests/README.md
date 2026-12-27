@@ -44,6 +44,13 @@ unparsable lock refusal, dead-owner recovery with and without outstanding execut
 and that recovery never resumes uncertain work. Synthetic in-process adapters and a
 short-lived local Node process (for a provably dead pid) only; no native CLI or LLM.
 
+`node --test tests/runner-reconciliation.test.mjs` checks precise content-free result
+violations, private rejection diagnostics, separate process-exit/rejection events,
+relaunch refusal, reconciliation as succeeded (gates then run on reused evidence) or
+failed (explicit retry), refusal on changed, missing or ambiguous evidence, hashed
+Claude session identity and output-scoped Claude permission rules. Synthetic
+adapters and injected CLI runners only; no native CLI or LLM.
+
 `node --test tests/mission-lifecycle.test.mjs` checks the integrated launch: session
 admission refusals, opt-in abandoned recovery without attestation, journaled baseline
 acquisition and refusal without a snapshot, gates to closure, reuse without admission,
