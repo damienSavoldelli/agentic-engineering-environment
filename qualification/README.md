@@ -165,3 +165,10 @@ artifacts, 149 local file links), targeted checks of all six changed Markdown fi
 (39 local links/anchors and packaged targets, final newlines, unchanged release
 version), and a personal-path/private-key/token/session-marker scan plus manual
 content review. Confidentiality checking is targeted, not exhaustive secret detection.
+
+## INT-08E — CLI, usability and distribution
+
+[Scoped record](int08e.md): deterministic CLI routing, isolated installed resource
+checks, operational documentation and explicit INT-08F live qualification transfer.
+[Final integration gate provenance](int08-integration.md#reported-final-integration-gates)
+is owner-reported; historical INT-08A missing Validator reservation is preserved.

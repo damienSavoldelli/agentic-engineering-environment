@@ -5,6 +5,10 @@ Normal operating path for subscription quota observations used by the
 a counter, and no observation is a provider quota guarantee: admission is a
 deterministic decision on the latest available reading.
 
+Use `python3 aee quota …` (installed: `python3 .aee/kit/aee quota …`) as the
+single-entry equivalent of `node scripts/quota-snapshot.mjs …`. See the
+[daily workflow](daily-workflow.md#quota-observation-owner-path) for refusal actions.
+
 ## Observation states
 
 | State | Meaning | Admission |
@@ -81,3 +85,8 @@ from the running checkout otherwise; `status` reports `scriptSource`
 `upToDate: false`; after updating the kit, `enable --yes` moves it (consent required).
 `status` also lists managed or project settings files that define `statusLine`
 (`overriddenBy`), which take precedence and prevent captures.
+
+Relative `--claude-dir` inputs are made absolute before registration. `status` adds
+`nodeAvailable`, `scriptAvailable` and a prioritized `next` action: overrides, missing
+runtime/resources, registration, then observation/admission. A moved installation
+requires preview and explicit `enable --yes` to register the new absolute paths.

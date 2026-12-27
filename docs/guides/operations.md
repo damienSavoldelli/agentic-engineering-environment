@@ -1,7 +1,9 @@
 # Troubleshooting, upgrades and maintenance
 
-Use the installer from a retained, reviewed source checkout or its installed copy
-(`python3 ../demo/.aee/kit/scripts/aee.py ...`). Keep that checkout through uninstall.
+Use `python3 aee` from a reviewed source distribution or its installed copy
+(`python3 ../demo/.aee/kit/aee ...`). No development checkout is needed for
+installed operations. Retain an external reviewed distribution through uninstall:
+the installed entry point is removed by uninstall. See the [daily workflow](daily-workflow.md).
 There is no self-download, remote version lookup or automatic migration.
 Explicit `--migrate-from` copies an intact AEE selection without moving native
 settings or runtime state; see [installation](installation-configuration.md).
@@ -74,3 +76,32 @@ explicit trusted external helpers and private paths. Empty reports do not prove 
 Extensions remain disabled until separately configured; uninstall does not remove manually
 registered native hooks, profiles or external tools. Revert those through reviewed native
 configuration changes, preserving existing project settings and private data.
+
+## Reproduce an isolated lifecycle
+
+Use disposable directories, including disposable global roots; never substitute an
+actual global configuration during qualification. From a reviewed source distribution:
+
+```sh
+scratch=$(mktemp -d)
+python3 aee install --project "$scratch/demo" --dry-run
+python3 aee install --project "$scratch/demo"
+python3 "$scratch/demo/.aee/kit/aee" validate --project "$scratch/demo"
+python3 aee update --project "$scratch/demo" --dry-run
+python3 aee update --project "$scratch/demo"
+python3 aee rollback --project "$scratch/demo" --dry-run
+```
+
+An identical update is a no-op, so the rollback pointer above still refers to the
+initial absent installation. To exercise update rollback, supply a reviewed changed
+configuration with `--config requested.json` on both update commands, or invoke the
+update from a reviewed newer distribution. Inspect the dry-run, then apply rollback
+and validate. Preserve this distinction rather than assuming every command creates
+a snapshot. The automated [CLI tests](../../tests/cli_test.py) check source removal,
+relocation, replication, changed-configuration update and rollback in temporary roots.
+
+Moving the kit preserves its internal resource lookup. Owner-authored budget commands,
+native registrations and Claude statusline commands can still contain absolute paths.
+After a move, diagnose them and re-register only with explicit consent; the installer
+never rewrites native settings. Keep the chosen Node executable stable or preview and
+re-enable with `--node` after an authorized runtime change.

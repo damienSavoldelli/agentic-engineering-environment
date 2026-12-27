@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Portable AEE entry point; resource paths belong to this distribution."""
+from pathlib import Path
+import runpy
+
+runpy.run_path(str(Path(__file__).resolve().parent / 'scripts/aee.py'), run_name='__main__')

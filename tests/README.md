@@ -188,3 +188,9 @@ and `nextAction` owner actions. See [INT-08 integration](../qualification/int08-
 declaration permission denial is typed, reported as `unavailable` (exit 4) without
 partial state, that a lock cleanup error does not mask the original failure, and that
 an in-workspace private store succeeds.
+
+INT-08E adds `cli_test.py` to the Python discovery campaign: installed entry points
+after source removal and relocation, configuration update/rollback, installed routing,
+manual provenance, missing Node, integrity refusal and disposable Claude statusline
+registration/relocation with consent. No provider, real global installation or live
+mission is exercised. Existing A–D test evidence is reused outside the affected scope.

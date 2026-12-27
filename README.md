@@ -5,6 +5,19 @@ AI-native engineering, orchestration, context, quality, security, governance,
 observability and resource optimization. Apache License 2.0; local-first,
 evidence-driven, cost-aware and progressively adoptable.
 
+## Daily use
+
+Start with the [Quick Start and daily workflow](docs/guides/daily-workflow.md) for
+Codex and Claude Code. `python3 aee help` discovers installation, configuration,
+mission admission, execution, recovery and evidence commands through one entry point.
+The installed `python3 .aee/kit/aee` resolves its own resources without a development
+checkout. Existing commands remain supported.
+
+INT-08E targets operational use by January 4, 2027; [qualification and live gaps](qualification/int08e.md)
+remain explicit. INT-08A–D integration candidate `b9d211e` passed both independent gates
+as reported by the owner; the historical INT-08A missing Validator reservation remains.
+No demonstrated quota savings or production qualification is claimed.
+
 ## Current capabilities
 
 | Component | Implementation and qualification scope |

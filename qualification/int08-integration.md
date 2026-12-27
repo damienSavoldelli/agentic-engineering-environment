@@ -71,3 +71,15 @@ session. Consent was not changed.
 
 Verdicts on the candidate that carries this record cannot be recorded inside it; they
 are reported with the local integration checkpoint.
+
+## Reported final integration gates
+
+The owner supplied the following in the INT-08E mission brief on December 27, 2026:
+INT-08A–D were integrated through PR #23, and integration candidate `b9d211e`
+passed both independent Validator and Reviewer gates. This is **owner-reported
+provenance**, not a newly executed gate or an independently retrieved gate artifact.
+The brief also reports the existing technical evidence: 203 Node passes, 7 optional
+skips, 30 Python passes and structural checks passed, matching the recorded campaign
+above. Gate transcripts, execution environments and detailed gate reports were not
+supplied to INT-08E. This final integration verdict does not invent the historically
+missing INT-08A Validator reservation or replace the workstream evidence table.
