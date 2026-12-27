@@ -271,3 +271,8 @@ journal mapping through `orchestrate`, with in-process adapters only.
 `node --test tests/execution-evidence.test.mjs` checks the INT-09D2.1-R1 descendant
 evidence rules in memory: no upgrade to `not-applicable`, coherence with a
 tracked child, and preserved legitimate cases.
+
+`node --test tests/execution-transition.test.mjs` checks the INT-09D2.1-R2 evidence
+transition invariant with a 360-case table-driven matrix (previous state ×
+incoming state × counts × boundary) against an independent oracle, plus coverage
+and end-to-end reconciliation cases. Runs in memory.

@@ -26,18 +26,38 @@ export function validateExecutionEvidence(evidence) {
   const rmValid = rm && typeof rm === 'object' && [rm.tracked, rm.confirmed, rm.unresolved].every(x => count(x) !== null) && rm.confirmed + rm.unresolved <= rm.tracked;
   const runnerManaged = rmValid ? { tracked: rm.tracked, confirmed: rm.confirmed, unresolved: rm.unresolved } : null;
   const boundary = text(d.boundary, 200);
-  // Fail closed: malformed counts degrade to unresolved; "confirmed" needs fully confirmed counts or a named
-  // boundary; counts with unresolved descendants are never confirmed.
+  // Fail closed: malformed counts degrade to unresolved; counts admitting unresolved or unconfirmed descendants are
+  // never resolved; "confirmed" needs strictly positive fully confirmed counts or a named boundary (zero counts
+  // establish nothing).
   let coherent = state;
   if (rm !== undefined && !rmValid) coherent = 'unresolved';
   else if (state !== 'unresolved' && runnerManaged && (runnerManaged.unresolved > 0 || runnerManaged.confirmed < runnerManaged.tracked)) coherent = 'unresolved';
-  else if (state === 'confirmed' && !runnerManaged && !boundary) coherent = 'unobserved';
+  else if (state === 'confirmed' && !fullyConfirmed(runnerManaged) && !boundary) coherent = 'unobserved';
   const r = evidence.reconcile && typeof evidence.reconcile === 'object' ? evidence.reconcile : null;
   return {
     descendants: { state: coherent, boundary, reason: text(d.reason), runnerManaged, source: 'handler-reported' },
     // A reconcile requirement that is not exactly `false` is treated as required.
     reconcile: r ? { required: r.required !== false, command: text(r.command), reason: text(r.reason) } : null,
   };
+}
+
+/** Strictly positive, internally consistent, fully confirmed counts. */
+export const fullyConfirmed = rm => Boolean(rm) && rm.tracked > 0 && rm.confirmed === rm.tracked && rm.unresolved === 0;
+const UNCERTAIN = ['unresolved', 'unobserved'];
+
+/**
+ * Single transition rule for successive descendant reports (INT-09D2.1-R2). Once evidence is uncertain
+ * (unresolved/unobserved), only a `confirmed` report with fully confirmed, strictly positive counts that cover the
+ * same named boundary (and at least the previously tracked count) may resolve it. Anything else — not-applicable,
+ * absent, zero, partial or invalid counts, another or missing boundary — keeps the previous uncertainty.
+ * A first report, or one following resolved evidence, is taken as validated.
+ */
+export function transitionEvidence(previous, next) {
+  if (!previous || !UNCERTAIN.includes(previous.state)) return next;
+  if (UNCERTAIN.includes(next.state)) return next;
+  const covers = next.state === 'confirmed' && fullyConfirmed(next.runnerManaged) && previous.boundary !== null && next.boundary === previous.boundary
+    && (!previous.runnerManaged || next.runnerManaged.tracked >= previous.runnerManaged.tracked);
+  return covers ? next : { ...previous, reason: `resolution rejected: insufficient evidence for boundary ${previous.boundary ?? '(unnamed)'}` };
 }
 
 /**
@@ -238,11 +258,8 @@ export async function runCli(argv, deps) {
       reportExecution: evidence => {
         const v = validateExecutionEvidence(evidence);
         if (!v) return false;
-        // Never upgrade an unresolved/unobserved report to confirmed or not-applicable without fully confirmed counts.
-        const weaker = ['unresolved', 'unobserved'].includes(reported?.descendants.state);
-        const rmFull = v.descendants.runnerManaged && v.descendants.runnerManaged.unresolved === 0 && v.descendants.runnerManaged.confirmed === v.descendants.runnerManaged.tracked;
-        if (weaker && ['confirmed', 'not-applicable'].includes(v.descendants.state) && !rmFull) v.descendants = { ...v.descendants, state: reported.descendants.state };
-        reported = { ...v, afterStop: Boolean(stop) };
+        // One transition rule: uncertainty is only cleared by covering, fully confirmed, positive evidence.
+        reported = { ...v, descendants: transitionEvidence(reported?.descendants ?? null, v.descendants), afterStop: Boolean(stop) };
         return true;
       },
     });

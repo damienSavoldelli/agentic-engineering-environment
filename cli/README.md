@@ -270,8 +270,18 @@ How descendant evidence is gathered:
 - The call is synchronous and validated: unknown or malformed fields are
   dropped, and a state is never upgraded. A `confirmed` claim with unresolved
   runner-managed descendants becomes `unresolved`.
-- An `unresolved` or `unobserved` report is never upgraded to `confirmed` or
-  `not-applicable` without fully confirmed counts.
+- **Transition invariant (INT-09D2.1-R2, `transitionEvidence`).** Once evidence
+  is `unresolved` or `unobserved`, only a `confirmed` report can resolve it, and
+  only if all of the following hold:
+  - its counts are valid, strictly positive, internally consistent and fully
+    confirmed (`tracked > 0`, `confirmed === tracked`, `unresolved === 0`);
+  - it covers the same named boundary;
+  - it tracks at least as many executions as the previous report.
+
+  None of the following erases established uncertainty: `not-applicable`;
+  absent, zero, partial or invalid counts; a different or missing boundary.
+  A first report is validated on its own: zero counts establish nothing, and a
+  legitimate initial `not-applicable` is kept.
 - `not-applicable` while a direct child was tracked becomes `unobserved`.
 - The last valid report is read at shutdown without waiting.
 - A direct-child exit never implies descendant termination: with tracked
