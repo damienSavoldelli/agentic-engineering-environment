@@ -117,7 +117,7 @@ export function readLedger(home) {
  * Reads a JSON settings file inside the project; never repairs.
  * @param {string} directory @param {string} name
  */
-function readSettings(directory, name) {
+export function readSettings(directory, name) {
   const path = safePath(directory, name);
   const stat = lstat(path);
   if (!stat) return { status: 'absent', value: null };
@@ -129,10 +129,17 @@ function readSettings(directory, name) {
 }
 
 /**
+ * Per-entry fingerprint of one hook within its matcher group (formatting-independent).
+ * @param {unknown} matcher @param {unknown} hook
+ */
+export const hookFingerprint = (matcher, hook) => sha256(canonical({ matcher: matcher ?? null, hook }));
+export const HOOK_MATCHER_VALUE = HOOK_MATCHER;
+
+/**
  * Finds AEE mission-admission hook candidates in a Claude settings object.
  * @param {Record<string, any>} settings
  */
-function hookCandidates(settings) {
+export function hookCandidates(settings) {
   const found = [];
   let foreign = 0;
   const groups = object(settings.hooks) && Array.isArray(settings.hooks.PreToolUse) ? settings.hooks.PreToolUse : [];
@@ -143,7 +150,7 @@ function hookCandidates(settings) {
       if (!/mission\.mjs/.test(command)) { foreign += 1; return; }
       const compatible = group.matcher === HOOK_MATCHER && hook.type === 'command' &&
         Object.keys(hook).every(k => ['type', 'command', 'timeout'].includes(k)) && HOOK_COMMANDS.includes(command);
-      found.push({ location: `hooks.PreToolUse[${g}].hooks[${h}]`, compatible, fingerprint: sha256(canonical({ matcher: group.matcher ?? null, hook })) });
+      found.push({ location: `hooks.PreToolUse[${g}].hooks[${h}]`, group: g, index: h, compatible, fingerprint: hookFingerprint(group.matcher, hook) });
     });
   });
   return { found, foreign };

@@ -203,3 +203,10 @@ adoption, per-entry drift, provenance, ambiguity, plan preconditions and idempot
 Fixtures are built with the rc.1 lifecycle in one canonical temporary root that is
 removed only after validation of its location and prefix. No dispatcher, provider or
 owner configuration is involved.
+
+`node --test tests/harness-rules-services.test.mjs` checks the INT-09C.2 harness
+registration, rules and transaction services: consent and scope, collisions and
+fingerprint-bound replacement, adoption, per-entry drift, preserved unrelated settings,
+symlink refusal, fault-injected rollback, locks and interrupted journals, rules
+backup/diff/restore/proposals and rc.1 lifecycle compatibility. It uses the shared
+validated temporary root in `tests/temp-root.mjs`.

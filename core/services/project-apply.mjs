@@ -8,10 +8,14 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspectInstallation, safePath } from './installation.mjs';
+import { inspectInstallation, safePath, sha256 } from './installation.mjs';
+import { acquireLock, interruptedTransactions } from './transaction.mjs';
 import { LEDGER, inspectRegistrations, planProjectRegistration, readLedger } from './project.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
+/** @param {string} path */
+const sha256OrAbsent = path => (lstatSync(path, { throwIfNoEntry: false }) ? sha256(readFileSync(path)) : 'absent');
 
 /** @param {string} code @param {string} message */
 const refused = (code, message) => ({ status: 'refused', errors: [{ code, message }] });
@@ -80,15 +84,28 @@ export function adoptRegistrations({ directory, entries, confirmed = false }) {
   const next = { schemaVersion: 1, entries: { ...ledger.entries } };
   for (const entry of adopt) next.entries[entry.id] = { path: entry.path, fingerprint: /** @type {string} */ (entry.fingerprint) };
   const sorted = Object.fromEntries(Object.entries(next.entries).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const target = safePath(home, LEDGER);
-  const temp = safePath(home, LEDGER + '.tmp');
-  const previous = safePath(home, 'registrations.previous.json');
-  const previousTemp = safePath(home, 'registrations.previous.json.tmp');
+  // Explicit link check first, then path validation; both refuse with a structured result.
+  if (lstatSync(join(home, 'registrations.previous.json'), { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return refused('ledger-invalid', 'Symlinked ledger backup refused');
+  }
+  let target, temp, previous, previousTemp;
+  try {
+    target = safePath(home, LEDGER);
+    temp = safePath(home, LEDGER + '.tmp');
+    previous = safePath(home, 'registrations.previous.json');
+    previousTemp = safePath(home, 'registrations.previous.json.tmp');
+  } catch (error) {
+    return refused('unsafe-path', /** @type {Error} */ (error).message);
+  }
   if (lstatSync(temp, { throwIfNoEntry: false }) || lstatSync(previousTemp, { throwIfNoEntry: false })) {
     return refused('interrupted-write', 'A previous ledger write was interrupted; inspect the .tmp files in .aee/');
   }
-  if (lstatSync(previous, { throwIfNoEntry: false })?.isSymbolicLink()) return refused('ledger-invalid', 'Symlinked ledger backup refused');
+  // Same concurrency boundary as other C.2 mutations: one mutation per sidecar.
+  const lock = acquireLock(home, 'adopt');
+  if (!lock.ok) return lock.result;
   try {
+    if (interruptedTransactions(home).length) return refused('interrupted-transaction', 'Interrupted transaction requires owner recovery before adoption');
+    if (sha256OrAbsent(target) !== ledger.fingerprint) return refused('stale-plan', 'Registration ledger changed since inspection');
     // Exclusive creation (`wx`) never follows a link; rename replaces the entry itself.
     if (ledger.status === 'valid') {
       writeFileSync(previousTemp, readFileSync(target), { mode: 0o600, flag: 'wx' });
@@ -99,6 +116,8 @@ export function adoptRegistrations({ directory, entries, confirmed = false }) {
   } catch (error) {
     for (const path of [temp, previousTemp]) { try { unlinkSync(path); } catch { /* not created */ } }
     return refused('write-failed', /** @type {Error} */ (error).message);
+  } finally {
+    lock.release();
   }
   return { status: 'adopted', adopted: adopt.map(e => e.id), unchanged, errors: [] };
 }

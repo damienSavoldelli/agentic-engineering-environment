@@ -1,4 +1,4 @@
-# Project and configuration services (INT-09C.1)
+# Project, harness and rules services (INT-09C.1–C.2)
 
 Status: implemented application services with service-level tests; not yet wired
 to the CLI. Registration with the command registry, `--json` envelopes, gates and
@@ -45,5 +45,62 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 - `confirmed` only reports a satisfied `confirmation` gate. It is never business
   authorization and never overrides a refusal.
 
-Tests: `node --test tests/project-services.test.mjs` (isolated temporary fixtures
-built with the rc.1 lifecycle).
+## INT-09C.2: harness registration, rules and transactions
+
+| Module | Functions | Gate / effects |
+| --- | --- | --- |
+| `harness.mjs` | `listHarnesses`, `planHarnessChange`, `applyHarnessChange` | Read-only list/plan; apply is a `consent` gate (`consent` must name the same explicit harness and scope) |
+| `rules.mjs` | `listRules`, `showRule`, `validateRules`, `auditRules`, `diffRules`, `planRuleRestore` | Read-only |
+| `rules.mjs` | `backupRules`, `proposeRuleSection` | AEE-local writes under `.aee/rules/` only |
+| `rules.mjs` | `applyRuleRestore` | `confirmation` gate, project scope; one transaction |
+| `transaction.mjs` | `runTransaction`, `acquireLock`, `fileState`, `interruptedTransactions` | Foundation for the mutations above |
+
+- **Harness capabilities**: Claude Code, project scope only. Supported entries are
+  `aee-<role>` profiles (kit bytes) and the mission-admission hook (exact documented
+  command, appended to `.claude/settings.local.json`). Hook registration is refused when
+  `orchestration/native/mission.mjs` is absent at the project root (no other command form
+  is documented), when project settings set `disableAllHooks`, or when an explicitly
+  supplied managed-settings file disables hooks or allows managed hooks only. Codex and
+  global scope are refused as `harness-unsupported` / `scope-unsupported`.
+- **States reported separately**: installation (sidecar), registration (present in native
+  configuration), ownership (ledger), activation (`unknown`; never inferred from files).
+- **register**: `absent`/`missing` → create; `owned` → unchanged; `aee-unrecorded` →
+  refused unless `adopt` (ledger only); `collision` → refused unless `replace` names the
+  entry with its observed fingerprint (`--replace-existing`; the replaced bytes stay in
+  the transaction backup); `drifted`, `duplicate`, `invalid` → refused.
+  **remove**: only `owned` entries; `missing` → ledger entry forgotten; `absent` →
+  unchanged; unowned or drifted → refused. Settings are rewritten as two-space JSON:
+  unrelated values are preserved, formatting is not (an emptied `PreToolUse` array is
+  kept). Plans list paths and actions, a content-free `native` descriptor of the exact
+  change (hook event, matcher and command; profile kit source and SHA-256) and
+  `limitations` such as `managed-not-inspected`; never existing file content.
+- **Rules**: sources are `AGENTS.md` (Codex), `CLAUDE.md`, `.claude/CLAUDE.md`,
+  `CLAUDE.local.md` (Claude Code), and `CLAUDE.md`/`AGENTS.md` under explicitly supplied
+  global roots (read-only). Results report size, hash, `@` imports (`ok`, `missing`,
+  `outside-scope`, `not-checked`), managed sections and `effective: unknown`; only
+  `showRule` returns content. `auditRules` reports duplicates by line hash and location,
+  not by text; conflicting or obsolete instructions are not detected. Managed sections use
+  `<!-- aee:begin NAME -->` … `<!-- aee:end NAME -->`; `proposeRuleSection` writes a
+  proposal file and never edits the rule file. `applyRuleRestore` restores only AEE
+  snapshots, never deletes a file created after the snapshot, and refuses when targets
+  or the bytes to restore changed since the plan (our reading of "changed since the
+  snapshot" in §6; owner decision pending). Snapshot manifests and blobs must be regular,
+  non-linked files; errors never echo their content. A failed backup removes its own
+  incomplete snapshot.
+  Global-scope backup, restore and proposals are deferred.
+- **Transaction boundary**: one mutation per project sidecar, through the exclusive
+  `.aee/lock` (never waited on or broken automatically; `locked` refusal). Under the lock,
+  every target is re-validated (no `..`, no symlinked component, regular files only) and
+  its expected hash re-checked (`stale-plan`). Existing bytes are backed up into
+  `.aee/transactions/<id>/` before temp-file + rename writes. A failure reverts applied
+  files and removes directories it created (`rolled-back`, or `recovery-required` with
+  backups kept). A failed journal preparation removes its own partial journal; a failed
+  final journal write returns `journal-commit-failed`. Any journal not
+  `committed`/`rolled-back` blocks later mutations (`interrupted-transaction`) until the
+  owner recovers it; `adoptRegistrations` honours both the lock and this block. The lock
+  is advisory: it serializes AEE mutations, not other processes. Rollback commands,
+  journal pruning and snapshot retention are INT-09C.3.
+
+Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs`
+(isolated temporary fixtures built with the rc.1 lifecycle; `tests/temp-root.mjs`
+provides the validated cleanup).

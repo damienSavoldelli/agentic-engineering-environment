@@ -32,9 +32,12 @@
   "core/policies/mission-lifecycle.md",
   "core/quota-snapshot.mjs",
   "core/services/README.md",
+  "core/services/harness.mjs",
   "core/services/installation.mjs",
   "core/services/project-apply.mjs",
   "core/services/project.mjs",
+  "core/services/rules.mjs",
+  "core/services/transaction.mjs",
   "core/session-lifecycle.md",
   "core/session-lifecycle.mjs",
   "distribution/files.json",
@@ -192,6 +195,7 @@
   "tests/effect-workflow.test.mjs",
   "tests/evidence-provenance.test.mjs",
   "tests/fixtures/claude-quota-store.json",
+  "tests/harness-rules-services.test.mjs",
   "tests/int08-integration.test.mjs",
   "tests/integration.test.mjs",
   "tests/lifecycle_test.py",
@@ -216,5 +220,6 @@
   "tests/telemetry-declare.test.cjs",
   "tests/telemetry-measure.test.cjs",
   "tests/telemetry-multiday.test.cjs",
-  "tests/telemetry-reliability.test.cjs"
+  "tests/telemetry-reliability.test.cjs",
+  "tests/temp-root.mjs"
 ]
