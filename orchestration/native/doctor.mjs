@@ -123,9 +123,11 @@ export async function hookState({ projectDir, decisions = [], session = null, en
   // Deleting a file changes its directory mtime, so a removal is still dated.
   // The user configuration directory changes constantly, so only its settings file is dated.
   // An absent user settings file may have been deleted at an unknown time: configuration time is then unknown.
+  // Likewise an absent project .claude/ directory (deleted with its settings) cannot date a removal.
   const userDated = await mtime(sources[2].file) !== null;
+  const projectDated = await mtime(path.join(projectDir, '.claude')) !== null;
   const changes = (await Promise.all([...sources.map(s => mtime(s.file)), mtime(path.join(projectDir, '.claude'))])).filter(Number.isFinite);
-  const configChangedAt = changes.length && userDated ? Math.max(...changes) : null;
+  const configChangedAt = changes.length && userDated && projectDated ? Math.max(...changes) : null;
   const nextSession = unreadable.length ? 'undetermined' : configured.length ? 'will-register' : 'will-not-register';
 
   const hookRows = decisions.filter(d => d.via === 'hook' && d.observation);
@@ -144,7 +146,8 @@ export async function hookState({ projectDir, decisions = [], session = null, en
     current.lastObservedAt = Number.isFinite(last) ? new Date(last).toISOString() : null;
     const changedSinceStart = started === null || configChangedAt === null ? null : configChangedAt > started;
     current.restartRequired = changedSinceStart;
-    if (Number.isFinite(last) && (configChangedAt === null || last > configChangedAt)) {
+    // An observation proves the current state only when it postdates a dated configuration.
+    if (Number.isFinite(last) && configChangedAt !== null && last > configChangedAt) {
       current.effective = configured.length ? 'observed-active' : 'stale-active';
     } else if (Number.isFinite(last)) {
       current.effective = 'undetermined';

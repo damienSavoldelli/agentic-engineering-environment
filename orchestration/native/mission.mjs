@@ -310,6 +310,15 @@ export function hookPhase(input, gates) {
   return role && gates.includes(role) ? 'validation' : 'execution';
 }
 
+// Exclusive per-role, per-candidate validation claim in the private state directory. true when taken now.
+async function claimValidation(dir, role, candidate) {
+  const file = path.join(dir, `validation-claim-${role}-${hash(candidate).slice(0, 32)}`);
+  let handle;
+  try { handle = await open(file, 'wx', 0o600); } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
+  try { await handle.writeFile(`${JSON.stringify({ role, candidate })}\n`); } finally { await handle.close(); }
+  return true;
+}
+
 // Latest candidate whose every freeze passed; null when none (no validation privilege before freeze).
 async function frozenCandidate(dir) {
   const rows = await lines(files(dir).candidates);
@@ -335,6 +344,11 @@ export async function hook(dir, input, { now, projectDir = process.env.CLAUDE_PR
     const used = (await lines(files(dir).decisions)).filter(d => d.via === 'hook' && d.observation?.role?.phase === 'validation')
       .map(d => d.observation.role);
     const role = await classifyRole(input, { gates: mission.gates, projectDir: projectDir ?? null, frozen: await frozenCandidate(dir), used });
+    // Atomic once-per-role claim: exclusive creation (the existing 'wx' primitive) lets exactly one of
+    // several parallel launches take validation; the others fall back to execution. Other errors fail closed.
+    if (role.phase === 'validation' && !(await claimValidation(dir, role.role, role.candidate))) {
+      role.classification = 'repeat-gate'; role.phase = 'execution';
+    }
     const phase = role.phase;
     const observation = { event: input?.hook_event_name ?? null, tool: input?.tool_name ?? null,
       toolUseId: input?.tool_use_id ?? null, transcript: input?.transcript_path ?? null, session: input?.session_id ?? null, role };

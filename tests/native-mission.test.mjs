@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile, readFile, stat, chmod, symlink, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile, readFile, stat, chmod, symlink, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -199,6 +199,43 @@ test('CLI exit codes and symlinked state directories are refused', async () => {
   const link = path.join(f.dir, 'link');
   await symlink(f.mission, link);
   assert.match((await run(['status', '--dir', link])).stderr, /real directory/);
+});
+
+test('validation claim is atomic: parallel gate launches yield exactly one validation per role and candidate', async () => {
+  const f = await fixture();
+  await begin(f.mission, f.budget, { now: T0 });
+  const project = path.join(f.dir, 'project');
+  await mkdir(path.join(project, '.claude', 'agents'), { recursive: true });
+  await writeFile(path.join(project, '.claude', 'agents', 'aee-validator.md'), '---\nname: aee-validator\n---\n');
+  await markFrozen(f.mission, ['c1']);
+  await f.set(claude(20, 25)); // execution exhausted, validation still admitted
+  const input = id => ({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: id, tool_input: { subagent_type: 'aee-validator' } });
+  const results = await Promise.all([1, 2, 3, 4, 5, 6].map(i => hook(f.mission, input(`t${i}`), { now: T0 + 21 * 60000, projectDir: project })));
+  assert.deepEqual(results.map(r => r.code).sort(), [0, 2, 2, 2, 2, 2]);
+  const rows = (await readFile(path.join(f.mission, 'decisions.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(rows.filter(r => r.observation.role.phase === 'validation').length, 1);
+  assert.equal(rows.filter(r => r.observation.role.classification === 'repeat-gate').length, 5);
+  assert.equal((await stat(path.join(f.mission, (await readdir(f.mission)).find(n => n.startsWith('validation-claim-validator-'))))).mode & 0o777, 0o600);
+  await markFrozen(f.mission, ['c2']);
+  assert.equal((await hook(f.mission, input('t7'), { now: T0 + 21 * 60000, projectDir: project })).code, 0, 'a new frozen candidate takes a new claim');
+  assert.equal((await hook(f.mission, input('t8'), { now: T0 + 21 * 60000, projectDir: project })).code, 2);
+});
+
+test('a validation claim is consumed even when its admission is refused', async () => {
+  const f = await fixture();
+  await begin(f.mission, f.budget, { now: T0 });
+  const project = path.join(f.dir, 'project');
+  await mkdir(path.join(project, '.claude', 'agents'), { recursive: true });
+  await writeFile(path.join(project, '.claude', 'agents', 'aee-reviewer.md'), '---\nname: aee-reviewer\n---\n');
+  await markFrozen(f.mission, ['c1']);
+  await f.set(claude(20, 40)); // beyond every threshold
+  const input = { tool_name: 'Agent', tool_input: { subagent_type: 'aee-reviewer' } };
+  const refused = await hook(f.mission, input, { now: T0 + 21 * 60000, projectDir: project });
+  assert.equal(refused.code, 2);
+  assert.match(refused.message, /refused validation/);
+  await f.set(claude(21, 25));
+  const again = await hook(f.mission, input, { now: T0 + 22 * 60000, projectDir: project });
+  assert.match(again.message, /refused execution.*repeat-gate/);
 });
 
 test('hookPhase: exact registered gate profile declared by the mission, never prompt text', () => {

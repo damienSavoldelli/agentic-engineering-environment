@@ -174,8 +174,8 @@ registration, observations ambiguous), a user-scope registration (applies to eve
 project and worktree), a script or `--dir` outside the project/worktree, a relative
 path, a missing `--dir` or script, an unexpected matcher. Managed, plugin and
 command-line hook sources are not inspected. Paths containing spaces are not parsed.
-An absent user `settings.json` (possibly deleted) leaves configuration time unknown, so
-the running session stays `undetermined`. Any change under the project `.claude/`
+An absent user `settings.json` or project `.claude/` directory (possibly deleted) leaves
+configuration time unknown, so the running session stays `undetermined`. Any change under the project `.claude/`
 (including native permission saves) conservatively sets `restartRequired: true`.
 
 Instruction preflight resolves the Git root, distinguishes a `linked` worktree from the
@@ -201,9 +201,11 @@ always `advisory`: the type is model-selected and not identity or authorization.
 `validation` is chosen only for `gate-profile`: an exact `aee-validator`/`aee-reviewer`
 name, registered as `.claude/agents/<name>.md` with the same `name:` in the project
 (`CLAUDE_PROJECT_DIR`), whose role the mission declared, when a frozen candidate exists
-and no earlier hook launch of that role was classified validation for it (read before
-the decision is appended: two parallel launches can both pass this check, each still
-budget-admitted). Otherwise
+and no earlier hook launch of that role was classified validation for it. The once-per-role
+rule is atomic: the hook takes a `validation-claim-<role>-<candidate hash>` file in the
+private state directory by exclusive creation, so of parallel launches exactly one gets
+`validation` and the others `repeat-gate`; a claim is kept even if the admission is then
+refused, and any other claim error fails closed. Otherwise
 `execution`: `missing`, `other` (for example `general-purpose`), `ambiguous` (case or
 separator look-alikes), `unregistered-gate`, `undeclared-gate`, `no-frozen-candidate`,
 `repeat-gate`. Uncertain metadata can only tighten the threshold. Recorded gate verdicts

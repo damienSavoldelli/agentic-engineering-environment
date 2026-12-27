@@ -89,6 +89,22 @@ test('configuration changes after session start require restart; unknown session
   assert.equal(none.current.effective, 'not-observed');
 });
 
+test('deleting the project .claude directory never yields not-observed', async () => {
+  const f = await fixture();
+  await writeFile(path.join(f.config, 'settings.json'), '{}');
+  await writeFile(f.local, settings(COMMAND));
+  await f.date(T - 60000);
+  assert.equal((await hookState({ projectDir: f.project, session: 'S1', env: f.env })).nextSession, 'will-register');
+  await rm(path.join(f.project, '.claude'), { recursive: true });
+  const r = await hookState({ projectDir: f.project, session: 'S1', env: f.env });
+  assert.equal(r.nextSession, 'will-not-register');
+  assert.equal(r.current.effective, 'undetermined', 'an undated removal of .claude/ cannot prove inactivity');
+  assert.notEqual(r.current.restartRequired, false);
+  assert.match(r.next, /restart Claude Code/i);
+  const observed = await hookState({ projectDir: f.project, decisions: [f.row(T + 60000)], session: 'S1', env: f.env });
+  assert.equal(observed.current.effective, 'undetermined', 'an earlier observation is not proof either way once removal is undated');
+});
+
 test('duplicate, user-scope, cross-worktree and broken registrations are reported with a fix', async () => {
   const f = await fixture();
   await writeFile(f.local, settings('node /elsewhere/aee/orchestration/native/mission.mjs hook --dir /elsewhere/aee/.aee/native/current'));

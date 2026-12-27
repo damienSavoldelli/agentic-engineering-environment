@@ -24,7 +24,7 @@ them to the demonstrated defects in [INT-07G](int07g.md) and the mission scope.
 
 ## Checks (synthetic)
 
-- `node --test tests/native-doctor.test.mjs tests/native-mission.test.mjs tests/mission-lifecycle.test.mjs tests/budget-gate.test.mjs tests/mission-closure.test.mjs`: 45/45 pass after correction; full `node --test tests/*.test.mjs`: 131 pass, 7 skipped, 0 fail.
+- `node --test tests/native-doctor.test.mjs tests/native-mission.test.mjs tests/mission-lifecycle.test.mjs tests/budget-gate.test.mjs tests/mission-closure.test.mjs`: 48/48 pass after correction 2; full `node --test tests/*.test.mjs`: 131 pass, 7 skipped, 0 fail.
 - `python3 scripts/check-applicable.py main`: see the commit candidate checks.
 
 Temporary projects, configuration directories and transcripts only; no global Codex or
@@ -48,16 +48,27 @@ owner authorization and no artificial model sessions beyond one real delegation:
 Reservations until observed: actual Claude Code settings reload timing, whether
 `.claude/agents/` registration changes the native `subagent_type`, managed/plugin hook
 sources, Codex worktree trust behaviour, and folder trust prompts in linked worktrees.
-Known limits: the once-per-role check is not atomic across parallel hook invocations;
-any project `.claude/` change conservatively requires a restart.
+Known limits: any project `.claude/` change conservatively requires a restart, and an
+absent project `.claude/` or user `settings.json` leaves the running session
+`undetermined`. The once-per-role validation claim relies on exclusive file creation in
+the private state directory (local filesystem semantics).
 
 ## Independent gates
 
-First candidate `11d1ad5`: Validator pass, Reviewer pass (minor findings only). One
-correction cycle addressed the Reviewer findings (undated user-settings removal
-reported `not-observed`; `next` reviving a candidate with an earlier failed freeze;
-replacement patterns and unresolved symbolic links in project paths) and documented
-the others; the corrected candidate was re-gated (see the commit message).
+Fresh-context Validator and Reviewer on the same frozen candidate, no peer reports:
+
+| Candidate | Validator | Reviewer |
+| --- | --- | --- |
+| `11d1ad5` | pass | pass (minor findings only) |
+| `bdeb5bc` (correction 1) | pass | fail: one major finding, deleting the project `.claude/` directory made `doctor` report `not-observed` with no restart required |
+
+Correction 1 addressed: undated user-settings removal reported `not-observed`; `next`
+reviving a candidate with an earlier failed freeze; replacement patterns and unresolved
+symbolic links in project paths. Correction 2 (owner-authorized) addresses the
+deleted `.claude/` directory, makes the once-per-role validation claim atomic and
+corrects this table. Verdicts on the candidate that carries this record cannot be
+recorded inside it (they exist only after it is judged); they are reported with the
+local checkpoint.
 
 ## Integration dependencies
 
