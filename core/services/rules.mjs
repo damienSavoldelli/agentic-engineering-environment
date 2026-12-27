@@ -308,15 +308,18 @@ function buildRestore(base, snapshot) {
   for (const file of /** @type {any[]} */ (snap.files)) {
     const state = fileState(base, file.path);
     if (!state.ok) return { plan: { status: 'refused', actions: [], precondition: null, errors: [diag(/** @type {string} */ (state.code), /** @type {string} */ (state.message))] }, internal: [] };
-    if (state.sha === file.sha) { actions.push({ id: file.id, action: 'unchanged' }); continue; }
+    const detail = { id: file.id, path: file.path, current: state.sha, snapshot: file.sha };
+    if (state.sha === file.sha) { actions.push({ ...detail, action: 'unchanged' }); continue; }
     if (file.sha === 'absent') {
       // Never delete a rule file the user created after the snapshot.
-      actions.push({ id: file.id, action: 'kept' });
+      actions.push({ ...detail, action: 'kept' });
       warnings.push(diag('kept-new-file', `${file.path} did not exist in the snapshot and is kept`));
       continue;
     }
     changes.push({ path: file.path, expected: /** @type {string} */ (state.sha), next: readFileSync(join(/** @type {string} */ (snap.dir), file.blob)), mode: 0o644 });
-    actions.push({ id: file.id, action: state.sha === 'absent' ? 'recreate' : 'restore' });
+    // Owner decision (INT-09C.3): a difference from the snapshot does not prevent restore;
+    // the confirmed plan names it and the transaction backs up the current bytes first.
+    actions.push({ ...detail, action: state.sha === 'absent' ? 'recreate' : 'overwrite' });
   }
   // Binds the confirmation to both current targets and the exact bytes to restore.
   const precondition = sha256(JSON.stringify(changes.map(c => [c.path, c.expected, sha256(/** @type {Buffer} */ (c.next))])));

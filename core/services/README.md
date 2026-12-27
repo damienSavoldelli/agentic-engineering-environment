@@ -1,4 +1,4 @@
-# Project, harness and rules services (INT-09C.1–C.2)
+# Project, harness, rules, recovery and integration services (INT-09C.1–C.3)
 
 Status: implemented application services with service-level tests; not yet wired
 to the CLI. Registration with the command registry, `--json` envelopes, gates and
@@ -82,9 +82,13 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   not by text; conflicting or obsolete instructions are not detected. Managed sections use
   `<!-- aee:begin NAME -->` … `<!-- aee:end NAME -->`; `proposeRuleSection` writes a
   proposal file and never edits the rule file. `applyRuleRestore` restores only AEE
-  snapshots, never deletes a file created after the snapshot, and refuses when targets
-  or the bytes to restore changed since the plan (our reading of "changed since the
-  snapshot" in §6; owner decision pending). Snapshot manifests and blobs must be regular,
+  snapshots and never deletes a file created after the snapshot. Owner decision
+  (INT-09C.3, recorded in cli-contract §6): a difference from the snapshot does not
+  prevent restoring; each plan action names the target, its current and snapshot
+  fingerprints and the intended change (`overwrite`, `recreate`, `kept`, `unchanged`),
+  confirmation covers that exact plan, and the transaction backs up the current bytes
+  before writing (recoverable with `applyRollback`). It refuses when targets or the
+  snapshot change after planning. Snapshot manifests and blobs must be regular,
   non-linked files; errors never echo their content. A failed backup removes its own
   incomplete snapshot.
   Global-scope backup, restore and proposals are deferred.
@@ -101,6 +105,59 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   is advisory: it serializes AEE mutations, not other processes. Rollback commands,
   journal pruning and snapshot retention are INT-09C.3.
 
-Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs`
+## INT-09C.3: rollback, recovery, retention and integrations
+
+| Module | Functions | Gate / effects |
+| --- | --- | --- |
+| `recovery.mjs` | `listSnapshots`, `planRollback`, `planRecovery`, `planPrune` | Read-only |
+| `recovery.mjs` | `applyRollback`, `applyRecovery` | `consent` (Claude Code, project) when a target is under `.claude/`, otherwise `confirmation` |
+| `recovery.mjs` | `setPin` (pin: `confirmation`; unpin: `consent` naming the project scope), `setRetention`, `applyPrune` (`confirmation`) | AEE metadata under `.aee/` |
+| `integration.mjs` | `listIntegrations`, `planIntegrationChange`, `planProjectRollback` | Read-only (`planProjectRollback` runs the rc.1 `rollback --dry-run`) |
+| `integration.mjs` | `applyIntegrationChange`, `applyProjectRollback` | `confirmation`; delegated to rc.1 `update --config` / `rollback` |
+
+- **Snapshots** are the C.2 transaction journals. The rc.1 `.aee/history/` snapshots stay
+  owned by `scripts/aee.py` and are never pruned here; rules backups are explicit user
+  backups and are never pruned automatically.
+- **Rollback** selects one committed transaction explicitly. Every target must still hold
+  the bytes the transaction wrote, and every backup must match its recorded hash;
+  otherwise `drifted` or `snapshot-modified`. Ownership ledgers are restored with the
+  native files. The rollback is itself a journaled transaction (`meta.rollbackOf`). The
+  plan is decided per file: after a rollback it reports `unchanged`, and after that
+  rollback is itself rolled back the original can be rolled back again.
+- **Recovery** of an `applying` or `recovery-required` journal classifies each target as
+  prior, intended or other. Outcomes are `revert` (restore prior bytes, journaled with
+  `meta.recoveryOf`) and, only when every target holds its intended bytes, `accept`.
+  Any other state refuses (`drifted`). Without file changes (`accept`), targets are
+  re-classified under the lock. Recovering a transaction exempts only the recovery
+  records linked to it (`meta.recoveryOf`, either direction), so an interrupted recovery
+  never deadlocks with its original; every other interrupted transaction still blocks.
+  A journal-less transaction directory is refused
+  (`journal-missing`), kept and still blocks mutations; locks are reported, never broken.
+- **Retention**: `.aee/retention.json` (`keep`, default 5, 1–100). The rc.1
+  `config.json` schema is exact, so the key cannot live there. Pins are stored in
+  `.aee/pins.json`; pins can be written while a transaction is interrupted (pinning only
+  protects), retention changes cannot. The unpin `consent` gate follows the ROADMAP
+  retention reservation. Protected snapshots are pinned, incomplete or unreadable, non-committed
+  (failure evidence) or recovery records. They are never pruned and are not counted.
+  `planPrune` keeps the newest `keep` unprotected committed snapshots. `applyPrune`
+  re-verifies under the lock and refuses while a transaction is interrupted. Pruning is
+  explicit; the CLI adapter runs it after a recorded apply.
+- **Integrations**: `prepare paseo|effect|both|none` sets the pinned dependency selection.
+  `enable|disable` covers `effect` (enable needs `experimental`), `paseo` (enable refused,
+  fail-closed; disable allowed), `rtk` and `context-mode` (the contract's integration
+  set; the AIDD methodology stays a `config` selection). A plan is refused with
+  `version-skew` when the installed kit differs from the running distribution, because
+  `update --config` would also rewrite it: resource updates stay a separate operation.
+  Changes go through
+  `update --config`, so rc.1 snapshots allow `planProjectRollback`/`applyProjectRollback`
+  to restore the previous configuration. Status reports `configured`, `prepared` and
+  `activation: unknown`. Nothing is installed, loaded or registered natively; RTK and
+  Context Mode activation stays manual.
+- **Limits**: one AEE mutation per sidecar (advisory lock); no automatic lock breaking,
+  journal discarding or pruning; global-scope rollback is not supported (no global
+  C.2 mutations exist); configuration rollback is the whole-sidecar rc.1 rollback, not
+  per key.
+
+Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs tests/recovery-integration-services.test.mjs`
 (isolated temporary fixtures built with the rc.1 lifecycle; `tests/temp-root.mjs`
 provides the validated cleanup).

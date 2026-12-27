@@ -210,3 +210,9 @@ fingerprint-bound replacement, adoption, per-entry drift, preserved unrelated se
 symlink refusal, fault-injected rollback, locks and interrupted journals, rules
 backup/diff/restore/proposals and rc.1 lifecycle compatibility. It uses the shared
 validated temporary root in `tests/temp-root.mjs`.
+
+`node --test tests/recovery-integration-services.test.mjs` checks the INT-09C.3 services:
+transaction rollback (consent, byte-identical restore, drift and snapshot tampering),
+the owner's rule-restore decision, interrupted-transaction recovery outcomes, pins,
+retention and pruning protection, and integration selection through the rc.1 lifecycle
+including Paseo fail-closed and Effect experimental gating.

@@ -15,6 +15,9 @@ import { safePath, sha256 } from './installation.mjs';
 
 export const LOCK = 'lock';
 export const JOURNALS = 'transactions';
+/** Journal states after which a transaction no longer blocks mutations. */
+export const FINAL_STATES = Object.freeze(['committed', 'rolled-back', 'recovered-reverted', 'recovered-accepted']);
+export const TRANSACTION_ID = /^[a-z0-9]{6,12}-[0-9a-f]{8}$/;
 
 /**
  * @typedef {{ path: string, expected: string, next: Buffer|null, mode?: number }} Change
@@ -61,7 +64,7 @@ export function interruptedTransactions(home) {
   return readdirSync(dir).sort().filter(id => {
     try {
       const journal = JSON.parse(readFileSync(safePath(home, `${JOURNALS}/${id}/journal.json`), 'utf8'));
-      return journal.state !== 'committed' && journal.state !== 'rolled-back';
+      return !FINAL_STATES.includes(journal.state);
     } catch { return true; }
   });
 }
@@ -85,8 +88,8 @@ export function acquireLock(home, operation) {
   return { ok: true, release: () => { try { unlinkSync(path); } catch { /* already gone */ } } };
 }
 
-/** @param {string} path @param {Buffer} data @param {number} mode */
-function atomicWrite(path, data, mode) {
+/** Temp file (exclusive) + rename; never follows a link at the target. @param {string} path @param {Buffer} data @param {number} mode */
+export function atomicWrite(path, data, mode) {
   const temp = `${path}.aee-tmp-${randomBytes(6).toString('hex')}`;
   writeFileSync(temp, data, { flag: 'wx', mode });
   try {
@@ -129,12 +132,16 @@ export function removeOwnDirectory(home, rel) {
 
 /**
  * Applies changes atomically per file and all-or-nothing per transaction.
- * @param {{ base: string, operation: string, changes: Change[], faultAfter?: number }} input
+ * @param {{ base: string, operation: string, changes: Change[], faultAfter?: number,
+ *   meta?: Record<string, string>, recovering?: string[] }} input
  *   base: validated absolute project directory (its `.aee` sidecar must exist);
- *   faultAfter: test-only fault injection after N applied files.
+ *   faultAfter: test-only fault injection after N applied files;
+ *   meta: recorded in the journal (e.g. rollbackOf, recoveryOf);
+ *   recovering: the interrupted transaction this call recovers and the recovery records
+ *   linked to it (`meta.recoveryOf`); every other interrupted transaction still blocks.
  * @returns {TransactionResult}
  */
-export function runTransaction({ base, operation, changes, faultAfter }) {
+export function runTransaction({ base, operation, changes, faultAfter, meta, recovering }) {
   const home = join(base, '.aee');
   const homeStat = lstat(home);
   if (!homeStat || homeStat.isSymbolicLink() || !homeStat.isDirectory()) return refused('not-installed', 'Mutations require a managed project sidecar');
@@ -148,7 +155,7 @@ export function runTransaction({ base, operation, changes, faultAfter }) {
   const lock = acquireLock(home, operation);
   if (!lock.ok) return lock.result;
   try {
-    const pending = interruptedTransactions(home);
+    const pending = interruptedTransactions(home).filter(id => !(recovering ?? []).includes(id));
     if (pending.length) return refused('interrupted-transaction', 'Interrupted transaction requires owner recovery: ' + pending.join(', '));
     // Preconditions are re-verified under the lock (no change between plan and apply).
     const states = changes.map(c => ({ change: c, state: fileState(base, c.path) }));
@@ -160,7 +167,7 @@ export function runTransaction({ base, operation, changes, faultAfter }) {
     let dir;
     /** @type {{ path: string, before: string, after: string, backup: string|null, mode: number|null }[]} */
     let files;
-    /** @type {{ schemaVersion: number, operation: string, state: string, files: typeof files }} */
+    /** @type {{ schemaVersion: number, operation: string, state: string, files: typeof files, meta?: Record<string, string> }} */
     let journal;
     let writeJournal;
     try {
@@ -175,7 +182,7 @@ export function runTransaction({ base, operation, changes, faultAfter }) {
         if (backup) writeFileSync(join(target, backup), readFileSync(/** @type {string} */ (state.path)), { flag: 'wx', mode: 0o600 });
         return { path: change.path, before: state.sha, after: change.next ? sha256(change.next) : 'absent', backup, mode: state.mode };
       });
-      journal = { schemaVersion: 1, operation, state: 'applying', files };
+      journal = { schemaVersion: 1, operation, state: 'applying', files, ...(meta ? { meta } : {}) };
       const current = journal;
       writeJournal = () => atomicWrite(join(target, 'journal.json'), Buffer.from(JSON.stringify(current, null, 2) + '\n'), 0o600);
       writeJournal();

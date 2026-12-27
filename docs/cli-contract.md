@@ -283,8 +283,13 @@ share write paths, and neither changes model, effort or native approvals.
 - `backup` writes private snapshots (project scope under `.aee/`; global scope in
   the AEE sidecar of the explicit `--root`). `restore SNAPSHOT` restores only a
   snapshot AEE took, is a `confirmation` gate (global scope: `consent`, explicit
-  `--root` required), is recorded as one rollback transaction, and refuses (exit 4)
-  if the target changed since the snapshot.
+  `--root` required), and is recorded as one rollback transaction. A difference
+  between the current file and the snapshot does not prevent restoring (owner decision,
+  INT-09C.3): the plan names each target with its current and snapshot fingerprints
+  and intended change, confirmation covers exactly that plan, and the current bytes are
+  backed up before writing. It refuses (exit 4) when a target or the snapshot changes
+  after planning, when integrity checks fail or a path becomes unsafe; it never deletes
+  a file created after the snapshot.
 - `propose` writes a patch file for owner review. Apart from an explicit `restore`,
   AEE never writes user rule files.
 
