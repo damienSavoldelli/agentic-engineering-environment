@@ -158,7 +158,7 @@ What each provider evidences:
 
 | Provider | Evidence |
 | --- | --- |
-| Claude Code | The documented status line input carries `used_percentage` and `resets_at`, but **no measurement time**. The stored `capturedAt` is the render that established the value. The activity record (schema 3) adds `observedAt`, the last receipt of any observation, kept apart from `changedAt`. |
+| Claude Code | The documented status line input carries `used_percentage` and `resets_at`, but **no measurement time**. The stored `capturedAt` is the render that established the value. The activity record (schema 3) adds `observedAt`: the time a status line display observation was received (a UI render). It is neither a provider response nor a provider measurement, and it is kept apart from `changedAt`. |
 | Codex | `account/rateLimits/read` is an explicit query, so its read time is the measurement time. |
 
 Because of this, an unchanged Claude reading is never treated as fresh, and a
@@ -193,7 +193,12 @@ to refresh a reading.
    4. Run `admit` again.
 
    The reading stays `source: manual`. It is never converted into a native
-   reading, and it is used only when newer and not lower than the native one.
+   reading. `preferManual` uses it only when it is newer than the native capture.
+   The "not lower than the native reading" protection applies only to a window
+   whose `resetsAt` matches the native one exactly, as a string. With a
+   different or approximate reset time (for example one copied from `/usage`,
+   or `…Z` versus `….000Z`), no lower-bound comparison happens. Copy reset
+   times exactly. Broader comparison is an INT-09D4.3 requirement.
 3. If the mission was begun without `prefer-manual`, its acquisition strategy
    cannot be changed (INT-09D4.3). Two options remain:
    - wait for a changed reading during normal use;

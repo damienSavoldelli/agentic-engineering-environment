@@ -308,6 +308,15 @@ INT-09D3 admission:
    have never been admitted.
 3. Supported, auditable changes to the snapshot acquisition strategy, without
    manual modification of persisted state.
+   - Priority D4.3 item: `preferManual` compares a manual reading with the native
+     reading only for windows whose `resetsAt` strings are identical. Compare
+     reset instants with a defined tolerance instead, so that an approximate or
+     differently formatted owner reset time cannot bypass the lower-bound check.
+
+Before operational INT-09C integration: core `snapshotFreshness` labels every
+fresh native Codex read `unchanged-fresh`, even when values changed. Its
+semantics and name, for example a fresh explicit query, must be corrected
+before C's `quota status` consumes it. It has no production caller yet.
 
 ### INT-09C contract — Daily adoption & project integration
 
