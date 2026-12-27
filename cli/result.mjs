@@ -99,13 +99,17 @@ export function normalizeResult(result) {
 // fields. Limitations: pattern-based, not universal secret detection (see cli/README.md).
 
 // Secret-bearing key terms. A key is split on case, `_`, `-`, `.`; any adjacent pair or the last word matches.
-const SECRET_WORDS = new Set(['token', 'secret', 'password', 'passwd', 'passphrase', 'pwd', 'pass', 'pat', 'credential', 'credentials',
+const SECRET_WORDS = new Set(['token', 'secret', 'password', 'passwd', 'passphrase', 'pwd', 'credential', 'credentials',
   'cookie', 'cookies', 'authorization', 'auth', 'bearer', 'signature', 'dsn', 'pem']);
 const SECRET_PAIRS = new Set(['apikey', 'apikeys', 'privatekey', 'privatekeys', 'secretkey', 'accesskey', 'signingkey', 'encryptionkey', 'sshkey',
   'clientsecret', 'sessionkey', 'sessionid', 'connectionstring', 'authheader', 'authorizationheader', 'accesstokens', 'refreshtokens', 'idtokens',
   'authtokens', 'sessiontokens', 'bearertokens', 'apitokens']);
-// Count/measurement qualifiers: `maxToken`, `inputTokens`, `tokenCount` are not secrets.
-const MEASURE = new Set(['max', 'min', 'input', 'output', 'total', 'count', 'counts', 'limit', 'used', 'remaining', 'cached', 'prompt', 'completion', 'reasoning', 'usage']);
+// Singular `token` limits (`maxToken`) are measurements; other qualifiers (`cachedToken`, `usageToken`) are not.
+// Plural counts (`inputTokens`, `cachedTokens`) and `tokenCount` never match a secret term.
+const TOKEN_LIMIT = new Set(['max', 'min', 'limit']);
+// Short credential suffixes count only in separator-delimited compounds (`DB_PASS`, `GITHUB_PAT`), never alone
+// (`pass` is a diagnostic counter) or in camelCase counters (`testsPass`).
+const COMPOUND_ONLY = new Set(['pass', 'pat']);
 // Non-secret `<word>Key` names.
 const PLAIN_KEY = new Set(['sort', 'primary', 'foreign', 'cache', 'partition', 'map', 'lookup', 'hash', 'group', 'idempotency', 'dedupe', 'registry', 'object', 'row', 'public']);
 // Status fields that stay visible under a secret-bearing ancestor.
@@ -118,15 +122,17 @@ function keyWords(key) {
 /** True when a key name labels a secret-bearing value. */
 export function sensitiveKey(key) {
   const w = keyWords(key);
-  if (!w.length || w.some(x => MEASURE.has(x))) return false;
+  if (!w.length) return false;
   for (let i = 0; i + 1 < w.length; i++) if (SECRET_PAIRS.has(w[i] + w[i + 1])) return true;
   const last = w[w.length - 1];
+  if (last === 'token' && w.length > 1 && TOKEN_LIMIT.has(w[w.length - 2])) return false;
   if (SECRET_WORDS.has(last)) return true;
+  if (COMPOUND_ONLY.has(last)) return w.length > 1 && /[_-]/.test(String(key));
   if ((last === 'key' || last === 'keys') && w.length > 1 && !PLAIN_KEY.has(w[w.length - 2])) return true;
   return false;
 }
 
-const KEY_NAME = String.raw`(?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|passphrase|pwd|credentials?|cookie|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|client[-_]?secret|signature|dsn)|[A-Za-z0-9.]*[_-](?:pass|pat|key)|pass|pat)`;
+const KEY_NAME = String.raw`(?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|passphrase|pwd|credentials?|cookie|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|client[-_]?secret|signature|dsn)|[A-Za-z0-9.]*[_-](?:pass|pat|key))`;
 const VALUE = String.raw`(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:Bearer|Basic|Token)\s+)?[^\s,;"'}]+)`;
 const ALREADY = String.raw`(?!(?:(?:Bearer|Basic|Token|Digest)\s+)?\[redacted\](?:[\s,;"'}\]&]|$))`;
 const TEXT_RULES = [
@@ -141,7 +147,7 @@ const TEXT_RULES = [
   // `authorization` labels are covered by the scheme rule above (prose like "authorization: required" stays).
   [new RegExp(String.raw`(["']?\b${KEY_NAME}["']?\s*[:=]\s*)${ALREADY}${VALUE}`, 'gi'), '$1[redacted]'],
   // Command-line flags: --token VALUE, --api-key VALUE, --password VALUE.
-  [new RegExp(String.raw`(\s--${KEY_NAME}\s+)${ALREADY}(?!-)${VALUE}`, 'gi'), '$1[redacted]'],
+  [new RegExp(String.raw`((?:^|\s)--${KEY_NAME}\s+)${ALREADY}(?!-)${VALUE}`, 'gi'), '$1[redacted]'],
   // Well-known credential shapes.
   [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
   // JSON Web Tokens.

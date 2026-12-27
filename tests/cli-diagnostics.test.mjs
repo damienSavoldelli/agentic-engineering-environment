@@ -82,6 +82,44 @@ test('D1.1 correction: nested secret subtrees, key variants and text bypasses', 
   ]) assert.equal(redactText(input), expected, input);
 });
 
+test('D1-R1: diagnostic counters stay visible; compound and qualified secrets stay masked', async () => {
+  const v = 'synthR1Value';
+  // 1. Legitimate counters survive structural and text redaction.
+  const summary = { pass: 11, warn: 1, fail: 0, unknown: 3 };
+  assert.deepEqual(envelope('doctor', ok({ kind: 'aee.doctor', version: 1, summary })).data.summary, summary);
+  for (const text of ['pass: 3', 'pass=3', '11 pass, 1 warn, 0 fail, 3 unknown', 'checks pass: 3', 'pat: 2']) assert.equal(redactText(text), text);
+  assert.ok(!sensitiveKey('pass') && !sensitiveKey('pat') && !sensitiveKey('testsPass'));
+  const w = world({ risky: false });
+  try {
+    let r = await run(['--json', '-C', w.project, 'doctor'], w);
+    const data = oneJson(r.stdout).data;
+    assert.equal(typeof data.summary.pass, 'number');
+    assert.ok(data.summary.pass > 0);
+    r = await run(['-C', w.project, 'doctor'], w);
+    assert.match(r.stdout, new RegExp(`\\n${data.summary.pass} pass, `));
+    const check = oneJson((await run(['--json', '-C', w.project, 'permissions', 'check'], w)).stdout).data;
+    assert.equal(typeof check.summary.pass, 'number');
+  } finally {
+    rmSync(w.base, { recursive: true, force: true });
+  }
+  // 2. Compound pass/pat credentials stay protected.
+  for (const k of ['DB_PASS', 'GITHUB_PAT', 'smtp-pass', 'MYSQL_PASS']) assert.ok(sensitiveKey(k), k);
+  assert.deepEqual(redact({ DB_PASS: v, GITHUB_PAT: v, pass: 2 }), { DB_PASS: '[redacted]', GITHUB_PAT: '[redacted]', pass: 2 });
+  assert.equal(redactText(`export DB_PASS=${v} GITHUB_PAT=${v}`), 'export DB_PASS=[redacted] GITHUB_PAT=[redacted]');
+  // 3. Qualified token/password keys are protected; measurement fields stay visible.
+  for (const k of ['cachedToken', 'usageToken', 'inputPassword', 'outputSecret']) assert.ok(sensitiveKey(k), k);
+  for (const k of ['maxToken', 'minToken', 'inputTokens', 'outputTokens', 'cachedTokens', 'maxTokens', 'tokenCount', 'tokenUsage']) assert.ok(!sensitiveKey(k), k);
+  const m = redact({ cachedToken: v, usageToken: v, inputPassword: v, maxToken: 4096, inputTokens: 1200, cachedTokens: 7, tokenCount: 3 });
+  assert.deepEqual(m, { cachedToken: '[redacted]', usageToken: '[redacted]', inputPassword: '[redacted]', maxToken: 4096, inputTokens: 1200, cachedTokens: 7, tokenCount: 3 });
+  // 4. --token VALUE at the start of a string (and mid-string) is masked; flags without values are kept.
+  assert.equal(redactText(`--token ${v} --verbose`), '--token [redacted] --verbose');
+  assert.equal(redactText(`--api-key ${v}`), '--api-key [redacted]');
+  assert.equal(redactText(`run --password ${v}`), 'run --password [redacted]');
+  assert.equal(redactText('--token --dry-run'), '--token --dry-run');
+  // Nested-secret redaction is preserved.
+  assert.deepEqual(redact({ credentials: { github: v, status: 'present' } }), { credentials: { github: '[redacted]', status: 'present' } });
+});
+
 test('D1.2 registry rejects duplicate keys, malformed input and ambiguous definitions', () => {
   assert.deepEqual(duplicateKeys('{"a":1,"b":{"x":1,"x":2},"c":[{"k":1},{"k":1,"k":3}],"s":"q\\"{,","a":2}'), ['$.b.x', '$.c[1].k', '$.a']);
   assert.deepEqual(duplicateKeys(readFileSync(path.join(ROOT, 'cli/registry.json'), 'utf8')), []);

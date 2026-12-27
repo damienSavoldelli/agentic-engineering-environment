@@ -118,15 +118,20 @@ Two layers apply:
    The list also includes:
    - adjacent pairs such as `authHeader`, `privateKeyPem`, `refreshTokens` and
      `apiKeys`;
-   - `<word>_KEY`, `*_PASS` and `*_PAT` environment-style names. Plain names such
-     as `sortKey` and `primaryKey` are excluded.
+   - `<word>_KEY` names. Plain names such as `sortKey` and `primaryKey` are
+     excluded.
+   - `pass` and `pat` count only in separator-delimited compounds (`DB_PASS`,
+     `GITHUB_PAT`). They never count alone (the `pass` diagnostic counter stays
+     visible) or in camelCase counters (`testsPass`).
 
    Under such a key, every string or number leaf is masked at any depth. Only
    explicit status fields stay visible (`status`, `state`, `present`,
    `configured`, `available`, `reason`, `source`, `kind`, `version`, `scope`,
    `updatedAt`, `expiresAt`), so `authorization: {status: "missing"}` is still
-   readable. Measurement keys are never secret-bearing: `inputTokens`,
-   `maxToken`, `tokenCount`.
+   readable. Measurement keys are never secret-bearing: plural counts
+   (`inputTokens`, `cachedTokens`), `tokenCount`, and singular limits
+   (`maxToken`, `minToken`). Other qualified singular keys stay secret-bearing
+   (`cachedToken`, `usageToken`, `inputPassword`).
 2. **Text.** Applied to every string:
    - PEM private key blocks;
    - `Bearer|Basic|Token|Digest <value>`;
@@ -134,7 +139,7 @@ Two layers apply:
    - labelled assignments (`key=value`, `key: value`, `"key": "value"`, with
      escaped quotes handled). A separator is required, so prose such as
      "invalid session token format" is kept;
-   - `--token VALUE` style flags;
+   - `--token VALUE` style flags, including at the start of a string;
    - secret URL query parameters (`?key=`, `&token=`, …);
    - well-known token shapes (`sk-…`, `ghp_…`, `github_pat_…`, `xox?-…`,
      `glpat-…`, `npm_…`, `AKIA…`, `AIza…`);
