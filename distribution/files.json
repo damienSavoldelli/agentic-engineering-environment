@@ -177,6 +177,7 @@
   "tests/paseo.test.mjs",
   "tests/permissions.test.mjs",
   "tests/quota-snapshot.test.mjs",
+  "tests/runner-reconciliation.test.mjs",
   "tests/session-automation.test.mjs",
   "tests/session-lifecycle.test.mjs",
   "tests/telemetry-claude.test.cjs",
