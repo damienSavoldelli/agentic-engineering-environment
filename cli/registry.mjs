@@ -27,6 +27,10 @@ export const EFFECTS = Object.freeze(['read', 'write']);
 const STABILITY = ['stable', 'experimental', 'hidden'];
 const AVAILABILITY = ['implemented', 'planned'];
 const OWNERS = ['D0', 'INT-09C', 'INT-09D'];
+// Capability classification only (INT-09D2.1): never an authorization, never used to execute anything.
+export const PROVIDER_CONTACT = Object.freeze(['none', 'conditional', 'required']);
+/** Effective provider contact class; legacy entries derive it from the boolean `provider`. */
+export const providerContactOf = c => c.providerContact ?? (c.provider ? 'required' : 'none');
 const TYPES = ['boolean', 'string', 'path', 'enum', 'integer', 'duration', 'milliseconds'];
 // Shared read-only verbs (contract §1): never write, prompt or contact a provider.
 const READ_VERBS = ['list', 'show', 'status', 'validate', 'diff', 'check', 'explain', 'audit'];
@@ -91,7 +95,7 @@ export function validateRegistry(raw, opts = {}) {
     const where = Array.isArray(c?.path) ? c.path.join(' ') : `#${i}`;
     if (!isObject(c)) { fail(`command ${where} must be an object`); continue; }
     const unknown = keysWithin(c, ['path', 'summary', 'owner', 'availability', 'stability', 'effect', 'provider', 'gate', 'gateRules',
-      'target', 'arguments', 'options', 'aliases', 'handler', 'examples', 'legacy', 'interactiveOnly', 'passthrough']);
+      'target', 'arguments', 'options', 'aliases', 'handler', 'examples', 'legacy', 'interactiveOnly', 'passthrough', 'providerContact']);
     if (unknown.length) fail(`command ${where}: unknown keys ${unknown.join(', ')}`);
     if (!Array.isArray(c.path) || c.path.length < 1 || c.path.length > 3 || !c.path.every(t => typeof t === 'string' && TOKEN.test(t))) { fail(`command ${where}: invalid path`); continue; }
     if (c.path.length > 1 && !Object.hasOwn(raw.domains, c.path[0])) fail(`command ${where}: unknown domain ${c.path[0]}`);
@@ -113,6 +117,9 @@ export function validateRegistry(raw, opts = {}) {
       if (c.availability === 'planned' && known) fail(`command ${where}: planned but a handler is registered; mark it implemented`);
     }
     if (typeof c.provider !== 'boolean') fail(`command ${where}: provider must be boolean`);
+    if (c.providerContact !== undefined && (!PROVIDER_CONTACT.includes(c.providerContact) || (c.providerContact === 'required') !== c.provider)) {
+      fail(`command ${where}: providerContact must be none|conditional|required and consistent with provider (required ⇔ provider true)`);
+    }
     for (const flag of ['interactiveOnly', 'passthrough']) if (c[flag] !== undefined && typeof c[flag] !== 'boolean') fail(`command ${where}: ${flag} must be boolean`);
     if (c.legacy !== undefined && typeof c.legacy !== 'string') fail(`command ${where}: legacy must be a string`);
     if (c.examples !== undefined && (!Array.isArray(c.examples) || !c.examples.every(e => typeof e === 'string' && e.startsWith('aee ')))) fail(`command ${where}: invalid examples`);
@@ -166,7 +173,7 @@ export function validateRegistry(raw, opts = {}) {
     if (c.effect === 'read') {
       if (c.gate !== undefined || c.gateRules !== undefined || c.target !== undefined) fail(`command ${where}: read commands carry no gate or target`);
       if (optionSpecs.has('yes') || optionSpecs.has('dry-run')) fail(`command ${where}: read commands cannot declare --yes or --dry-run`);
-      if (READ_VERBS.includes(verb) && c.provider) fail(`command ${where}: read-only verb cannot contact a provider`);
+      if (READ_VERBS.includes(verb) && providerContactOf(c) !== 'none') fail(`command ${where}: read-only verb cannot contact a provider`);
     }
     if (c.effect === 'write') {
       if (READ_VERBS.includes(verb)) fail(`command ${where}: read-only verb cannot be a write`);

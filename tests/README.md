@@ -253,3 +253,26 @@ clocks and synthetic observations:
 - capture receipt throttling;
 - doctor states;
 - purity (no polling, timer or subprocess).
+
+`node --test tests/execution-contract.test.mjs` checks INT-09D2.1 with synthetic
+processes:
+
+- structured interruption evidence;
+- direct child stopped with unobserved descendants;
+- confirmation only with sufficient evidence;
+- bounded shutdown;
+- redaction;
+- provider contact classification rules;
+- the process-group restriction.
+
+`node --test tests/execution-deadline.test.mjs` checks the INT-09D2.1 deadline
+journal mapping through `orchestrate`, with in-process adapters only.
+
+`node --test tests/execution-evidence.test.mjs` checks the INT-09D2.1-R1 descendant
+evidence rules in memory: no upgrade to `not-applicable`, coherence with a
+tracked child, and preserved legitimate cases.
+
+`node --test tests/execution-transition.test.mjs` checks the INT-09D2.1-R2 evidence
+transition invariant with a 360-case table-driven matrix (previous state ×
+incoming state × counts × boundary) against an independent oracle, plus coverage
+and end-to-end reconciliation cases. Runs in memory.

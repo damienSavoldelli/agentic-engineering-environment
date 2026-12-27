@@ -8,6 +8,70 @@ import { helpModel, renderHelp } from './help.mjs';
 import { CliError, EXIT, envelope, exitCodeFor, fail, normalizeResult, redactText } from './result.mjs';
 import { createSupervisor, resolveDeadline } from '../services/execution/index.mjs';
 
+const DESCENDANT_STATES = ['confirmed', 'unresolved', 'unobserved', 'not-applicable'];
+const text = (v, max = 300) => (typeof v === 'string' && v.length <= max ? v : null);
+const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+
+/**
+ * Validate handler-reported execution evidence (INT-09D2.1). Unknown or malformed fields are dropped; a missing
+ * or invalid descendant state is never upgraded. Bounded: whitelisted fields, short strings, integer counts.
+ * @returns {{ descendants: { state: string, boundary: string|null, reason: string|null, runnerManaged: { tracked: number, confirmed: number, unresolved: number }|null },
+ *   reconcile: { required: boolean, command: string|null, reason: string|null }|null }|null}
+ */
+export function validateExecutionEvidence(evidence) {
+  if (!evidence || typeof evidence !== 'object') return null;
+  const d = evidence.descendants && typeof evidence.descendants === 'object' ? evidence.descendants : {};
+  const state = DESCENDANT_STATES.includes(d.state) ? d.state : 'unobserved';
+  const rm = d.runnerManaged;
+  const rmValid = rm && typeof rm === 'object' && [rm.tracked, rm.confirmed, rm.unresolved].every(x => count(x) !== null) && rm.confirmed + rm.unresolved <= rm.tracked;
+  const runnerManaged = rmValid ? { tracked: rm.tracked, confirmed: rm.confirmed, unresolved: rm.unresolved } : null;
+  const boundary = text(d.boundary, 200);
+  // Fail closed: malformed counts degrade to unresolved; counts admitting unresolved or unconfirmed descendants are
+  // never resolved; "confirmed" needs strictly positive fully confirmed counts or a named boundary (zero counts
+  // establish nothing).
+  let coherent = state;
+  if (rm !== undefined && !rmValid) coherent = 'unresolved';
+  else if (state !== 'unresolved' && runnerManaged && (runnerManaged.unresolved > 0 || runnerManaged.confirmed < runnerManaged.tracked)) coherent = 'unresolved';
+  else if (state === 'confirmed' && !fullyConfirmed(runnerManaged) && !boundary) coherent = 'unobserved';
+  const r = evidence.reconcile && typeof evidence.reconcile === 'object' ? evidence.reconcile : null;
+  return {
+    descendants: { state: coherent, boundary, reason: text(d.reason), runnerManaged, source: 'handler-reported' },
+    // A reconcile requirement that is not exactly `false` is treated as required.
+    reconcile: r ? { required: r.required !== false, command: text(r.command), reason: text(r.reason) } : null,
+  };
+}
+
+/** Strictly positive, internally consistent, fully confirmed counts. */
+export const fullyConfirmed = rm => Boolean(rm) && rm.tracked > 0 && rm.confirmed === rm.tracked && rm.unresolved === 0;
+const UNCERTAIN = ['unresolved', 'unobserved'];
+
+/** Accumulated uncertainty of a report: carried boundaries (null = unnamed, never resolvable) and tracked floor. */
+const carryOf = d => d.uncertainty ?? { boundaries: [d.boundary ?? null], trackedFloor: d.runnerManaged?.tracked ?? 0 };
+
+/**
+ * Single transition rule for successive descendant reports (INT-09D2.1-R2). Uncertainty accumulates and never
+ * resets: successive unresolved/unobserved reports merge their boundaries and keep the highest tracked count, and the
+ * strongest state (unresolved over unobserved). Only a `confirmed` report with fully confirmed, strictly positive
+ * counts that covers the single carried, named boundary and at least the carried tracked floor resolves it.
+ * Anything else — not-applicable, absent, zero, partial or invalid counts, another, missing or several boundaries —
+ * keeps the uncertainty. A first report, or one following resolved evidence, is taken as validated.
+ * @returns the effective descendants (uncertain ones carry `uncertainty: { boundaries, trackedFloor }`)
+ */
+export function transitionEvidence(previous, next) {
+  const uncertain = d => Boolean(d) && UNCERTAIN.includes(d.state);
+  if (!uncertain(previous)) return uncertain(next) ? { ...next, uncertainty: carryOf(next) } : next;
+  const carried = carryOf(previous);
+  if (uncertain(next)) {
+    const incoming = carryOf(next);
+    return { ...next, state: previous.state === 'unresolved' || next.state === 'unresolved' ? 'unresolved' : 'unobserved',
+      uncertainty: { boundaries: [...new Set([...carried.boundaries, ...incoming.boundaries])], trackedFloor: Math.max(carried.trackedFloor, incoming.trackedFloor) } };
+  }
+  const [only] = carried.boundaries;
+  const covers = next.state === 'confirmed' && fullyConfirmed(next.runnerManaged) && carried.boundaries.length === 1 && only !== null
+    && next.boundary === only && next.runnerManaged.tracked >= carried.trackedFloor;
+  return covers ? next : { ...previous, reason: `resolution rejected: insufficient evidence for ${carried.boundaries.map(b => b ?? '(unnamed)').join(', ')}` };
+}
+
 /**
  * Effective gate for the parsed invocation. Unknown or missing classifications fail closed.
  * @returns {{gate: string, reason: string|null, target: any}}
@@ -167,7 +231,9 @@ export async function runCli(argv, deps) {
     const stopError = (started, extra = {}) => new CliError('interrupted',
       stop.reason === 'deadline' ? `deadline exceeded for aee ${command.path.join(' ')}` : `aee ${command.path.join(' ')} interrupted by ${stop.signal}`,
       { reason: stop.reason, ...(stop.signal ? { signal: stop.signal } : {}), cancellation: { requested: true, executionStarted: started, ...extra } },
-      extra.termination === 'unresolved' ? [{ command: 'aee session status', reason: 'Execution state unresolved; reconcile before any retry' }] : []);
+      extra.termination === 'unresolved' || extra.reconciliation?.required
+        ? [extra.reconciliation?.command ? { command: extra.reconciliation.command, reason: extra.reconciliation.reason ?? 'Reconcile before any retry' }
+          : { command: 'aee session status', reason: 'Execution state unresolved; reconcile before any retry' }] : []);
     // Deadline: the earliest applicable deadline (contract §4.6); handlers that own their deadline
     // (e.g. session wait) get a backstop one grace period later.
     const { deadline } = resolveDeadline({ start: startedAt, cliTimeoutMs: parsed.options.timeout ?? null });
@@ -181,23 +247,53 @@ export async function runCli(argv, deps) {
     log(2, `resolved ${command.id} in ${directory}${gate ? ` (gate ${gate.class}${gate.satisfiedBy ? ` via ${gate.satisfiedBy}` : ''})` : ''}`);
     const request = Object.freeze({ arguments: Object.freeze({ ...parsed.args }), options: Object.freeze({ ...parsed.options }), passthrough: Object.freeze([...parsed.passthrough]) });
     const signal = controller.signal;
+    // Latest handler-reported execution evidence; read synchronously at shutdown (never awaited).
+    let reported = null;
+    let groupRefused = false;
     const context = Object.freeze({
       command: command.id, cwd: await realpath(directory), root, dryRun: parsed.options['dry-run'] === true, gate,
       output: Object.freeze({ json: g.json, quiet: g.quiet, verbosity: g.verbose, debug: g.debug, color: !g.json && !g.noColor && Boolean(io.stderrIsTTY) && env.NO_COLOR === undefined, interactive }),
       timeoutMs: parsed.options.timeout ?? null, deadline, signal, log, registry,
-      // Register a spawned ChildProcess for bounded termination on cancellation ({ group } for detached groups).
-      track: (child, options) => supervisor.track(child, options),
+      // Register a spawned ChildProcess for bounded termination on cancellation. Process-group mode stays
+      // disabled (INT-09D2 restriction, SEC-02) unless a test harness explicitly enables it.
+      track: (child, options) => {
+        if (options?.group && deps.allowGroupTracking !== true) {
+          // Never leave the child untracked: fall back to direct-child tracking and report the refusal.
+          groupRefused = true;
+          log(1, 'process-group tracking is disabled until SEC-02 is qualified; tracking the direct child only');
+          return supervisor.track(child);
+        }
+        return supervisor.track(child, options);
+      },
+      // Report execution evidence about boundaries the dispatcher cannot observe (e.g. runner-managed or
+      // app-server descendants). Synchronous and bounded; the last valid report wins.
+      reportExecution: evidence => {
+        const v = validateExecutionEvidence(evidence);
+        if (!v) return false;
+        // One transition rule: uncertainty is only cleared by covering, fully confirmed, positive evidence.
+        // Reconciliation is monotonic: once required it stays required (an earlier command is kept unless replaced).
+        const reconcile = reported?.reconcile?.required
+          ? { ...reported.reconcile, ...(v.reconcile?.required && v.reconcile.command ? { command: v.reconcile.command, reason: v.reconcile.reason } : {}), required: true }
+          : v.reconcile;
+        reported = { ...v, reconcile, descendants: transitionEvidence(reported?.descendants ?? null, v.descendants), afterStop: Boolean(stop) };
+        return true;
+      },
     });
-    const settled = Promise.resolve().then(() => entry.run(request, context)).then(value => ({ value }), error => ({ error }));
+    let handlerSettled = null;
+    const settled = Promise.resolve().then(() => entry.run(request, context)).then(value => ({ value }), error => ({ error }))
+      .then(r => { handlerSettled = r.error ? 'threw' : 'returned'; return r; });
     const aborted = new Promise(resolve => { if (signal.aborted) resolve(null); else signal.addEventListener('abort', () => resolve(null), { once: true }); });
     const outcome = await Promise.race([settled, aborted]);
     if (outcome && !stop) {
       // Cleanup of children still tracked at completion; an unconfirmed group is reported, never guessed.
       const cleanup = supervisor.size ? await supervisor.terminate() : { unresolved: 0 };
       if (outcome.error) throw outcome.error;
-      const value = cleanup.unresolved && outcome.value && Array.isArray(outcome.value.warnings)
-        ? { ...outcome.value, warnings: [...outcome.value.warnings, `${cleanup.unresolved} tracked process(es) or group(s) not confirmed terminated; ownership could not be established, no signal sent`] }
-        : outcome.value;
+      const extraWarnings = [
+        ...(cleanup.unresolved ? [`${cleanup.unresolved} tracked process(es) or group(s) not confirmed terminated; ownership could not be established, no signal sent`] : []),
+        ...(groupRefused ? ['process-group tracking refused (SEC-02); only the direct child was tracked'] : []),
+      ];
+      const value = extraWarnings.length && outcome.value && Array.isArray(outcome.value.warnings)
+        ? { ...outcome.value, warnings: [...outcome.value.warnings, ...extraWarnings] } : outcome.value;
       return emit(value, entry.render);
     }
     // Stop requested while the handler runs: request → acknowledge (bounded) → confirm termination.
@@ -207,9 +303,25 @@ export async function runCli(argv, deps) {
     const childResult = await children;
     const inProcess = acknowledged ? 'stopped' : deps.exitOnUnresolved ? 'terminated-by-exit' : 'unresolved';
     forceExit = !acknowledged && Boolean(deps.exitOnUnresolved);
-    const termination = inProcess !== 'unresolved' && childResult.unresolved === 0 ? 'confirmed' : 'unresolved';
-    throw stopError(true, { acknowledged, inProcess, children: childResult, termination,
-      retry: termination === 'confirmed' ? 'reconcile recorded side effects before any retry' : 'blocked until reconciled' });
+    // Descendants: a direct-child exit never implies descendant termination. Without a handler report, any
+    // tracked direct child leaves its descendants `unobserved`; with none tracked, no boundary was registered.
+    // A process group observed empty (test-only group mode) is direct evidence for its in-group descendants.
+    const cov = supervisor.coverage();
+    const groupEvidence = cov.tracked > 0 && cov.groups === cov.tracked && cov.groupsGone === cov.tracked
+      ? { state: 'confirmed', boundary: 'tracked process groups', reason: 'every tracked group observed empty', runnerManaged: null, source: 'supervisor' } : null;
+    // A handler still pending at shutdown cannot confirm through a report made before the stop request.
+    let usable = reported && !(handlerSettled === null && !reported.afterStop && ['confirmed', 'not-applicable'].includes(reported.descendants.state))
+      ? reported.descendants
+      : reported ? { ...reported.descendants, state: 'unobserved', reason: 'report predates the stop and the handler did not settle' } : null;
+    // "not-applicable" is incoherent while a direct child was tracked: a relevant execution boundary exists.
+    if (usable?.state === 'not-applicable' && childResult.tracked > 0) usable = { ...usable, state: 'unobserved', reason: 'a direct child was tracked; descendant termination not observed' };
+    const descendants = usable ?? groupEvidence ?? { state: childResult.tracked ? 'unobserved' : 'not-applicable', boundary: null, reason: childResult.tracked ? 'no descendant evidence reported' : null, runnerManaged: null, source: 'dispatcher' };
+    const termination = inProcess !== 'unresolved' && childResult.unresolved === 0 && ['confirmed', 'not-applicable'].includes(descendants.state) ? 'confirmed' : 'unresolved';
+    const reconcileRequired = termination !== 'confirmed' || reported?.reconcile?.required === true;
+    const handlerOutcome = handlerSettled ?? 'pending';
+    throw stopError(true, { acknowledged, handler: handlerOutcome, inProcess, children: childResult, directChildren: childResult, descendants, termination,
+      reconciliation: { required: reconcileRequired, ...(reported?.reconcile?.command ? { command: reported.reconcile.command } : {}), ...(reported?.reconcile?.reason ? { reason: reported.reconcile.reason } : {}) },
+      retry: termination === 'confirmed' && !reconcileRequired ? 'reconcile recorded side effects before any retry' : 'blocked until reconciled' });
   } catch (error) {
     if (error instanceof CliError) {
       if (commandId === null && typeof error.commandId === 'string') commandId = error.commandId;

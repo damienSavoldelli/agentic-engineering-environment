@@ -99,6 +99,11 @@ export function createSupervisor({ graceMs = 2000, killMs = 2000, signalProcess 
       return child;
     },
     get size() { return tracked.size; },
+    /** Descendant coverage: tracked entries, group-mode entries and groups observed empty (INT-09D2.1). */
+    coverage() {
+      const entries = [...tracked.values()];
+      return { tracked: entries.length, groups: entries.filter(e => e.group).length, groupsGone: entries.filter(e => e.group && e.ownership === 'gone').length };
+    },
     /** Ownership state of a tracked group (diagnostics and tests). */
     ownership(child) { return tracked.get(child)?.ownership ?? null; },
     /**

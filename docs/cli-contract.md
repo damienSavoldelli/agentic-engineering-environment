@@ -439,3 +439,19 @@ and the legacy option inventory. Tests:
   - An unknown or invalid record id exits 5 or 2.
 - **Reuse rule.** Evidence reuse never satisfies the mandatory independent gates
   or the applicable structural checks.
+
+### INT-09D2.1 additions
+
+- **Interruption envelope.** Structured interruption evidence (`handler`,
+  `directChildren`, `descendants`, `reconciliation`), reported by handlers with
+  `context.reportExecution`. Unknown descendant termination is never confirmed.
+  See the [CLI README](../cli/README.md#structured-interruption-contract-int-09d21).
+- **Registry `providerContact`.** Values `none`, `conditional` or `required`,
+  where `required` holds if and only if `provider: true`. `mission begin`,
+  `admit` and `close` are `conditional`, because they can run the mission's
+  authorized snapshot command. This is capability classification only; it never
+  authorizes or triggers an acquisition.
+- **Deadline journal.** `workflow run` deadline aborts are journaled as
+  `deadline`. The owner authorized the change to the provenance-pinned
+  orchestrator; see
+  [INT-09D2.1 record](../qualification/int09d2-1.md).

@@ -234,7 +234,7 @@ export function permissionsExplain(words, meta) {
   const id = text.trim().split(/[\s.]+/).join('.');
   const command = meta.commands.find(c => c.id === id || c.id === id.replace(/^aee\./, ''));
   if (command) {
-    return { data: { kind: 'aee.permissions.explain', version: 1, action, match: 'aee-command', command: command.id, effect: command.effect, provider: command.provider, gate: command.gate ?? null, gateRules: (command.gateRules ?? []).map(r => ({ when: r.when, gate: r.gate, reason: r.reason })), controls: controlsModel() } };
+    return { data: { kind: 'aee.permissions.explain', version: 1, action, match: 'aee-command', command: command.id, effect: command.effect, provider: command.provider, providerContact: command.providerContact ?? (command.provider ? 'required' : 'none'), gate: command.gate ?? null, gateRules: (command.gateRules ?? []).map(r => ({ when: r.when, gate: r.gate, reason: r.reason })), controls: controlsModel() } };
   }
   const hits = EXPLAIN.filter(e => e.match.test(text));
   if (!hits.length) return { data: { kind: 'aee.permissions.explain', version: 1, action, match: 'unknown', categories: EXPLAIN.map(e => e.id), controls: controlsModel() }, unknown: true };

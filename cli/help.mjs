@@ -1,6 +1,6 @@
 // @ts-check
 // Contextual help rendered only from registry metadata. Never loads handlers or services.
-import { GLOBAL_OPTIONS, visibleChildren } from './registry.mjs';
+import { GLOBAL_OPTIONS, providerContactOf, visibleChildren } from './registry.mjs';
 import { EXIT } from './result.mjs';
 
 const tag = c => [c.availability === 'planned' ? 'unavailable: planned' : null, c.stability === 'experimental' ? 'experimental' : null].filter(Boolean);
@@ -15,7 +15,7 @@ export function helpModel(registry, path) {
       kind: 'aee.help', version: 1, level: 'action', path: command.path, summary: command.summary,
       synopsis: synopsis(command), availability: command.availability, stability: command.stability, owner: command.owner,
       effect: command.effect, gate: command.gate ?? null, gateRules: (command.gateRules ?? []).map(r => ({ when: r.when, gate: r.gate, reason: r.reason })),
-      provider: command.provider, target: command.target ?? null,
+      provider: command.provider, providerContact: providerContactOf(command), target: command.target ?? null,
       arguments: command.arguments.map(a => ({ name: a.name, required: a.required, values: a.values ?? null, summary: a.summary })),
       options: [...command.optionSpecs.values()].map(o => ({ name: o.name, short: o.short ?? null, aliases: o.aliases ?? [], type: o.type, values: o.type === 'enum' ? o.values : null, summary: o.summary })),
       examples: command.examples ?? [], legacy: command.legacy ?? null,
@@ -55,7 +55,8 @@ export function renderHelp(model) {
   }
   lines.push(`usage: ${model.synopsis}`, '', model.summary, '');
   lines.push(`Availability: ${model.availability === 'planned' ? `unavailable (planned, ${model.owner})` : 'implemented'}; stability: ${model.stability}`);
-  lines.push(`Effect: ${model.effect}${model.provider ? ' (contacts a provider)' : ''}${model.gate ? `; gate: ${model.gate}` : ''}`);
+  const contact = { required: ' (contacts a provider)', conditional: ' (may contact a provider through an authorized snapshot command)', none: '' }[model.providerContact] ?? '';
+  lines.push(`Effect: ${model.effect}${contact}${model.gate ? `; gate: ${model.gate}` : ''}`);
   for (const r of model.gateRules) lines.push(`  when ${Object.entries(r.when).map(([k, v]) => `${k}=${v.join('|')}`).join(' ')}: ${r.gate} (${r.reason})`);
   if (model.arguments.length) {
     lines.push('', 'Arguments:');

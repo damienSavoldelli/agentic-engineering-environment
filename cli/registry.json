@@ -889,7 +889,8 @@
         "telemetry",
         "telemetry-reason"
       ],
-      "handler": "mission.begin"
+      "handler": "mission.begin",
+      "providerContact": "conditional"
     },
     {
       "path": [
@@ -908,7 +909,8 @@
         "dir",
         "phase"
       ],
-      "handler": "mission.admit"
+      "handler": "mission.admit",
+      "providerContact": "conditional"
     },
     {
       "path": [
@@ -1007,7 +1009,8 @@
         "no-quota",
         "admit"
       ],
-      "handler": "mission.close"
+      "handler": "mission.close",
+      "providerContact": "conditional"
     },
     {
       "path": [

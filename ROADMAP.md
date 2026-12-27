@@ -300,6 +300,15 @@ still exposes no measurement time, so automatic native freshness for unchanged
 readings is **not** solved; the supported recovery is the owner manual
 observation. Requirements 2 and 3 below remain open (D4.2, D4.3).
 
+INT-09D2.1 (execution contract) resolves the four INT-09C.6C dependencies:
+
+- the structured interruption envelope;
+- the `deadline` journal reason, through owner-authorized provenance evolution;
+- `providerContact` classification;
+- unobserved descendant termination for interrupted acquisitions.
+
+Process-group tracking stays refused (SEC-02).
+
 INT-09D4 priority requirements, recorded by the owner on 2026-12-27 during
 INT-09D3 admission:
 

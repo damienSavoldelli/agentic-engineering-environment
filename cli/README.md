@@ -249,3 +249,66 @@ The `workflow run` handler must:
 
 Recording `deadline` as an additive journal reason needs a change to the
 provenance-pinned orchestrator. That change is reserved for C/D arbitration.
+
+## Structured interruption contract (INT-09D2.1)
+
+`error.details.cancellation` keeps every D2 field and adds the following:
+
+| Field | Meaning |
+| --- | --- |
+| `handler` | `returned`, `threw` or `pending`: how the handler settled, or that it had not settled at shutdown. |
+| `directChildren` | Tracked direct children `{tracked, confirmed, unresolved}`. Same value as the legacy `children`. |
+| `descendants` | `{state, boundary, reason, runnerManaged}`, where `state` is `confirmed`, `unresolved`, `unobserved` or `not-applicable`. |
+| `termination` | `confirmed` only when in-process work stopped, no tracked direct child is unresolved, and descendants are `confirmed` or `not-applicable`. |
+| `reconciliation` | `{required, command?, reason?}`. When required, `next` carries the reported reconcile command, or else `aee session status`. |
+
+How descendant evidence is gathered:
+
+- Handlers report evidence about boundaries the dispatcher cannot observe
+  (runner-managed missions, app-server descendants) with
+  `context.reportExecution({descendants, reconcile})`.
+- The call is synchronous and validated: unknown or malformed fields are
+  dropped, and a state is never upgraded. A `confirmed` claim with unresolved
+  runner-managed descendants becomes `unresolved`.
+- **Transition invariant (INT-09D2.1-R2, `transitionEvidence`).** Once evidence
+  is `unresolved` or `unobserved`, only a `confirmed` report can resolve it, and
+  only if all of the following hold:
+  - its counts are valid, strictly positive, internally consistent and fully
+    confirmed (`tracked > 0`, `confirmed === tracked`, `unresolved === 0`);
+  - it covers the same named boundary;
+  - it tracks at least as many executions as the previous report.
+
+  Uncertainty accumulates. Successive uncertain reports merge their boundaries,
+  keep the highest tracked count and keep the strongest state; several
+  boundaries, or an unnamed one, can never be resolved. A required
+  reconciliation stays required.
+  None of the following erases established uncertainty: `not-applicable`;
+  absent, zero, partial or invalid counts; a different or missing boundary.
+  A first report is validated on its own: zero counts establish nothing, and a
+  legitimate initial `not-applicable` is kept.
+- `not-applicable` while a direct child was tracked becomes `unobserved`.
+- The last valid report is read at shutdown without waiting.
+- A direct-child exit never implies descendant termination: with tracked
+  children and no report, `descendants.state` is `unobserved` and termination is
+  `unresolved`.
+
+Exit codes (130, 143, 3), first-reason precedence, bounded shutdown, a single
+result and redaction are unchanged.
+
+Through the dispatcher, `context.track(child, {group: true})` throws. Process-group
+mode stays disabled until SEC-02. `allowGroupTracking` is a test-only injection
+that the entry never sets.
+
+**INT-09C integration:**
+
+- Snapshot acquisition (`mission begin`, `admit`, `close`): keep
+  `context.track(child)`. On interruption, call `context.reportExecution`, for
+  example `{descendants: {state: 'unobserved', boundary: 'codex app-server', reason: 'descendant exit not observable'}}`.
+  If you do nothing, the default rule already yields `unobserved` and `unresolved`.
+- `workflow run`, once wired: pass `context.signal` to the runner. A dispatcher
+  deadline is journaled as `run.stopReason: 'deadline'`. Report runner-managed
+  outcomes in `descendants.runnerManaged`, and the reconcile command in
+  `reconcile`.
+- Registry: set `providerContact: 'conditional'` on C's `mission begin`, `admit`
+  and `close` entries, and keep `provider: true` (`required`) on `quota read`.
+  This is classification only and grants nothing.
