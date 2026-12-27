@@ -6,6 +6,7 @@ import path from 'node:path';
 import { parseArgv } from './parse.mjs';
 import { helpModel, renderHelp } from './help.mjs';
 import { CliError, EXIT, envelope, exitCodeFor, fail, normalizeResult, redactText } from './result.mjs';
+import { createSupervisor, resolveDeadline } from '../services/execution/index.mjs';
 
 /**
  * Effective gate for the parsed invocation. Unknown or missing classifications fail closed.
@@ -51,7 +52,7 @@ function requireTarget(command, target, values) {
  * Decide whether the dispatcher may invoke the handler. Business authorization is never satisfiable here.
  * @returns {Promise<{class: string, satisfiedBy: 'yes'|'prompt'|'dry-run'|null}|null>}
  */
-export async function enforceGate(command, parsed, io, interactive) {
+export async function enforceGate(command, parsed, io, interactive, signal = undefined) {
   const values = { ...parsed.args, ...parsed.options };
   const { gate, reason, target } = effectiveGate(command, values);
   if (gate === 'read') return null;
@@ -70,7 +71,8 @@ export async function enforceGate(command, parsed, io, interactive) {
   if (parsed.options.yes === true) return { class: gate, satisfiedBy: 'yes' };
   // Contract §3.2: consent is satisfied by --yes together with the explicit target, never by a bare prompt.
   if (gate === 'confirmation' && interactive && io.confirm) {
-    const accepted = await io.confirm(`Confirm: aee ${id}? Type yes: `);
+    const accepted = await io.confirm(`Confirm: aee ${id}? Type yes: `, { signal });
+    if (signal?.aborted) return { class: gate, satisfiedBy: null, interrupted: true };
     if (accepted) return { class: gate, satisfiedBy: 'prompt' };
     throw new CliError('refused', `aee ${id} was not confirmed; nothing changed`, { gate });
   }
@@ -83,7 +85,8 @@ export async function enforceGate(command, parsed, io, interactive) {
  * @param {string[]} argv
  * @param {{ registry: any, handlers: Record<string, any>, io: { stdout: (s: string) => void, stderr: (s: string) => void,
  *   stdinIsTTY?: boolean, stderrIsTTY?: boolean, confirm?: (q: string) => Promise<boolean> }, env?: Record<string, string|undefined>,
- *   cwd?: string, signal?: AbortSignal }} deps
+ *   cwd?: string, signal?: AbortSignal, onSignal?: (listener: (name: 'SIGINT'|'SIGTERM') => void) => () => void,
+ *   graceMs?: number, killMs?: number, exitOnUnresolved?: boolean, onSettled?: (outcome: { forceExit: boolean }) => void }} deps
  * @returns {Promise<number>} exit code
  */
 export async function runCli(argv, deps) {
@@ -94,9 +97,32 @@ export async function runCli(argv, deps) {
   const env = deps.env ?? {};
   let parsed = null;
   let commandId = null;
+  // Execution supervision (INT-09D2): one stop request (first signal or deadline) aborts context.signal;
+  // a second signal forces immediate child termination. Exactly one terminal result is emitted.
+  const graceMs = deps.graceMs ?? 2000;
+  const killMs = deps.killMs ?? 2000;
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const supervisor = createSupervisor({ graceMs, killMs, ...(deps.signalProcess ? { signalProcess: deps.signalProcess } : {}) });
+  let stop = null;
+  let forced = false;
+  let wakeForce = () => {};
+  const forcedPromise = new Promise(resolve => { wakeForce = resolve; });
+  const timers = [];
+  const requestStop = request => {
+    if (!stop) { stop = request; controller.abort(request); return; }
+    if (request.reason === 'signal' && !forced) { forced = true; supervisor.terminate({ force: true }); wakeForce(); }
+  };
+  const onExternalAbort = () => requestStop({ reason: 'signal', signal: deps.signal?.reason?.signal === 'SIGTERM' ? 'SIGTERM' : 'SIGINT' });
+  deps.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const unsubscribe = deps.onSignal?.(name => requestStop({ reason: 'signal', signal: name })) ?? (() => {});
+  let emitted = false;
+  let forceExit = false;
   const jsonRequested = (() => { const end = argv.indexOf('--'); return (end === -1 ? argv : argv.slice(0, end)).includes('--json'); })();
   const quietRequested = argv.slice(0, argv.indexOf('--') === -1 ? undefined : argv.indexOf('--')).some(a => a === '-q' || a === '--quiet');
   const emit = (result, render) => {
+    if (emitted) return exitCodeFor(normalizeResult(result).error);
+    emitted = true;
     const normalized = normalizeResult(result);
     const json = parsed?.globals.json ?? jsonRequested;
     const quiet = parsed?.globals.quiet ?? quietRequested;
@@ -138,23 +164,52 @@ export async function runCli(argv, deps) {
     const entry = Object.hasOwn(handlers, command.handler) ? handlers[command.handler] : null;
     if (!entry || typeof entry.run !== 'function') throw new CliError('failed', `no trusted handler for ${command.id}`);
     const root = parsed.options.root !== undefined ? await validateRoot(parsed.options.root) : null;
-    const gate = await enforceGate(command, parsed, io, interactive);
+    const stopError = (started, extra = {}) => new CliError('interrupted',
+      stop.reason === 'deadline' ? `deadline exceeded for aee ${command.path.join(' ')}` : `aee ${command.path.join(' ')} interrupted by ${stop.signal}`,
+      { reason: stop.reason, ...(stop.signal ? { signal: stop.signal } : {}), cancellation: { requested: true, executionStarted: started, ...extra } },
+      extra.termination === 'unresolved' ? [{ command: 'aee session status', reason: 'Execution state unresolved; reconcile before any retry' }] : []);
+    // Deadline: the earliest applicable deadline (contract §4.6); handlers that own their deadline
+    // (e.g. session wait) get a backstop one grace period later.
+    const { deadline } = resolveDeadline({ start: startedAt, cliTimeoutMs: parsed.options.timeout ?? null });
+    if (deadline !== null) {
+      const at = deadline + (entry.ownsDeadline ? graceMs : 0);
+      timers.push(setTimeout(() => requestStop({ reason: 'deadline' }), Math.max(0, at - Date.now())));
+    }
+    if (stop) throw stopError(false);
+    const gate = await enforceGate(command, parsed, io, interactive, controller.signal);
+    if (stop || gate?.interrupted) throw stopError(false);
     log(2, `resolved ${command.id} in ${directory}${gate ? ` (gate ${gate.class}${gate.satisfiedBy ? ` via ${gate.satisfiedBy}` : ''})` : ''}`);
     const request = Object.freeze({ arguments: Object.freeze({ ...parsed.args }), options: Object.freeze({ ...parsed.options }), passthrough: Object.freeze([...parsed.passthrough]) });
-    const signal = deps.signal ?? new AbortController().signal;
+    const signal = controller.signal;
     const context = Object.freeze({
       command: command.id, cwd: await realpath(directory), root, dryRun: parsed.options['dry-run'] === true, gate,
       output: Object.freeze({ json: g.json, quiet: g.quiet, verbosity: g.verbose, debug: g.debug, color: !g.json && !g.noColor && Boolean(io.stderrIsTTY) && env.NO_COLOR === undefined, interactive }),
-      timeoutMs: parsed.options.timeout ?? null, signal, log, registry,
+      timeoutMs: parsed.options.timeout ?? null, deadline, signal, log, registry,
+      // Register a spawned ChildProcess for bounded termination on cancellation ({ group } for detached groups).
+      track: (child, options) => supervisor.track(child, options),
     });
-    let result;
-    try {
-      result = await entry.run(request, context);
-    } catch (error) {
-      if (signal.aborted && signal.reason?.signal) throw new CliError('interrupted', `interrupted by ${signal.reason.signal}`, { reason: 'signal', signal: signal.reason.signal });
-      throw error;
+    const settled = Promise.resolve().then(() => entry.run(request, context)).then(value => ({ value }), error => ({ error }));
+    const aborted = new Promise(resolve => { if (signal.aborted) resolve(null); else signal.addEventListener('abort', () => resolve(null), { once: true }); });
+    const outcome = await Promise.race([settled, aborted]);
+    if (outcome && !stop) {
+      // Cleanup of children still tracked at completion; an unconfirmed group is reported, never guessed.
+      const cleanup = supervisor.size ? await supervisor.terminate() : { unresolved: 0 };
+      if (outcome.error) throw outcome.error;
+      const value = cleanup.unresolved && outcome.value && Array.isArray(outcome.value.warnings)
+        ? { ...outcome.value, warnings: [...outcome.value.warnings, `${cleanup.unresolved} tracked process(es) or group(s) not confirmed terminated; ownership could not be established, no signal sent`] }
+        : outcome.value;
+      return emit(value, entry.render);
     }
-    return emit(result, entry.render);
+    // Stop requested while the handler runs: request → acknowledge (bounded) → confirm termination.
+    const children = supervisor.terminate({ force: forced });
+    const sleep = ms => new Promise(resolve => { timers.push(setTimeout(resolve, ms)); });
+    const acknowledged = outcome ? true : await Promise.race([settled.then(() => true), sleep(graceMs).then(() => false), forcedPromise.then(() => false)]);
+    const childResult = await children;
+    const inProcess = acknowledged ? 'stopped' : deps.exitOnUnresolved ? 'terminated-by-exit' : 'unresolved';
+    forceExit = !acknowledged && Boolean(deps.exitOnUnresolved);
+    const termination = inProcess !== 'unresolved' && childResult.unresolved === 0 ? 'confirmed' : 'unresolved';
+    throw stopError(true, { acknowledged, inProcess, children: childResult, termination,
+      retry: termination === 'confirmed' ? 'reconcile recorded side effects before any retry' : 'blocked until reconciled' });
   } catch (error) {
     if (error instanceof CliError) {
       if (commandId === null && typeof error.commandId === 'string') commandId = error.commandId;
@@ -162,6 +217,12 @@ export async function runCli(argv, deps) {
     }
     if (parsed?.globals.debug && error?.stack) io.stderr(`${error.stack}\n`);
     return emit(fail('failed', error?.message ?? String(error)));
+  } finally {
+    for (const t of timers) clearTimeout(t);
+    deps.signal?.removeEventListener('abort', onExternalAbort);
+    unsubscribe();
+    supervisor.dispose();
+    deps.onSettled?.({ forceExit });
   }
 }
 

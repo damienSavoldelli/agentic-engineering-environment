@@ -278,6 +278,16 @@ JSON and sensitive-key redaction and for duplicate registry keys. It also adds
 read-only `status`, `doctor` and `permissions` diagnostics. Handler interruption
 enforcement remains INT-09D signal/deadline work.
 
+INT-09D2 (session lifecycle and execution reliability):
+
+- `session status|wait|recover|reconcile`;
+- deterministic SIGINT/SIGTERM and deadline supervision, with confirmed versus
+  unresolved termination;
+- the workflow deadline and cancellation contract for INT-09C.
+
+Still open: the journal reason `deadline` in the pinned orchestrator (C/D
+arbitration) and `session list`.
+
 ### INT-09C contract — Daily adoption & project integration
 
 - Owns: registry entries (including help text, examples, legacy aliases) and

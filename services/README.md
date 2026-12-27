@@ -54,3 +54,26 @@ How results are reported:
   a claim of maturity.
 - Permission results describe the configuration. They are not proof that a
   control is effective, and harness defaults that are not set are not evaluated.
+
+## Execution and session (INT-09D2)
+
+[execution](execution/index.mjs):
+
+- `resolveDeadline`: the earliest applicable deadline, never extended.
+- `createSupervisor`: bounded termination of tracked child processes. It is
+  idempotent, and termination is confirmed only by an observed exit. Process
+  groups are signalled only while owned: before the leader is reaped, or at its
+  exit checkpoint during an active termination. After that a group is never
+  signalled again; it is only probed. Signal delivery is injectable
+  (`signalProcess`) for deterministic tests.
+
+[session](session/index.mjs) is an adapter over the runner journal lifecycle
+(`orchestration/programmatic/src/session.js`, unchanged). It reports:
+
+- `known` (a recorded session exists or not);
+- `execution` (`none`, `active`, `completed`, `blocked`, `incomplete`,
+  `interrupted`, `unresolved`);
+- recorded local state and confirmed runtime state (lock owner liveness), as
+  separate fields.
+
+It never dispatches, retries or infers success.

@@ -409,3 +409,19 @@ and the legacy option inventory. Tests:
   [CLI README](../cli/README.md#output-redaction-int-09d1).
 - **Registry integrity.** Duplicate JSON object keys at any depth, and malformed
   JSON, fail registry loading (exit 4).
+
+### INT-09D2 additions
+
+- **Implemented.** `session status|wait|recover|reconcile`. `session list`
+  remains planned (experimental). Exit codes follow the legacy forms: `wait`
+  closed → 0, deadline with the session still active → 3 (`refused`), stopped in
+  another state → 1. `recover` and `reconcile` refusals → 3. `--stopped-confirmed`
+  and `--owner-attested` stay explicit owner attestations, never implied by `--yes`.
+- **Signals.** SIGINT/SIGTERM and the deadline follow §4.6: bounded acknowledge,
+  bounded termination of tracked children, a second signal forces termination,
+  exactly one result, and 130/143/3 with `interrupted`. Unconfirmed termination
+  is reported `unresolved` and blocks retry until reconciled. See
+  [execution supervision](../cli/README.md#execution-supervision-int-09d2).
+- **Deadlines.** The earliest deadline wins and is never extended. Recording the
+  journal reason `deadline` for `workflow run` needs an orchestrator change
+  (reserved for C/D arbitration).

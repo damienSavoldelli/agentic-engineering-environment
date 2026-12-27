@@ -6,6 +6,15 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09D2:
+  - canonical `session status|wait|recover|reconcile` over the existing runner
+    journal;
+  - supervised execution: bounded cancellation, termination of tracked children
+    confirmed by exit, a second signal forces termination, exactly one result,
+    130/143/3;
+  - earliest-wins deadline resolution;
+  - explicit `unresolved` termination that blocks retry until reconciled.
+
 - INT-09D1: consistent output redaction (structured envelope plus text patterns
   on every stdout and stderr path), duplicate-key rejection for the CLI registry,
   and read-only canonical `status`, `doctor` and

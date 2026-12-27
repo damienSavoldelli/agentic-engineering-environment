@@ -71,7 +71,7 @@ test('shipped registry is valid, deterministic and fully classified', () => {
   assert.equal(effectiveGate(REGISTRY.index.get('rules.restore'), { scope: 'global' }).gate, 'consent');
   // --experimental exists only on integration enable; implemented handlers are exactly help and version.
   assert.deepEqual(REGISTRY.commands.filter(c => c.optionSpecs.has('experimental')).map(c => c.id), ['integration.enable']);
-  assert.deepEqual(REGISTRY.commands.filter(c => c.availability === 'implemented').map(c => c.id).sort(), ['doctor', 'help', 'permissions.check', 'permissions.diff', 'permissions.explain', 'permissions.show', 'status', 'version']);
+  assert.deepEqual(REGISTRY.commands.filter(c => c.availability === 'implemented').map(c => c.id).sort(), ['doctor', 'help', 'permissions.check', 'permissions.diff', 'permissions.explain', 'permissions.show', 'session.reconcile', 'session.recover', 'session.status', 'session.wait', 'status', 'version']);
   const model = completionModel(REGISTRY);
   assert.ok(model.commands.every(c => !['mission', 'quota'].includes(c.path[0]) || !['hook', 'capture', 'statusline-hook'].includes(c.path.at(-1))));
 });
