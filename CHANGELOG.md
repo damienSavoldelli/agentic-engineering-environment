@@ -6,6 +6,14 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6B: canonical `project status|validate|init|rollback`, `harness list`,
+  `harness hook list|show|register|remove`, `rules list|show|validate|audit|backup|restore`,
+  `config show|get|validate|set` (`set` applies `retention.keep`), `integration
+  list|status|prepare|enable|disable`, `quota read|record|status`, `quota statusline
+  status|preview|enable|disable|decline|configure` and `budget show|validate|check`,
+  wired to the INT-09C services. Fixture-qualified. The lifecycle children are now
+  asynchronous and tracked, and prune runs only after a recorded apply.
+
 - INT-09C.1–C.5: [application services](core/services/README.md) for
   project, configuration, harness registration, rules, transactions and recovery,
   integrations, quota, budget, agents, workflows and missions. Fixture-qualified;

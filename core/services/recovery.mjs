@@ -394,9 +394,9 @@ export function planPrune({ directory }) {
 }
 
 /**
- * Prunes the planned snapshots. The "only after a recorded apply" precondition is NOT
- * enforced here (owner decision pending, cli-contract §9); it is refused while a lock
- * is held or a transaction is interrupted. Plan and journals are re-verified under the lock.
+ * Prunes the planned snapshots, only after a recorded apply: the newest journal must be
+ * a committed apply (owner decision, cli-contract §9). It is refused while a lock is held
+ * or a transaction is interrupted. Plan and journals are re-verified under the lock.
  * @param {{ directory: string, expected: string, confirmed?: boolean }} input
  */
 export function applyPrune({ directory, expected, confirmed = false }) {
@@ -412,6 +412,12 @@ export function applyPrune({ directory, expected, confirmed = false }) {
   const pruned = [];
   try {
     if (interruptedTransactions(home).length) return { ...plan, ...refused('interrupted-transaction', 'Interrupted transaction requires owner recovery') };
+    // Owner decision (C.6A): prune only after a recorded apply, enforced here. The newest
+    // journal must be a committed apply; a rolled-back, incomplete or recovery journal refuses.
+    const newest = /** @type {any[]} */ (listSnapshots({ directory: base }).snapshots).at(-1);
+    if (!newest || newest.state !== 'committed' || newest.meta?.recoveryOf) {
+      return { ...plan, ...refused('apply-not-recorded', 'Pruning runs only after a recorded, committed apply') };
+    }
     const again = planPrune({ directory: base });
     if (again.precondition !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Snapshots changed since the plan; re-plan') };
     for (const id of /** @type {string[]} */ (plan.prune)) { removeOwnDirectory(home, `${JOURNALS}/${id}`); pruned.push(id); }

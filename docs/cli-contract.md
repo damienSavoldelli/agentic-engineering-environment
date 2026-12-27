@@ -431,82 +431,88 @@ and the legacy option inventory. Tests:
   journal reason `deadline` for `workflow run` needs an orchestrator change
   (reserved for C/D arbitration).
 
-## 9. INT-09C reconciliation (C.6A)
+## 9. INT-09C reconciliation (C.6A, C.6B)
 
-INT-09C.1–C.5 application services are implemented in
-[`core/services/`](../core/services/README.md) and qualified on fixtures only. Their
-canonical commands stay `planned` until wired in INT-09C.6B–E. The
+INT-09C.1–C.5 application services are in [`core/services/`](../core/services/README.md)
+and are qualified on fixtures only. INT-09C.6B wires the project, harness, config,
+rules, integration, quota and budget commands through
+[`services/adoption/`](../services/README.md) into the trusted handler table. The
 [command-to-service mapping](../core/services/README.md#command-to-service-mapping-c6)
-lists each INT-09C registry command, its service and the gaps that remain.
+lists each INT-09C registry command, its wiring status and the gaps that remain. Agent,
+workflow and mission commands are wired in C.6C.
 
-- **Rules restore.** The owner decision in §6 applies. The `rules restore` registry
-  summary states it.
-- **Snapshots, rollback and recovery.** Services exist for:
-  - snapshot listing, rollback by transaction id and interrupted-transaction recovery;
-  - pin and unpin;
-  - retention: default five, 1–100, kept in `.aee/retention.json` because the rc.1
-    `config.json` schema is exact;
-  - prune.
+Owner decisions:
 
-  Gates required by the services:
-  - rollback and recovery: `consent` when a target is under `.claude/`, otherwise
-    `confirmation` (recovery `accept`, or a revert with nothing to restore, is always
-    `confirmation`);
-  - pin, retention and prune: `confirmation`;
-  - unpin: `consent` (ROADMAP retention reservation).
+1. **`quota statusline configure`** (option A): the explicit target (`--root` or
+   `--claude-dir`) and `--yes` satisfy the registry `consent` gate before the existing
+   TTY-only Python `claude-quota --interactive` menu opens. The menu's own prompts only
+   confirm further, and §8 is unchanged. Without a TTY the command is refused (exit 3).
+   Under `--json` the parser rejects it as a usage error (exit 2).
+2. **Prune preconditions** are enforced in the service, not only by CLI handlers.
+   `applyPrune` refuses unless the newest journal is a committed apply (a committed
+   rollback journal counts; a recovery record does not), refuses while a lock is held or a transaction is interrupted, and
+   keeps pinned, incomplete and evidence snapshots.
+3. **Retention** is read and set through `aee config` (`config get|set retention.keep`).
+   Its storage stays `.aee/retention.json`; the default is five and the range 1–100.
+   Setting it uses the `confirmation` gate of `config set`.
+4. **Canonical forms for snapshots, rollback, recovery, pin, unpin and prune** must stay
+   consistent with ADR 0005 and the existing registry. No registry entries exist for
+   them, so they remain unwired. `project rollback` maps to the rc.1 whole-sidecar
+   rollback. The services require:
+   - rollback and recovery: `consent` when a target is under `.claude/`, otherwise
+     `confirmation`; recovery `accept`, or a revert with nothing to restore, is always
+     `confirmation`;
+   - pin: `confirmation`;
+   - unpin: `consent`.
+5. **Single-key configuration rollback** remains outstanding [T].
+6. **Rules restore** keeps the §6 contract: a confirmed exact plan bound to current and
+   snapshot fingerprints, a recoverable backup of current content, and refusal if
+   either changes after planning.
+7. **Business authorization.** No CLI input satisfies an `authorization` gate.
+   `mission override` always exits 3 (§8); owners use
+   `orchestration/native/mission.mjs override`.
 
-  [U] Their canonical command forms are not in the registry and need owner
-  arbitration before wiring: `rollback --to ID`, snapshot listing, `recover`, `pin`,
-  `unpin`, `prune`, and whether retention is set through `aee config`. Until then,
-  `project rollback` maps only to the rc.1 whole-sidecar rollback.
-- **Prune precondition.** [U] "Prune only after a recorded apply" is not enforced by
-  the prune service today. It refuses only while a lock is held or a transaction is
-  interrupted. Recommended enforcement layer: the service, so that every adapter
-  inherits it. The exact precondition is an owner decision. Prune stays unwired until
-  then.
-- **Single-key configuration rollback.** [T] Outstanding. Configuration rollback is
-  the rc.1 whole-sidecar rollback.
-- **`quota statusline configure`.** Owner decision, option A: a TTY-only canonical
-  command that delegates to the existing Python `claude-quota --interactive` menu.
-  - It keeps an explicit target (`--root` or `--claude-dir`) and native permissions.
-  - Without a TTY it is refused (exit 3).
-  - Under `--json` the parser rejects it as a usage error (exit 2).
+Other reconciled rules:
 
-  [U] **How consent is satisfied remains an owner decision**, and it is not implemented
-  until settled. §8 allows a TTY prompt to satisfy only `confirmation`, while the
-  legacy menu asks for a typed `yes` and records `decline` without one. The options:
-  - **(a)** require `--yes` with the explicit target before the menu opens, so the
-    menu's prompts only confirm further;
-  - **(b)** explicitly exempt the menu from the §8 TTY rule for these actions.
-
-  Recommended: (a), which keeps §8 unchanged.
-- **Authorization.** `mission override` always exits 3 (§8). Owners use
-  `orchestration/native/mission.mjs override`.
-- **Engines.** The `workflow run` handler passes the `programmatic` engine
+- **Engines.** The `workflow run` handler (C.6C) passes the `programmatic` engine
   explicitly. Effect is experimental and not reachable through the CLI. Paseo is
-  disabled and fail-closed.
+  disabled and fail-closed (`integration enable paseo` is `refused`).
 - **Trusted in-process inputs.** `adapters`, `activity`, `sdkRoot` and
-  `ownerAuthorized` are never populated from CLI input.
+  `ownerAuthorized` are never populated from CLI input. `confirmed` and `consent` are
+  derived only from the dispatcher's gate result.
+- **`config set`.** Only `retention.keep` is applied. Other keys return their validated
+  plan with `--dry-run`; without it they exit 5, because the apply step is outstanding.
+- **Quota.** Observations that are `missing` or `unavailable` exit 5. They stay
+  distinct from invalid input (2), execution failure (1) and admission refusal
+  (`budget check`, 3). Percentages are never converted into tokens or money.
 - **INT-09D2 restrictions for C wiring.**
-  - Forward `context.signal`.
-  - Select the deadline with `resolveDeadline`: the earliest wins and it is never
-    extended.
+  - Forward `context.signal` to services.
+  - Bound child timeouts by `context.deadline`, which the dispatcher resolves with
+    `resolveDeadline` (earliest wins, never extended).
   - Track processes only within qualified ownership boundaries. C never uses
-    `track(child, {group: true})`, because the residual process-group ownership race
-    is unresolved (owner restriction, INT-09C.6A). This supersedes, for INT-09C, step 3
-    of the [workflow deadline and cancellation contract](../cli/README.md) (`{group: true}`
-    for detached children) until a corrected termination contract is accepted. C
-    services spawn non-detached child processes (`execFile`/`execFileSync` with
-    timeouts): the Python lifecycle (`scripts/aee.py` install, update and rollback), budget
-    snapshot commands, and the quota snapshot command `quota-snapshot.mjs codex`, which
-    starts the Codex app-server. CLI wiring must track these directly spawned children
-    within D2-R1's qualified ownership boundaries, without `group: true`. The native
+    process-group tracking: the residual ownership race is unresolved (owner
+    restriction). This supersedes, for INT-09C, step 3 of the
+    [workflow deadline and cancellation contract](../cli/README.md) until a corrected
+    termination contract is accepted.
+  - The C.6B services spawn non-detached child processes asynchronously, each with its
+    existing timeout:
+    - the Python lifecycle (`scripts/aee.py` install, update and rollback);
+    - the quota snapshot command `quota-snapshot.mjs codex`, which starts the Codex
+      app-server;
+    - the legacy `claude-quota` status line service.
+
+    The handlers register each such child with `context.track(child)`. Budget snapshot
+    commands run inside the mission helper and the workflow runner. They are not yet
+    tracked by the CLI; that wiring is C.6C, and `budget check` spawns nothing. The native
     adapters' detached harness processes stay under the runner's own termination.
-    Termination of any descendant, including the Codex app-server, stays `unresolved`
-    unless effective termination is established, and it is never claimed as cleaned up.
+  - On an interrupted `quota read --harness codex`, the envelope's `termination` covers
+    the tracked acquisition child only (INT-09D2-R1 definition). The Codex app-server it
+    started is stopped by `quota-snapshot.mjs` itself and is not independently observed
+    by the CLI; disclosing that in the interrupt envelope needs D support.
+  - Termination of any descendant, including the Codex app-server, stays `unresolved`
+    unless effective termination is established, and is never claimed as cleaned up.
     An orphan-group warning is not evidence of successful cleanup.
-  - An orphan-group warning is not evidence of cleanup.
   - Uncertain execution is reconciled before any resume; `resumeWorkflow` refuses
     unreconciled plan executions.
-  - The journal reason `deadline` still needs the coordinated orchestrator change
-    noted in §8. The orchestrator is unchanged.
+  - The journal reason `deadline` still needs the coordinated orchestrator change noted
+    in §8 (C.6C dependency). The orchestrator is unchanged.

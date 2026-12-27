@@ -1,0 +1,376 @@
+// @ts-check
+// INT-09C.6B CLI adapters for the daily-adoption domains (project, harness, config,
+// rules, integration, quota, budget). They translate a dispatcher request into one
+// C service call and its result into `ok`/`fail` (cli/result.mjs). Gates are enforced
+// by the dispatcher before a handler runs: `confirmed`/`consent` are derived only from
+// `context.gate.satisfiedBy`, never from user options. Trusted in-process service
+// inputs (adapters, activity, sdkRoot, ownerAuthorized) are never set here. Children are
+// tracked with `context.track(child)` only, never in process-group mode.
+import { execFile, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fail, ok } from '../../cli/result.mjs';
+import { boundedTimeout } from '../../core/services/child.mjs';
+import { CONFIG_KEYS, inspectInstallation, validateConfig } from '../../core/services/installation.mjs';
+import { discoverProject, planConfigChange, planProjectRegistration, resolveConfiguration, HOOK_ID } from '../../core/services/project.mjs';
+import { registerProject } from '../../core/services/project-apply.mjs';
+import { HARNESS_CAPABILITIES, applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
+import { applyRuleRestore, auditRules, backupRules, listRules, planRuleRestore, showRule, validateRules } from '../../core/services/rules.mjs';
+import { applyIntegrationChange, applyProjectRollback, listIntegrations, planIntegrationChange, planProjectRollback } from '../../core/services/integration.mjs';
+import { listSnapshots, setRetention } from '../../core/services/recovery.mjs';
+import { quotaStatus, readClaudeQuota, readCodexQuota, validateManualObservation } from '../../core/services/quota.mjs';
+import { checkBudget, showBudget, validateBudget } from '../../core/services/budget.mjs';
+
+const KIT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const LIFECYCLE = path.join(KIT_ROOT, 'scripts/aee.py');
+
+/** Service error codes mapped to CLI error classes (contract §4.3). */
+const CONFLICT = new Set(['collision', 'drifted', 'drift', 'managed-drift', 'stale-plan', 'snapshot-modified', 'snapshot-invalid', 'version-skew',
+  'duplicate', 'invalid', 'ledger-invalid', 'ledger-unknown-entry', 'config-drift', 'manifest-shape', 'manifest-json', 'manifest-entry', 'manifest-hash',
+  'unmanaged', 'collision-unmanaged', 'symlink', 'unsafe-path', 'journal-invalid', 'config-json', 'config-keys', 'config-schema', 'settings-invalid']);
+const UNAVAILABLE = new Set(['not-installed', 'directory-missing', 'no-history', 'missing', 'journal-missing', 'config-unavailable']);
+const USAGE = new Set(['unknown-entry', 'ids-required', 'entries-required', 'section-invalid', 'content-invalid', 'source-invalid', 'snapshot-invalid-id',
+  'phase-invalid', 'path-invalid', 'retention-invalid', 'config-key', 'config-value', 'changes-empty', 'operation-unsupported', 'integration-unsupported',
+  'replace-invalid', 'option-invalid', 'manual-invalid', 'manual-time', 'codex-bin-invalid', 'claude-dir-invalid', 'max-age-invalid', 'source-ambiguous', 'json-invalid']);
+
+/**
+ * Envelope data: service fields first, then `kind`/`version`; a service `version` (for
+ * example the installed AEE version) is kept as `installedVersion`.
+ * @param {string} kind @param {any} result
+ */
+function envelopeData(kind, result) {
+  const { version, ...rest } = result ?? {};
+  return { ...rest, ...(version !== undefined ? { installedVersion: version } : {}), kind, version: 1 };
+}
+
+/**
+ * Maps a structured service result to a CLI result.
+ * @param {string} kind @param {any} result @param {string[]} [okStatuses]
+ */
+function respond(kind, result, okStatuses = ['ok', 'valid', 'ready', 'unchanged', 'applied', 'registered', 'rolled-back', 'restored', 'created', 'updated', 'present', 'admissible', 'fresh', 'stale']) {
+  const data = envelopeData(kind, result);
+  if (okStatuses.includes(result.status)) return ok(data, result.warnings?.length ? { warnings: result.warnings.map(w => w.message ?? String(w)) } : {});
+  const first = (result.errors ?? [])[0] ?? { code: result.status, message: `status ${result.status}` };
+  const code = USAGE.has(first.code) ? 'usage' : CONFLICT.has(first.code) ? 'conflict' : UNAVAILABLE.has(first.code) ? 'unavailable'
+    : result.status === 'failed' ? 'failed' : result.status === 'invalid' ? 'conflict' : 'refused';
+  return fail(code, first.message ?? String(first.code), { code: first.code }, [], [], data);
+}
+
+/** Gate evidence from the dispatcher only. @param {any} context */
+const gateSatisfied = context => context.gate?.satisfiedBy === 'yes' || context.gate?.satisfiedBy === 'prompt';
+/** @param {any} context */
+const exec = (context, fallbackMs) => ({ signal: context.signal, onSpawn: child => context.track(child), timeoutMs: boundedTimeout(context.deadline, fallbackMs) });
+/** @param {string} cwd @param {string} file */
+const resolveFile = (cwd, file) => path.resolve(cwd, file);
+/** Single explicit harness from a repeatable option. @param {any} request */
+const oneHarness = request => (Array.isArray(request.options.harness) ? (request.options.harness.length === 1 ? request.options.harness[0] : null) : request.options.harness ?? null);
+const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
+
+/** Unsupported option for this canonical form: exit 5 with the legacy form as next. @param {string} what @param {string} legacy */
+const unsupported = (what, legacy) => fail('unavailable', `${what} is not supported by this canonical command in this version; nothing was executed`, {},
+  [{ command: `aee ${legacy}`, reason: 'Existing legacy form (compatibility facade)' }]);
+
+/** Hook entry names accepted on the command line. @param {string} entry */
+const hookId = entry => (entry === 'mission-admission' || entry === HOOK_ID ? HOOK_ID : entry);
+
+/** Parses a `config set` value: JSON literal when valid (true/false/numbers), else the raw string. @param {string} raw */
+function parseValue(raw) {
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+/**
+ * Runs one legacy `claude-quota` action as an asynchronous, tracked child (existing
+ * Python status line service). Returns its JSON output or a failure.
+ * @param {any} context @param {string[]} args @param {boolean} [inherit]
+ */
+function legacyQuota(context, args, inherit = false) {
+  return new Promise(resolve => {
+    if (context.signal.aborted) return resolve({ error: fail('interrupted', 'cancelled before start') });
+    if (inherit) {
+      const child = spawn('python3', [LIFECYCLE, 'claude-quota', ...args], { cwd: context.cwd, stdio: 'inherit', shell: false });
+      context.track(child);
+      child.on('error', () => resolve({ error: fail('unavailable', 'python3 is required for the status line menu') }));
+      child.on('exit', code => resolve(code === 0 ? { output: null } : { error: fail('failed', `status line menu exited ${code}`) }));
+      return;
+    }
+    const child = execFile('python3', [LIFECYCLE, 'claude-quota', ...args], { cwd: context.cwd, timeout: boundedTimeout(context.deadline, 60000), encoding: 'utf8', shell: false, maxBuffer: 1 << 20 },
+      (error, stdout, stderr) => {
+        if (error) {
+          const line = String(stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || 'status line service failed';
+          return resolve({ error: fail(/consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed', line) });
+        }
+        try { resolve({ output: JSON.parse(stdout) }); } catch { resolve({ error: fail('failed', 'unexpected status line service output') }); }
+      });
+    context.track(child);
+  });
+}
+
+/**
+ * @param {{ home: string, env: Record<string, string|undefined> }} deps explicit, allowlisted inputs
+ */
+export function createDailyHandlers({ home, env }) {
+  const claudeDir = () => env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  /** Claude configuration root for status line commands: --root/--claude-dir, else the default. @param {any} context */
+  const statuslineRoot = context => (context.root ? (context.root.real ?? context.root.path) : claudeDir());
+  const statuslineArgs = (request, context, action) => [action, '--claude-dir', statuslineRoot(context),
+    ...(request.options.node ? ['--node', request.options.node] : []),
+    ...(request.options['replace-existing'] && ['preview', 'enable'].includes(action) ? ['--replace-existing'] : []),
+    ...(request.options['max-age-seconds'] && action === 'status' ? ['--max-age-seconds', String(request.options['max-age-seconds'])] : [])];
+  const claudeOnly = request => { const h = oneHarness(request); return h === null || h === 'claude-code' ? null : fail('refused', 'The quota status line exists for Claude Code only'); };
+  /** Scope/root resolution shared by rules and hook commands. @param {any} request @param {any} context */
+  const projectScope = (request, context) => {
+    const scope = request.options.scope ?? 'project';
+    if (scope === 'global' || context.root) return { error: fail('refused', 'Global scope is not supported for this command in this version (project and local only)', { code: 'scope-unsupported' }) };
+    return { scope };
+  };
+
+  /** @type {Record<string, { run: Function, render?: Function, ownsDeadline?: boolean }>} */
+  const table = {
+    'project.status': { run: (_r, c) => ok(envelopeData('aee.project.status', discoverProject({ directory: c.cwd }))), render: renderJson },
+    'project.validate': {
+      run: (_r, c) => {
+        const i = inspectInstallation(path.join(c.cwd, '.aee'));
+        if (i.status === 'installed' && !i.drifted.length) return ok(envelopeData('aee.project.validate', i));
+        const code = i.status === 'absent' ? 'not-installed' : i.drifted.length ? 'managed-drift' : (i.errors[0]?.code ?? 'invalid');
+        return respond('aee.project.validate', { ...i, status: 'invalid', errors: [{ code, message: i.errors[0]?.message ?? (i.drifted.length ? 'Managed files changed: ' + i.drifted.join(', ') : 'No AEE installation') }] });
+      },
+      render: renderJson,
+    },
+    'project.init': {
+      run: async (request, context) => {
+        if (request.options.config || request.options['migrate-from']) return unsupported('--config/--migrate-from', 'install --project DIR --config FILE');
+        const plan = planProjectRegistration({ directory: context.cwd });
+        if (!context.dryRun && plan.status === 'registered') return respond('aee.project.init', { ...plan, status: 'unchanged' });
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.project.init', { ...plan, dryRun: context.dryRun }, ['ready', 'registered']);
+        return respond('aee.project.init', await registerProject({ directory: context.cwd, expected: plan.precondition, confirmed: gateSatisfied(context), ...exec(context, 60000) }));
+      },
+      render: renderJson,
+    },
+    'project.rollback': {
+      run: async (_r, context) => {
+        const plan = await planProjectRollback({ directory: context.cwd, ...exec(context, 60000) });
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.project.rollback', { ...plan, dryRun: context.dryRun });
+        return respond('aee.project.rollback', await applyProjectRollback({ directory: context.cwd, expected: plan.precondition, confirmed: gateSatisfied(context), ...exec(context, 60000) }));
+      },
+      render: renderJson,
+    },
+    'harness.list': { run: (_r, c) => ok({ kind: 'aee.harness.list', version: 1, capabilities: HARNESS_CAPABILITIES, ...listHarnesses({ directory: c.cwd }) }), render: renderJson },
+    'harness.hook.list': {
+      run: (request, context) => {
+        const s = projectScope(request, context);
+        if (s.error) return s.error;
+        const listed = listHarnesses({ directory: context.cwd });
+        const harness = oneHarness(request);
+        return ok({ kind: 'aee.harness.hook.list', version: 1, scope: s.scope, harnesses: listed.harnesses.filter(h => !harness || h.harness === harness)
+          .map(h => ({ harness: h.harness, supported: h.supported, limitations: h.limitations, hooks: h.entries.filter(e => e.kind === 'hook') })), diagnostics: listed.diagnostics });
+      },
+      render: renderJson,
+    },
+    'harness.hook.show': {
+      run: (request, context) => {
+        const s = projectScope(request, context);
+        if (s.error) return s.error;
+        const id = hookId(request.arguments.entry);
+        const entry = listHarnesses({ directory: context.cwd }).harnesses.flatMap(h => h.entries).find(e => e.id === id && e.kind === 'hook');
+        return entry ? ok({ kind: 'aee.harness.hook.show', version: 1, entry }) : fail('usage', `Unknown hook entry; supported: mission-admission`);
+      },
+      render: renderJson,
+    },
+  };
+
+  for (const operation of ['register', 'remove']) {
+    table[`harness.hook.${operation}`] = {
+      run: (request, context) => {
+        const s = projectScope(request, context);
+        if (s.error) return s.error;
+        const input = { directory: context.cwd, harness: oneHarness(request) ?? '', scope: s.scope, operation, ids: [hookId(request.arguments.entry)] };
+        const plan = planHarnessChange(/** @type {any} */ (input));
+        if (context.dryRun || plan.status !== 'ready') return respond(`aee.harness.hook.${operation}`, { ...plan, dryRun: context.dryRun });
+        const consent = gateSatisfied(context) ? { harness: input.harness, scope: input.scope } : undefined;
+        return respond(`aee.harness.hook.${operation}`, applyHarnessChange(/** @type {any} */ ({ ...input, expected: plan.precondition, consent })));
+      },
+      render: renderJson,
+    };
+  }
+
+  Object.assign(table, {
+    'rules.list': {
+      run: (request, context) => {
+        const harness = oneHarness(request);
+        if (context.root && !harness) return fail('usage', '--root reads one harness root; pass exactly one --harness');
+        const roots = context.root ? [{ harness, root: context.root.real ?? context.root.path }] : [];
+        const listed = listRules({ directory: context.cwd, harnessRoots: /** @type {any} */ (roots) });
+        const scope = request.options.scope;
+        return respond('aee.rules.list', { ...listed, sources: listed.sources.filter(x => (!scope || scope === 'effective' || x.scope === scope) && (!harness || x.harness === harness)) });
+      },
+      render: renderJson,
+    },
+    'rules.show': { run: (request, context) => respond('aee.rules.show', showRule({ directory: context.cwd, id: request.arguments.source })), render: renderJson },
+    'rules.validate': { run: (_r, c) => respond('aee.rules.validate', validateRules({ directory: c.cwd }), ['ok']), render: renderJson },
+    'rules.audit': { run: (_r, c) => respond('aee.rules.audit', auditRules({ directory: c.cwd }), ['ok', 'fail']), render: renderJson },
+    'rules.backup': {
+      run: (request, context) => {
+        const s = projectScope(request, context);
+        if (s.error) return s.error;
+        // A snapshot always covers the project and local sources together.
+        if (s.scope !== 'project') return fail('usage', 'rules backup snapshots project and local sources together; use --scope project');
+        if (context.dryRun) return ok({ kind: 'aee.rules.backup', version: 1, dryRun: true, sources: listRules({ directory: context.cwd }).sources.map(x => ({ id: x.id, path: x.path, status: x.status })) });
+        return respond('aee.rules.backup', backupRules({ directory: context.cwd }));
+      },
+      render: renderJson,
+    },
+    'rules.restore': {
+      run: (request, context) => {
+        const s = projectScope(request, context);
+        if (s.error) return s.error;
+        const plan = planRuleRestore({ directory: context.cwd, snapshot: request.arguments.snapshot });
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.rules.restore', { ...plan, dryRun: context.dryRun });
+        return respond('aee.rules.restore', applyRuleRestore({ directory: context.cwd, snapshot: request.arguments.snapshot, expected: plan.precondition, confirmed: gateSatisfied(context) }));
+      },
+      render: renderJson,
+    },
+    'config.show': {
+      run: (_r, context) => {
+        const resolved = resolveConfiguration({ directory: context.cwd });
+        const snapshots = listSnapshots({ directory: context.cwd });
+        return respond('aee.config.show', { ...resolved, retention: /** @type {any} */ (snapshots).retention ?? null }, ['ok', 'drifted']);
+      },
+      render: renderJson,
+    },
+    'config.get': {
+      run: (request, context) => {
+        const key = request.arguments.key;
+        if (key === 'retention.keep') {
+          const r = /** @type {any} */ (listSnapshots({ directory: context.cwd }));
+          if (!r.retention) return respond('aee.config.get', { status: 'invalid', errors: r.errors?.length ? r.errors : [{ code: 'not-installed', message: 'No installed project' }] });
+          return ok({ kind: 'aee.config.get', version: 1, key, value: r.retention.keep, source: r.retention.configured ? 'retention.json' : 'default' });
+        }
+        if (!CONFIG_KEYS.includes(key) || key === 'schemaVersion') return fail('usage', `Unknown configuration key: ${key}`);
+        const resolved = resolveConfiguration({ directory: context.cwd });
+        if (!resolved.effective) return respond('aee.config.get', resolved);
+        return ok({ kind: 'aee.config.get', version: 1, key, ...resolved.effective[key] });
+      },
+      render: data => `${JSON.stringify(data.value)}\n`,
+    },
+    'config.validate': {
+      run: (_r, context) => {
+        const i = inspectInstallation(path.join(context.cwd, '.aee'));
+        if (i.status !== 'installed') return respond('aee.config.validate', { status: 'invalid', errors: i.errors.length ? i.errors : [{ code: 'not-installed', message: 'No installed project' }] });
+        const errors = [...validateConfig(i.config), ...(i.drifted.includes('config.json') ? [{ code: 'config-drift', message: 'config.json differs from its managed hash' }] : [])];
+        return respond('aee.config.validate', { status: errors.length ? 'invalid' : 'valid', errors });
+      },
+      render: renderJson,
+    },
+    'config.set': {
+      run: (request, context) => {
+        const { key, value } = request.arguments;
+        if (key === 'retention.keep') {
+          const keep = Number(value);
+          if (!Number.isInteger(keep) || keep < 1 || keep > 100) return fail('usage', 'retention.keep must be an integer from 1 to 100');
+          if (context.dryRun) {
+            const r = /** @type {any} */ (listSnapshots({ directory: context.cwd }));
+            return ok({ kind: 'aee.config.set', version: 1, dryRun: true, key, before: r.retention?.keep ?? null, after: keep });
+          }
+          return respond('aee.config.set', setRetention({ directory: context.cwd, keep, confirmed: gateSatisfied(context) }));
+        }
+        const plan = planConfigChange({ directory: context.cwd, changes: { [key]: parseValue(value) } });
+        if (context.dryRun || plan.status !== 'ready') return respond('aee.config.set', { ...plan, dryRun: context.dryRun });
+        return unsupported('Applying this configuration key', 'update --project DIR --config FILE');
+      },
+      render: renderJson,
+    },
+    'integration.list': { run: (_r, c) => respond('aee.integration.list', listIntegrations({ directory: c.cwd }), ['ok', 'absent', 'uninstalled']), render: renderJson },
+    'integration.status': { run: (_r, c) => respond('aee.integration.status', listIntegrations({ directory: c.cwd }), ['ok', 'absent', 'uninstalled']), render: renderJson },
+  });
+
+  for (const operation of ['prepare', 'enable', 'disable']) {
+    table[`integration.${operation}`] = {
+      run: async (request, context) => {
+        const input = { directory: context.cwd, operation, name: request.arguments[operation === 'prepare' ? 'selection' : 'name'], experimental: request.options.experimental === true };
+        const plan = planIntegrationChange(input);
+        if (context.dryRun || plan.status !== 'ready') return respond(`aee.integration.${operation}`, { ...plan, dryRun: context.dryRun });
+        return respond(`aee.integration.${operation}`, await applyIntegrationChange({ ...input, expected: plan.precondition, confirmed: gateSatisfied(context), ...exec(context, 60000) }));
+      },
+      render: renderJson,
+    };
+  }
+
+  Object.assign(table, {
+    'quota.status': { run: () => ok(envelopeData('aee.quota.status', quotaStatus({ claudeDir: claudeDir() }))), render: renderJson },
+    'quota.read': {
+      run: async (request, context) => {
+        if (request.options['prefer-manual']) return unsupported('--prefer-manual', 'quota prefer-manual --file FILE -- codex|claude');
+        const harness = oneHarness(request) ?? 'claude-code';
+        let r;
+        if (harness === 'codex') {
+          const bin = request.options['codex-bin'];
+          if (!bin) return fail('usage', 'quota read --harness codex requires an explicit absolute --codex-bin');
+          r = await readCodexQuota({ codexBin: bin, timeoutMs: boundedTimeout(context.deadline, 30000), onSpawn: child => context.track(child) });
+        } else {
+          const store = request.options.store ? resolveFile(context.cwd, request.options.store) : undefined;
+          r = readClaudeQuota({ ...(store ? { store } : { claudeDir: claudeDir() }), ...(request.options['max-age-seconds'] ? { maxAgeSeconds: request.options['max-age-seconds'] } : {}) });
+        }
+        // Observations that are missing or unavailable are not errors of the command input.
+        if (['fresh', 'stale'].includes(r.status)) return ok(envelopeData('aee.quota.read', r));
+        if (r.status === 'missing' || r.status === 'unavailable') return fail('unavailable', r.errors?.[0]?.message ?? 'No quota observation available', { code: r.status }, [], [], envelopeData('aee.quota.read', r));
+        return respond('aee.quota.read', r);
+      },
+      render: renderJson,
+    },
+    'quota.record': {
+      run: (request, context) => {
+        if (!request.options.file) return fail('usage', 'quota record requires --file FILE');
+        let value;
+        try { value = JSON.parse(readFileSync(resolveFile(context.cwd, request.options.file), 'utf8')); } catch { return fail('usage', 'Manual observation file is unreadable or not JSON'); }
+        return respond('aee.quota.record', validateManualObservation({ value }));
+      },
+      render: renderJson,
+    },
+    'budget.show': { run: (r, c) => (r.options.budget ? respond('aee.budget.show', showBudget({ file: resolveFile(c.cwd, r.options.budget) })) : fail('usage', 'budget show requires --budget FILE')), render: renderJson },
+    'budget.validate': { run: (r, c) => (r.options.budget ? respond('aee.budget.validate', validateBudget({ file: resolveFile(c.cwd, r.options.budget) })) : fail('usage', 'budget validate requires --budget FILE')), render: renderJson },
+    'budget.check': {
+      run: (request, context) => {
+        if (!request.options.budget || !request.options.phase) return fail('usage', 'budget check requires --budget FILE and --phase PHASE');
+        const r = checkBudget({ phase: request.options.phase, budgetFile: resolveFile(context.cwd, request.options.budget), claudeDir: claudeDir(), directory: context.cwd });
+        if (r.status === 'refused') return fail('refused', 'Dry admission check does not admit this phase', { code: 'budget-refused', reasons: r.decision.reasons }, [], [], envelopeData('aee.budget.check', r));
+        return respond('aee.budget.check', r);
+      },
+      render: renderJson,
+    },
+  });
+
+  for (const action of ['status', 'preview', 'enable', 'disable', 'decline']) {
+    table[`quota.statusline.${action}`] = {
+      run: async (request, context) => {
+        const wrong = claudeOnly(request);
+        if (wrong) return wrong;
+        // Dry run never writes: enable → the legacy preview; disable/decline → status.
+        const effective = context.dryRun ? (action === 'enable' ? 'preview' : action === 'preview' ? 'preview' : 'status') : action;
+        const args = [...statuslineArgs(request, context, effective), ...(['enable', 'disable', 'decline'].includes(effective) && gateSatisfied(context) ? ['--yes'] : [])];
+        const r = await legacyQuota(context, args);
+        return r.error ?? ok({ kind: `aee.quota.statusline.${action}`, version: 1, dryRun: context.dryRun, result: r.output });
+      },
+      render: renderJson,
+    };
+  }
+  table['quota.statusline.configure'] = {
+    // Owner decision (option A): explicit target and --yes (consent gate, enforced by the
+    // dispatcher) before the existing TTY-only Python menu opens.
+    run: async (request, context) => {
+      const wrong = claudeOnly(request);
+      if (wrong) return wrong;
+      // Dry run: the read-only status the menu would start from; nothing opens or writes.
+      if (context.dryRun) {
+        const r = await legacyQuota(context, statuslineArgs(request, context, 'status'));
+        return r.error ?? ok({ kind: 'aee.quota.statusline.configure', version: 1, dryRun: true, result: r.output });
+      }
+      if (!context.output.interactive) return fail('refused', 'quota statusline configure requires an interactive terminal', { code: 'tty-required' });
+      if (context.gate?.satisfiedBy !== 'yes') return fail('refused', 'quota statusline configure requires --yes with an explicit target', { code: 'consent-required' });
+      const r = await legacyQuota(context, ['--interactive', '--claude-dir', statuslineRoot(context), ...(request.options.node ? ['--node', request.options.node] : []),
+        ...(request.options['replace-existing'] ? ['--replace-existing'] : [])], true);
+      return r.error ?? ok({ kind: 'aee.quota.statusline.configure', version: 1, completed: true });
+    },
+  };
+  return table;
+}

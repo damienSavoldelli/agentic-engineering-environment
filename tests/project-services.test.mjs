@@ -167,28 +167,28 @@ test('projects below a symlinked ancestor keep rc.1 semantics (Python parity)', 
   assert.equal(readOnly(() => inspectInstallation(join(empty, '.aee'))).status, 'unmanaged');
 });
 
-test('unmanaged .aee is a collision: registration refused even when confirmed (C1-03, C1-04)', () => {
+test('unmanaged .aee is a collision: registration refused even when confirmed (C1-03, C1-04)', async () => {
   const project = fresh();
   write(project, '.aee/notes.txt', 'user data');
   const before = tree(project);
   const plan = readOnly(() => planProjectRegistration({ directory: project }));
   assert.equal(plan.status, 'refused');
   assert.equal(plan.errors[0].code, 'collision-unmanaged');
-  const r = registerProject({ directory: project, expected: plan.precondition, confirmed: true });
+  const r = await registerProject({ directory: project, expected: plan.precondition, confirmed: true });
   assert.equal(r.status, 'refused');
   assert.equal(tree(project), before);
 });
 
-test('explicit registration delegates to rc.1 lifecycle, rechecks preconditions and is idempotent (C1-09)', () => {
+test('explicit registration delegates to rc.1 lifecycle, rechecks preconditions and is idempotent (C1-09)', async () => {
   const project = fresh();
   const plan = readOnly(() => planProjectRegistration({ directory: project }));
   assert.equal(plan.status, 'ready');
-  assert.equal(registerProject({ directory: project, expected: plan.precondition }).errors[0].code, 'confirmation-required');
-  assert.equal(registerProject({ directory: project, expected: 'other', confirmed: true }).errors[0].code, 'stale-plan');
+  assert.equal((await registerProject({ directory: project, expected: plan.precondition })).errors[0].code, 'confirmation-required');
+  assert.equal((await registerProject({ directory: project, expected: 'other', confirmed: true })).errors[0].code, 'stale-plan');
   assert.equal(lstatSync(join(project, '.aee'), { throwIfNoEntry: false }), undefined);
-  assert.equal(registerProject({ directory: project, expected: plan.precondition, confirmed: true }).status, 'registered');
+  assert.equal((await registerProject({ directory: project, expected: plan.precondition, confirmed: true })).status, 'registered');
   const snapshot = tree(project);
-  assert.equal(registerProject({ directory: project, expected: plan.precondition, confirmed: true }).status, 'unchanged');
+  assert.equal((await registerProject({ directory: project, expected: plan.precondition, confirmed: true })).status, 'unchanged');
   assert.equal(tree(project), snapshot);
   assert.match(lifecycle('status', '--project', project), /"changed": \[\]/);
   // Uninstalled projects (history retained) may be registered again.

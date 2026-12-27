@@ -4,12 +4,12 @@
 // `confirmed` only reports that the adapter satisfied a `confirmation` gate for the
 // operation the user typed; it is never business authorization, never replaces an
 // unowned entry and never bypasses a refusal.
-import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectInstallation, safePath, sha256 } from './installation.mjs';
 import { acquireLock, interruptedTransactions } from './transaction.mjs';
+import { runChild } from './child.mjs';
 import { LEDGER, inspectRegistrations, planProjectRegistration, readLedger } from './project.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -23,20 +23,24 @@ const refused = (code, message) => ({ status: 'refused', errors: [{ code, messag
 /**
  * Registers a project by delegating to the rc.1 lifecycle (`install --project`),
  * which keeps its own preflight, snapshot and manifest semantics.
- * @param {{ directory: string, expected: string, confirmed?: boolean, python?: string }} input
+ * Asynchronous (INT-09C.6B): the lifecycle child is exposed through `onSpawn` for
+ * supervisor tracking; `timeoutMs` keeps the existing 60 s bound.
+ * @param {{ directory: string, expected: string, confirmed?: boolean, python?: string,
+ *   timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
  *   expected: `precondition` from planProjectRegistration
  */
-export function registerProject({ directory, expected, confirmed = false, python = 'python3' }) {
+export async function registerProject({ directory, expected, confirmed = false, python = 'python3', timeoutMs = 60000, signal, onSpawn }) {
   const plan = planProjectRegistration({ directory });
   if (plan.status === 'registered') return { status: 'unchanged', version: plan.installed, errors: [] };
   if (plan.status !== 'ready') return { status: 'refused', errors: plan.errors };
   if (expected !== plan.precondition) return refused('stale-plan', 'Installation state changed since the plan; re-plan');
   if (confirmed !== true) return refused('confirmation-required', 'Project registration requires confirmation');
   try {
-    execFileSync(python, [join(ROOT, 'scripts/aee.py'), 'install', '--project', /** @type {string} */ (plan.directory)],
-      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, shell: false });
+    await runChild(python, [join(ROOT, 'scripts/aee.py'), 'install', '--project', /** @type {string} */ (plan.directory)], { timeoutMs, signal, onSpawn });
   } catch (error) {
-    const stderr = String(/** @type {{ stderr?: Buffer }} */ (error).stderr || '').trim().split('\n').pop() || 'Lifecycle failed';
+    const failure = /** @type {any} */ (error);
+    if (failure.aborted) return refused('interrupted', 'Registration interrupted; inspect the project sidecar before retrying');
+    const stderr = String(failure.stderr || '').trim().split('\n').pop() || (failure.killed ? 'Lifecycle timed out' : 'Lifecycle failed');
     return refused('lifecycle-failed', stderr);
   }
   const after = inspectInstallation(join(/** @type {string} */ (plan.directory), '.aee'));

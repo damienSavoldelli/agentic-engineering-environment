@@ -141,9 +141,9 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   (failure evidence) or recovery records. They are never pruned and are not counted.
   `planPrune` keeps the newest `keep` unprotected committed snapshots. `applyPrune`
   re-verifies under the lock and refuses while a transaction is interrupted. Pruning is
-  explicit. [U] The "only after a recorded apply" precondition is not enforced by
-  `applyPrune`; its enforcement layer is an owner decision (cli-contract §9), and prune
-  stays unwired until then.
+  explicit and runs only after a recorded apply: the newest journal must be a committed
+  apply (owner decision, enforced in `applyPrune`, cli-contract §9). Prune has no
+  canonical command yet.
 - **Integrations**: `prepare paseo|effect|both|none` sets the pinned dependency selection.
   `enable|disable` covers `effect` (enable needs `experimental`), `paseo` (enable refused,
   fail-closed; disable allowed), `rtk` and `context-mode` (the contract's integration
@@ -201,12 +201,10 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   state returns `mission-invalid`.
 - **Codex errors** relay only the acquisition script's own diagnostics; argv, paths and
   other output become a fixed message (`timed out`, `failed (exit N)`).
-- **Contract decision (owner, option A)**: `quota statusline configure` will be a TTY-only
-  canonical command delegating to the existing Python `claude-quota --interactive` menu,
-  keeping its explicit consent, target scope (`--root` / Claude directory) and native
-  permissions unchanged; it is refused without a TTY and under `--json`. Recorded for the
-  CLI integration step; not implemented or wired here, and no Node port is planned. The
-  non-interactive `claude-quota` commands remain the implementation meanwhile.
+- **`quota statusline configure` (owner decision, option A; wired in C.6B)**: the
+  explicit target and `--yes` satisfy the `consent` gate before the existing TTY-only
+  Python `claude-quota --interactive` menu opens. Native permissions are unchanged. It is
+  refused without a TTY and is a usage error under `--json`. No Node port exists.
 - **Diagnostic correction (C.1–C.3)**: the C.1–C.3 reports stated the Claude quota as
   unavailable because the wrong path (`~/.claude/aee/claude.json`) was queried. The existing
   store (`<claude dir>/aee-quota/claude.json`) was available. Those earlier statements are
@@ -308,39 +306,37 @@ provides the validated cleanup).
 
 ## Command-to-service mapping (C.6)
 
-All rows are `planned` in the registry until wired. *Gate* is the registry class.
+*Status* is the registry availability after INT-09C.6B. *Gate* is the registry class.
+Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mjs).
 
-| Canonical command | Service (`core/services/…`) | Gate | Gap / note |
-| --- | --- | --- | --- |
-| `project status`, `project validate` | `project.discoverProject`, `installation.inspectInstallation` | read | — |
-| `project init` | `project.planProjectRegistration`, `project-apply.registerProject` | confirmation | `--config`/`--migrate-from` stay rc.1 options |
-| `project update` | rc.1 `update` (`planConfigChange` validates config changes) | confirmation | no generic `config set` apply service yet |
-| `project rollback` | `integration.planProjectRollback` / `applyProjectRollback` | confirmation | whole-sidecar rc.1 rollback |
-| `project remove` | rc.1 `uninstall` | confirmation | no C service |
-| `harness install\|update\|rollback\|remove\|status\|validate` | rc.1 global lifecycle | consent | no C service (global sidecar) |
-| `harness list` | `harness.HARNESS_CAPABILITIES` / `listHarnesses` | read | capabilities and limitations per harness |
-| `harness hook list\|show`, `agent profile list\|show` | `harness.listHarnesses` | read | `--scope global`/`--root`: unsupported (documented contract is project scope) |
-| `harness hook register\|remove`, `agent profile register\|remove` | `harness.planHarnessChange` / `applyHarnessChange` | consent | `--replace-existing` → `replace` with observed fingerprint; `--adopt` → `adopt`; Codex refused |
-| `rules list\|show\|validate\|audit\|diff` | `rules.listRules`, `showRule`, `validateRules`, `auditRules`, `diffRules` | read | `showRule` returns content: redaction applies |
-| `rules backup`, `rules propose` | `rules.backupRules`, `proposeRuleSection` | none | project scope only |
-| `rules restore` | `rules.planRuleRestore` / `applyRuleRestore` | confirmation | global scope unsupported |
-| `config show\|get\|validate\|diff` | `project.resolveConfiguration`, `installation.inspectInstallation` | read | `diff` between scopes not implemented |
-| `config set` | `project.planConfigChange` | confirmation | apply step missing (single-key rollback outstanding) |
-| `integration list\|status` | `integration.listIntegrations` | read | — |
-| `integration prepare\|enable\|disable` | `integration.planIntegrationChange` / `applyIntegrationChange` | confirmation (`enable paseo`: refused) | `--experimental` → `experimental` |
-| `quota read` | `quota.readClaudeQuota`, `quota.readCodexQuota` | read (Codex: provider contact) | explicit `--root`/Codex binary |
-| `quota record` | `quota.validateManualObservation` | read | — |
-| `quota status` | `quota.quotaStatus` | read | — |
-| `quota statusline status\|preview\|enable\|disable\|decline` | existing Python `claude_quota` | read / consent | legacy implementation reused |
-| `quota statusline configure` | Python `claude-quota --interactive` (option A) | consent, TTY only | not implemented; consent mechanism [U] (cli-contract §9) |
-| `budget show\|validate\|check` | `budget.showBudget`, `validateBudget`, `checkBudget` | read | `admissionMode` for enforcement view |
-| `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | — |
-| `workflow validate\|show` | `workflow.validateWorkflow`, `showWorkflow` | read | `prepareWorkflow` has no registry entry |
-| `workflow run` | `workflow.runWorkflow` (`engine: 'programmatic'`) | none, provider | rerun = `resumeWorkflow` semantics; D2 signal/deadline wiring |
-| `mission status` | `mission.missionStatus` | read | — |
-| `mission begin\|admit\|freeze\|gate\|close` | `mission.missionBegin`, `missionAdmit`, `missionFreeze`, `missionGate`, `missionClose` | none | admit refusal → exit 3 |
-| `mission override` | `mission.missionOverride` | authorization | always exit 3 through the CLI |
-| `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | protocol entry point; registered argv unchanged, not wrapped |
-| `quota statusline-hook`, `quota capture` (hidden) | existing `scripts/quota-snapshot.mjs claude-capture` | none | protocol entry points reusing the legacy capture |
-| *(no registry entry)* | `recovery.listSnapshots`, `planRollback`/`applyRollback`, `planRecovery`/`applyRecovery`, `setPin`, `setRetention`, `planPrune`/`applyPrune` | [U] | command forms and prune precondition need owner arbitration (cli-contract §9) |
-| *(no registry entry)* | `project-apply.adoptRegistrations` | — | reachable as `register --adopt` |
+| Canonical command | Service (`core/services/…`) | Gate | Status | Gap / note |
+| --- | --- | --- | --- | --- |
+| `project status`, `project validate` | `project.discoverProject`, `installation.inspectInstallation` | read | implemented | absent → 5, drift/invalid → 4 |
+| `project init` | `project.planProjectRegistration`, `project-apply.registerProject` | confirmation | implemented | `--config`/`--migrate-from` → 5, use legacy `install` |
+| `project rollback` | `integration.planProjectRollback` / `applyProjectRollback` | confirmation | implemented | whole-sidecar rc.1 rollback |
+| `project update`, `project remove` | rc.1 `update` / `uninstall` | confirmation | planned | no C service (C.6D) |
+| `harness install\|update\|rollback\|remove\|status\|validate\|doctor` | rc.1 global lifecycle | consent / read | planned | no C service (global sidecar; C.6D) |
+| `harness list` | `harness.HARNESS_CAPABILITIES` / `listHarnesses` | read | implemented | — |
+| `harness hook list\|show` | `harness.listHarnesses` | read | implemented | entry `mission-admission`; `--scope global`/`--root` refused |
+| `harness hook register\|remove` | `harness.planHarnessChange` / `applyHarnessChange` | consent | implemented | Codex and global scope refused; registry has no `--adopt`/`--replace-existing` option on hooks |
+| `agent profile list\|show\|register\|remove` | `harness.listHarnesses` / `planHarnessChange` | read / consent | planned | agent domain (C.6C) |
+| `rules list\|show\|validate\|audit` | `rules.listRules`, `showRule`, `validateRules`, `auditRules` | read | implemented | `rules show` content passes D1 redaction |
+| `rules backup`, `rules restore` | `rules.backupRules`, `planRuleRestore` / `applyRuleRestore` | none / confirmation | implemented | `--scope project\|local` required; global refused |
+| `rules diff`, `rules propose` | `rules.diffRules`, `proposeRuleSection` | read / none | planned | registry lacks the snapshot / section / content arguments (owner arbitration) |
+| `config show\|get\|validate` | `project.resolveConfiguration`, `installation.inspectInstallation`, `recovery.listSnapshots` | read | implemented | `retention.keep` readable |
+| `config set` | `recovery.setRetention`; `project.planConfigChange` | confirmation | implemented | applies `retention.keep` only; other keys: `--dry-run` plan, else 5 (apply outstanding, C.6D) |
+| `config diff` | — | read | planned | not implemented (C.6D) |
+| `integration list\|status` | `integration.listIntegrations` | read | implemented | — |
+| `integration prepare\|enable\|disable` | `integration.planIntegrationChange` / `applyIntegrationChange` | confirmation (`enable paseo`: refused) | implemented | `--experimental` required for Effect |
+| `quota read` | `quota.readClaudeQuota`, `quota.readCodexQuota` | read (Codex: provider contact) | implemented | `--store` or default Claude dir; Codex needs `--codex-bin`; `--prefer-manual` → 5 |
+| `quota record`, `quota status` | `quota.validateManualObservation`, `quota.quotaStatus` | read | implemented | — |
+| `quota statusline status\|preview\|enable\|disable\|decline` | legacy Python `claude-quota` (tracked async child) | read / consent | implemented | `--dry-run` never writes |
+| `quota statusline configure` | legacy `claude-quota --interactive` (option A) | consent, TTY only | implemented | refused without TTY; usage error under `--json` |
+| `quota statusline-hook`, `quota capture` (hidden) | `scripts/quota-snapshot.mjs claude-statusline`, `claude-capture` | none | planned | registered argv paths unchanged |
+| `budget show\|validate\|check` | `budget.showBudget`, `validateBudget`, `checkBudget` | read | implemented | `check` refusal → 3 |
+| `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | planned | C.6C |
+| `workflow validate\|show\|run` | `workflow.*` (`engine: 'programmatic'`) | read / none, provider | planned | C.6C; D2 deadline journal mapping dependency |
+| `mission begin\|admit\|status\|freeze\|gate\|close\|override` | `mission.*` | none / authorization | planned | C.6C; `override` always exit 3 |
+| `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
+| *(no registry entry)* | `recovery.listSnapshots`, `planRollback`/`applyRollback`, `planRecovery`/`applyRecovery`, `setPin`, `planPrune`/`applyPrune` | — | not exposed | canonical forms must follow ADR 0005 and the registry (cli-contract §9) |
+| *(no registry entry)* | `project-apply.adoptRegistrations` | — | not exposed | needs an `--adopt` registry option |

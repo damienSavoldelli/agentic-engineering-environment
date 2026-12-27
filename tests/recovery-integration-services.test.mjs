@@ -225,7 +225,7 @@ test('pinning, retention and pruning are deterministic and protect evidence (C3-
   assert.equal(planPrune({ directory: p }).status, 'refused');
 });
 
-test('correction regressions: recovery chains, rollback of rollback, pins, kit skew (C3-02, C3-04, C3-05, C3-07, C3-08)', () => {
+test('correction regressions: recovery chains, rollback of rollback, pins, kit skew (C3-02, C3-04, C3-05, C3-07, C3-08)', async () => {
   // An interrupted recovery never deadlocks with its original transaction.
   const p = installed();
   const t = register(p, [EXECUTOR]);
@@ -272,13 +272,13 @@ test('correction regressions: recovery chains, rollback of rollback, pins, kit s
   write(k, '.aee/manifest.json', JSON.stringify(manifest));
   const before = read(k, '.aee/config.json');
   assert.equal(planIntegrationChange({ directory: k, operation: 'enable', name: 'rtk' }).errors[0].code, 'version-skew');
-  assert.equal(applyIntegrationChange({ directory: k, operation: 'enable', name: 'rtk', expected: 'x', confirmed: true }).errors[0].code, 'version-skew');
+  assert.equal((await applyIntegrationChange({ directory: k, operation: 'enable', name: 'rtk', expected: 'x', confirmed: true })).errors[0].code, 'version-skew');
   assert.deepEqual(read(k, '.aee/config.json'), before);
   assert.equal(read(k, '.aee/kit/README.md').toString(), 'older kit');
   assert.equal(planIntegrationChange({ directory: installed(), operation: 'enable', name: 'aidd' }).errors[0].code, 'integration-unsupported');
 });
 
-test('integrations apply explicit, restricted selections through the rc.1 lifecycle (C3-08, C3-09, C3-12)', () => {
+test('integrations apply explicit, restricted selections through the rc.1 lifecycle (C3-08, C3-09, C3-12)', async () => {
   const p = hookProject();
   const native = tree(join(p, '.claude'));
   const listed = readOnly(() => listIntegrations({ directory: p }));
@@ -291,38 +291,40 @@ test('integrations apply explicit, restricted selections through the rc.1 lifecy
   const plan = readOnly(() => planIntegrationChange(effect));
   assert.deepEqual(plan.diff, [{ key: 'dependencies', before: null, after: 'effect' }]);
   assert.equal(plan.gate, 'confirmation');
-  assert.equal(applyIntegrationChange({ ...effect, expected: plan.precondition }).errors[0].code, 'confirmation-required');
-  assert.equal(applyIntegrationChange({ ...effect, expected: plan.precondition, confirmed: true }).status, 'applied');
+  assert.equal((await applyIntegrationChange({ ...effect, expected: plan.precondition })).errors[0].code, 'confirmation-required');
+  assert.equal((await applyIntegrationChange({ ...effect, expected: plan.precondition, confirmed: true })).status, 'applied');
   const status = listIntegrations({ directory: p }).integrations.find(i => i.name === 'effect');
   assert.deepEqual([status.configured, status.prepared, status.activation], [true, true, 'unknown'], 'configured and prepared, never observed active');
   assert.equal(planIntegrationChange(effect).status, 'unchanged');
   const rtk = { directory: p, operation: 'enable', name: 'rtk' };
-  assert.equal(applyIntegrationChange({ ...rtk, expected: planIntegrationChange(rtk).precondition, confirmed: true }).status, 'applied');
+  assert.equal((await applyIntegrationChange({ ...rtk, expected: planIntegrationChange(rtk).precondition, confirmed: true })).status, 'applied');
   const config = JSON.parse(read(p, '.aee/config.json'));
   assert.deepEqual([config.rtk, config.dependencies, config.telemetry, config.contextMode], [true, 'effect', false, false]);
   assert.equal(tree(join(p, '.claude')), native, 'native settings and permissions untouched');
   assert.equal(exists(p, '.aee/dependencies/node_modules'), false, 'nothing installed');
   assert.deepEqual(readdirSync(join(p, '.aee')).filter(n => n.startsWith('pending-config')), [], 'temporary config removed');
   // Configuration rollback through the rc.1 lifecycle restores the previous selection.
-  const rollback = readOnly(() => planProjectRollback({ directory: p }));
+  const before0 = tree(BASE);
+  const rollback = await planProjectRollback({ directory: p });
+  assert.equal(tree(BASE), before0, 'rollback planning is read-only');
   assert.equal(rollback.gate, 'confirmation');
-  assert.equal(applyProjectRollback({ directory: p, expected: rollback.precondition }).errors[0].code, 'confirmation-required');
-  assert.equal(applyProjectRollback({ directory: p, expected: rollback.precondition, confirmed: true }).status, 'rolled-back');
+  assert.equal((await applyProjectRollback({ directory: p, expected: rollback.precondition })).errors[0].code, 'confirmation-required');
+  assert.equal((await applyProjectRollback({ directory: p, expected: rollback.precondition, confirmed: true })).status, 'rolled-back');
   assert.equal(JSON.parse(read(p, '.aee/config.json')).rtk, false);
   assert.equal(JSON.parse(read(p, '.aee/config.json')).dependencies, 'effect');
   // A held lock refuses before the lifecycle runs.
   write(p, '.aee/lock', '{}');
   const before = read(p, '.aee/config.json');
-  assert.equal(applyIntegrationChange({ ...rtk, expected: planIntegrationChange(rtk).precondition, confirmed: true }).errors[0].code, 'locked');
+  assert.equal((await applyIntegrationChange({ ...rtk, expected: planIntegrationChange(rtk).precondition, confirmed: true })).errors[0].code, 'locked');
   assert.deepEqual(read(p, '.aee/config.json'), before);
   rmSync(join(p, '.aee/lock'));
   // Disabling Paseo is allowed (narrows the selection); preparing it writes pins only.
   const prep = { directory: p, operation: 'prepare', name: 'both' };
-  assert.equal(applyIntegrationChange({ ...prep, expected: planIntegrationChange(prep).precondition, confirmed: true }).status, 'applied');
+  assert.equal((await applyIntegrationChange({ ...prep, expected: planIntegrationChange(prep).precondition, confirmed: true })).status, 'applied');
   const paseo = listIntegrations({ directory: p }).integrations.find(i => i.name === 'paseo');
   assert.deepEqual([paseo.configured, paseo.prepared, paseo.policy, paseo.activation], [true, true, 'refused', 'unknown']);
   const off = { directory: p, operation: 'disable', name: 'paseo' };
-  assert.equal(applyIntegrationChange({ ...off, expected: planIntegrationChange(off).precondition, confirmed: true }).status, 'applied');
+  assert.equal((await applyIntegrationChange({ ...off, expected: planIntegrationChange(off).precondition, confirmed: true })).status, 'applied');
   assert.equal(JSON.parse(read(p, '.aee/config.json')).dependencies, 'effect');
   assert.match(lifecycle('status', '--project', p), /"changed": \[\]/);
 });

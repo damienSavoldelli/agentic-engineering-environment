@@ -69,13 +69,16 @@ function provenance(path) {
  * Reads the stored Claude subscription quota capture. Read-only, no provider contact.
  * Status: `fresh`, `stale`, `missing`, `invalid` (unparseable, wrong shape, future time) or
  * `unavailable` (unsafe store). A stale capture is reported, never re-dated.
- * @param {{ claudeDir: string, maxAgeSeconds?: number, now?: number }} input
+ * `store` (an explicit absolute store file, legacy `--store`) may replace `claudeDir`.
+ * @param {{ claudeDir?: string, store?: string, maxAgeSeconds?: number, now?: number }} input
  */
-export function readClaudeQuota({ claudeDir, maxAgeSeconds = DEFAULT_MAX_AGE_SECONDS, now = Date.now() }) {
+export function readClaudeQuota({ claudeDir, store, maxAgeSeconds = DEFAULT_MAX_AGE_SECONDS, now = Date.now() }) {
   const base = { harness: 'claude-code', kind: 'subscription-quota', interface: 'Claude Code status line rate_limits', providerContact: false, measures: MEASURES };
-  if (typeof claudeDir !== 'string' || !isAbsolute(claudeDir)) return { ...base, status: 'invalid', errors: [diag('claude-dir-invalid', 'An explicit absolute Claude configuration directory is required')] };
+  if (store !== undefined ? (typeof store !== 'string' || !isAbsolute(store)) : (typeof claudeDir !== 'string' || !isAbsolute(claudeDir))) {
+    return { ...base, status: 'invalid', errors: [diag('claude-dir-invalid', 'An explicit absolute Claude configuration directory or store file is required')] };
+  }
   if (!Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds <= 0) return { ...base, status: 'invalid', errors: [diag('max-age-invalid', 'maxAgeSeconds must be a positive integer')] };
-  const paths = claudeStorePaths(claudeDir);
+  const paths = store !== undefined ? { store, activity: `${store}.activity` } : claudeStorePaths(/** @type {string} */ (claudeDir));
   const read = readPrivateJson(paths.store);
   if (read.state === 'missing') {
     return { ...base, status: 'missing', availability: 'unavailable', errors: [],
@@ -120,15 +123,18 @@ export function validateManualObservation({ value, now = Date.now() }) {
 /**
  * Explicit Codex reading through the existing acquisition script (starts the native
  * Codex app-server: provider contact). Never part of status, doctor or budget checks.
- * @param {{ codexBin: string, node?: string, timeoutMs?: number }} input
+ * `onSpawn` exposes the acquisition child for supervisor tracking (never group mode);
+ * the app-server it starts is terminated by the acquisition script itself and is not
+ * observed here (reported as `descendants: unobserved`).
+ * @param {{ codexBin: string, node?: string, timeoutMs?: number, onSpawn?: (child: any) => void }} input
  * @returns {Promise<any>}
  */
-export function readCodexQuota({ codexBin, node = process.execPath, timeoutMs = 30000 }) {
+export function readCodexQuota({ codexBin, node = process.execPath, timeoutMs = 30000, onSpawn }) {
   const base = { harness: 'codex', kind: 'subscription-quota', interface: 'Codex app-server account/rateLimits/read', providerContact: true, measures: MEASURES };
   if (typeof codexBin !== 'string' || !isAbsolute(codexBin)) return Promise.resolve({ ...base, providerContact: false, status: 'invalid', errors: [diag('codex-bin-invalid', 'An explicit absolute Codex executable is required')] });
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) return Promise.resolve({ ...base, providerContact: false, status: 'invalid', errors: [diag('timeout-invalid', 'timeoutMs must be a positive integer')] });
   return new Promise(done => {
-    execFile(node, [join(ROOT, 'scripts/quota-snapshot.mjs'), 'codex', '--codex-bin', codexBin], { timeout: timeoutMs, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
+    const child = execFile(node, [join(ROOT, 'scripts/quota-snapshot.mjs'), 'codex', '--codex-bin', codexBin], { timeout: timeoutMs, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
       if (error) {
         // Only the acquisition script's own diagnostics are relayed; never argv, paths or raw output.
         const line = String(stderr || '').split('\n')[0];
@@ -141,11 +147,12 @@ export function readCodexQuota({ codexBin, node = process.execPath, timeoutMs = 
         const snapshot = JSON.parse(stdout);
         normalizeSnapshot(snapshot);
         done({ ...base, status: 'fresh', availability: 'available', source: snapshot.source, capturedAt: snapshot.capturedAt,
-          limitReached: snapshot.limitReached === true, windows: snapshot.windows, errors: [] });
+          limitReached: snapshot.limitReached === true, windows: snapshot.windows, descendants: 'unobserved (app-server stopped by the acquisition script)', errors: [] });
       } catch {
         done({ ...base, status: 'invalid', availability: 'unavailable', errors: [diag('codex-invalid', 'Codex acquisition returned an invalid snapshot')] });
       }
     });
+    onSpawn?.(child);
   });
 }
 

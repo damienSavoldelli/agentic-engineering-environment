@@ -77,3 +77,11 @@ How results are reported:
   separate fields.
 
 It never dispatches, retries or infers success.
+
+## Daily adoption adapters (INT-09C.6B)
+
+[`adoption/index.mjs`](adoption/index.mjs) holds the CLI handlers for the project, harness,
+config, rules, integration, quota and budget commands. Each handler calls one INT-09C
+application service in [`core/services/`](../core/services/README.md) and maps its
+result to `ok`/`fail`. Gates stay with the dispatcher. Children are registered with
+`context.track(child)` only, never in process-group mode.

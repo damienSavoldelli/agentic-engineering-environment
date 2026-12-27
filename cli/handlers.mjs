@@ -12,6 +12,8 @@ import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS } from '.
 import * as session from '../services/session/index.mjs';
 import { remaining } from '../services/execution/index.mjs';
 import { doctor, permissionChecks, permissionsDiff, permissionsExplain, permissionsShow, status, summarize } from '../services/diagnostics/index.mjs';
+// INT-09C.6B: daily-adoption adapters (project, harness, config, rules, integration, quota, budget).
+import { createDailyHandlers } from '../services/adoption/index.mjs';
 
 const VERSION_FILE = fileURLToPath(new URL('../VERSION', import.meta.url));
 const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -61,6 +63,7 @@ export function createHandlers(deps = {}) {
   };
   return Object.freeze({
     ...BUILTIN,
+    ...createDailyHandlers({ home, env: { CLAUDE_CONFIG_DIR: source.CLAUDE_CONFIG_DIR } }),
     status: {
       run: async (_request, context) => {
         const total = context.registry.commands.filter(c => c.stability !== 'hidden').length;
