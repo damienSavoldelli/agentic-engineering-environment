@@ -202,7 +202,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         if (cached && cached.result.status === 'completed' && await validEvidence(cwd, cached.evidence) && await isCurrent(m, cached)) {
           validateResult(cached.result, m);
           done.set(m.id, cached);
-          await emit({ type: 'reuse', id: m.id, key }, contextFor(m));
+          await emit({ type: 'reuse', id: m.id, key: cached.key }, contextFor(m));
           return;
         }
         // Admission precedes reservation: a refused dispatch leaves no execution to reconcile.

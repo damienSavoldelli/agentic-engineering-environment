@@ -65,7 +65,8 @@ function recoveryOptions(pending, sessionRows, journalRows, cwd) {
     const record = latest.get(ref);
     const id = scoped.find(row => row.type === 'start' && hash(JSON.stringify({ cwd, id: row.id })) === ref)?.id ?? null;
     if (!record) return { mission: id, executionId: null, state: 'unrecorded', options: ['owner-review: legacy start without a lifecycle record; no reconcile path'] };
-    const mine = type => scoped.filter(row => row.type === type && row.executionId === record.executionId);
+    // Reconciliation reads workspace-scoped rows only; legacy rows never yield a reconcile command.
+    const mine = type => scoped.filter(row => row.type === type && row.executionId === record.executionId && row.workspace === cwd);
     const starts = mine('start');
     const start = starts[0];
     const after = start ? scoped.slice(scoped.indexOf(start) + 1) : [];
