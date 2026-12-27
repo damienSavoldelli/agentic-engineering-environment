@@ -65,7 +65,7 @@ function registrations(settings) {
 // Resolve the script and --dir of a registration against the project, flagging out-of-scope paths.
 // Quotes are removed before splitting: paths containing spaces are not supported here.
 async function inspectRegistration(reg, projectDir) {
-  const tokens = reg.command.replace(/\$\{?CLAUDE_PROJECT_DIR\}?/g, projectDir).replace(/["']/g, '').split(/\s+/).filter(Boolean);
+  const tokens = reg.command.replace(/\$\{?CLAUDE_PROJECT_DIR\}?/g, () => projectDir).replace(/["']/g, '').split(/\s+/).filter(Boolean);
   const script = tokens.find(t => /mission\.mjs$/.test(t)) ?? null;
   const dirIndex = tokens.indexOf('--dir');
   const dir = dirIndex >= 0 ? tokens[dirIndex + 1] ?? null : null;
@@ -102,6 +102,7 @@ async function findTranscript(base, session) {
 
 // Configured (settings now) / installed (script present) / effective (observed for a session) hook state.
 export async function hookState({ projectDir, decisions = [], session = null, env = process.env } = {}) {
+  projectDir = await realpath(projectDir).catch(() => projectDir);
   const configDir = env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const sources = [
     { scope: 'project-local', file: path.join(projectDir, '.claude', 'settings.local.json') },
@@ -121,8 +122,10 @@ export async function hookState({ projectDir, decisions = [], session = null, en
   if (unreadable.length) issues.push(`unreadable settings (${unreadable.join(', ')}): configuration undetermined`);
   // Deleting a file changes its directory mtime, so a removal is still dated.
   // The user configuration directory changes constantly, so only its settings file is dated.
+  // An absent user settings file may have been deleted at an unknown time: configuration time is then unknown.
+  const userDated = await mtime(sources[2].file) !== null;
   const changes = (await Promise.all([...sources.map(s => mtime(s.file)), mtime(path.join(projectDir, '.claude'))])).filter(Number.isFinite);
-  const configChangedAt = changes.length ? Math.max(...changes) : null;
+  const configChangedAt = changes.length && userDated ? Math.max(...changes) : null;
   const nextSession = unreadable.length ? 'undetermined' : configured.length ? 'will-register' : 'will-not-register';
 
   const hookRows = decisions.filter(d => d.via === 'hook' && d.observation);
@@ -206,13 +209,16 @@ export function nextAction({ decisions = [], candidates = [], gates = [], declar
   if (last && !last.admit) return `Last admission refused (${last.phase}): stop new delegation and report to the owner (${last.reasons.slice(0, 2).join('; ')}).`;
   if (remainingMs !== null && remainingMs <= 0) return 'Deadline passed: stop and report to the owner; an extension requires an appended owner override.';
   if (!decisions.length) return 'Run admit --phase execution before delegated or long work.';
-  const frozen = candidates.filter(c => c.structural?.status === 'pass' && !c.circular?.length).at(-1)?.candidate;
-  const failed = candidates.at(-1) && (candidates.at(-1).structural?.status !== 'pass' || candidates.at(-1).circular?.length);
-  if (failed) return 'Last freeze failed: fix the reported structural/circular findings, commit a new candidate, then freeze again.';
+  // Same rule as the hook and closure: one failed freeze fails that candidate permanently.
+  const bad = new Set(candidates.filter(c => c.structural?.status !== 'pass' || c.circular?.length).map(c => c.candidate));
+  const latest = candidates.at(-1)?.candidate;
+  const failed = latest !== undefined && bad.has(latest);
+  const frozen = failed ? undefined : latest;
+  if (failed) return 'Candidate failed a freeze (kept permanently): fix the reported structural/circular findings, commit a new candidate, then freeze again.';
   if (!frozen) return 'Freeze a clean committed candidate (freeze) before independent checks.';
   const missing = declared.filter(role => !gates.some(g => g.role === role && g.candidate === frozen));
   if (missing.length) return `Run independent ${missing.join(' and ')} in fresh contexts on ${frozen}, then record each with gate.`;
-  const bad = declared.filter(role => gates.filter(g => g.role === role && g.candidate === frozen).at(-1)?.verdict !== 'pass');
-  if (bad.length) return `Gate not passed (${bad.join(', ')}): admit --phase correction for the single bounded correction, or close and report.`;
+  const notPassed = declared.filter(role => gates.filter(g => g.role === role && g.candidate === frozen).at(-1)?.verdict !== 'pass');
+  if (notPassed.length) return `Gate not passed (${notPassed.join(', ')}): admit --phase correction for the single bounded correction, or close and report.`;
   return `Close with close --candidate ${frozen} --admit.`;
 }

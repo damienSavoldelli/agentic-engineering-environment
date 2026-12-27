@@ -27,15 +27,17 @@ async function fixture() {
   const transcript = path.join(config, 'projects', 'p', 'S1.jsonl');
   await writeFile(transcript, `${JSON.stringify({ timestamp: iso(T) })}\n`);
   const env = { CLAUDE_CONFIG_DIR: config };
+  const userSettings = path.join(config, 'settings.json');
   const local = path.join(project, '.claude', 'settings.local.json');
   // Date every configuration path explicitly relative to the session start.
-  const date = async ms => { for (const p of [local, path.join(project, '.claude')]) await utimes(p, ms / 1000, ms / 1000).catch(() => {}); };
+  const date = async ms => { for (const p of [local, path.join(project, '.claude'), userSettings]) await utimes(p, ms / 1000, ms / 1000).catch(() => {}); };
   const row = ms => ({ via: 'hook', decision: { at: iso(ms), admit: true, phase: 'execution', reasons: [] }, observation: { session: 'S1', transcript } });
   return { base, project, config, env, local, date, row };
 }
 
 test('removed registration with a later hook observation is stale-active, never inactive', async () => {
   const f = await fixture();
+  await writeFile(path.join(f.config, 'settings.json'), '{}');
   await writeFile(f.local, settings(COMMAND));
   await f.date(T - 60000);
   const before = await hookState({ projectDir: f.project, decisions: [f.row(T + 60000)], session: 'S1', env: f.env });
@@ -62,6 +64,7 @@ test('removed registration with a later hook observation is stale-active, never 
 
 test('configuration changes after session start require restart; unknown session is undetermined', async () => {
   const f = await fixture();
+  await writeFile(path.join(f.config, 'settings.json'), '{}');
   await writeFile(f.local, settings(COMMAND));
   await f.date(T + 60000);
   const added = await hookState({ projectDir: f.project, session: 'S1', env: f.env });
@@ -76,6 +79,12 @@ test('configuration changes after session start require restart; unknown session
   assert.match(missing.next, /unknown/);
   await rm(f.local);
   await f.date(T - 60000);
+  await rm(path.join(f.config, 'settings.json'));
+  const undated = await hookState({ projectDir: f.project, session: 'S1', env: f.env });
+  assert.equal(undated.current.effective, 'undetermined', 'an absent user settings file cannot date a removal');
+  const user = path.join(f.config, 'settings.json');
+  await writeFile(user, '{}');
+  await utimes(user, (T - 60000) / 1000, (T - 60000) / 1000);
   const none = await hookState({ projectDir: f.project, session: 'S1', env: f.env });
   assert.equal(none.current.effective, 'not-observed');
 });
@@ -155,7 +164,8 @@ test('nextAction gives one deterministic next step per lifecycle state', () => {
   assert.match(nextAction({ decisions: [{ decision: { admit: false, phase: 'execution', reasons: ['x'] } }] }), /refused.*report to the owner/);
   assert.match(nextAction({ decisions: [ok], remainingMs: 0 }), /Deadline passed/);
   assert.match(nextAction({ decisions: [ok] }), /Freeze/);
-  assert.match(nextAction({ decisions: [ok], candidates: [{ ...pass, structural: { status: 'fail' } }] }), /freeze failed/);
+  assert.match(nextAction({ decisions: [ok], candidates: [{ ...pass, structural: { status: 'fail' } }] }), /failed a freeze/);
+  assert.match(nextAction({ decisions: [ok], candidates: [{ ...pass, structural: { status: 'fail' } }, pass] }), /failed a freeze/, 'a passing re-freeze does not revive a failed candidate');
   assert.match(nextAction({ decisions: [ok], candidates: [pass], declared: ['validator', 'reviewer'] }), /validator and reviewer.*c1/);
   const gates = [{ role: 'validator', verdict: 'pass', candidate: 'c1' }, { role: 'reviewer', verdict: 'fail', candidate: 'c1' }];
   assert.match(nextAction({ decisions: [ok], candidates: [pass], declared: ['validator', 'reviewer'], gates }), /correction/);
