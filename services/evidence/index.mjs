@@ -148,8 +148,28 @@ async function verifyCurated(root, record, all, cache) {
   return { id: record.id, type: record.type, integrity: { record: 'present', targets: has('unknown') ? 'unknown' : 'checked' }, applicability, targets };
 }
 
+// core.fsmonitor=false: inspection never runs a configured fsmonitor command (INT-09D3-R1). This removes
+// that execution path only; it is not a general guarantee for arbitrary hostile repositories.
+const SAFE_GIT = ['-c', 'core.fsmonitor=false'];
 async function git(root, args) {
-  return (await run('git', args, { cwd: root, timeout: 10000, maxBuffer: 1 << 22 })).stdout.trim();
+  return (await run('git', [...SAFE_GIT, ...args], { cwd: root, timeout: 10000, maxBuffer: 1 << 22 })).stdout.trim();
+}
+
+/**
+ * Working tree coverage when verifying HEAD: staged (index vs HEAD), unstaged (worktree vs index) and
+ * untracked non-ignored files. Exit 1 of a --quiet diff means "differences"; any other failure makes the
+ * whole state `unknown`, never `clean`.
+ */
+export async function workingTreeState(root) {
+  const differs = args => git(root, args).then(() => false, error => (error.code === 1 ? true : Promise.reject(error)));
+  try {
+    const staged = await differs(['diff-index', '--quiet', '--cached', 'HEAD', '--']);
+    const unstaged = await differs(['diff-files', '--quiet']);
+    const untracked = (await git(root, ['ls-files', '--others', '--exclude-standard', '-z'])).length > 0;
+    return { state: staged || unstaged || untracked ? 'dirty' : 'clean', staged, unstaged, untracked };
+  } catch {
+    return { state: 'unknown', staged: null, unstaged: null, untracked: null };
+  }
 }
 
 /**
@@ -191,11 +211,16 @@ async function verifyMission(root, record, current) {
   try {
     target = await git(root, ['rev-parse', '--verify', '--quiet', `${current ?? 'HEAD'}^{commit}`]);
   } catch { return { ...base, applicability: 'unknown', reason: 'current candidate identity cannot be resolved (no Git commit)' }; }
-  // Uncommitted changes are never covered by commit evidence (reported, not hashed).
-  const workingTree = current ? null : await git(root, ['diff-index', '--quiet', 'HEAD', '--']).then(() => 'clean', () => 'uncommitted-changes-not-covered');
+  // Commit evidence never covers uncommitted work: verifying HEAD inspects the working tree (explicit --candidate
+  // names a commit only). Dirty or inconclusive → commit-only applicability, never the reusable category.
+  const workingTree = current ? null : await workingTreeState(root);
   const extra = { candidate: target, ...(workingTree ? { workingTree } : {}) };
   if (target === bound) {
     if (binding.status === 'baseline-changed') return { ...base, ...extra, applicability: 'unknown', reason: 'gated commit matches but its recorded baseline changed' };
+    if (workingTree && workingTree.state !== 'clean') {
+      return { ...base, ...extra, applicability: 'applicable-commit-only',
+        reason: workingTree.state === 'unknown' ? 'applies to the commit; working tree state could not be established' : 'applies to the commit; working tree changes are not covered' };
+    }
     return { ...base, ...extra, applicability: 'applicable' };
   }
   let paths;
@@ -230,7 +255,7 @@ export async function verify(root, { id = null, candidate = null } = {}) {
   return {
     kind: 'aee.evidence.verify', version: 1, records,
     requalification: {
-      reusable: group('applicable'), contentIdentical: group('content-identical'), superseded: group('superseded'), affected, missing: group('missing-target'),
+      reusable: group('applicable'), commitOnly: group('applicable-commit-only'), contentIdentical: group('content-identical'), superseded: group('superseded'), affected, missing: group('missing-target'),
       unresolved: group('unknown'), requalifyCandidate: group('requalify'), historicalOnly: group('not-applicable'),
     },
     mandatory: MANDATORY,

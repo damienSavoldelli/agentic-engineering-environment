@@ -190,7 +190,8 @@ export function createHandlers(deps = {}) {
       render: data => {
         if (!data.requalification) return renderJson(data);
         const q = data.requalification;
-        return [`reusable: ${q.reusable.length}  content-identical: ${q.contentIdentical.length}  superseded: ${q.superseded.length}  affected: ${q.affected.length}  missing: ${q.missing.length}  unresolved: ${q.unresolved.length}  requalify-candidate: ${q.requalifyCandidate.length}  historical-only: ${q.historicalOnly.length}`,
+        return [`reusable: ${q.reusable.length}  commit-only: ${q.commitOnly.length}  content-identical: ${q.contentIdentical.length}  superseded: ${q.superseded.length}  affected: ${q.affected.length}  missing: ${q.missing.length}  unresolved: ${q.unresolved.length}  requalify-candidate: ${q.requalifyCandidate.length}  historical-only: ${q.historicalOnly.length}`,
+          ...data.records.filter(r => r.applicability === 'applicable-commit-only').map(r => `commit-only ${r.id}: ${r.workingTree?.state === 'unknown' ? 'working tree state unknown' : `working tree changes not covered (${['staged', 'unstaged', 'untracked'].filter(k => r.workingTree?.[k]).join(', ')})`}`),
           ...q.affected.map(a => `affected ${a.id}: ${a.paths.join(', ')}`), ...q.requalifyCandidate.map(id => `requalify ${id}: delta review and renewed gates`),
           ...data.mandatory.map(m => `mandatory: ${m}`), ''].join('\n');
       },

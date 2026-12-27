@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ function repo() {
   writeFileSync(path.join(dir, 'a.js'), A1);
   writeFileSync(path.join(dir, 'b.js'), 'export const b = 1;\n');
   writeFileSync(path.join(dir, 'unrelated.txt'), 'x\n');
+  writeFileSync(path.join(dir, '.gitignore'), '.aee/\n'); // as in real repositories: private mission state ignored
   mkdirSync(path.join(dir, 'qualification'));
   const rec = (name, value) => writeFileSync(path.join(dir, 'qualification', `${name}-provenance.json`), JSON.stringify(value));
   rec('old', { mission: 'OLD', baseline: 'b0', scope: 'first version of a', targets: [{ path: 'a.js', sha256: sha(A0) }] });
@@ -157,7 +158,7 @@ test('D3 correction: symbolic candidates, attested verdicts, ids, candidate refs
     // Closure recorded the symbolic name HEAD; the freeze bound commit c1. A later commit must not reuse it.
     missionRecord(dir, 'sym', { candidate: 'HEAD', bindingCommit: c1, gates: [{ role: 'validator', verdict: 'pass', candidate: 'HEAD' }, { role: 'reviewer', verdict: 'pass', candidate: 'HEAD' }] });
     let r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:sym'], dir)).stdout).data.records[0];
-    assert.deepEqual([r.applicability, r.closure.commit, r.workingTree], ['applicable', c1, 'clean']); // HEAD still at c1
+    assert.deepEqual([r.applicability, r.closure.commit, r.workingTree.state], ['applicable', c1, 'clean']); // HEAD still at c1
     writeFileSync(path.join(dir, 'b.js'), 'export const b = 5;\n');
     git(dir, 'commit', '-qam', 'c2');
     r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:sym'], dir)).stdout).data.records[0];
@@ -166,7 +167,7 @@ test('D3 correction: symbolic candidates, attested verdicts, ids, candidate refs
     assert.equal(r.applicability, 'applicable'); // the gated commit itself
     writeFileSync(path.join(dir, 'b.js'), 'dirty\n');
     r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:sym'], dir)).stdout).data.records[0];
-    assert.equal(r.workingTree, 'uncommitted-changes-not-covered');
+    assert.equal(r.workingTree.state, 'dirty');
     // A journal row not attested by the fingerprinted closure makes applicability unknown.
     const c2 = git(dir, 'rev-parse', 'HEAD');
     missionRecord(dir, 'appended', { candidate: c2, gates: [{ role: 'validator', verdict: 'pass', candidate: c2 }], journalOnly: [{ role: 'reviewer', verdict: 'fail', candidate: c2 }] });
@@ -178,6 +179,72 @@ test('D3 correction: symbolic candidates, attested verdicts, ids, candidate refs
     symlinkSync(path.join(dir, '.aee', 'missions', 'sym'), path.join(dir, '.aee', 'missions', 'link'));
     const list = oneJson((await aee(['--json', 'evidence', 'list'], dir)).stdout).data.records;
     assert.equal(list.find(x => x.id === 'mission:link').state, 'symlink');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('D3-R1 working tree coverage: commit-only evidence never reported as reusable; fsmonitor never run', async t => {
+  const { dir, c1 } = repo();
+  try {
+    missionRecord(dir, 'wt', { candidate: c1, gates: [{ role: 'validator', verdict: 'pass', candidate: c1 }, { role: 'reviewer', verdict: 'pass', candidate: c1 }] });
+    const check = async () => {
+      const all = oneJson((await aee(['--json', 'evidence', 'verify'], dir)).stdout).data;
+      return { r: all.records.find(x => x.id === 'mission:wt'), q: all.requalification, cur: all.records.find(x => x.id === 'cur').applicability };
+    };
+    let { r, q, cur } = await check();
+    assert.deepEqual([r.applicability, r.workingTree.state, q.reusable.includes('mission:wt'), cur], ['applicable', 'clean', true, 'applicable']);
+    // Unstaged change to an unrelated tracked file: commit-only; curated content semantics unchanged.
+    writeFileSync(path.join(dir, 'unrelated.txt'), 'edited\n');
+    ({ r, q, cur } = await check());
+    assert.deepEqual([r.applicability, r.workingTree.unstaged, r.workingTree.staged, q.reusable.includes('mission:wt'), q.commitOnly, cur],
+      ['applicable-commit-only', true, false, false, ['mission:wt'], 'applicable']);
+    const human = await aee(['evidence', 'verify'], dir);
+    assert.match(human.stdout, /commit-only: 1 /);
+    assert.match(human.stdout, /commit-only mission:wt: working tree changes not covered \(unstaged\)/);
+    // Staged only.
+    git(dir, 'add', 'unrelated.txt');
+    ({ r } = await check());
+    assert.deepEqual([r.applicability, r.workingTree.staged, r.workingTree.unstaged], ['applicable-commit-only', true, false]);
+    git(dir, 'reset', '-q', 'HEAD', 'unrelated.txt');
+    git(dir, 'checkout', '-q', '--', 'unrelated.txt');
+    // Untracked file only.
+    writeFileSync(path.join(dir, 'new.txt'), 'n\n');
+    ({ r } = await check());
+    assert.deepEqual([r.applicability, r.workingTree.untracked, r.workingTree.staged, r.workingTree.unstaged], ['applicable-commit-only', true, false, false]);
+    rmSync(path.join(dir, 'new.txt'));
+    ({ r } = await check());
+    assert.equal(r.applicability, 'applicable');
+    // Explicit commit candidate: commit-only question does not arise (no working tree inspected).
+    writeFileSync(path.join(dir, 'new.txt'), 'n\n');
+    r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:wt', '--candidate', c1], dir)).stdout).data.records[0];
+    assert.deepEqual([r.applicability, r.workingTree], ['applicable', undefined]);
+    rmSync(path.join(dir, 'new.txt'));
+    // Inconclusive inspection (unreadable index) is unknown, never clean.
+    const index = path.join(dir, '.git', 'index');
+    const saved = readFileSync(index);
+    writeFileSync(index, 'not an index');
+    try {
+      ({ r, q } = await check());
+      assert.deepEqual([r.applicability, r.workingTree.state, q.reusable.includes('mission:wt')], ['applicable-commit-only', 'unknown', false]);
+      assert.match((await aee(['evidence', 'verify'], dir)).stdout, /commit-only mission:wt: working tree state unknown/);
+    } finally { writeFileSync(index, saved); }
+    // A configured fsmonitor command (harmless synthetic script writing a marker) is never executed by inspection.
+    const marker = path.join(dir, '..', `${path.basename(dir)}-fsmonitor-ran`);
+    const hook = path.join(dir, '.git', 'fsmonitor-synthetic.sh');
+    writeFileSync(hook, `#!/bin/sh\necho ran > ${JSON.stringify(marker)}\nexit 1\n`, { mode: 0o755 });
+    git(dir, 'config', 'core.fsmonitor', hook);
+    try {
+      writeFileSync(path.join(dir, 'unrelated.txt'), 'edited again\n');
+      await check();
+      await aee(['--json', 'evidence', 'verify', 'mission:wt'], dir);
+      await aee(['--json', 'evidence', 'list'], dir);
+      assert.ok(!existsSync(marker), 'fsmonitor command executed during evidence inspection');
+      // Control: the same fixture is executed by an ordinary git invocation without the override.
+      try { execFileSync('git', ['diff-files', '--quiet'], { cwd: dir, stdio: 'ignore' }); } catch {}
+      if (existsSync(marker)) t.diagnostic('control: plain git ran the synthetic fsmonitor; inspection did not');
+      else t.diagnostic('control: this git version did not invoke fsmonitor for diff-files; absence check still holds');
+    } finally {
+      rmSync(marker, { force: true });
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
