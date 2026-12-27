@@ -49,6 +49,7 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Entry | `aidd telemetry task NAME` (Claude Code) or the [Codex declaration](../../observability/telemetry/README.md#external-prerequisites-and-explicit-activation), when available and authorized | Prospective attribution only |
 | Begin | `begin --budget B.json --task NAME [--gates validator,reviewer] [--telemetry declared\|unavailable\|not-authorized --telemetry-reason TEXT]` | Validates policy, acquires the baseline (unavailable → `blocked`, exit 1), records prerequisites; refuses a restart |
 | Boundary | `admit --phase execution\|correction\|validation\|closure` | Budget gate decision on a fresh snapshot, appended to `decisions.jsonl`; exit 0 admitted, 3 refused |
+| Renewal | `renew` | Fresh acquisition through the recorded strategy; renews only proven reset windows of a never-admitted mission. Exit 0 renewed/unchanged, 3 refused; never grants admission |
 | Candidate | `freeze [--candidate ID] [--base main] [--no-admit]` | Runs the [applicable structural checks](../../scripts/check-applicable.py) (distribution inventory when paths are added or removed) and the circular-evidence check, records the result, then `admit --phase validation`; exit 0 only when ready and admitted. Default candidate: `HEAD` of a clean worktree |
 | Gates | `gate --role validator\|reviewer --verdict pass\|fail\|blocked --candidate ID` | Records each independent verdict |
 | Override | `override --policy P.json` | Owner overrides, appended only |
@@ -204,6 +205,96 @@ to refresh a reading.
    - wait for a changed reading during normal use;
    - with owner authorization, begin a new mission whose snapshot command uses
      `prefer-manual`.
+
+## Safe quota-window renewal (INT-09D4.2)
+
+```sh
+node orchestration/native/mission.mjs renew --dir DIR
+node orchestration/native/mission.mjs admit --dir DIR --phase execution
+```
+
+These are separate transitions. `renew` accepts only `--dir`: no new budget,
+baseline, source override or acquisition command. It acquires using the mission's
+existing `snapshotCommand`. A valid unchanged window retains its original anchor
+and consumed points; only a proven reset window receives a new anchor. No admitted
+mission can renew, even if a later decision refused. Every phase counts as admission.
+
+Eligibility requires a valid original mission and decision ledger, no successful
+admission, no closure/freeze/gate/validation-claim or unknown activity evidence,
+and a complete fresh observation for the same provider and configured windows.
+Malformed, missing, unsafe or contradictory records refuse. A reset is established
+only when the prior reset instant has elapsed by capture, the new reset instant
+is later and still in the future. Same-window usage and identity cannot regress
+against anchors, refused decisions or observations retained in earlier renewals.
+An idle Codex slide before the prior reset is not a renewal. No reset means
+`unchanged`, with no event appended, after ordinary eligibility validation.
+
+Renewal also requires the ordinary execution gate's source, clock, deadline,
+budget and provider-capacity/reserve checks to pass against the proposed anchors.
+It records no successful admission: callers must still run `admit`. Neither quota
+unknowns nor receipt times are converted into zero usage or fresh measurements.
+
+### Private event schema and accounting
+
+The original `mission.json.baseline`, policy and historical decisions are never
+rewritten by renewal. New missions add `renewalVersion: 1` and initialize private
+empty decision/renewal ledgers. Existing mission records are not migrated.
+
+Each complete line in `renewals.jsonl` has:
+
+| Field | Contract |
+| --- | --- |
+| `type`, `version` | `quota-renewal`, `1` |
+| `sequence`, `previous` | One-based sequence and prior event hash, or null |
+| `mission` | SHA-256 of stable mission identity including the original baseline and acquisition command |
+| `decisions` | `{count, hash}` binding the complete decision prefix present at renewal |
+| `policy` | Exact policy used; subsequent policies may only append existing supported owner overrides |
+| `snapshot` | Entire original acquisition snapshot, preserving provider, source and capture time |
+| `renewed` | Deterministically ordered configured window names whose resets were established |
+| `at`, `hash` | Transition wall time and SHA-256 of the canonical event body, excluding `hash` |
+
+Replay validates the chain, decision prefix and per-window eligibility before
+deriving anchors. Each anchor references one actual observation; no synthetic
+mixed native snapshot is created. For a five-hour-only reset, the weekly anchor
+and its consumption remain intact, and vice versa. Both resets advance both.
+Later admissions carry `{sequence, hash}` renewal references; missing referenced
+events refuse. Admission and closure reject regressions against retained renewal
+observations, including higher readings for an unchanged window.
+
+The budget gate accepts optional `windowBaselines` containing complete original
+observations keyed by configured window. Omitting it retains legacy behavior.
+Renewed window output adds `baselineSource` and `baselineCapturedAt`. Closure and
+status add renewal count/hash/window metadata only when renewal occurred. Manual
+anchors remain manual, require an already authorized source policy and cannot
+produce measured quota deltas. Account movements remain non-attributable.
+
+### Concurrency, interruption and compatibility
+
+Native admission, renewal, override, freeze, gate recording and closure share an
+exclusive private `transition.lock`, created with the existing `open(..., 'wx')`
+primitive. Nested freeze/close admissions retain the same lock. Hook claims and
+their admissions are serialized together; same-process hooks retain their existing
+parallel-role semantics through a local queue. A conflicting external transition
+refuses immediately, rather than racing or waiting indefinitely.
+
+The lock is never stolen or expired automatically. Interrupted operations can
+leave a lock or incomplete line: preserve that evidence and stop for owner
+inspection. Complete repeated renewal against the same window is idempotent and
+appends nothing. Append uses the existing native JSONL mechanism; truncated lines,
+invalid chains or partial initialization are never repaired automatically.
+
+Legacy admission remains compatible without a renewal journal. Legacy missions
+with an intact private refusal ledger can renew without changing `mission.json`.
+Missing decision evidence cannot establish renewal eligibility and refuses. New
+missions require both initialized ledgers; no silent historical reconstruction.
+All concurrent writers must use this updated native helper. The lock coordinates
+cooperating native operations; it is not protection against arbitrary state editing,
+old incompatible writers or unrecorded external activity. Admission remains advisory
+on Codex. Broader technical immutability and evidence continuity remain GOV work.
+
+The canonical shared CLI registry and C services are unchanged. C integration must
+use the updated native exports, preserve the optional renewal evidence and expose
+the native command separately if desired; no C/D operational qualification is claimed.
 
 ## Enforcement boundaries
 

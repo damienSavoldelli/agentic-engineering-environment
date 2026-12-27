@@ -1,0 +1,260 @@
+// D4.2: isolated journals, synthetic observations and deterministic clocks; no provider calls.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile, rm, stat, symlink } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { begin, admit, renew, close, status } from '../orchestration/native/mission.mjs';
+import { admitDispatch, quotaMovement } from '../core/budget-gate.mjs';
+import { resolveRenewals } from '../orchestration/native/renewal.mjs';
+
+const T = Date.parse('2026-12-01T00:00:00Z');
+const at = n => new Date(T + n * 60000).toISOString();
+const snap = (minute, fiveReset = 60, weekReset = 120, five = 80, week = 20) => ({
+  provider: 'codex', source: 'native', capturedAt: at(minute),
+  windows: { fiveHour: { usedPercent: five, resetsAt: at(fiveReset) }, weekly: { usedPercent: week, resetsAt: at(weekReset) } },
+});
+const p = { deadline: at(500), maxSnapshotAgeMs: 900000, snapshotSources: ['native'],
+  timeReserveMs: { correction: 900000, validation: 600000, closure: 300000 }, correction: { maxCycles: 1 },
+  windows: { fiveHour: { ceiling: 45, reserve: { correction: 6, validation: 8, closure: 3 } },
+    weekly: { ceiling: 12, reserve: { correction: 1, validation: 2, closure: 1 } } } };
+
+async function fixture(t, baseline = snap(0), policy = p) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-renewal-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await begin(dir, { policy, baseline, snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: T, task: 'synthetic' });
+  return dir;
+}
+const json = async (dir, name) => JSON.parse(await readFile(path.join(dir, name), 'utf8'));
+const events = async dir => (await readFile(path.join(dir, 'renewals.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+
+test('renewal matrix: five-hour, weekly, both, neither; each unchanged anchor preserves consumption', async t => {
+  for (const [label, baseline, current, expected, usage] of [
+    ['five', snap(0), snap(61, 360, 120, 2, 23), ['fiveHour'], [0, 3]],
+    ['week', snap(0, 240, 60, 70), snap(61, 240, 10080, 73, 2), ['weekly'], [3, 0]],
+    ['both', snap(0, 60, 60), snap(61, 360, 10080, 2, 2), ['fiveHour', 'weekly'], [0, 0]],
+    ['neither', snap(0), snap(1, 60, 120, 81, 21), [], [1, 1]],
+  ]) await t.test(label, async t => {
+    const dir = await fixture(t, baseline);
+    const original = await readFile(path.join(dir, 'mission.json'), 'utf8');
+    const result = await renew(dir, { snapshot: current, now: Date.parse(current.capturedAt) });
+    assert.deepEqual(result.renewed, expected);
+    assert.equal(result.admission, false);
+    assert.equal(await readFile(path.join(dir, 'mission.json'), 'utf8'), original);
+    assert.equal(await readFile(path.join(dir, 'decisions.jsonl'), 'utf8'), '');
+    const rows = await events(dir);
+    assert.equal(rows.length, expected.length ? 1 : 0);
+    const state = resolveRenewals(await json(dir, 'mission.json'), [], rows);
+    const decision = admitDispatch({ policy: p, baseline, current, windowBaselines: state.windowBaselines, phase: 'execution', now: Date.parse(current.capturedAt) });
+    assert.equal(decision.admit, true);
+    assert.deepEqual([decision.windows.fiveHour.consumed, decision.windows.weekly.consumed], usage);
+    const q = quotaMovement(baseline, current, state);
+    assert.deepEqual([q.windows.fiveHour.delta, q.windows.weekly.delta], usage);
+    assert.equal(q.missionAttribution, 'not-inferred');
+    assert.equal((await stat(path.join(dir, 'renewals.jsonl'))).mode & 0o777, 0o600);
+  });
+});
+
+test('previous refusal is preserved; renewal alone grants nothing; first later admission permanently seals eligibility', async t => {
+  const dir = await fixture(t, snap(0, 60, 240, 96, 20));
+  const failed = await admit(dir, 'execution', { snapshot: snap(1, 60, 240, 96, 20), now: T + 60000 });
+  assert.equal(failed.admit, false);
+  const before = await readFile(path.join(dir, 'decisions.jsonl'), 'utf8');
+  await renew(dir, { snapshot: snap(61, 360, 240, 2, 22), now: T + 61 * 60000 });
+  assert.equal(await readFile(path.join(dir, 'decisions.jsonl'), 'utf8'), before);
+  assert.equal((await status(dir)).lastDecision.admit, false);
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(62, 360, 240, 4, 23), now: T + 62 * 60000 })).admit, true);
+  await assert.rejects(renew(dir, { snapshot: snap(361, 660, 480, 2, 1), now: T + 361 * 60000 }), /historical admission succeeded/);
+  assert.equal((await events(dir)).length, 1);
+});
+
+test('any successful phase permanently prevents renewal, including an older success followed by a refusal', async t => {
+  for (const phase of ['execution', 'validation', 'correction', 'closure']) await t.test(phase, async t => {
+    const dir = await fixture(t);
+    assert.equal((await admit(dir, phase, { snapshot: snap(1), now: T + 60000 })).admit, true);
+    await admit(dir, 'execution', { snapshot: snap(61, 360, 120, 2, 20), now: T + 61 * 60000 });
+    await assert.rejects(renew(dir, { snapshot: snap(61, 360, 120, 2, 20), now: T + 61 * 60000 }), /permanently forbidden/);
+  });
+});
+
+test('invalid acquisition, sources, provider, freshness, resets, deadlines and reserves refuse without changing evidence', async t => {
+  const cases = [
+    ['stale', snap(61, 360, 240, 2, 20), 80],
+    ['future', snap(80, 360, 240, 2, 20), 61],
+    ['missing', { provider: 'codex' }, 61],
+    ['unauthorized', { ...snap(61, 360, 240, 2, 20), source: 'manual', windows: { fiveHour: { remainingPercent: 98, resetsAt: at(360) }, weekly: { remainingPercent: 80, resetsAt: at(240) } } }, 61],
+    ['provider', { ...snap(61, 360, 240, 2, 20), provider: 'claude' }, 61],
+    ['premature', snap(59, 360, 240, 2, 20), 59],
+    ['regressing identity', snap(61, 30, 240, 2, 20), 61],
+    ['expired same identity', snap(61, 60, 240, 80, 20), 61],
+    ['unchanged usage decrease', snap(61, 360, 240, 2, 19), 61],
+    ['missing window', { ...snap(61), windows: { fiveHour: { usedPercent: 2, resetsAt: at(360) } } }, 61],
+    ['provider capacity', { ...snap(61, 360, 240, 99, 20), limitReached: true }, 61],
+    ['deadline', snap(480, 780, 10080, 2, 20), 480],
+    ['unchanged window budget', snap(61, 360, 240, 2, 28), 61],
+  ];
+  for (const [label, snapshot, minute] of cases) await t.test(label, async t => {
+    const dir = await fixture(t, snap(0, 60, 240));
+    const before = await readFile(path.join(dir, 'mission.json'), 'utf8');
+    await assert.rejects(renew(dir, { snapshot, now: T + minute * 60000 }));
+    assert.equal(await readFile(path.join(dir, 'mission.json'), 'utf8'), before);
+    assert.equal((await events(dir)).length, 0);
+  });
+});
+
+test('closed, frozen, active, missing, unsafe and inconsistent records fail closed', async t => {
+  for (const [name, content] of [['closure.json', '{}'], ['candidates.jsonl', ''], ['gates.jsonl', ''], ['active', 'unknown'], ['mission.json', '{}'], ['decisions.jsonl', '{'], ['renewals.jsonl', '{']]) await t.test(name, async t => {
+    const dir = await fixture(t);
+    await writeFile(path.join(dir, name), content, { mode: 0o600 });
+    await assert.rejects(renew(dir, { snapshot: snap(61, 360, 120, 2, 20), now: T + 61 * 60000 }));
+  });
+  const dir = await fixture(t);
+  await rm(path.join(dir, 'decisions.jsonl'));
+  await assert.rejects(renew(dir, { snapshot: snap(61), now: T + 61 * 60000 }), /ENOENT/);
+  await symlink(path.join(dir, 'mission.json'), path.join(dir, 'decisions.jsonl'));
+  await assert.rejects(renew(dir, { snapshot: snap(61), now: T + 61 * 60000 }), /unsafe native record/);
+  const active = await fixture(t);
+  const mission = await json(active, 'mission.json');
+  await writeFile(path.join(active, 'mission.json'), JSON.stringify({ ...mission, active: true }), { mode: 0o600 });
+  await assert.rejects(renew(active, { snapshot: snap(61), now: T + 61 * 60000 }), /ambiguous mission identity/);
+  delete mission.prerequisites;
+  await writeFile(path.join(active, 'mission.json'), JSON.stringify(mission), { mode: 0o600 });
+  await assert.rejects(renew(active, { snapshot: snap(61), now: T + 61 * 60000 }), /ambiguous mission identity/);
+});
+
+test('admission/renewal races serialize: no admission may cross an in-flight renewal', async t => {
+  const dir = await fixture(t);
+  let contender;
+  const result = await renew(dir, { now: T + 61 * 60000, get snapshot() {
+    contender = admit(dir, 'execution', { snapshot: snap(61, 360, 120, 2, 20), now: T + 61 * 60000 });
+    // Attach immediately: the expected conflict must not become an unhandled rejection.
+    contender.catch(() => {});
+    return snap(61, 360, 120, 2, 20);
+  } });
+  assert.equal(result.status, 'renewed');
+  await assert.rejects(contender, /busy or interrupted/);
+  assert.equal(await readFile(path.join(dir, 'decisions.jsonl'), 'utf8'), '');
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(62, 360, 120, 3, 21), now: T + 62 * 60000 })).admit, true);
+});
+
+test('a first successful admission wins its lock before a competing renewal; no anchor is changed', async t => {
+  const dir = await fixture(t);
+  let contender;
+  const decision = await admit(dir, 'execution', { now: T + 60000, get snapshot() {
+    contender = renew(dir, { snapshot: snap(61, 360, 120, 2, 20), now: T + 61 * 60000 });
+    contender.catch(() => {});
+    return snap(1);
+  } });
+  assert.equal(decision.admit, true);
+  await assert.rejects(contender, /busy or interrupted/);
+  assert.equal((await events(dir)).length, 0);
+});
+
+test('unchanged-window regressions against a previous renewal observation are refused, not merely compared to its original anchor', async t => {
+  const dir = await fixture(t, snap(0, 60, 240));
+  await renew(dir, { snapshot: snap(61, 360, 240, 2, 23), now: T + 61 * 60000 });
+  await assert.rejects(renew(dir, { snapshot: snap(62, 360, 240, 3, 21), now: T + 62 * 60000 }), /regressed against recorded evidence/);
+  const regressed = await admit(dir, 'execution', { snapshot: snap(62, 360, 240, 3, 21), now: T + 62 * 60000 });
+  assert.equal(regressed.admit, false);
+  assert.match(regressed.reasons.join('; '), /observation regressed after renewal/);
+  assert.equal((await events(dir)).length, 1);
+});
+
+test('repeated renewal is idempotent; interrupted lock or journal refuses with no automatic repair', async t => {
+  const dir = await fixture(t, snap(0, 60, 240));
+  const options = { snapshot: snap(61, 360, 240, 2, 22), now: T + 61 * 60000 };
+  await renew(dir, options);
+  const before = await readFile(path.join(dir, 'renewals.jsonl'), 'utf8');
+  assert.equal((await renew(dir, options)).status, 'unchanged');
+  assert.equal(await readFile(path.join(dir, 'renewals.jsonl'), 'utf8'), before);
+  await writeFile(path.join(dir, 'transition.lock'), '', { mode: 0o600 });
+  await assert.rejects(renew(dir, options), /busy or interrupted/);
+  await assert.rejects(admit(dir, 'execution', options), /busy or interrupted/);
+  assert.equal(await readFile(path.join(dir, 'transition.lock'), 'utf8'), '');
+  await rm(path.join(dir, 'transition.lock')); // fixture restoration only, never production repair
+  await writeFile(path.join(dir, 'renewals.jsonl'), before + '{', { mode: 0o600 });
+  await assert.rejects(renew(dir, options), /truncated/);
+  await assert.rejects(admit(dir, 'execution', options), /truncated/);
+  assert.equal(await readFile(path.join(dir, 'renewals.jsonl'), 'utf8'), before + '{');
+});
+
+test('multi-event anchors retain history and policy; closure reports renewal-based quota without hiding the original', async t => {
+  const dir = await fixture(t, snap(0, 60, 120));
+  const original = await readFile(path.join(dir, 'mission.json'), 'utf8');
+  await renew(dir, { snapshot: snap(61, 360, 120, 2, 23), now: T + 61 * 60000 });
+  await renew(dir, { snapshot: snap(121, 360, 10080, 4, 2), now: T + 121 * 60000 });
+  const rows = await events(dir);
+  assert.deepEqual(rows.map(r => r.renewed), [['fiveHour'], ['weekly']]);
+  assert.equal(rows[1].previous, rows[0].hash);
+  assert.deepEqual(rows[1].policy, p);
+  assert.equal(await readFile(path.join(dir, 'mission.json'), 'utf8'), original);
+  const result = await admit(dir, 'execution', { snapshot: snap(122, 360, 10080, 5, 3), now: T + 122 * 60000 });
+  assert.deepEqual([result.windows.fiveHour.consumed, result.windows.weekly.consumed], [3, 1]);
+  const closed = await close(dir, { candidate: 'unfrozen', snapshot: snap(122, 360, 10080, 5, 3), now: T + 122 * 60000 });
+  assert.equal(closed.renewal.count, 2);
+  assert.deepEqual([closed.quota.windows.fiveHour.delta, closed.quota.windows.weekly.delta], [3, 1]);
+});
+
+test('legacy records are not migrated; existing refusal permits renewal, missing decisions cannot establish eligibility', async t => {
+  const dir = await fixture(t, snap(0, 60, 240, 96, 20));
+  const mission = await json(dir, 'mission.json');
+  delete mission.renewalVersion;
+  await writeFile(path.join(dir, 'mission.json'), JSON.stringify(mission), { mode: 0o600 });
+  await rm(path.join(dir, 'renewals.jsonl'));
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(1, 60, 240, 96, 20), now: T + 60000 })).admit, false);
+  await renew(dir, { snapshot: snap(61, 360, 240, 2, 20), now: T + 61 * 60000 });
+  assert.deepEqual(await json(dir, 'mission.json'), mission);
+  const rows = await events(dir);
+  rows[0].snapshot.windows.fiveHour.usedPercent = 0;
+  await writeFile(path.join(dir, 'renewals.jsonl'), JSON.stringify(rows[0]) + '\n', { mode: 0o600 });
+  await assert.rejects(admit(dir, 'execution', { snapshot: snap(62, 360, 240, 3, 21), now: T + 62 * 60000 }), /invalid renewal chain/);
+});
+
+test('authorized manual renewal stays manual and never produces measured quota consumption', async t => {
+  const dir = await fixture(t, snap(0, 60, 240), { ...p, snapshotSources: ['native', 'manual'] });
+  const manual = { provider: 'codex', source: 'manual', capturedAt: at(61), windows: {
+    fiveHour: { remainingPercent: 98, resetsAt: at(360) }, weekly: { remainingPercent: 78, resetsAt: at(240) },
+  } };
+  await renew(dir, { snapshot: manual, now: T + 61 * 60000 });
+  assert.equal((await events(dir))[0].snapshot.source, 'manual');
+  const current = snap(62, 360, 240, 3, 23);
+  const decision = await admit(dir, 'execution', { snapshot: current, now: T + 62 * 60000 });
+  assert.equal(decision.windows.fiveHour.baselineSource, 'manual');
+  const closed = await close(dir, { candidate: 'unfrozen', snapshot: current, now: T + 62 * 60000 });
+  assert.equal(closed.quota.status, 'observed');
+  assert.equal(closed.quota.windows.fiveHour.delta, null);
+});
+
+test('unavailable acquisition appends nothing; supported native renew CLI acquires a synthetic fresh snapshot', async t => {
+  const unavailable = await fixture(t);
+  await assert.rejects(renew(unavailable, { now: T + 61 * 60000 }), /acquisition unavailable/);
+  assert.equal((await events(unavailable)).length, 0);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-renewal-cli-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const now = Date.now(), iso = ms => new Date(ms).toISOString();
+  const baseline = { ...snap(0), capturedAt: iso(now - 120000), windows: {
+    fiveHour: { usedPercent: 96, resetsAt: iso(now - 60000) }, weekly: { usedPercent: 20, resetsAt: iso(now + 86400000) },
+  } };
+  const current = { ...baseline, capturedAt: iso(now), windows: { ...baseline.windows, fiveHour: { usedPercent: 2, resetsAt: iso(now + 18000000) } } };
+  await begin(dir, { policy: { ...p, deadline: iso(now + 3600000) }, baseline,
+    snapshotCommand: [process.execPath, '-e', 'process.stdout.write(process.argv[1])', JSON.stringify(current)] }, { now: now - 120000 });
+  const command = new URL('../orchestration/native/mission.mjs', import.meta.url).pathname;
+  const { stdout } = await promisify(execFile)(process.execPath, [command, 'renew', '--dir', dir]);
+  const result = JSON.parse(stdout);
+  assert.equal(result.status, 'renewed');
+  assert.equal(result.admission, false);
+  assert.deepEqual(result.renewed, ['fiveHour']);
+});
+
+test('admission evidence binds its renewal anchor chain; losing the journal cannot silently restore the original anchors', async t => {
+  const dir = await fixture(t);
+  await renew(dir, { snapshot: snap(61, 360, 120, 2, 20), now: T + 61 * 60000 });
+  await admit(dir, 'execution', { snapshot: snap(62, 360, 120, 3, 21), now: T + 62 * 60000 });
+  const row = JSON.parse((await readFile(path.join(dir, 'decisions.jsonl'), 'utf8')).trim());
+  assert.equal(row.renewal.sequence, 1);
+  assert.equal(row.renewal.hash, (await events(dir))[0].hash);
+  await writeFile(path.join(dir, 'renewals.jsonl'), '', { mode: 0o600 });
+  await assert.rejects(status(dir), /renewal reference is missing/);
+});

@@ -18,7 +18,7 @@ single-entry equivalent of `node scripts/quota-snapshot.mjs …`. See the
 | Stale | Capture older than `maxSnapshotAgeMs`; repeated renders, unchanged percentages and file times never re-date it | refused, `stale snapshot` |
 | Unavailable | No store, invalid or non-private store, acquisition failure | refused, acquisition reason |
 | Manual | Explicit owner reading, always `source: "manual"` | evaluated only if the policy accepts `manual` |
-| Reset / discontinuity | Window reset time changed (other than an idle Codex slide), usage decreased, or the reset time passed | refused; begin a new mission |
+| Reset / discontinuity | Window reset time changed (other than an idle Codex slide), usage decreased, or the reset time passed | admission refused; eligible never-admitted missions may use native renewal below |
 
 `python3 scripts/aee.py claude-quota status` reports `capture.freshness`
 (`fresh`/`stale`/`unavailable`), `changedAt` (last new reading, the only re-dating),
@@ -62,6 +62,15 @@ native, otherwise `observed` with `delta: null`. The native mission closure
 `prefer-manual` must be part of the `snapshotCommand` given at `begin`.
 
 ## Budget semantics retained
+
+Before replacing a declared mission after a reset, use
+`node orchestration/native/mission.mjs renew --dir DIR` if it has **never** been
+admitted. The helper validates eligibility and acquires through the existing
+strategy. Only proven reset windows advance; unchanged-window accounting and the
+original baseline remain intact. Then run the normal `admit` command separately.
+Any prior successful phase admission, closure/freeze/activity evidence, missing
+history, stale acquisition or uncertain reset refuses renewal. No source, policy,
+deadline or strategy override is implied. See the [event and concurrency contract](../../orchestration/native/README.md#safe-quota-window-renewal-int-09d42).
 
 - Ceilings are points consumed since the baseline; correction, validation and closure
   reserves stay mandatory, and provider capacity must hold the later reserves.

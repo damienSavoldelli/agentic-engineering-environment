@@ -122,7 +122,7 @@ function acceptedSources(policy, now) {
 }
 
 // Admit iff every configured window, the deadline and the correction allowance permit `phase`.
-export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0 }) {
+export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {} }) {
   validateBudgetPolicy(policy);
   if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed)) throw new Error('invalid admission request');
   const reasons = [], windows = {};
@@ -139,10 +139,17 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
     if (taken < time(start.capturedAt) || taken > now) reasons.push('snapshot clock invalid');
     else if (now - taken > policy.maxSnapshotAgeMs) reasons.push('stale snapshot');
     for (const name of Object.keys(policy.windows)) {
-      const before = start.windows[name], after = snapshot.windows[name];
+      let anchor = start;
+      if (Object.hasOwn(windowBaselines, name)) {
+        try { anchor = normalizeSnapshot(windowBaselines[name]); } catch { reasons.push(`${name}: invalid renewal anchor`); continue; }
+        if (anchor.provider !== start.provider || time(anchor.capturedAt) > taken || (accepted && !accepted.includes(anchor.source))) {
+          reasons.push(`${name}: invalid renewal anchor provenance`); continue;
+        }
+      }
+      const before = anchor.windows[name], after = snapshot.windows[name];
       if (!before || !after) { reasons.push(`${name}: window missing from snapshot`); continue; }
       const slid = before.resetsAt !== after.resetsAt;
-      if (after.used < before.used || (slid && !idleSlide(start, name, before, after))) { reasons.push(`${name}: unexpected reset`); continue; }
+      if (after.used < before.used || (slid && !idleSlide(anchor, name, before, after))) { reasons.push(`${name}: unexpected reset`); continue; }
       if (!(time(after.resetsAt) > now)) { reasons.push(`${name}: reset time passed`); continue; }
       const limit = effective(policy, name, now);
       const consumed = after.used - before.used;
@@ -152,6 +159,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       // basis: ceiling/threshold/consumed are points since the baseline; used/baselineUsed/stopAtUsed are absolute.
       windows[name] = { basis: CEILING_BASIS, baselineUsed: before.used, used: after.used, consumed, threshold,
         stopAtUsed: before.used + threshold, resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}), ...limit };
+      if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
       if (!(consumed < threshold)) reasons.push(`${name}: ${phase} budget exhausted (${consumed}/${threshold})`);
       // The provider window itself must still hold the later mandatory reserves, whatever the mission ceiling.
       if (!(after.used < 100 - later)) reasons.push(`${name}: ${phase} provider capacity exhausted (${after.used}% used, ${later} reserved)`);
@@ -184,16 +192,18 @@ export function nextActions(reasons) {
 // Account-level window movement between two snapshots. A delta is `measured` only when both ends are
 // native observations; any manual or unspecified end yields `observed` (owner readings, not a measured
 // consumption), and identical manual readings are never reported as zero consumption.
-export function quotaMovement(baseline, current) {
+export function quotaMovement(baseline, current, { windowBaselines = {} } = {}) {
   if (!current) return { status: 'unavailable' };
   const before = normalizeSnapshot(baseline), after = normalizeSnapshot(current);
-  const measured = before.source === 'native' && after.source === 'native';
+  const measured = before.source === 'native' && after.source === 'native' && Object.values(windowBaselines).every(s => normalizeSnapshot(s).source === 'native');
   const windows = {};
   for (const [name, w] of Object.entries(after.windows)) {
-    const b = before.windows[name];
+    const anchor = Object.hasOwn(windowBaselines, name) ? normalizeSnapshot(windowBaselines[name]) : before;
+    const b = anchor.windows[name];
     const slid = b && b.resetsAt !== w.resetsAt;
-    windows[name] = !b ? { status: 'missing-baseline' } : slid && !idleSlide(before, name, b, w) ? { status: 'reset', used: w.used }
+    windows[name] = !b ? { status: 'missing-baseline' } : slid && !idleSlide(anchor, name, b, w) ? { status: 'reset', used: w.used }
       : { status: measured ? 'measured' : 'observed', baselineUsed: b.used, used: w.used, delta: measured ? w.used - b.used : null, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
+    if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
   }
   return { status: measured ? 'measured' : 'observed', source: after.source, baselineSource: before.source, capturedAt: after.capturedAt, windows,
     missionAttribution: 'not-inferred' };

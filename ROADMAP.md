@@ -298,7 +298,10 @@ receipt (`observedAt`), value change (`changedAt`), established measurement
 providers. Its `claudeFreshness` states drive `doctor` and stale reads. Claude
 still exposes no measurement time, so automatic native freshness for unchanged
 readings is **not** solved; the supported recovery is the owner manual
-observation. Requirements 2 and 3 below remain open (D4.2, D4.3).
+observation. D4.2 implements native renewal for never-admitted missions with
+independent per-window anchors and append-only evidence; see the
+[D4.2 qualification record](qualification/int09d4-2.md). Acquisition strategy
+changes remain open (D4.3).
 
 INT-09D2.1 (execution contract) resolves the four INT-09C.6C dependencies:
 
@@ -314,7 +317,8 @@ INT-09D3 admission:
 
 1. Native Claude quota freshness when the observed values remain unchanged.
 2. Safe quota baseline renewal across provider window resets, for missions that
-   have never been admitted.
+   have never been admitted: implemented and synthetically tested in D4.2;
+   [native contract](orchestration/native/README.md#safe-quota-window-renewal-int-09d42).
 3. Supported, auditable changes to the snapshot acquisition strategy, without
    manual modification of persisted state.
    - Priority D4.3 item: `preferManual` compares a manual reading with the native
