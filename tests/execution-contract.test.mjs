@@ -59,10 +59,27 @@ test('D2.1A interruption keeps structured, bounded execution evidence; unknown i
   c = oneJson(r.stdout).error.details.cancellation;
   assert.ok(Date.now() - started < 2000);
   assert.deepEqual([c.handler, c.acknowledged, c.descendants.state, c.descendants.boundary, c.termination], ['pending', false, 'unobserved', 'remote work', 'unresolved']);
-  // Malformed evidence never upgrades a state; strings and counts are bounded.
+  // Malformed evidence never upgrades a state (fail closed); strings and counts are bounded.
   assert.equal(validateExecutionEvidence({ descendants: { state: 'stopped-for-sure' } }).descendants.state, 'unobserved');
-  assert.equal(validateExecutionEvidence({ descendants: { state: 'confirmed', runnerManaged: { tracked: 1, confirmed: 5, unresolved: 0 } } }).descendants.runnerManaged, null);
-  assert.equal(validateExecutionEvidence({ descendants: { state: 'confirmed', boundary: 'x'.repeat(500) } }).descendants.boundary, null);
+  const bad = validateExecutionEvidence({ descendants: { state: 'confirmed', runnerManaged: { tracked: 1, confirmed: 5, unresolved: 0 } } }).descendants;
+  assert.deepEqual([bad.runnerManaged, bad.state], [null, 'unresolved']);
+  const long = validateExecutionEvidence({ descendants: { state: 'confirmed', boundary: 'x'.repeat(500) } }).descendants;
+  assert.deepEqual([long.boundary, long.state, long.source], [null, 'unobserved', 'handler-reported']); // bare confirmation without boundary or counts
+  assert.equal(validateExecutionEvidence({ descendants: { state: 'unresolved' }, reconcile: { required: 'yes' } }).reconcile.required, true);
+  // Reviewer regression: a report made before the stop by a handler that never settles cannot confirm.
+  for (const state of ['confirmed', 'not-applicable']) {
+    r = await drive(harness((_, c6) => { c6.reportExecution({ descendants: { state, boundary: 'runner-managed missions', runnerManaged: state === 'confirmed' ? { tracked: 1, confirmed: 1, unresolved: 0 } : undefined } }); return new Promise(() => {}); }), { graceMs: 100, exitOnUnresolved: true });
+    c = oneJson(r.stdout).error.details.cancellation;
+    assert.deepEqual([c.handler, c.inProcess, c.descendants.state, c.termination, c.reconciliation.required], ['pending', 'terminated-by-exit', 'unobserved', 'unresolved', true], state);
+    assert.ok(oneJson(r.stdout).next.length > 0);
+  }
+  // Monotonicity: an unresolved report is not upgraded to confirmed without fully confirmed counts.
+  r = await drive(harness((_, c7) => new Promise((_, reject) => c7.signal.addEventListener('abort', () => {
+    c7.reportExecution({ descendants: { state: 'unresolved', boundary: 'runner' } });
+    c7.reportExecution({ descendants: { state: 'confirmed', boundary: 'runner' } });
+    reject(new Error('stopped'));
+  }))));
+  assert.equal(oneJson(r.stdout).error.details.cancellation.descendants.state, 'unresolved');
   // Redaction of interruption diagnostics.
   r = await drive(harness((_, c4) => new Promise((_, reject) => c4.signal.addEventListener('abort', () => {
     c4.reportExecution({ descendants: { state: 'unresolved', reason: 'retry with token=SYNTH-SECRET-VALUE-123' } });
@@ -86,10 +103,12 @@ test('D2.1A/D interrupted acquisition: a stopped direct child never implies stop
   assert.deepEqual(c.directChildren, { tracked: 1, confirmed: 1, unresolved: 0 });
   assert.deepEqual([c.descendants.state, c.termination, c.reconciliation.required, c.retry], ['unobserved', 'unresolved', true, 'blocked until reconciled']);
   assert.ok(!alive(pids[0]), 'direct child stopped');
-  // Process-group tracking stays prohibited through the dispatcher (INT-09D2 restriction, SEC-02).
-  const r2 = await drive(harness((_, c) => { c.track({ pid: 1, exitCode: null, signalCode: null, once() {}, kill() {} }, { group: true }); return ok({ kind: 'k', version: 1 }); }), { signalAfter: null });
-  assert.equal(r2.code, 1);
-  assert.match(oneJson(r2.stdout).error.message, /process-group tracking is disabled until SEC-02/);
+  // Process-group tracking stays prohibited through the dispatcher (INT-09D2 restriction, SEC-02): a group
+  // request falls back to direct-child tracking (never untracked) and is reported; no group signal is possible.
+  const fake = { pid: 999999, exitCode: 0, signalCode: null, once() {}, removeListener() {}, kill() {} };
+  const r2 = await drive(harness((_, c) => { c.track(fake, { group: true }); return ok({ kind: 'k', version: 1 }); }), { signalAfter: null });
+  assert.equal(r2.code, 0);
+  assert.match(oneJson(r2.stdout).warnings.join(' '), /process-group tracking refused \(SEC-02\); only the direct child was tracked/);
 });
 
 test('D2.1C provider contact classification: conditional, consistent and never an authorization', () => {

@@ -54,7 +54,8 @@ function childHandler(ignoreTerm, pids) {
     const child = spawn(process.execPath, ['-e', childScript(ignoreTerm)], { stdio: ['ignore', 'pipe', 'ignore'] });
     pids.push(child.pid);
     c.track(child);
-    c.reportExecution({ descendants: { state: 'not-applicable', boundary: 'synthetic leaf child', reason: 'spawns no descendants' } });
+    // Reported after the stop request: a pending handler cannot confirm through a pre-stop report.
+    c.signal.addEventListener('abort', () => c.reportExecution({ descendants: { state: 'not-applicable', boundary: 'synthetic leaf child', reason: 'spawns no descendants' } }));
   }) };
 }
 
@@ -77,7 +78,7 @@ test('D2.2 SIGINT/SIGTERM: cooperative cancellation, 130/143, one result, listen
     assert.deepEqual([env.error.details.reason, env.error.details.signal], ['signal', name]);
     const none = { tracked: 0, confirmed: 0, unresolved: 0 };
     assert.deepEqual(env.error.details.cancellation, { requested: true, executionStarted: true, acknowledged: true, handler: 'threw', inProcess: 'stopped',
-      children: none, directChildren: none, descendants: { state: 'not-applicable', boundary: null, reason: null, runnerManaged: null },
+      children: none, directChildren: none, descendants: { state: 'not-applicable', boundary: null, reason: null, runnerManaged: null, source: 'dispatcher' },
       termination: 'confirmed', reconciliation: { required: false }, retry: 'reconcile recorded side effects before any retry' });
     assert.equal(r.listeners, 0);
     r.fire('SIGINT'); // late signal after completion: no second result

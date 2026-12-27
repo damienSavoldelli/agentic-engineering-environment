@@ -37,7 +37,7 @@ export function budgetSummary(rows, missionIds) {
 }
 
 // records: id -> { result, evidence, current } for this run's verified records.
-// run: { status, stopReason: null|'budget'|'timeout'|'failure'|'cancel-requested', failedMission }.
+// run: { status, stopReason: null|'budget'|'timeout'|'failure'|'cancel-requested'|'deadline', failedMission }.
 // unreconciled: mission IDs with uncertain execution requiring exact reconciliation.
 export function buildClosure({ plan, records, run, cycles = 0, unreconciled = [], budget = null, usage = null }) {
   const reasons = new Set();

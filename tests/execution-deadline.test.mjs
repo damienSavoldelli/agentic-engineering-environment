@@ -10,7 +10,11 @@ import { orchestrate } from '../orchestration/programmatic/src/orchestrator.js';
 test('D2.1B deadline journal mapping: dispatcher deadline recorded as "deadline", signal and timeout unchanged', async t => {
   const mission = id => ({ id, adapter: 'codex', prompt: 'Synthetic only', acceptance: [`${id} receipt`], dependsOn: [], inputs: [], outputs: [`${id}.md`] });
   const plan = { concurrency: 1, deadlineMs: 10000, timeoutMs: 5000, missions: [mission('deliver')] };
-  const slow = async ({ signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  // Handles an abort that lands before the adapter is invoked (otherwise the promise could never settle under load).
+  const slow = async ({ signal }) => new Promise((_resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
   const run = async reason => {
     const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aee-d21-')));
     t.after(() => rm(cwd, { recursive: true, force: true }));

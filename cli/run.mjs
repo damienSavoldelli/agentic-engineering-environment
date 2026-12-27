@@ -22,15 +22,21 @@ export function validateExecutionEvidence(evidence) {
   if (!evidence || typeof evidence !== 'object') return null;
   const d = evidence.descendants && typeof evidence.descendants === 'object' ? evidence.descendants : {};
   const state = DESCENDANT_STATES.includes(d.state) ? d.state : 'unobserved';
-  const rm = d.runnerManaged && typeof d.runnerManaged === 'object' ? d.runnerManaged : null;
-  const runnerManaged = rm && [rm.tracked, rm.confirmed, rm.unresolved].every(x => count(x) !== null) && rm.confirmed + rm.unresolved <= rm.tracked
-    ? { tracked: rm.tracked, confirmed: rm.confirmed, unresolved: rm.unresolved } : null;
-  // A descendant claim is "confirmed" only when every runner-managed descendant is confirmed.
-  const coherent = state === 'confirmed' && runnerManaged && runnerManaged.unresolved > 0 ? 'unresolved' : state;
+  const rm = d.runnerManaged;
+  const rmValid = rm && typeof rm === 'object' && [rm.tracked, rm.confirmed, rm.unresolved].every(x => count(x) !== null) && rm.confirmed + rm.unresolved <= rm.tracked;
+  const runnerManaged = rmValid ? { tracked: rm.tracked, confirmed: rm.confirmed, unresolved: rm.unresolved } : null;
+  const boundary = text(d.boundary, 200);
+  // Fail closed: malformed counts degrade to unresolved; "confirmed" needs fully confirmed counts or a named
+  // boundary; counts with unresolved descendants are never confirmed.
+  let coherent = state;
+  if (rm !== undefined && !rmValid) coherent = 'unresolved';
+  else if (state === 'confirmed' && runnerManaged && (runnerManaged.unresolved > 0 || runnerManaged.confirmed < runnerManaged.tracked)) coherent = 'unresolved';
+  else if (state === 'confirmed' && !runnerManaged && !boundary) coherent = 'unobserved';
   const r = evidence.reconcile && typeof evidence.reconcile === 'object' ? evidence.reconcile : null;
   return {
-    descendants: { state: coherent, boundary: text(d.boundary, 200), reason: text(d.reason), runnerManaged },
-    reconcile: r ? { required: r.required === true, command: text(r.command), reason: text(r.reason) } : null,
+    descendants: { state: coherent, boundary, reason: text(d.reason), runnerManaged, source: 'handler-reported' },
+    // A reconcile requirement that is not exactly `false` is treated as required.
+    reconcile: r ? { required: r.required !== false, command: text(r.command), reason: text(r.reason) } : null,
   };
 }
 
@@ -211,6 +217,7 @@ export async function runCli(argv, deps) {
     const signal = controller.signal;
     // Latest handler-reported execution evidence; read synchronously at shutdown (never awaited).
     let reported = null;
+    let groupRefused = false;
     const context = Object.freeze({
       command: command.id, cwd: await realpath(directory), root, dryRun: parsed.options['dry-run'] === true, gate,
       output: Object.freeze({ json: g.json, quiet: g.quiet, verbosity: g.verbose, debug: g.debug, color: !g.json && !g.noColor && Boolean(io.stderrIsTTY) && env.NO_COLOR === undefined, interactive }),
@@ -218,12 +225,25 @@ export async function runCli(argv, deps) {
       // Register a spawned ChildProcess for bounded termination on cancellation. Process-group mode stays
       // disabled (INT-09D2 restriction, SEC-02) unless a test harness explicitly enables it.
       track: (child, options) => {
-        if (options?.group && deps.allowGroupTracking !== true) throw new Error('process-group tracking is disabled until SEC-02 is qualified; track the direct child only');
+        if (options?.group && deps.allowGroupTracking !== true) {
+          // Never leave the child untracked: fall back to direct-child tracking and report the refusal.
+          groupRefused = true;
+          log(1, 'process-group tracking is disabled until SEC-02 is qualified; tracking the direct child only');
+          return supervisor.track(child);
+        }
         return supervisor.track(child, options);
       },
       // Report execution evidence about boundaries the dispatcher cannot observe (e.g. runner-managed or
       // app-server descendants). Synchronous and bounded; the last valid report wins.
-      reportExecution: evidence => { const v = validateExecutionEvidence(evidence); if (v) reported = v; return Boolean(v); },
+      reportExecution: evidence => {
+        const v = validateExecutionEvidence(evidence);
+        if (!v) return false;
+        // Never upgrade from an unresolved/unobserved report to confirmed without fully confirmed counts.
+        const weaker = ['unresolved', 'unobserved'].includes(reported?.descendants.state);
+        if (weaker && v.descendants.state === 'confirmed' && !v.descendants.runnerManaged) v.descendants = { ...v.descendants, state: reported.descendants.state };
+        reported = { ...v, afterStop: Boolean(stop) };
+        return true;
+      },
     });
     let handlerSettled = null;
     const settled = Promise.resolve().then(() => entry.run(request, context)).then(value => ({ value }), error => ({ error }))
@@ -234,9 +254,12 @@ export async function runCli(argv, deps) {
       // Cleanup of children still tracked at completion; an unconfirmed group is reported, never guessed.
       const cleanup = supervisor.size ? await supervisor.terminate() : { unresolved: 0 };
       if (outcome.error) throw outcome.error;
-      const value = cleanup.unresolved && outcome.value && Array.isArray(outcome.value.warnings)
-        ? { ...outcome.value, warnings: [...outcome.value.warnings, `${cleanup.unresolved} tracked process(es) or group(s) not confirmed terminated; ownership could not be established, no signal sent`] }
-        : outcome.value;
+      const extraWarnings = [
+        ...(cleanup.unresolved ? [`${cleanup.unresolved} tracked process(es) or group(s) not confirmed terminated; ownership could not be established, no signal sent`] : []),
+        ...(groupRefused ? ['process-group tracking refused (SEC-02); only the direct child was tracked'] : []),
+      ];
+      const value = extraWarnings.length && outcome.value && Array.isArray(outcome.value.warnings)
+        ? { ...outcome.value, warnings: [...outcome.value.warnings, ...extraWarnings] } : outcome.value;
       return emit(value, entry.render);
     }
     // Stop requested while the handler runs: request → acknowledge (bounded) → confirm termination.
@@ -251,8 +274,12 @@ export async function runCli(argv, deps) {
     // A process group observed empty (test-only group mode) is direct evidence for its in-group descendants.
     const cov = supervisor.coverage();
     const groupEvidence = cov.tracked > 0 && cov.groups === cov.tracked && cov.groupsGone === cov.tracked
-      ? { state: 'confirmed', boundary: 'tracked process groups', reason: 'every tracked group observed empty', runnerManaged: null } : null;
-    const descendants = reported?.descendants ?? groupEvidence ?? { state: childResult.tracked ? 'unobserved' : 'not-applicable', boundary: null, reason: childResult.tracked ? 'no descendant evidence reported' : null, runnerManaged: null };
+      ? { state: 'confirmed', boundary: 'tracked process groups', reason: 'every tracked group observed empty', runnerManaged: null, source: 'supervisor' } : null;
+    // A handler still pending at shutdown cannot confirm through a report made before the stop request.
+    const usable = reported && !(handlerSettled === null && !reported.afterStop && ['confirmed', 'not-applicable'].includes(reported.descendants.state))
+      ? reported.descendants
+      : reported ? { ...reported.descendants, state: 'unobserved', reason: 'report predates the stop and the handler did not settle' } : null;
+    const descendants = usable ?? groupEvidence ?? { state: childResult.tracked ? 'unobserved' : 'not-applicable', boundary: null, reason: childResult.tracked ? 'no descendant evidence reported' : null, runnerManaged: null, source: 'dispatcher' };
     const termination = inProcess !== 'unresolved' && childResult.unresolved === 0 && ['confirmed', 'not-applicable'].includes(descendants.state) ? 'confirmed' : 'unresolved';
     const reconcileRequired = termination !== 'confirmed' || reported?.reconcile?.required === true;
     const handlerOutcome = handlerSettled ?? 'pending';
