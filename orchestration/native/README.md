@@ -82,6 +82,8 @@ removes it; the hook then refuses launches (fail safe). Example budget, with abs
   "snapshotCommand": ["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"] }
 ```
 
+Window ceilings and reserves are percentage points consumed since the baseline,
+not absolute window usage.
 Claude Code snapshots refresh only when the status line renders (interactive
 subscriber session, after a response); size `maxSnapshotAgeMs` accordingly. Codex
 uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
@@ -104,3 +106,5 @@ quota attribution, coordination-cost separation, per-subagent usage in Claude Co
 mid-turn snapshot refresh in Claude Code, and any Codex hook enforcement (no
 supported hook interface was qualified). Concurrent `admit` calls each use their
 own snapshot without reserving in-flight consumption, as in the runner.
+Codex idle five-hour windows at 0% report `resetsAt=now+5h`; exact reset-time
+comparison refuses admission as an unexpected reset until the window starts.

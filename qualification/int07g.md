@@ -1,0 +1,77 @@
+# INT-07G — Operational qualification
+
+Status: Q1 live hook admission/refusal recorded; Q2 native Codex closure recorded.
+Baseline: `8bee4dc`. Scope: supplied Q1/Q2 evidence only.
+Source: `.aee/int07g/q3/evidence.json`, SHA-256
+`886dd0fabb7cb74f0aa6deeb5258aa12647557a3bb4ce50602ea358de2460b2b`.
+
+## Live hook admission and refusal (Q1)
+
+- Claude Code hook registration was project-local and untracked, with an absolute
+  Node.js path and matcher `Agent|Task`.
+- One live subagent launch was admitted through the hook (a second admission was a
+  manual invocation of the same hook command); one live launch was refused with
+  `execution deadline expired`.
+- Claude Code blocked the Agent tool call (`PreToolUse` exit 2); the main session
+  continued direct work. This demonstrates subagent-launch refusal only.
+- The supervisor initially misconfigured INT-07G, then corrected it through an
+  appended override: policy ceilings mean percentage points consumed since the
+  baseline, not absolute window usage.
+
+## Native Codex closure (Q2)
+
+- The first command admission refused execution with `fiveHour: unexpected reset`.
+  The owner chose one trivial `codex exec` call (4,721 tokens) to start the window,
+  followed by a fresh mission.
+- The fresh mission closed with five admissions, zero refusals, no last refusal and
+  one correction used. Enforcement was advisory (`enforced: false`).
+- The first candidate received Validator `blocked` and Reviewer `pass`; the corrected
+  candidate `8f44816e64aaaabbc30e132678b82a487e44ed6d` received both passes.
+- Closure fingerprint:
+  `4e84e64f2e7e7e0bfa2c61db09a16dcfa74094c3f1eb431447a10936316809b3`.
+
+| Native quota at 2026-12-27T00:12:01.850Z | Baseline used | Final used | Movement |
+| --- | --- | --- | --- |
+| Five-hour window | 0% | 4% | +4 percentage points |
+| Weekly window | 38% | 38% | 0 percentage points |
+
+Recorded Codex tokens: executor 25,119; first Validator 16,147; first Reviewer
+18,344; correction 12,058; second Validator 11,737; second Reviewer 17,519.
+Reported total: 100,924 tokens. Executor duration: 72 seconds.
+
+## Defects, findings and limitations
+
+- An idle Codex five-hour window at 0% reports `resetsAt=now+5h`; exact reset-time
+  equality in `budget-gate.mjs:122` refuses it as an unexpected reset until it starts.
+- The correction was required because `distribution/files.json` is a manual
+  inventory and the new public file had not been listed.
+- The Codex sandbox telemetry task failed with `EPERM` on chmod of the telemetry
+  bindings directory; successful telemetry declaration is not established.
+- Q1 quota movement, token counts and duration are unknown from the supplied source.
+  Q2 total mission duration and mission-attributed quota consumption are unknown.
+- Closure reports native quota measurements with `missionAttribution: not-inferred`.
+  These observations establish no causal quota saving or comparative efficiency.
+
+## Programmatic run (Q3)
+
+- One launch (`cli.js plan.json --budget --require-gates`), Codex adapter, 79 seconds:
+  session admission and budget baseline were automatic (1 admitted, 0 refused).
+- Deliver wrote its declared outputs, but its structured result was rejected
+  (`invalid structured result`, strict schema in `core/mission-policy.mjs:43`); the
+  adapter's final message is not retained, so the exact cause is unknown.
+- The runner stopped without retry; closure `blocked` (validator and reviewer
+  missing) and session `reconciliation-required`. Reconciliation exists only as a library
+  call requiring a trusted observation with a provider session identifier, which
+  `codex exec` does not expose; no CLI path exists, so Q3 remains blocked.
+- The Deliver output was not gated by the runner; it was instead submitted to the
+  INT-07G Validator and Reviewer below.
+
+## Measurement and closure (Q4)
+
+`aidd telemetry ingest` then `telemetry-measure.cjs` (task INT-07G, window
+2026-12-27T00:01:39.224Z to 2026-12-27T00:14:48Z): status `measured-with-gaps` (unresolved-attribution).
+Attributed Claude Code rows: 61; Codex rows `unknown`: 45 (missing rollout
+evidence). Measured tokens: input 126, output 39,906, reasoning 16,109,
+cache read 5,601,261, cache write 81,702. Subscription quota is not derived
+from tokens. Supervisor lifecycle commands and owner interventions are listed in the
+final INT-07G closure report; coordination cost is not separable.
