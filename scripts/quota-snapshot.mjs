@@ -4,10 +4,11 @@
 import { spawn } from 'node:child_process';
 import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeStoreUpdate, storedClaudeSnapshot } from '../core/quota-snapshot.mjs';
+import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeObservation, claudeActivity, advanceActivity, preferManual, storedClaudeSnapshot } from '../core/quota-snapshot.mjs';
 
 const TIMEOUT_MS = 20000;
-const USAGE = 'usage: quota-snapshot.mjs codex [--codex-bin ABSOLUTE_PATH] | claude --store STORE.json [--max-age-seconds N] | claude-statusline --file STATUSLINE.json | manual --file SNAPSHOT.json | claude-capture --store ABSOLUTE_STORE.json';
+const USAGE = 'usage: quota-snapshot.mjs codex [--codex-bin ABSOLUTE_PATH] | claude --store STORE.json [--max-age-seconds N] | claude-statusline --file STATUSLINE.json | manual --file SNAPSHOT.json | prefer-manual --file SNAPSHOT.json -- <codex|claude ...> | claude-capture --store ABSOLUTE_STORE.json';
+const WRITTEN = ['new', 'changed', 'reset', 'refreshed-unchanged'];
 const LOCK_STALE_MS = 10000;
 let active;
 // The runner's timeout or interruption terminates this process: never leave the app-server behind.
@@ -55,12 +56,28 @@ function readCodex(bin) {
 }
 
 // Private store access: a regular, owner-only file, never followed through a symbolic link.
-async function readStore(file) {
+async function readPrivate(file, label) {
   let info;
   try { info = await lstat(file); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-  if (!info.isFile()) throw new Error('claude quota store must be a regular file');
-  if (info.mode & 0o077) throw new Error('claude quota store must be private (mode 0600)');
-  return storedClaudeSnapshot(JSON.parse(await readFile(file, 'utf8')));
+  if (!info.isFile()) throw new Error(`${label} must be a regular file`);
+  if (info.mode & 0o077) throw new Error(`${label} must be private (mode 0600)`);
+  return JSON.parse(await readFile(file, 'utf8'));
+}
+async function readStore(file) {
+  const value = await readPrivate(file, 'claude quota store');
+  return value === null ? null : storedClaudeSnapshot(value);
+}
+// Private provenance record beside the store; an unreadable one only loses refresh evidence.
+const activityFile = file => `${file}.activity`;
+async function readActivity(file) {
+  try { return await readPrivate(activityFile(file), 'claude quota activity') ?? {}; } catch { return {}; }
+}
+
+async function writePrivate(file, value) {
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const handle = await open(temp, 'wx', 0o600);
+  try { await handle.writeFile(`${JSON.stringify(value)}\n`); await handle.sync(); } finally { await handle.close(); }
+  await rename(temp, file).catch(async error => { await unlink(temp).catch(() => {}); throw error; });
 }
 
 async function lock(file) {
@@ -78,17 +95,22 @@ async function lock(file) {
 // Status line command: convert stdin, store only the normalized snapshot atomically when it carries
 // new information, and print a short display line. Display failures never block the Claude session.
 async function capture(file, input) {
-  let observed;
-  try { observed = fromClaudeStatusline(JSON.parse(input), Date.now()); } catch { return 'quota: unavailable'; }
+  let observed, parsed;
+  try { parsed = JSON.parse(input); observed = fromClaudeStatusline(parsed, Date.now()); } catch { return 'quota: unavailable'; }
   const held = await lock(file);
   if (held) {
     try {
-      if (claudeStoreUpdate(await readStore(file), observed)) {
-        const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-        const handle = await open(temp, 'wx', 0o600);
-        try { await handle.writeFile(`${JSON.stringify(observed)}\n`); await handle.sync(); } finally { await handle.close(); }
-        await rename(temp, file).catch(async error => { await unlink(temp).catch(() => {}); throw error; });
-      }
+      const record = await readActivity(file);
+      const { refreshed, sessions } = advanceActivity(record, claudeActivity(parsed));
+      const kind = claudeObservation(await readStore(file), observed, { refreshed });
+      const written = WRITTEN.includes(kind);
+      if (written) await writePrivate(file, observed);
+      // Provenance: when the reading last changed versus when an unchanged reading was last refreshed.
+      const next = { schemaVersion: 1, sessions,
+        changedAt: written && kind !== 'refreshed-unchanged' ? observed.capturedAt : record.changedAt ?? null,
+        refreshedAt: written ? observed.capturedAt : record.refreshedAt ?? null,
+        lastObservation: kind };
+      if (JSON.stringify(next) !== JSON.stringify(record)) await writePrivate(activityFile(file), next);
     } finally { await held.close(); await unlink(`${file}.lock`).catch(() => {}); }
   }
   const label = { fiveHour: '5h', weekly: '7d' };
@@ -117,10 +139,24 @@ async function main(args) {
     if (!snapshot) throw new Error('unreliable quota measurement: no claude capture stored yet (subscriber response with AEE status line required)');
     const age = Date.now() - Date.parse(snapshot.capturedAt);
     if (age < 0) throw new Error('unreliable quota measurement: claude capture time is in the future');
-    if (rest.length && age > Number(rest[1]) * 1000) throw new Error(`unreliable quota measurement: claude capture is stale (${Math.round(age / 1000)}s old)`);
+    if (rest.length && age > Number(rest[1]) * 1000) {
+      throw new Error(`unreliable quota measurement: claude capture is stale (${Math.round(age / 1000)}s old; the status line stores a reading only when it changes or a provider response refreshes it). ` +
+        'Next: one ordinary response in an interactive Claude Code session with the AEE status line, or an owner manual observation via prefer-manual');
+    }
     return snapshot;
   }
   if (mode === 'manual' && flag === '--file' && value && !rest.length) return manualSnapshot(JSON.parse(await readFile(value, 'utf8')));
+  // Owner manual observation beside a native acquisition, fixed once in the snapshot command: the owner
+  // may write the file at any time; an absent file means native only, an invalid one fails closed.
+  if (mode === 'prefer-manual' && flag === '--file' && value && rest[0] === '--' && ['codex', 'claude'].includes(rest[1])) {
+    let text;
+    try { text = await readFile(value, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (text === undefined) return main(rest.slice(1));
+    const manual = manualSnapshot(JSON.parse(text));
+    let native;
+    try { native = await main(rest.slice(1)); } catch { native = undefined; }
+    return preferManual({ native, manual, now: Date.now() });
+  }
   throw new Error(USAGE);
 }
 

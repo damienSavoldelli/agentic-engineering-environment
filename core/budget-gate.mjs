@@ -160,5 +160,41 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
   const deadline = time(policy.deadline) - sum(policy.timeReserveMs, LATER[phase]);
   if (!(now < deadline)) reasons.push(`${phase} deadline expired`);
   if (phase === 'correction' && !(correctionsUsed < policy.correction.maxCycles)) reasons.push('correction allowance exhausted');
-  return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: new Date(deadline).toISOString(), at: new Date(now).toISOString() };
+  return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: new Date(deadline).toISOString(), at: new Date(now).toISOString(),
+    ...(reasons.length ? { next: nextActions(reasons) } : {}) };
+}
+
+// One concise owner action per refusal class. None weakens a control: provider capacity, resets and
+// deadlines have no override; ceilings and sources change only through appended, dated owner records.
+const NEXT = [
+  [/stale snapshot|missing or invalid current snapshot|^acquisition:/, 'refresh the observation (Claude: one ordinary response in an interactive session with the AEE status line; Codex: rerun) or record an owner manual observation (quota-snapshot.mjs prefer-manual) accepted by an appended snapshotSources exception'],
+  [/source \S+ not accepted/, 'append a dated owner override { at, snapshotSources, reason } accepting that source, or supply a native observation'],
+  [/missing or invalid baseline|provider changed|window missing/, 'begin a new mission with a valid baseline for the same provider and windows'],
+  [/unexpected reset|reset time passed/, 'the quota window reset or ended since the baseline: consumption across it cannot be measured; close and begin a new mission (new baseline)'],
+  [/clock invalid/, 'check the host clock and the snapshot capturedAt (future or earlier than the baseline)'],
+  [/usage limit reached|provider capacity exhausted/, 'wait for the provider window reset shown in windows[].resetsAt; no override creates provider capacity'],
+  [/budget exhausted/, 'stop, or append a dated owner ceiling override with a reason (reserves stay mandatory)'],
+  [/deadline expired/, 'close the mission or begin a new one with a new deadline'],
+  [/correction allowance exhausted/, 'owner review: corrections beyond the policy allowance are not admitted'],
+];
+export function nextActions(reasons) {
+  return [...new Set(reasons.flatMap(r => NEXT.filter(([pattern]) => pattern.test(r)).map(([, action]) => action)))];
+}
+
+// Account-level window movement between two snapshots. A delta is `measured` only when both ends are
+// native observations; any manual or unspecified end yields `observed` (owner readings, not a measured
+// consumption), and identical manual readings are never reported as zero consumption.
+export function quotaMovement(baseline, current) {
+  if (!current) return { status: 'unavailable' };
+  const before = normalizeSnapshot(baseline), after = normalizeSnapshot(current);
+  const measured = before.source === 'native' && after.source === 'native';
+  const windows = {};
+  for (const [name, w] of Object.entries(after.windows)) {
+    const b = before.windows[name];
+    const slid = b && b.resetsAt !== w.resetsAt;
+    windows[name] = !b ? { status: 'missing-baseline' } : slid && !idleSlide(before, name, b, w) ? { status: 'reset', used: w.used }
+      : { status: measured ? 'measured' : 'observed', baselineUsed: b.used, used: w.used, delta: measured ? w.used - b.used : null, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
+  }
+  return { status: measured ? 'measured' : 'observed', source: after.source, baselineSource: before.source, capturedAt: after.capturedAt, windows,
+    missionAttribution: 'not-inferred' };
 }

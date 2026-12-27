@@ -49,6 +49,7 @@
   "docs/guides/observability-finops.md",
   "docs/guides/operations.md",
   "docs/guides/orchestration.md",
+  "docs/guides/quota-admission.md",
   "docs/guides/security-quality.md",
   "docs/guides/usage-methodology.md",
   "docs/release-checklist.md",
