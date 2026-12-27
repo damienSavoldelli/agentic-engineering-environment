@@ -292,6 +292,14 @@ INT-09D3 (evidence engineering): `evidence list|show|verify|provenance`, which
 separate integrity from applicability and expose deterministic selective
 requalification over the existing provenance records and native mission records.
 
+INT-09D4.1 (quota acquisition and freshness reliability) separates observation
+receipt (`observedAt`), value change (`changedAt`), established measurement
+(`capturedAt`) and the provider measurement time, which is unavailable for both
+providers. Its `claudeFreshness` states drive `doctor` and stale reads. Claude
+still exposes no measurement time, so automatic native freshness for unchanged
+readings is **not** solved; the supported recovery is the owner manual
+observation. Requirements 2 and 3 below remain open (D4.2, D4.3).
+
 INT-09D4 priority requirements, recorded by the owner on 2026-12-27 during
 INT-09D3 admission:
 

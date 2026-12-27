@@ -151,3 +151,63 @@ export function storedClaudeSnapshot(value) {
   normalizeSnapshot(value);
   return value;
 }
+
+// --- Observation freshness (INT-09D4.1) ---------------------------------------------------------------
+// Separates what each provider actually evidences:
+//   measuredAt   when the stored value was established. Claude: the render that stored a new/changed/reset
+//                reading (the documented status line input carries no provider measurement time). Codex: the
+//                `account/rateLimits/read` response time (an explicit query: every read is a measurement).
+//   changedAt    last value change (Claude activity record).
+//   receivedAt   last observation receipt of any kind (Claude activity record `observedAt`, schema 3; throttled).
+//   providerMeasuredAt  always null today: neither documented interface exposes a provider-side timestamp.
+// An unchanged Claude reading is never treated as fresh (no independent evidence exists), and a recent receipt
+// is never converted into measurement freshness. States: fresh, unchanged-fresh (only with independent
+// evidence: an explicit query such as Codex), unchanged-unknown, stale, missing, invalid, native-unavailable.
+export const FRESHNESS_STATES = Object.freeze(['fresh', 'unchanged-fresh', 'unchanged-unknown', 'stale', 'missing', 'invalid', 'native-unavailable']);
+const UNCHANGED = ['unchanged', 'response-unchanged'];
+const UNUSABLE = ['regressed', 'older', 'expired'];
+export const FRESHNESS_NEXT = Object.freeze({
+  fresh: null,
+  'unchanged-fresh': null,
+  'unchanged-unknown': 'the status line is receiving an unchanged reading and Claude exposes no measurement time: record an owner manual observation (mission begun with prefer-manual and a policy accepting manual), or wait for a changed reading; never generate activity to refresh it',
+  stale: 'no recent status line observation: open an interactive Claude Code session with the AEE status line (aee claude-quota status), or record an owner manual observation',
+  missing: 'no native capture yet: enable the AEE quota status line (aee claude-quota preview / enable --yes) and use a subscriber session, or record an owner manual observation',
+  invalid: 'the stored capture is invalid: inspect it with aee claude-quota status; no automatic repair',
+  'native-unavailable': 'recent native observations are not usable (older, regressed or expired state): record an owner manual observation or wait for a changed reading',
+});
+
+const isoOrNull = v => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
+
+/**
+ * Classify the freshness of a stored native Claude capture with its activity record (pure; deterministic clock).
+ * @param {{ snapshot: any, activity?: any, now: number, maxAgeMs: number }} input
+ */
+export function claudeFreshness({ snapshot, activity = null, now, maxAgeMs }) {
+  const base = { provider: 'claude', source: 'native', providerMeasuredAt: null, maxAgeMs };
+  if (snapshot == null) return { ...base, state: 'missing', measuredAt: null, changedAt: null, receivedAt: null, windows: null, next: FRESHNESS_NEXT.missing };
+  let valid;
+  try { valid = storedClaudeSnapshot(snapshot); } catch { return { ...base, state: 'invalid', measuredAt: null, changedAt: null, receivedAt: null, windows: null, next: FRESHNESS_NEXT.invalid }; }
+  const measuredAt = valid.capturedAt;
+  const age = now - Date.parse(measuredAt);
+  const record = object(activity) ? activity : {};
+  const receivedAt = record.schemaVersion >= 3 ? isoOrNull(record.observedAt) : null; // legacy records carry no receipt time
+  const windows = Object.fromEntries(Object.entries(valid.windows).map(([name, w]) => [name, { usedPercent: w.usedPercent, resetsAt: w.resetsAt }]));
+  const result = (state, extra = {}) => ({ ...base, state, measuredAt, changedAt: isoOrNull(record.changedAt), receivedAt, lastObservation: record.lastObservation ?? null, ageMs: age, windows, next: FRESHNESS_NEXT[state], ...extra });
+  if (!(age >= 0)) return result('invalid', { reason: 'capture time is in the future' });
+  if (age <= maxAgeMs) return result('fresh');
+  const recentReceipt = receivedAt !== null && now - Date.parse(receivedAt) <= maxAgeMs && Date.parse(receivedAt) > Date.parse(measuredAt);
+  if (recentReceipt && UNCHANGED.includes(record.lastObservation)) return result('unchanged-unknown');
+  if (recentReceipt && UNUSABLE.includes(record.lastObservation)) return result('native-unavailable');
+  return result('stale');
+}
+
+/** Freshness of an explicitly queried native snapshot (Codex read) or a manual observation: by its own time only. */
+export function snapshotFreshness({ snapshot, now, maxAgeMs }) {
+  let s;
+  try { s = normalizeSnapshot(snapshot); } catch { return { state: 'invalid', measuredAt: null, providerMeasuredAt: null }; }
+  const age = now - Date.parse(snapshot.capturedAt);
+  const source = snapshot.source ?? 'native';
+  const state = !(age >= 0) ? 'invalid' : age <= maxAgeMs ? (snapshot.provider === 'codex' && source === 'native' ? 'unchanged-fresh' : 'fresh') : 'stale';
+  return { provider: snapshot.provider, source, state, measuredAt: snapshot.capturedAt, providerMeasuredAt: null, ageMs: age, maxAgeMs, windows: s.windows,
+    note: source === 'manual' ? 'owner observation: accepted only where the policy allows manual; never converted into native' : snapshot.provider === 'codex' ? 'explicit query: the read time is the measurement time' : null };
+}

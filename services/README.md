@@ -41,6 +41,10 @@ Reading rules:
 What the diagnostics never do:
 
 - write, spawn processes, contact a network or repair anything;
+- refresh quota observations. `quota.claude.freshness` reads the AEE status line
+  store and its activity record, and classifies them with the core
+  `claudeFreshness` (diagnostic default 15 min; missions apply their own policy).
+  It never generates activity;
 - probe the runtime. The SQLite/Effect capability is reported `unknown`; the
   legacy `python3 aee doctor` probes it;
 - verify managed-file integrity. It is reported `unknown`; that is `project validate`,

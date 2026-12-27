@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeObservation, claudeActivity, advanceActivity, preferManual, storedClaudeSnapshot } from '../core/quota-snapshot.mjs';
+import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeObservation, claudeActivity, advanceActivity, preferManual, storedClaudeSnapshot, claudeFreshness } from '../core/quota-snapshot.mjs';
 
 const TIMEOUT_MS = 20000;
 const USAGE = 'usage: quota-snapshot.mjs codex [--codex-bin ABSOLUTE_PATH] | claude --store STORE.json [--max-age-seconds N] | claude-statusline --file STATUSLINE.json | manual --file SNAPSHOT.json | prefer-manual --file SNAPSHOT.json -- <codex|claude ...> | claude-capture --store ABSOLUTE_STORE.json';
@@ -107,9 +107,15 @@ async function capture(file, input) {
       if (written) await writePrivate(file, observed);
       // Provenance: when the reading last changed (the only re-dating) versus when a provider response was
       // last seen with an unchanged reading (diagnostic only, never freshness).
-      const next = { schemaVersion: 2, sessions,
+      // Receipt of any observation (schema 3, INT-09D4.1): diagnostic only, never measurement freshness.
+      // Throttled to one write per minute while the classification is unchanged.
+      const previousReceipt = Date.parse(record.observedAt ?? '');
+      const observedAt = written || kind !== record.lastObservation || !(observed.capturedAt && Date.parse(observed.capturedAt) - previousReceipt < 60000)
+        ? observed.capturedAt : record.observedAt;
+      const next = { schemaVersion: 3, sessions,
         changedAt: written ? observed.capturedAt : record.changedAt ?? null,
         responseAt: kind === 'response-unchanged' ? observed.capturedAt : record.responseAt ?? null,
+        observedAt,
         lastObservation: kind };
       if (JSON.stringify(next) !== JSON.stringify(record)) await writePrivate(activityFile(file), next);
     } finally { await held.close(); await unlink(`${file}.lock`).catch(() => {}); }
@@ -141,8 +147,9 @@ async function main(args) {
     const age = Date.now() - Date.parse(snapshot.capturedAt);
     if (age < 0) throw new Error('unreliable quota measurement: claude capture time is in the future');
     if (rest.length && age > Number(rest[1]) * 1000) {
-      throw new Error(`unreliable quota measurement: claude capture is stale (${Math.round(age / 1000)}s old; the status line stores a reading only when it changes, and a provider response alone does not prove an unchanged reading fresh). ` +
-        'Next: an owner manual observation via prefer-manual accepted by the policy, or wait for a changed reading in an interactive Claude Code session with the AEE status line');
+      const f = claudeFreshness({ snapshot, activity: await readActivity(value), now: Date.now(), maxAgeMs: Number(rest[1]) * 1000 });
+      throw new Error(`unreliable quota measurement: claude capture is stale (freshness ${f.state}; ${Math.round(age / 1000)}s old, value established at ${f.measuredAt}` +
+        `${f.receivedAt ? `; last observation received ${f.receivedAt} (${f.lastObservation})` : ''}; Claude exposes no provider measurement time, so an unchanged reading is never proven fresh). Next: ${f.next}`);
     }
     return snapshot;
   }

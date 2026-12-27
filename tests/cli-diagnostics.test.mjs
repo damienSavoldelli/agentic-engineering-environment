@@ -317,7 +317,7 @@ test('D1.3 diagnostics stay deterministic, local and read-only by construction',
   assert.deepEqual(PINS, { paseo: { '@getpaseo/client': '0.22.4' }, effect: { effect: '4.2.2', '@effect/sql-sqlite-node': '4.2.2' } });
   for (const file of ['inspect.mjs', 'index.mjs']) {
     const text = readFileSync(path.join(ROOT, 'services/diagnostics', file), 'utf8');
-    for (const [, spec] of text.matchAll(/^import .* from '([^']+)';$/gm)) assert.ok(spec.startsWith('node:') || spec.startsWith('./'), `${file}: ${spec}`);
+    for (const [, spec] of text.matchAll(/^import .* from '([^']+)';$/gm)) assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec === '../../core/quota-snapshot.mjs', `${file}: ${spec}`); // pure core reuse (INT-09D4.1)
     assert.doesNotMatch(text, /child_process|\bimport\(|writeFile|appendFile|mkdir|unlink|rename|rm\(|node:http|node:net|fetch\(|process\.(stdout|stderr|exit)|console\./, file);
   }
   const dir = temp();

@@ -219,6 +219,7 @@
   "tests/observability.test.mjs",
   "tests/paseo.test.mjs",
   "tests/permissions.test.mjs",
+  "tests/quota-freshness.test.mjs",
   "tests/quota-snapshot.test.mjs",
   "tests/runner-reconciliation.test.mjs",
   "tests/runner-recovery.test.mjs",
