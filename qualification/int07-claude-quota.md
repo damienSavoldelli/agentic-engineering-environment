@@ -72,4 +72,4 @@ staleness and Node path drift are documented above. The same reviewer confirmed:
 cross-option exclusivity checks. `claude-quota` follows that pattern instead of
 introducing subparsers; a second configuration family would justify migrating to
 per-command subparsers. The stored snapshot is read by both Node (acquisition) and
-Python (status freshness) without a shared schema file. Not changed in this mission.
+Python (status freshness) without a shared schema file. INT-07G-Q2 adds `tests/fixtures/claude-quota-store.json` shared by Node tests of `storedClaudeSnapshot` and the snapshot accepted by `claudeStoreUpdate`, and a Python `store_status` test with injected time covering availability, capture time and windows.

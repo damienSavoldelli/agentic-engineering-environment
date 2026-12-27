@@ -147,7 +147,8 @@ export function paseoAdapter(config, { sdkRoot, createClient, run = processRun, 
     } catch (error) {
       // Do not copy SDK errors: they can contain credentials, prompts and runtime identifiers.
       if (error.paseoDiagnostic === true) throw error;
-      if (error.message === 'invalid structured result') throw diagnostic('invalid structured result');
+      // Violations name fields and indexes only, never message content.
+      if (error.code === 'AEE_INVALID_RESULT') throw diagnostic(error.message);
       throw diagnostic('Paseo SDK operation failed; inspect private runtime state; remote agent termination is unverified');
     } finally {
       clearTimeout(timer);

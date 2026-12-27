@@ -1,4 +1,5 @@
 """Synthetic Claude quota status line configuration; temporary Claude directories only."""
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,19 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
 
     def value(self):
         return json.loads(self.settings.read_text())
+
+    def test_store_status_reads_shared_claude_store_fixture(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import claude_quota
+        paths = claude_quota.Paths(self.dir)
+        paths.private.mkdir(mode=0o700)
+        paths.store.write_bytes((ROOT / 'tests/fixtures/claude-quota-store.json').read_bytes())
+        os.chmod(paths.store, 0o600)
+        now = datetime.fromisoformat('2026-12-26T20:00:30+00:00').timestamp()
+        self.assertEqual(claude_quota.store_status(paths, max_age_seconds=300, now=now), {
+            'available': True, 'capturedAt': '2026-12-26T20:00:00.000Z',
+            'ageSeconds': 30, 'fresh': True, 'windows': ['fiveHour', 'weekly'],
+        })
 
     def test_enable_idempotent_disable_restores_and_preserves_unrelated_settings(self):
         before = self.value()

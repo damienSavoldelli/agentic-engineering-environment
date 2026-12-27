@@ -1,0 +1,22 @@
+{
+ "mission": "INT-07G2 runner result retention and native execution reconciliation (corrected in INT-07G2-R1)",
+ "baseline": "07ade4fa295d2b6395a5f1be0be6ca6aaa668f9d",
+ "scope": "Retained rejected structured results and idempotent reconciliation of native executions from recorded evidence; no external implementation imported. Historical hashes remain unchanged.",
+ "targets": [
+  {
+   "path": "integrations/harnesses/native-adapters.js",
+   "previousSha256": "ee6f1867803ae60e2d83f6311d65b4142c71a53ddaccb7c83f851d39c651bd2f",
+   "sha256": "b1c9450f89ab27daffa3ffe0c88d2a2e38526b71af45a4d6f7327590d90bf46d"
+  },
+  {
+   "path": "orchestration/programmatic/src/cli.js",
+   "previousSha256": "30399f602d4de5b898219bdae3b314a32b63d58ad523b84cf0d699f730ff6504",
+   "sha256": "22188fe56098e0c842d3491758831673bf3fb59d25a8320f87f8ee8c2183393f"
+  },
+  {
+   "path": "orchestration/programmatic/src/orchestrator.js",
+   "previousSha256": "a7f68e7147d55ab7dca3d75290a8950a071df75db74b9e864ac024cb67d93086",
+   "sha256": "36faa28bfbc925654341c3e7ce8ca6095e6e50d520cb2f88ebbdac11244fdd35"
+  }
+ ]
+}

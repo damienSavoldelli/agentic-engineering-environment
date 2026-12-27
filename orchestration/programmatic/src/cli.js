@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { runMission } from './lifecycle.js';
-import { inspectSession, waitForSession, recoverSession } from './session.js';
+import { inspectSession, waitForSession, recoverSession, reconcileExecution } from './session.js';
 
 // Budget file: { policy, baseline?, closure?, snapshotCommand: [absolute executable, ...args] }.
 // The owner-selected command prints one normalized snapshot; no quota access is built in.
@@ -21,7 +21,7 @@ process.on('SIGINT', interrupt);
 process.on('SIGTERM', interrupt);
 try {
   const args = process.argv.slice(2);
-  const usage = 'usage: node src/cli.js <plan.json> [--budget <budget.json>] [--require-gates] [--recover-abandoned] | status | wait [--timeout-ms <n>] | recover [--stopped-confirmed] (current working directory)';
+  const usage = 'usage: node src/cli.js <plan.json> [--budget <budget.json>] [--require-gates] [--recover-abandoned] | status | wait [--timeout-ms <n>] | recover [--stopped-confirmed] | reconcile <plan.json> --mission <id> (--failed | --result <result.json>) (current working directory)';
   // Session commands operate on the existing private journal; none dispatches work.
   if (args[0] === 'status' && args.length === 1) {
     console.log(JSON.stringify(await inspectSession(), null, 2));
@@ -33,12 +33,21 @@ try {
     const result = await recoverSession({ stoppedConfirmed: args.length === 2 });
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.recovered ? 0 : 1;
+  } else if (args[0] === 'reconcile') {
+    const valid = args[2] === '--mission' && typeof args[3] === 'string' &&
+      ((args.length === 5 && args[4] === '--failed') || (args.length === 6 && args[4] === '--result'));
+    if (!valid) throw new Error(usage);
+    const plan = JSON.parse(await readFile(args[1], 'utf8'));
+    const result = await reconcileExecution({ plan, missionId: args[3], outcome: args[4] === '--failed' ? 'failed' : 'succeeded',
+      ...(args[5] ? { result: JSON.parse(await readFile(args[5], 'utf8')) } : {}) });
+    console.log(JSON.stringify(result, null, 2));
+    process.exitCode = result.reconciled ? 0 : 1;
   } else {
     // One launch runs the integrated lifecycle: session admission, runner, closure, final status.
     const flags = ['--require-gates', '--recover-abandoned'];
     const options = args.slice(1);
     const rest = options.filter(arg => !flags.includes(arg));
-    if (!args.length || ['status', 'wait', 'recover'].includes(args[0]) || flags.some(flag => options.filter(arg => arg === flag).length > 1) ||
+    if (!args.length || ['status', 'wait', 'recover', 'reconcile'].includes(args[0]) || flags.some(flag => options.filter(arg => arg === flag).length > 1) ||
         !(rest.length === 0 || (rest.length === 2 && rest[0] === '--budget'))) throw new Error(usage);
     const plan = JSON.parse(await readFile(args[0], 'utf8'));
     const report = await runMission(plan, { signal: controller.signal, requireGates: options.includes('--require-gates'),

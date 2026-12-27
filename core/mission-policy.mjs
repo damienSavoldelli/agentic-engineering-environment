@@ -36,11 +36,35 @@ export function validateMissionPlan(plan) {
   return plan;
 }
 
+// Precise, content-free violations: field names and indexes only, never provider text.
+// Equivalent to the strict contract only for missions validated by validateMissionPlan.
+export function resultViolations(result, mission) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return [`result is ${Array.isArray(result) ? 'an array' : result === null ? 'null' : typeof result}, expected an object`];
+  const violations = [];
+  for (const key of Object.keys(result)) if (!['status', 'summary', 'evidence'].includes(key)) violations.push(`unexpected property (${Object.keys(result).indexOf(key)})`);
+  for (const key of ['status', 'summary', 'evidence']) if (!Object.hasOwn(result, key)) violations.push(`missing ${key}`);
+  if (Object.hasOwn(result, 'status') && !['completed', 'blocked'].includes(result.status)) violations.push('status must be completed or blocked');
+  if (Object.hasOwn(result, 'summary') && (typeof result.summary !== 'string' || !result.summary.trim())) violations.push('summary must be a non-empty string');
+  if (Object.hasOwn(result, 'evidence')) {
+    if (!Array.isArray(result.evidence)) violations.push('evidence must be an array');
+    else {
+      result.evidence.forEach((file, i) => {
+        if (typeof file !== 'string' || !file) violations.push(`evidence[${i}] must be a non-empty string`);
+        else if (result.evidence.indexOf(file) !== i) violations.push(`evidence[${i}] duplicates an earlier entry`);
+        else if (!mission.outputs.includes(file)) violations.push(`evidence[${i}] is not a declared output`);
+      });
+      if (result.status === 'completed') {
+        const missing = mission.outputs.filter(file => !result.evidence.includes(file)).length;
+        if (missing) violations.push(`completed evidence omits ${missing} declared output(s)`);
+      }
+    }
+  }
+  return violations;
+}
+
 export function validateResult(result, mission) {
-  if (!exact(result, ['status', 'summary', 'evidence']) || Object.keys(result).length !== 3 ||
-      !['completed', 'blocked'].includes(result.status) || typeof result.summary !== 'string' || !result.summary.trim() ||
-      !strings(result.evidence) || result.evidence.some(file => !mission.outputs.includes(file)) ||
-      (result.status === 'completed' && (result.evidence.length !== mission.outputs.length || !result.evidence.length))) throw new Error('invalid structured result');
+  const violations = resultViolations(result, mission);
+  if (violations.length) throw Object.assign(new Error(`invalid structured result: ${violations.join('; ')}`), { code: 'AEE_INVALID_RESULT', violations });
   return result;
 }
 

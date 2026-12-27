@@ -161,7 +161,8 @@ Snapshots declare `provider`, `capturedAt` and integer windows (`fiveHour`, `wee
 with `resetsAt`: manual Codex readings supply displayed `remainingPercent`, manual
 Claude and all native readings `usedPercent`; all normalize to used points. The policy has an absolute `deadline`,
 `maxSnapshotAgeMs`, `correction.maxCycles`, per-window `ceiling` and `reserve`
-points, and `timeReserveMs`, each reserving `correction`, `validation` and `closure`.
+points (ceilings count points consumed since the baseline, never absolute provider usage;
+an optional `"basis": "consumed-since-baseline"` states this, any other value is rejected), and `timeReserveMs`, each reserving `correction`, `validation` and `closure`.
 Each phase is admitted only while consumption stays strictly below the ceiling minus
 later reserves, and before the deadline minus later time reserves: execution leaves
 correction, validation and closure capacity; correction leaves validation and closure;
@@ -170,7 +171,8 @@ correction; other missions are execution unless listed in `closure`.
 
 Refusal records a `budget` journal event, stops new dispatch and fails the run
 with reason `budget`; missing, invalid, stale or future snapshots, provider changes,
-resets or decreases, expired deadlines and exhausted corrections all refuse. The
+resets or decreases (except the bounded idle Codex slide described in the
+[native lifecycle](../native/README.md#native-mission-lifecycle)), expired deadlines and exhausted corrections all refuse. The
 first baseline and the policy are journaled per workspace; on resume, even after plan
 edits, a different baseline or changed base policy is rejected. Owner `overrides`
 (`at`, `window`, `ceiling`, nonempty `reason`, optional `reserve`) may only be
@@ -222,7 +224,9 @@ identical reset times, so a manual fallback normally needs a new baseline (new
 workspace) under a policy accepting `manual`. Besides ceilings, every decision refuses when the
 provider reports a reached limit, a window's reset time has passed, or used points
 plus the later phases' reserves reach 100, so validation and closure capacity is
-kept in the provider window itself. Decisions record the source, used and reset.
+kept in the provider window itself. Decisions record the source and, per window, `basis`,
+absolute `baselineUsed` and `used`, incremental `consumed` and `threshold`, absolute
+`stopAtUsed` (`baselineUsed + threshold`, the usage at which the phase is refused) and reset.
 
 ## Deterministic mission closure
 
@@ -338,13 +342,65 @@ legacy unfinished starts. Errors and interruptions remain uncertain until explic
 exact-execution reconciliation; cancellation intent does not confirm termination.
 No automatic retry or resume of uncertain work is allowed. Interrupted missions can
 have side effects: review partial files and reconcile actual execution before any
-authorized retry. There is no supplied native or Paseo remote reconciliation probe.
+authorized retry. There is no native or Paseo remote reconciliation probe; native
+executions can be reconciled from runner-recorded evidence (below).
 This is evidence-based reuse, not exactly-once execution or rollback. Do not edit
 the workspace concurrently.
 Verify a previous runner and its children are stopped before manually removing a
 stale lock. Corrupt/truncated journals fail closed; preserve a private copy and
 recover only a reviewed complete prefix. Do not delete journals or edit correction
 policies to evade exhausted budgets. See [reused evidence](../../qualification/orchestration.md).
+
+## Rejected results and reconciliation
+
+Four facts are journaled separately per `executionId`: process completion
+(`process-exit`: a native CLI exited 0, or an injected adapter returned), result
+acceptance (`result`, or `result-rejected` with content-free `violations` such as
+`unexpected property (3)` or `evidence[1] is not a declared output`), output
+verification (the declared-output snapshot on rejection, evidence hashes on
+acceptance) and reconciliation (`reconciliation`, plus the lifecycle transition).
+The strict result contract is unchanged. A rejection writes a private diagnostic,
+`.orchestration/diagnostics/<executionId>.json` (0600, never overwritten), holding
+the violations, the declared-output snapshot and the final provider message (first
+256 KiB, with its full SHA-256 and size; for Claude, the envelope's `subtype`,
+`is_error`, `result` and `structured_output`, not raw stdout). A Claude-reported
+error records `process-exit` but no diagnostic. The execution stays unknown and every
+relaunch refuses it (`duplicate-prevented`); nothing is retried automatically.
+
+```sh
+node src/cli.js reconcile plan.json --mission ID --failed
+node src/cli.js reconcile plan.json --mission ID --result result.json
+```
+
+Reconciliation is owner-invoked, takes the journal and lifecycle locks, and applies
+only to a stopped (`unknown` or `cancel-requested`) execution with exactly one
+recorded process completion; `running` executions first need `recover`. `--failed`
+records failure: a later launch re-dispatches as a journaled `retry`, so first
+review the files the rejected run wrote. `--result` accepts an owner-supplied result
+for a native execution only when there is exactly one rejection with an unaltered
+diagnostic, the contract and mission key (inputs, dependencies) are unchanged, every
+declared output still matches the rejection snapshot, and the result passes the
+strict contract as `completed`. It then journals an ordinary `result` record, so the
+next launch reuses it and continues to the independent gates. Missing, ambiguous or
+changed evidence refuses and leaves the execution unknown; legacy starts without an
+`executionId` cannot be reconciled this way. The owner result is an attestation
+recorded with its basis, not a provider result. Reconciliation is idempotent:
+if interrupted after its journal append, rerunning the same outcome only completes
+the lifecycle update; a different outcome, or `--failed` after an accepted result
+for that execution, is refused.
+
+Provider session identity: Claude `--output-format json` returns `session_id`; only
+its SHA-256 is journaled in `process-exit` (`claude-json-session_id`). Plain `codex
+exec` emits none (`--json` would emit a thread identifier, but its event stream
+counts against the 1 MiB output cap and is not used), so Codex identity is `null`.
+Identity is evidence for correlation only and never becomes the lifecycle
+`providerSessionId`, which is fixed at reservation.
+
+Claude `-p` cannot prompt for approval. The adapter passes `--allowedTools` with one
+`Edit(./OUTPUT)` rule per declared output (edits only; reads follow native defaults)
+and refuses outputs that cannot be expressed as such a rule. It never passes a
+permission mode or bypass flag; Codex sandboxing remains the owner's configuration.
+Neither change is live-qualified.
 
 ## Local execution metrics
 

@@ -69,6 +69,48 @@ test('missing, invalid, stale and reset snapshots and exhausted corrections are 
   assert.equal(decide({ phase: 'correction', correctionsUsed: 0, current: codex(19, 59) }).admit, true);
 });
 
+test('idle Codex window: a sliding resetsAt at 0% is admitted without an activation call', () => {
+  const idle = (minute, left = 100) => codex(minute, left, 90, { ...RESET, fiveHour: at(minute + 300) });
+  const run = (current, extra = {}) => admitDispatch({ policy: policy(), phase: 'execution', baseline: idle(0), current, now: T0 + 20 * 60000, ...extra });
+  const still = run(idle(19));
+  assert.equal(still.admit, true, still.reasons.join());
+  assert.equal(still.windows.fiveHour.consumed, 0);
+  assert.equal(still.windows.fiveHour.baselineWindow, 'idle-slid');
+  const active = run(codex(19, 97, 90, { ...RESET, fiveHour: at(305) }));
+  assert.equal(active.admit, true, 'idle to active: usage counted from 0');
+  assert.equal(active.windows.fiveHour.consumed, 3);
+  assert.deepEqual(run(codex(19, 90, 90, { ...RESET, fiveHour: at(305) })).reasons, ['fiveHour: execution budget exhausted (10/8)']);
+  assert.match(run(idle(10)).reasons.join(), /stale snapshot/);
+  assert.match(run({ ...idle(19), limitReached: true }).reasons.join(), /usage limit reached/);
+  assert.equal(run(idle(19, 99)).admit, true);
+});
+
+test('genuine resets stay refused: active baseline, successor window, non-Codex provider', () => {
+  const long = policy({ deadline: at(2000), maxSnapshotAgeMs: 120000 });
+  const decideAt = (baseline, current, minute) => admitDispatch({ policy: long, phase: 'execution', baseline, current, now: T0 + minute * 60000 });
+  // Active baseline window (40% used) expired: the new window shows 0% and a later reset.
+  assert.match(decideAt(codex(0, 60), codex(19, 100, 90, { ...RESET, fiveHour: at(319) }), 20).reasons.join(), /fiveHour: unexpected reset/);
+  // 0% baseline inside a real window (reset at 100): a successor window resets at >= 400.
+  assert.match(decideAt(codex(0, 100, 90, { ...RESET, fiveHour: at(100) }), codex(130, 99, 90, { ...RESET, fiveHour: at(400) }), 131).reasons.join(), /fiveHour: unexpected reset/);
+  // Idle baseline; a window started at 10 ended at 310 and a successor started at 600.
+  const idle0 = codex(0, 100, 90, { ...RESET, fiveHour: at(300) });
+  assert.match(decideAt(idle0, codex(620, 99, 90, { ...RESET, fiveHour: at(900) }), 621).reasons.join(), /fiveHour: unexpected reset/);
+  // The slide bound: a window started 5 hours after the baseline is not accepted.
+  assert.match(decideAt(idle0, codex(299, 100, 90, { ...RESET, fiveHour: at(599) }), 299.5).reasons.join(), /fiveHour: unexpected reset/);
+  const claudeIdle = (minute, reset) => ({ provider: 'claude', capturedAt: at(minute), windows: { fiveHour: { usedPercent: 0, resetsAt: at(reset) } } });
+  assert.match(admitDispatch({ policy: policy({ windows: { fiveHour: { ceiling: 8, reserve: zero } } }), phase: 'execution', baseline: claudeIdle(0, 300),
+    current: claudeIdle(19, 319), now: T0 + 20 * 60000 }).reasons.join(), /fiveHour: unexpected reset/, 'slide accepted for Codex only');
+});
+
+test('budget semantics: ceilings are points since the baseline; output separates absolute usage', () => {
+  const decision = admitDispatch({ policy: policy({ windows: { fiveHour: { basis: 'consumed-since-baseline', ceiling: 8, reserve: { correction: 1, validation: 2, closure: 1 } } } }),
+    phase: 'execution', baseline: codex(0, 60), current: codex(19, 58), now: T0 + 20 * 60000 });
+  assert.equal(decision.admit, true);
+  assert.deepEqual((({ basis, baselineUsed, used, consumed, threshold, stopAtUsed }) => ({ basis, baselineUsed, used, consumed, threshold, stopAtUsed }))(decision.windows.fiveHour),
+    { basis: 'consumed-since-baseline', baselineUsed: 40, used: 42, consumed: 2, threshold: 4, stopAtUsed: 44 });
+  assert.throws(() => validateBudgetPolicy(policy({ windows: { fiveHour: { basis: 'absolute', ceiling: 50, reserve: zero } } })), /basis must be consumed-since-baseline/);
+});
+
 test('owner overrides keep historical ceilings and require dated reasons', () => {
   const amended = policy({ overrides: [{ at: at(10), window: 'fiveHour', ceiling: 10, reason: 'Owner: one targeted correction' }] });
   const decision = admitDispatch({ policy: amended, phase: 'correction', baseline: codex(0, 60), current: codex(19, 52), now: T0 + 20 * 60000 });
@@ -99,7 +141,9 @@ test('runner enforces admission before reservation and dispatch, and journals de
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const now = Date.now();
   const live = policy({ deadline: new Date(now + 600000).toISOString() });
-  const snap = left => ({ ...codex(0, left), capturedAt: new Date(now).toISOString() });
+  // Reset times follow the live clock so the fixture does not expire.
+  const liveResets = { fiveHour: new Date(now + 3600000).toISOString(), weekly: new Date(now + 86400000).toISOString() };
+  const snap = left => ({ ...codex(0, left, 90, liveResets), capturedAt: new Date(now).toISOString() });
   const dispatched = [];
   const codexAdapter = async ({ mission: m }) => {
     dispatched.push(m.id);

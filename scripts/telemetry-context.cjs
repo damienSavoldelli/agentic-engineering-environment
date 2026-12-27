@@ -82,6 +82,24 @@ function worktreeContext(cwd, env = process.env) {
   };
 }
 
+// Sandboxed sessions (for example Codex workspace-write) may deny writes or mode changes outside
+// their writable roots. Such denials become an explicit, typed `unavailable` outcome; nothing is
+// retried, widened or partially written. Owner prerequisite: an in-workspace private --store.
+const DENIED = new Set(['EPERM', 'EACCES', 'EROFS']);
+class TelemetryPermissionError extends Error {
+  constructor(operation, error) {
+    super(`Telemetry declaration not permitted (${error.code} on ${operation}); record telemetry unavailable, ` +
+      'or have the owner select a writable private --store inside the workspace');
+    this.code = 'TELEMETRY_PERMISSION'; this.cause = error.code; this.operation = operation;
+  }
+}
+function permitted(operation, action) {
+  try { return action(); } catch (error) {
+    if (DENIED.has(error?.code)) throw new TelemetryPermissionError(operation, error);
+    throw error;
+  }
+}
+
 async function declare({ rollout, task, worktree, store, env = process.env, now = new Date() }) {
   const meta = await metadata(rollout);
   // Do not infer identity from cwd, the parent thread, or a caller-supplied label.
@@ -92,7 +110,7 @@ async function declare({ rollout, task, worktree, store, env = process.env, now 
   const realRollout = fs.realpathSync(rollout);
   if (!realRollout.startsWith(sessions + path.sep)) throw new Error('Rollout outside Codex sessions');
   const context = worktreeContext(worktree, env);
-  if (!hasConsent(context, env)) throw new Error('Native AIDD consent required');
+  if (!permitted('consent read', () => hasConsent(context, env))) throw new Error('Native AIDD consent required');
   const at = now.toISOString();
   if (instant(at) < instant(meta.timestamp)) throw new Error('Declaration predates session');
   const record = {
@@ -100,11 +118,16 @@ async function declare({ rollout, task, worktree, store, env = process.env, now 
     observed: { cwd: meta.cwd ?? null, git_branch: meta.git?.branch ?? null, source: meta.source ?? null },
     declared: { task: requireText(task, 'task'), ...context },
   };
-  fs.mkdirSync(path.dirname(store), { recursive: true, mode: 0o700 });
+  permitted('store directory', () => fs.mkdirSync(path.dirname(store), { recursive: true, mode: 0o700 }));
   // Exclusive lock fails explicitly instead of racing another declaration writer.
-  const lock = fs.openSync(`${store}.lock`, 'wx', 0o600);
-  try { fs.appendFileSync(store, JSON.stringify(record) + '\n', { mode: 0o600 }); }
-  finally { fs.closeSync(lock); fs.unlinkSync(`${store}.lock`); }
+  const lock = permitted('store lock', () => fs.openSync(`${store}.lock`, 'wx', 0o600));
+  let failure = null;
+  try { permitted('store append', () => fs.appendFileSync(store, JSON.stringify(record) + '\n', { mode: 0o600 })); }
+  catch (error) { failure = error; }
+  // Cleanup errors never mask the original failure; alone, they are reported explicitly.
+  try { fs.closeSync(lock); permitted('store lock removal', () => fs.unlinkSync(`${store}.lock`)); }
+  catch (error) { if (!failure) failure = error; }
+  if (failure) throw failure;
   return record;
 }
 
@@ -393,8 +416,14 @@ async function main(args) {
   } else throw new Error('Expected declare, report or coverage');
 }
 
-module.exports = { metadata, worktreeContext, declare, binding, sessionBinding, report, main,
+module.exports = { TelemetryPermissionError, metadata, worktreeContext, declare, binding, sessionBinding, report, main,
   instant, lines, partitionDates, readDeclarations, nativeSessions, claudeAgents };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
+  // Permission denial: machine-readable `unavailable` result (exit 4) usable as the mission's
+  // `--telemetry unavailable --telemetry-reason` prerequisite instead of a generic failure.
+  if (error?.code === 'TELEMETRY_PERMISSION') {
+    console.log(JSON.stringify({ state: 'unavailable', reason: 'permission-denied', errno: error.cause, operation: error.operation }));
+    console.error(error.message); process.exitCode = 4; return;
+  }
   console.error(error.message); process.exitCode = 1;
 });
