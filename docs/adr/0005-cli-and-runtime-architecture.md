@@ -1,6 +1,7 @@
 # ADR 0005: CLI contract and runtime convergence
 
-Status: Proposed at INT-09A/B (2026-12-27); acceptance requires owner approval.
+Status: Proposed at INT-09A/B (2026-12-27). Owner decisions of 2026-12-27 recorded
+below; acceptance follows final independent validation.
 Complements ADRs 0001–0004; does not supersede them. Public contract:
 [CLI contract](../cli-contract.md). Packaging: [distribution strategy](../distribution-strategy.md).
 
@@ -55,10 +56,13 @@ orthogonal and required by every option to serve the CLI, the future SDK and MCP
    Node entry point implementing the registry becomes canonical in INT-09E; the
    Python lifecycle and statusline service are ported behind the existing Python
    test suites run as black-box tests against both entry points. `python3 aee`
-   remains a compatibility shim through 1.x.
+   remains an optional compatibility shim through 1.x. New v1.0 installations
+   require only Node.js 22+.
 4. **No TypeScript rewrite.** Keep JavaScript; adopt `// @ts-check` with JSDoc for
    new and touched modules and generate `.d.ts` for the SDK when INT-09H needs it.
-   [U] Adding `typescript` as a dev-only dependency needs owner approval.
+   No TypeScript source migration. `typescript` as a dev-only checking dependency
+   is evaluated in INT-09D0/E and added only if justified (with license and
+   provenance review); its absence never blocks a runtime path.
 5. **Python stays for maintainer tooling** (repository checks, candidate freeze)
    until replacing it is useful; it is not a runtime requirement after convergence.
 6. **Unchanged boundaries:** no LLM in deterministic paths; model, effort and native
@@ -71,7 +75,8 @@ orthogonal and required by every option to serve the CLI, the future SDK and MCP
   (INT-09C/D) land without porting anything; convergence is a separate, reversible step.
 - Installation will need Node instead of Python after INT-09E; standalone
   artifacts (INT-09F) remove the need for a preinstalled runtime where justified.
-- [U] Whether Python 3.11+ is dropped as a runtime requirement at v1.0 or later in 1.x.
+- Python 3.11+ is not required by new v1.0 installations; it remains needed only
+  for the optional shim and maintainer tooling.
 - [R] Registry format: JSON, for cross-language use during the transition;
   minimal schema fixed in the INT-09 D0 shared-contracts step.
 - Startup overhead of each entry point is not measured; INT-09D records it before

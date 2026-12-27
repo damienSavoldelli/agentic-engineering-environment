@@ -245,14 +245,18 @@ merged by then. It does not require E or F.
   with every legacy form unchanged in output and exit code; `rules` read-only
   actions, `audit`, `backup`/`restore` and `propose` (no automatic rewriting);
   `integration prepare` writes pins only and `integration enable paseo` is
-  refused fail-closed; `harness install` never
-  installs an external harness; native registration stays opt-in.
+  refused fail-closed; `harness install` never installs an external harness;
+  `harness hook` and `agent profile` list/show/register/remove per
+  [contract §6.1](docs/cli-contract.md#61-native-hook-and-agent-profile-registration-t),
+  opt-in; rollback retention of five configurable snapshots with pinned recovery evidence.
 - Must not: change model/effort/permissions defaults, alter global configuration
   outside an explicit `--root`, or let `--yes`/non-interactive mode bypass
   authorization or mandatory controls.
 - Acceptance: existing Python lifecycle and CLI suites pass unchanged; service-level
   tests (parallel with D) then, after D0, tests for each canonical/legacy pair, dry-run plan equality, symlink and drift
-  refusals, rules restore drift refusal and no-write guarantees of read-only verbs;
+  refusals, rules restore drift refusal, hook/profile register/remove (dry-run,
+  consent, AEE-owned-only removal, precedence and drift refusal), snapshot
+  pruning that preserves pinned evidence, and no-write guarantees of read-only verbs;
   isolated project and harness-root checks on macOS; independent Validator and
   Reviewer on the same frozen candidate.
 
@@ -263,8 +267,9 @@ merged by then. It does not require E or F.
   `--json` envelope, NDJSON events, color, verbosity, `--debug`, redaction);
   exit-code mapping; signal/interruption handling and `--timeout`; `aee status`,
   `aee doctor`, `harness doctor` aggregation; `permissions`, `evidence`,
-  `telemetry`, `session` (including `--timeout` with `--timeout-ms` alias); completion generation; generated
-  reference docs and drift check; startup-time measurement of entry points.
+  `telemetry`, `session` (including `--timeout` with `--timeout-ms` alias);
+  `workflow run --timeout` deadline handling; reference-doc drift check;
+  evaluation of `typescript` as a dev-only checking dependency; startup-time measurement of entry points.
 - Delivers: the stream, exit-code and signal rules of the
   [contract](docs/cli-contract.md#4-output-exit-codes-and-interaction) for
   canonical forms; doctor checks with `pass/warn/fail/unknown` and one `next`;
@@ -275,7 +280,8 @@ merged by then. It does not require E or F.
   behavior; infer telemetry bindings or effective rules; change legacy outputs.
 - Acceptance: tests for each exit code, stdout purity under `--json` (single
   envelope on success, failure and usage error), conflict rules, SIGINT/SIGTERM
-  on wait and run paths (journal preserved, 130/143), timeout semantics,
+  on wait and run paths (journal preserved, 130/143), timeout semantics including
+  the `workflow run` total deadline (exit 3, `deadline` journal reason, no retry),
   completion scripts generated deterministically and in sync, no network or
   provider process spawned by deterministic commands; independent gates as for C.
 

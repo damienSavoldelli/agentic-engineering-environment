@@ -1,6 +1,7 @@
 # CLI contract
 
-Status: **proposed target design (INT-09A), pending owner approval**; not implemented. Baseline
+Status: **target design (INT-09A/B) with owner decisions of 2026-12-27 recorded; approval
+follows [ADR 0005](adr/0005-cli-and-runtime-architecture.md) acceptance**; not implemented. Baseline
 `d22654d`. The implemented command surface is described in the
 [daily workflow](guides/daily-workflow.md); this document defines the public
 contract that INT-09C–H implement. Runtime decisions are in
@@ -42,11 +43,11 @@ status lines; excluded from help and completion but versioned).
 | --- | --- | --- | --- |
 | *(cross-domain)* | `status`, `doctor`, `help`, `version`, `completion` | S | `status`: one read-only summary across domains; `doctor`: checks with `pass/warn/fail/unknown` and one `next` each |
 | `project` | `init`, `status`, `validate`, `update`, `rollback`, `remove` | S | Project-local `.aee/` sidecar; `init` never installs a harness or activates integrations |
-| `harness` | `list`, `install`, `status`, `validate`, `update`, `rollback`, `remove`, `doctor` | S | AEE resources for `codex`, `claude-code` (future harnesses by adapter). Never installs the external harness CLI. `doctor` = native configuration/trust diagnostics |
+| `harness` | `list`, `install`, `status`, `validate`, `update`, `rollback`, `remove`, `doctor`, `hook <list\|show\|register\|remove>` | S (`hook` E) | AEE resources for `codex`, `claude-code` (future harnesses by adapter). Never installs the external harness CLI. `doctor` = native configuration/trust diagnostics. `hook`: section 6.1 |
 | `mission` | `begin`, `admit`, `status`, `freeze`, `gate`, `override`, `close` | S | Native mission lifecycle (existing semantics) |
 | `workflow` | `run`, `validate`, `show` | S (`run`), E (rest) | Programmatic orchestration of `PLAN.json` |
 | `session` | `list`, `status`, `wait`, `recover`, `reconcile` | S (`list` E) | Execution journal, waiting and recovery |
-| `agent` | `list`, `show`, `validate`, `install`, `remove` | E | Profiles and delegation; native profile registration stays opt-in per project |
+| `agent` | `list`, `show`, `validate`, `profile <list\|show\|register\|remove>` | E | AEE profile definitions and delegation; `profile` manages native registrations, opt-in per project (section 6.1) |
 | `rules` | `list`, `show`, `validate`, `diff`, `audit`, `backup`, `restore`, `propose` | E → S | See section 6 |
 | `permissions` | `show`, `check`, `diff`, `explain`, `propose` | E → S | See section 6; read-only plus proposal files |
 | `quota` | `read`, `record`, `status`, `statusline <status\|preview\|enable\|disable\|decline\|configure>` | S (`configure` TTY only) | Observations only; never refreshes by generating activity. `read --harness codex` starts the native Codex interface: provider-contacting, never part of `status`/`doctor` |
@@ -82,7 +83,7 @@ snapshot → apply → record. `--dry-run` stops after plan.
 | --- | --- | --- |
 | `-y`, `--yes` | Mutating commands that would prompt | Satisfies only gates the registry marks `confirmation` or `consent` (see gate classes below) for the operation the user typed |
 | `--dry-run` | Every mutating command | Plan only; identical plan to the real run; exit 0 valid plan, 4 conflict |
-| `--timeout DURATION` | `session wait`, `quota read`, `doctor`, `harness doctor`, probes | `250ms`, `30s`, `5m`; bare number = seconds; legacy `--timeout-ms` kept as alias on `session wait`. [U] deadline semantics for `workflow run` |
+| `--timeout DURATION` | `workflow run`, `session wait`, `quota read`, `doctor`, `harness doctor`, probes | `250ms`, `30s`, `5m`; bare number = seconds; legacy `--timeout-ms` kept as alias on `session wait`. `workflow run`: total elapsed deadline (section 4.6) |
 | `--harness NAME` | Commands spanning harnesses | `codex`, `claude-code`; repeatable; default from configuration |
 | `--scope SCOPE` | `rules`, `permissions`, `config` | `global`, `project`, `local`, `effective` (rules/permissions) |
 
@@ -212,6 +213,12 @@ until removed (section 7).
 - [T] Mutating lifecycle writes are atomic per file and snapshot-backed; an
   interrupted apply leaves a recoverable state reported by `doctor`
   ([I] limitation: interrupted-write recovery is manual today).
+- [T] `workflow run --timeout D` is the total elapsed execution deadline from
+  command start, including admission, dispatch, child execution and any waiting.
+  On expiry it follows the first-signal procedure, records the interruption with
+  reason `deadline` in the journal and exits 3. It never retries, restarts or
+  records success; `session status` reports the state and `session recover` /
+  `session reconcile` apply unchanged. A signal before the deadline keeps 130/143.
 - [R] Windows: map Ctrl+C/Ctrl+Break and process-tree termination explicitly;
   `execv` semantics differ there (ADR 0005).
 
@@ -289,9 +296,23 @@ share write paths, and neither changes model, effort or native approvals.
 - `check` compares configuration against mandatory baselines: least privilege,
   Git protections (no direct push to main, no force push or history rewrite
   without specific scope), Paseo fail-closed, approval boundaries.
-- `diff` and `propose` produce reviewable proposals only. [U] whether a v1
-  `permissions apply` exists; if it does, it requires interactive confirmation,
-  is an `authorization` gate and never weakens a mandatory control.
+- `diff` and `propose` produce reviewable proposals only. `permissions apply` is
+  deferred beyond v1.0; any later design must be an `authorization` gate that never
+  weakens a mandatory control.
+
+### 6.1 Native hook and agent profile registration [T]
+
+- `aee harness hook list|show` and `aee agent profile list|show` are read-only and
+  report AEE-owned and foreign entries per harness and scope, with the native
+  precedence that makes an entry effective, shadowed or overridden.
+- `register` and `remove` are `consent` gates: explicit harness, scope and, for
+  global scope, `--root`; `--dry-run` shows the exact native change. Each run is
+  one rollback transaction with backups of the touched native files.
+- `remove` deletes only AEE-owned entries recorded by a prior `register`. Drift in
+  a touched file, a higher-precedence managed/policy setting, or an unsupported
+  configuration refuses (exit 4 or 3) instead of overriding it. Registration never
+  weakens native permissions or disables fail-closed hook behavior; hook argv paths
+  stay stable (section 7). [I] Today hook and profile registration are manual.
 
 ## 7. Compatibility, deprecation and migration
 
