@@ -7,12 +7,12 @@ historical evidence and are not modified; this record reconciles them.
 
 ## Sources integrated (local `--no-ff` merges, in order)
 
-| Workstream | Branch checkpoint | Gate evidence reused (not replayed) |
+| Workstream | Branch checkpoint | Gate status (source) |
 | --- | --- | --- |
-| A quota admission | `e8daeee` | independent Reviewer pass; independent Validator **pending** (never recorded) |
-| B runner recovery | `115590f` | independent Validator pass on the initial candidate; Reviewer pass on the subsequent corrections; live native schema compatibility **unqualified** |
-| C native lifecycle | `3eb19db` | independent Validator and Reviewer pass on the final checkpoint |
-| D telemetry evidence | `d3671b2` | independent Validator and Reviewer pass on the final checkpoint |
+| A quota admission | `e8daeee` | Reviewer pass: owner-reported in the integration brief, **not recorded in the repository** ([int08a-quota.md](int08a-quota.md) records only a Reviewer fail on `ea93a6d`); Validator **pending** |
+| B runner recovery | `115590f` | Validator pass on the initial candidate and Reviewer pass on the corrections, recorded in [int08b.md](int08b.md); live native schema compatibility **unqualified** |
+| C native lifecycle | `3eb19db` | Validator and Reviewer pass on the final checkpoint: owner-reported in the integration brief, **not recorded in the repository** ([int08c.md](int08c.md) records checkpoints up to `bdeb5bc`) |
+| D telemetry evidence | `d3671b2` | Validator and Reviewer pass on the final checkpoint: owner-reported in the integration brief, **not recorded in the repository** (the commit carries no verdict) |
 
 All four branches shared the baseline and had clean worktrees; none was modified.
 
