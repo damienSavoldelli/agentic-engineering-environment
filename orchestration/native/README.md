@@ -108,8 +108,9 @@ are recorded as refusals. Wait for native subagent completion events; do not pol
 Closure is `closed` only when at least one admission was recorded, every declared
 gate passed on the same candidate and the last admission was not refused; `blocked` on a blocked gate or a final refusal;
 otherwise `incomplete`. Verdicts on other candidates are ignored and reported. It
-adds account-level quota movement since the baseline (`missionAttribution:
-not-inferred`, concurrent sessions included) and, from a supplied measurement, only
+adds account-level quota movement since the baseline (core `quotaMovement`: `measured`
+only between native snapshots, `observed` with `delta: null` when an end is manual;
+`missionAttribution: not-inferred`, concurrent sessions included) and, from a supplied measurement, only
 its schema, status, gaps and input fingerprint. Identical evidence yields the same
 fingerprint. `budget.enforced` is always `false` and `budget.enforcement` is
 `advisory`, or `hook-subagent-launch-only` only when at least one hook decision is a
@@ -146,8 +147,9 @@ is earlier than min(baseline `resetsAt`, baseline capture + length) + length −
 a successor of any window open since the baseline cannot satisfy this, so a genuine
 reset still refuses. No activation call is needed. Non-zero baselines, Claude snapshots,
 decreases, stale snapshots, passed resets and exhausted capacity refuse as before.
-Claude Code snapshots refresh only when the status line renders (interactive
-subscriber session, after a response); size `maxSnapshotAgeMs` accordingly. Codex
+Claude Code snapshots are re-dated only when the status line renders a changed reading
+(a response alone does not prove an unchanged reading fresh); size `maxSnapshotAgeMs`
+accordingly or use the `prefer-manual` owner observation. Codex
 uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
 
 ## Enforcement boundaries
@@ -237,10 +239,13 @@ remain the mandatory independent gates; a classification never records or replac
 ### Integration boundaries
 
 - INT-08A (admission, quota freshness, statusline acquisition): `doctor` reuses the
-  existing `admit`/budget gate unchanged. Surfacing the updated snapshot freshness
-  contract in `next` is deferred to the INT-08A contract.
+  existing `admit`/budget gate unchanged; after a refusal, `next` appends the gate's own
+  owner action (`decision.next`). Integrated: closure quota movement is the core export.
 - INT-08B (runner sessions, journals, reconciliation): untouched; runner session state
   keeps its own `status` next action.
 - INT-08D (telemetry attribution/provenance): role classification, hook observations
   and `next` are exposed only through existing private decision rows and closure fields;
-  no collector is added. Binding them to telemetry attribution is INT-08D's decision.
+  no collector is added. Integrated: validation privilege requires the latest freeze to
+  pass with its binding intact, the claim is per freeze, and `next` ignores verdicts
+  stamped with an earlier freeze. Unreadable settings or mission state keep the running
+  hook state `undetermined`.

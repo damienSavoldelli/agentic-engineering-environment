@@ -179,6 +179,11 @@ and linked worktree preflight without trust approval, `nextAction` per lifecycle
 and the `doctor` CLI. See [INT-08C](../qualification/int08c.md).
 No native CLI, hook registration or model call is involved.
 
+`node --test tests/int08-integration.test.mjs` checks the INT-08 cross-workstream
+corrections: core quota movement in closure, binding-checked per-freeze validation
+claims, commit freeze re-check, unreadable settings/observations kept `undetermined`
+and `nextAction` owner actions. See [INT-08 integration](../qualification/int08-integration.md).
+
 `node --test tests/telemetry-declare.test.cjs` checks with synthetic helpers that a
 declaration permission denial is typed, reported as `unavailable` (exit 4) without
 partial state, that a lock cleanup error does not mask the original failure, and that

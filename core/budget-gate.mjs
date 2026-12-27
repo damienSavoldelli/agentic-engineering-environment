@@ -167,7 +167,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
 // One concise owner action per refusal class. None weakens a control: provider capacity, resets and
 // deadlines have no override; ceilings and sources change only through appended, dated owner records.
 const NEXT = [
-  [/stale snapshot|missing or invalid current snapshot/, 'refresh the observation (Claude: one ordinary response in an interactive session with the AEE status line; Codex: rerun), or write the owner manual observation file when the snapshotCommand was begun with prefer-manual and the policy accepts manual'],
+  [/stale snapshot|missing or invalid current snapshot/, 'obtain a current observation (Codex: rerun; Claude: only a changed reading is stored, since a response alone does not prove an unchanged one fresh), or write the owner manual observation file when the snapshotCommand was begun with prefer-manual and the policy accepts manual'],
   [/source \S+ not accepted/, 'append a dated owner override { at, snapshotSources, reason } accepting that source (a current snapshot may instead be native; a baseline cannot change)'],
   [/missing or invalid baseline|provider changed|window missing/, 'begin a new mission with a valid baseline for the same provider and windows'],
   [/unexpected reset|reset time passed/, 'the quota window reset or ended since the baseline: consumption across it cannot be measured; close and begin a new mission (new baseline)'],

@@ -6,6 +6,13 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-08 integration: A–D integrated. Native closure uses the core `quotaMovement`
+  (manual ends stay `observed`). Supersedes the INT-08A refreshed-unchanged rule: a
+  provider response alone never re-dates an unchanged Claude reading (`response-unchanged`
+  is diagnostic). Hook validation requires an intact freeze binding and is claimed once
+  per role, candidate and freeze; commit freezes fail if the worktree changes during the
+  checks; unreadable settings or mission state keep `doctor` hook state `undetermined`
+  ([record](qualification/int08-integration.md)).
 - INT-08A: quota observation reliability and operational manual admission. Claude
   status line captures re-date an unchanged reading only on provider-response evidence
   and never store expired windows; a private activity record exposes last change versus

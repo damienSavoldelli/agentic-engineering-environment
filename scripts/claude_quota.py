@@ -16,7 +16,7 @@ SCHEMA = 1
 CAPTURE_MODE = 'claude-capture'
 # Capability markers of the INT-08A capture; an older kit lacks them and is not selected.
 KIT_MARKER = 'claudeActivity'
-KIT_CORE_MARKER = 'refreshed-unchanged'
+KIT_CORE_MARKER = 'response-unchanged'
 
 
 class Conflict(ValueError):
@@ -46,7 +46,8 @@ MANAGED_SETTINGS = [Path('/Library/Application Support/ClaudeCode/managed-settin
 
 def capture_script(paths, fallback):
     """Prefer the stable installed kit over a (possibly disposable) checkout only when the kit carries the
-    current capture behaviour (refresh evidence in the script and in the core module it imports)."""
+    current capture behaviour (response evidence in the script; the core module it imports never re-dates
+    an unchanged reading on a response alone)."""
     kit = paths.kit_script
     core = kit.parent.parent / 'core' / 'quota-snapshot.mjs'
     try:
@@ -148,19 +149,20 @@ def _write_state(paths, value):
 
 
 def _provenance(paths):
-    """Last change versus last refresh of an unchanged reading, from the private activity record."""
+    """Last change versus last provider response with an unchanged reading (diagnostic, never freshness)."""
     try:
         if paths.activity.is_symlink() or not paths.activity.is_file() or paths.activity.stat().st_mode & 0o077:
-            return dict(changedAt=None, refreshedAt=None, lastObservation=None)
+            return dict(changedAt=None, responseAt=None, lastObservation=None)
         value = json.loads(paths.activity.read_text())
     except (OSError, ValueError):
-        return dict(changedAt=None, refreshedAt=None, lastObservation=None)
+        return dict(changedAt=None, responseAt=None, lastObservation=None)
     value = value if isinstance(value, dict) else {}
-    return dict(changedAt=value.get('changedAt'), refreshedAt=value.get('refreshedAt'), lastObservation=value.get('lastObservation'))
+    return dict(changedAt=value.get('changedAt'), responseAt=value.get('responseAt'), lastObservation=value.get('lastObservation'))
 
 
-STALE_NEXT = ('one ordinary response in an interactive Claude Code session with the AEE status line, '
-              'or an owner manual observation (quota-snapshot.mjs prefer-manual) accepted by the budget policy')
+STALE_NEXT = ('an owner manual observation (quota-snapshot.mjs prefer-manual) accepted by the budget policy, '
+              'or a changed reading in an interactive Claude Code session with the AEE status line '
+              '(a provider response alone does not prove an unchanged reading fresh)')
 
 
 def store_status(paths, max_age_seconds, now=None):

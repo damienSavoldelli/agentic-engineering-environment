@@ -230,17 +230,17 @@ test('status line capture stores a private normalized snapshot atomically; readi
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('claude observations are classified: refresh needs independent response evidence, expired windows never re-date', () => {
+test('claude observations are classified: a provider response alone never re-dates, expired windows never re-date', () => {
   const stored = claudeSnap(40);
   assert.equal(claudeObservation(null, stored), 'new');
   assert.equal(claudeObservation(stored, claudeSnap(40, 120, 5)), 'unchanged', 'repeated render is not a refresh');
-  assert.equal(claudeObservation(stored, claudeSnap(40, 120, 5), { refreshed: true }), 'refreshed-unchanged');
-  assert.equal(claudeStoreUpdate(stored, claudeSnap(40, 120, 5), { refreshed: true }), true);
+  assert.equal(claudeObservation(stored, claudeSnap(40, 120, 5), { responded: true }), 'response-unchanged');
+  assert.equal(claudeStoreUpdate(stored, claudeSnap(40, 120, 5), { responded: true }), false, 'freshness not established: conservative');
   assert.equal(claudeObservation(stored, claudeSnap(41, 120, 5)), 'changed');
   assert.equal(claudeObservation(stored, claudeSnap(2, 420, 5)), 'reset');
-  assert.equal(claudeObservation(stored, claudeSnap(39, 120, 5), { refreshed: true }), 'regressed', 'evidence never accepts a lower reading');
-  assert.equal(claudeObservation(claudeSnap(2, 420), claudeSnap(60, 120, 5), { refreshed: true }), 'older');
-  assert.equal(claudeObservation(stored, claudeSnap(40, 120, 121), { refreshed: true }), 'expired', 'pre-reset state after the reset time');
+  assert.equal(claudeObservation(stored, claudeSnap(39, 120, 5), { responded: true }), 'regressed', 'evidence never accepts a lower reading');
+  assert.equal(claudeObservation(claudeSnap(2, 420), claudeSnap(60, 120, 5), { responded: true }), 'older');
+  assert.equal(claudeObservation(stored, claudeSnap(40, 120, 121), { responded: true }), 'expired', 'pre-reset state after the reset time');
   assert.equal(claudeObservation(null, claudeSnap(40, 120, 121)), 'expired');
 });
 
@@ -252,17 +252,17 @@ test('activity evidence: only an advance of the same session API duration counts
   assert.equal(claudeActivity({ session_id: 'x' }), null);
   assert.equal(claudeActivity(input('x', -1)), null);
   let step = advanceActivity({}, a);
-  assert.equal(step.refreshed, false, 'first render of a session is not evidence');
+  assert.equal(step.responded, false, 'first render of a session is not evidence');
   step = advanceActivity({ sessions: step.sessions }, claudeActivity(input('synthetic-session', 100)));
-  assert.equal(step.refreshed, false, 'same API duration: no response since the previous render');
-  assert.equal(advanceActivity({ sessions: step.sessions }, claudeActivity(input('other', 900))).refreshed, false, 'other session has no baseline');
-  assert.equal(advanceActivity({ sessions: step.sessions }, claudeActivity(input('synthetic-session', 150))).refreshed, true);
+  assert.equal(step.responded, false, 'same API duration: no response since the previous render');
+  assert.equal(advanceActivity({ sessions: step.sessions }, claudeActivity(input('other', 900))).responded, false, 'other session has no baseline');
+  assert.equal(advanceActivity({ sessions: step.sessions }, claudeActivity(input('synthetic-session', 150))).responded, true);
   let sessions = {};
   for (let i = 0; i < 40; i++) sessions = advanceActivity({ sessions }, claudeActivity(input(`s${i}`, i))).sessions;
   assert.equal(Object.keys(sessions).length, 32, 'bounded');
 });
 
-test('capture re-dates an unchanged reading only after a provider response and records provenance', async () => {
+test('capture never re-dates an unchanged reading on a provider response alone and records provenance', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-claude-refresh-'));
   const store = path.join(dir, 'claude.json');
   const reset = Math.floor(Date.now() / 1000) + 3600;
@@ -282,10 +282,11 @@ test('capture re-dates an unchanged reading only after a provider response and r
     await new Promise(r => setTimeout(r, 15));
     await capture(store, payload(250));
     const refreshed = JSON.parse(await readFile(store, 'utf8'));
-    assert.ok(Date.parse(refreshed.capturedAt) > Date.parse(first.capturedAt), 'response evidence refreshes the unchanged reading');
-    assert.deepEqual(refreshed.windows, first.windows);
+    assert.deepEqual(refreshed, first, 'a response without a changed reading keeps the capture time (freshness not established)');
     const record = await activity();
-    assert.deepEqual([record.lastObservation, record.changedAt, record.refreshedAt], ['refreshed-unchanged', first.capturedAt, refreshed.capturedAt]);
+    assert.equal(record.lastObservation, 'response-unchanged');
+    assert.equal(record.changedAt, first.capturedAt);
+    assert.ok(Date.parse(record.responseAt) > Date.parse(first.capturedAt), 'response recorded as diagnostic only');
     const old = { ...refreshed, capturedAt: new Date(Date.now() - 120000).toISOString() };
     await writeFile(store, JSON.stringify(old));
     await assert.rejects(run(process.execPath, [SCRIPT, 'claude', '--store', store, '--max-age-seconds', '60']), /stale .*Next: .*prefer-manual/s);
@@ -341,7 +342,7 @@ test('manual readings are never measured consumption; rejected admission names a
   const five = extra => policy({ windows: { fiveHour: { ceiling: 20, reserve: zero } }, ...extra });
   const stale = admitDispatch({ policy: five({ snapshotSources: ['native'] }), phase: 'execution', baseline: nat(10), current: man(80, 1), now: T0 + 10 * 60000 });
   assert.equal(stale.admit, false);
-  assert.ok(stale.next.some(n => /snapshotSources/.test(n)) && stale.next.some(n => /refresh the observation/.test(n)), stale.next.join('\n'));
+  assert.ok(stale.next.some(n => /snapshotSources/.test(n)) && stale.next.some(n => /obtain a current observation.*response alone/.test(n)), stale.next.join('\n'));
   assert.ok(!stale.next.some(n => /valid baseline/.test(n)), 'only the applicable actions');
   assert.equal(admitDispatch({ policy: five(), phase: 'execution', baseline: nat(10), current: nat(11, 1), now: T0 + 2 * 60000 }).next, undefined);
   assert.match(nextActions(['fiveHour: execution provider capacity exhausted (97% used, 4 reserved)']).join(), /no override creates provider capacity/);

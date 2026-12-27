@@ -88,13 +88,13 @@ const sameWindows =(a, b) => JSON.stringify(Object.keys(a).sort()) === JSON.stri
 
 // Classifies a status line observation against the stored Claude snapshot. Store writes re-date the
 // measurement, so only these classes are written:
-//   new / changed / reset  the reading carries new information;
-//   refreshed-unchanged    identical reading, but `refreshed` is independent evidence that a provider
-//                          response arrived since this session's previous render (see claudeActivity).
-// Never written: unchanged (a repeated render of the same reading), regressed (lower usage in the same
+//   new / changed / reset  the reading carries new information.
+// Never written: unchanged (a repeated render of the same reading), response-unchanged (identical
+// reading after a provider response: a response alone does not prove the rate-limit headers were
+// refreshed, so freshness is not established and admission stays conservative), regressed (lower usage in the same
 // window: another session's older state), older (a previous window), expired (a window whose reset
 // time already passed at capture: the process still shows pre-reset state) and fewer windows.
-export function claudeObservation(stored, observed, { refreshed = false } = {}) {
+export function claudeObservation(stored, observed, { responded = false } = {}) {
   const taken = Date.parse(observed.capturedAt);
   if (Object.values(observed.windows).some(w => !(Date.parse(w.resetsAt) > taken))) return 'expired';
   if (!stored) return 'new';
@@ -110,19 +110,18 @@ export function claudeObservation(stored, observed, { refreshed = false } = {}) 
     if (w.usedPercent < before.usedPercent) return 'regressed';
     if (w.usedPercent > before.usedPercent && result === 'unchanged') result = 'changed';
   }
-  return result === 'unchanged' && refreshed ? 'refreshed-unchanged' : result;
+  return result === 'unchanged' && responded ? 'response-unchanged' : result;
 }
 
-const WRITTEN = ['new', 'changed', 'reset', 'refreshed-unchanged'];
+const WRITTEN = ['new', 'changed', 'reset'];
 // Boolean form kept for existing callers: true iff the observation may replace the stored snapshot.
 export function claudeStoreUpdate(stored, observed, options) {
   return WRITTEN.includes(claudeObservation(stored, observed, options));
 }
 
-// Refresh evidence from the documented status line input. Claude Code fills `rate_limits` from
-// process-wide state updated by provider response headers; the session's cumulative
-// `cost.total_api_duration_ms` advances only when a provider response completes. An advance since the
-// same session's previous render therefore shows the reading was refreshed, even if unchanged.
+// Response evidence from the documented status line input: the session's cumulative
+// `cost.total_api_duration_ms` advances when a provider response completes. It is diagnostic only: a
+// response may carry no rate-limit headers, so it never re-dates an unchanged reading (INT-08 integration).
 // Only a truncated digest of the session identifier is kept, as a private correlation key.
 export function claudeActivity(input) {
   const id = object(input) ? input.session_id : undefined;
@@ -132,18 +131,18 @@ export function claudeActivity(input) {
 }
 
 const MAX_SESSIONS = 32;
-// Pure update of the private activity record kept beside the store: { schemaVersion, sessions, changedAt, refreshedAt }.
-// Returns whether this render is refresh evidence and the next record (sessions bounded, most recent kept).
+// Pure update of the private activity record kept beside the store: { schemaVersion, sessions, changedAt, responseAt }.
+// Returns whether a response completed since the session's previous render and the bounded sessions.
 export function advanceActivity(record, activity) {
   const sessions = object(record) && object(record.sessions) ? { ...record.sessions } : {};
-  if (!activity) return { refreshed: false, sessions };
+  if (!activity) return { responded: false, sessions };
   const previous = sessions[activity.key];
-  const refreshed = Number.isSafeInteger(previous) && activity.apiMs > previous;
+  const responded = Number.isSafeInteger(previous) && activity.apiMs > previous;
   delete sessions[activity.key];
   sessions[activity.key] = activity.apiMs;
   const keys = Object.keys(sessions);
   for (const key of keys.slice(0, Math.max(0, keys.length - MAX_SESSIONS))) delete sessions[key];
-  return { refreshed, sessions };
+  return { responded, sessions };
 }
 
 // Validates a stored Claude snapshot exactly as written by the status line capture.

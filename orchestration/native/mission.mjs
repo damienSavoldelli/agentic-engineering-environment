@@ -10,7 +10,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, PHASES, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -169,7 +169,11 @@ export async function freeze(dir, { candidate, base = 'main', root = ROOT, admit
   try { result = { code: 0, out: (await run(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
   catch (error) { result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}` }; }
   const after = commit ? null : await contentFingerprint(root, { exclude });
-  const moved = Boolean(before) && before.sha256 !== after.sha256;
+  // A commit candidate must still be the clean HEAD once the checks finish: output produced while the
+  // worktree moved or was modified is not evidence for that commit.
+  const moved = commit
+    ? (await git('rev-parse', 'HEAD')).trim() !== commit || Boolean((await git('status', '--porcelain')).trim())
+    : before.sha256 !== after.sha256;
   // Persistent evidence keeps only status, exit code, a reason code and the output hash; the raw
   // output tail is returned to the caller for diagnosis and never written to mission state.
   const summary = moved ? 'candidate content changed during freeze checks' : result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
@@ -268,19 +272,8 @@ export async function hookObservations(decisions, { env = process.env, windowMs 
   return counts;
 }
 
-// Account-level window movement since the baseline; never attributed to the mission alone.
-function quotaMovement(baseline, current) {
-  if (!current) return { status: 'unavailable' };
-  const before = normalizeSnapshot(baseline), after = normalizeSnapshot(current);
-  const windows = {};
-  for (const [name, w] of Object.entries(after.windows)) {
-    const b = before.windows[name];
-    const slid = b && b.resetsAt !== w.resetsAt;
-    windows[name] = !b ? { status: 'missing-baseline' } : slid && !idleSlide(before, name, b, w) ? { status: 'reset', used: w.used }
-      : { status: 'measured', baselineUsed: b.used, used: w.used, delta: w.used - b.used, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
-  }
-  return { status: 'measured', source: after.source, capturedAt: after.capturedAt, windows, missionAttribution: 'not-inferred' };
-}
+// Quota movement is the core quotaMovement (INT-08A): a delta is `measured` only between native
+// snapshots; a manual end stays `observed` with a null delta. Account-level, never mission attribution.
 
 // Deterministic native closure: gates on the frozen candidate, recorded budget decisions,
 // optional quota movement and an optional telemetry-measure result (status/gaps/fingerprint only).
@@ -362,21 +355,24 @@ export function hookPhase(input, gates) {
   return role && gates.includes(role) ? 'validation' : 'execution';
 }
 
-// Exclusive per-role, per-candidate validation claim in the private state directory. true when taken now.
-async function claimValidation(dir, role, candidate) {
-  const file = path.join(dir, `validation-claim-${role}-${hash(candidate).slice(0, 32)}`);
+// Exclusive per-role, per-candidate, per-freeze validation claim in the private state directory. true when
+// taken now. A refreeze invalidates earlier verdicts (INT-08D), so the renewed check may claim again.
+async function claimValidation(dir, role, candidate, freeze) {
+  const file = path.join(dir, `validation-claim-${role}-${hash(candidate).slice(0, 32)}${freeze > 1 ? `-f${freeze}` : ''}`);
   let handle;
   try { handle = await open(file, 'wx', 0o600); } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
   try { await handle.writeFile(`${JSON.stringify({ role, candidate })}\n`); } finally { await handle.close(); }
   return true;
 }
 
-// Latest candidate whose every freeze passed; null when none (no validation privilege before freeze).
+// Latest candidate whose every freeze passed and whose recorded binding (content, reference and
+// baseline, INT-08D) still holds; null otherwise (no validation privilege before freeze or after drift).
 async function frozenCandidate(dir) {
-  const rows = await lines(files(dir).candidates);
-  const failed = new Set(rows.filter(c => c.structural.status !== 'pass' || c.circular.length).map(c => c.candidate));
-  const last = rows.at(-1);
-  return last && !failed.has(last.candidate) ? last.candidate : null;
+  const last = (await lines(files(dir).candidates)).at(-1);
+  if (!last) return null;
+  const checks = await candidateChecks(dir, last.candidate);
+  if (checks.status !== 'pass' || Object.hasOwn(UNBOUND, checks.binding?.status ?? '')) return null;
+  return { candidate: last.candidate, freeze: checks.freezes };
 }
 
 // Claude Code PreToolUse adapter for subagent launches. Exit 2 blocks the tool call natively.
@@ -393,12 +389,15 @@ export async function hook(dir, input, { now, projectDir = process.env.CLAUDE_PR
     const mission = await readMission(dir);
     const closed = await readFile(files(dir).closure, 'utf8').then(text => JSON.parse(text).status === 'closed', () => false);
     if (closed) return { code: 0, message: '' };
-    const used = (await lines(files(dir).decisions)).filter(d => d.via === 'hook' && d.observation?.role?.phase === 'validation')
-      .map(d => d.observation.role);
-    const role = await classifyRole(input, { gates: mission.gates, projectDir: projectDir ?? null, frozen: await frozenCandidate(dir), used });
+    const frozen = await frozenCandidate(dir);
+    // Earlier validation launches count against the current freeze; unstamped (older) rows always count.
+    const used = (await lines(files(dir).decisions)).filter(d => d.via === 'hook' && d.observation?.role?.phase === 'validation'
+      && (d.observation.role.freeze === undefined || d.observation.role.freeze === frozen?.freeze)).map(d => d.observation.role);
+    const role = await classifyRole(input, { gates: mission.gates, projectDir: projectDir ?? null, frozen: frozen?.candidate ?? null, used });
+    if (role.phase === 'validation') role.freeze = frozen.freeze;
     // Atomic once-per-role claim: exclusive creation (the existing 'wx' primitive) lets exactly one of
     // several parallel launches take validation; the others fall back to execution. Other errors fail closed.
-    if (role.phase === 'validation' && !(await claimValidation(dir, role.role, role.candidate))) {
+    if (role.phase === 'validation' && !(await claimValidation(dir, role.role, role.candidate, role.freeze))) {
       role.classification = 'repeat-gate'; role.phase = 'execution';
     }
     const phase = role.phase;
@@ -416,7 +415,9 @@ export async function hook(dir, input, { now, projectDir = process.env.CLAUDE_PR
 // observed running session, and instruction/worktree scope. Never changes configuration or trust.
 export async function doctor(dir, { projectDir, session = null, env = process.env, now = Date.now() } = {}) {
   const mission = dir ? await status(dir, { now }).catch(error => (error.code === 'ENOENT' ? { state: 'none' } : { state: 'unreadable', error: error.message })) : { state: 'not-supplied' };
-  const decisions = dir && mission.task !== undefined ? await lines(files(dir).decisions).catch(() => []) : [];
+  // Unreadable recorded observations are passed as unknown (null), never as an empty history.
+  const decisions = mission.state === 'unreadable' ? null
+    : dir && mission.task !== undefined ? await lines(files(dir).decisions).catch(() => null) : [];
   const hooks = await hookState({ projectDir, decisions, session, env });
   const scope = await preflight(projectDir);
   const next = mission.state === 'unreadable'
@@ -470,6 +471,9 @@ async function main([command, ...rest]) {
   }
   if (command === 'admit') { const d = await admit(dir, o.phase); print(d); return d.admit ? 0 : 3; }
   if (command === 'freeze') {
+    // Checks and bindings use this helper's own worktree (ROOT); refuse to judge a different one silently.
+    const here = await run('git', ['rev-parse', '--show-toplevel']).then(r => realpath(r.stdout.trim()), () => null);
+    if (here !== await realpath(ROOT).catch(() => ROOT)) throw new Error(`freeze checks the worktree of this mission.mjs (${ROOT}); run it from that worktree, or use the candidate worktree's own mission.mjs`);
     const r = await freeze(dir, { candidate: o.candidate, base: o.base ?? 'main', admitValidation: !o['no-admit'] });
     print(r);
     return r.ready && (o['no-admit'] || r.admission?.admit) ? 0 : 3;

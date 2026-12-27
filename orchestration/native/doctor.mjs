@@ -101,7 +101,11 @@ async function findTranscript(base, session) {
 }
 
 // Configured (settings now) / installed (script present) / effective (observed for a session) hook state.
+// decisions === null means the recorded observations could not be read (unreadable mission state).
+// Unreadable settings or observations never yield an inactive verdict (`not-observed`) nor `stale-active`.
 export async function hookState({ projectDir, decisions = [], session = null, env = process.env } = {}) {
+  const observationsKnown = Array.isArray(decisions);
+  if (!observationsKnown) decisions = [];
   projectDir = await realpath(projectDir).catch(() => projectDir);
   const configDir = env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const sources = [
@@ -130,6 +134,8 @@ export async function hookState({ projectDir, decisions = [], session = null, en
   const configChangedAt = changes.length && userDated && projectDated ? Math.max(...changes) : null;
   const nextSession = unreadable.length ? 'undetermined' : configured.length ? 'will-register' : 'will-not-register';
 
+  const configurationKnown = !unreadable.length;
+  if (!observationsKnown) issues.push('recorded hook observations unreadable: running hook state undetermined');
   const hookRows = decisions.filter(d => d.via === 'hook' && d.observation);
   const sessions = [...new Set(hookRows.map(d => d.observation.session).filter(s => typeof s === 'string'))].sort();
   const current = { session, effective: 'undetermined', restartRequired: null, startedAt: null, lastObservedAt: null };
@@ -148,17 +154,19 @@ export async function hookState({ projectDir, decisions = [], session = null, en
     current.restartRequired = changedSinceStart;
     // An observation proves the current state only when it postdates a dated configuration.
     if (Number.isFinite(last) && configChangedAt !== null && last > configChangedAt) {
-      current.effective = configured.length ? 'observed-active' : 'stale-active';
+      current.effective = configured.length ? 'observed-active' : configurationKnown ? 'stale-active' : 'undetermined';
     } else if (Number.isFinite(last)) {
       current.effective = 'undetermined';
     } else {
-      current.effective = changedSinceStart === false && !configured.length ? 'not-observed' : 'undetermined';
+      current.effective = changedSinceStart === false && !configured.length && configurationKnown && observationsKnown ? 'not-observed' : 'undetermined';
     }
     if (current.effective === 'stale-active') {
       current.restartRequired = true;
       next = 'The hook still runs in this session although no registration remains; restart Claude Code to deactivate it.';
     } else if (changedSinceStart) {
       next = 'Hook configuration changed after this session started; the running session may keep its previous hooks. Restart Claude Code for the configuration to apply.';
+    } else if (!configurationKnown || !observationsKnown) {
+      next = 'Hook configuration or recorded observations are unreadable; the running hook state is undetermined (a previously loaded hook may still run). Repair them, then check with doctor again.';
     } else if (changedSinceStart === null) {
       next = 'Session start or configuration time is unknown; treat the running hook state as undetermined and restart Claude Code before relying on it.';
     } else if (configured.length && current.effective !== 'observed-active') {
@@ -209,7 +217,8 @@ export async function preflight(projectDir) {
 export function nextAction({ decisions = [], candidates = [], gates = [], declared = [], closure = null, remainingMs = null }) {
   if (closure?.status === 'closed') return 'Mission closed. Move the state directory aside before the next begin; to remove the hook, delete its registration and restart Claude Code (a running session keeps it).';
   const last = decisions.at(-1)?.decision;
-  if (last && !last.admit) return `Last admission refused (${last.phase}): stop new delegation and report to the owner (${last.reasons.slice(0, 2).join('; ')}).`;
+  // The budget gate's own owner action (INT-08A `next`) is reused verbatim; none weakens a control.
+  if (last && !last.admit) return `Last admission refused (${last.phase}): stop new delegation and report to the owner (${last.reasons.slice(0, 2).join('; ')}).${Array.isArray(last.next) && last.next.length ? ` Owner action: ${last.next[0]}.` : ''}`;
   if (remainingMs !== null && remainingMs <= 0) return 'Deadline passed: stop and report to the owner; an extension requires an appended owner override.';
   if (!decisions.length) return 'Run admit --phase execution before delegated or long work.';
   // Same rule as the hook and closure: one failed freeze fails that candidate permanently.
@@ -219,9 +228,12 @@ export function nextAction({ decisions = [], candidates = [], gates = [], declar
   const frozen = failed ? undefined : latest;
   if (failed) return 'Candidate failed a freeze (kept permanently): fix the reported structural/circular findings, commit a new candidate, then freeze again.';
   if (!frozen) return 'Freeze a clean committed candidate (freeze) before independent checks.';
-  const missing = declared.filter(role => !gates.some(g => g.role === role && g.candidate === frozen));
+  // Same rule as closure (INT-08D): a verdict stamped with an earlier freeze of the label no longer counts.
+  const freezes = candidates.filter(c => c.candidate === frozen).length;
+  const judged = gates.filter(g => g.candidate === frozen && (g.freeze === undefined || g.freeze === freezes));
+  const missing = declared.filter(role => !judged.some(g => g.role === role));
   if (missing.length) return `Run independent ${missing.join(' and ')} in fresh contexts on ${frozen}, then record each with gate.`;
-  const notPassed = declared.filter(role => gates.filter(g => g.role === role && g.candidate === frozen).at(-1)?.verdict !== 'pass');
+  const notPassed = declared.filter(role => judged.filter(g => g.role === role).at(-1)?.verdict !== 'pass');
   if (notPassed.length) return `Gate not passed (${notPassed.join(', ')}): admit --phase correction for the single bounded correction, or close and report.`;
   return `Close with close --candidate ${frozen} --admit.`;
 }

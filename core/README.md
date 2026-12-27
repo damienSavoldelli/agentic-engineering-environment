@@ -49,11 +49,12 @@ interfaces (Codex app-server rate limits, Claude Code status line `rate_limits`)
 owner manual readings into [budget gate](budget-gate.mjs) snapshots. Pure functions:
 no acquisition, authentication or network access; identities are dropped.
 `claudeObservation` classifies a status line reading against the stored Claude capture;
-`claudeStoreUpdate` re-dates it only for higher usage, a newer window, or an unchanged
-reading with response evidence (`claudeActivity`/`advanceActivity`), so repeated, lower,
-older or expired renders never refresh it. `preferManual` selects an explicit owner reading
+`claudeStoreUpdate` re-dates it only for higher usage or a newer window; repeated, lower,
+older or expired renders never refresh it, and response evidence (`claudeActivity`/
+`advanceActivity`) is diagnostic only (`response-unchanged`): a provider response alone does
+not prove an unchanged reading fresh. `preferManual` selects an explicit owner reading
 without relabelling it. The budget gate's `quotaMovement` measures deltas only between native
-snapshots (the native closure in `mission.mjs` does not delegate to it yet) and `nextActions` gives one owner action per refusal class
+snapshots (the native closure in `mission.mjs` delegates to it) and `nextActions` gives one owner action per refusal class
 ([quota admission](../docs/guides/quota-admission.md)).
 
 The engine owns scheduling, journal locking/replay/durable writes, correction

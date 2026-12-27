@@ -10,15 +10,17 @@ deterministic decision on the latest available reading.
 | State | Meaning | Admission |
 | --- | --- | --- |
 | Fresh | Native reading captured within `maxSnapshotAgeMs` | evaluated |
-| Refreshed unchanged | Claude reading identical to the store, re-dated because the rendering session's `cost.total_api_duration_ms` advanced since its previous render (a provider response arrived) | evaluated |
+| Response, unchanged | Claude reading identical to the store after the rendering session's `cost.total_api_duration_ms` advanced (a provider response arrived). A response alone does not prove the rate-limit headers were refreshed, so the capture is **not** re-dated (INT-08 integration supersedes the INT-08A refreshed-unchanged rule) | not re-dated; stale once `maxSnapshotAgeMs` passes |
 | Stale | Capture older than `maxSnapshotAgeMs`; repeated renders, unchanged percentages and file times never re-date it | refused, `stale snapshot` |
 | Unavailable | No store, invalid or non-private store, acquisition failure | refused, acquisition reason |
 | Manual | Explicit owner reading, always `source: "manual"` | evaluated only if the policy accepts `manual` |
 | Reset / discontinuity | Window reset time changed (other than an idle Codex slide), usage decreased, or the reset time passed | refused; begin a new mission |
 
 `python3 scripts/aee.py claude-quota status` reports `capture.freshness`
-(`fresh`/`stale`/`unavailable`), `changedAt` (last new reading), `refreshedAt` (last
-re-dating, including refreshed-unchanged), `lastObservation` and a `next` action.
+(`fresh`/`stale`/`unavailable`), `changedAt` (last new reading, the only re-dating),
+`responseAt` (last provider response seen with an unchanged reading; diagnostic only),
+`lastObservation` and a `next` action. When usage is flat, the operational path is the
+owner manual observation (`prefer-manual`), accepted only if the policy accepts `manual`.
 A Claude reading whose reset time already passed at render is classified `expired`
 and never stored: the process still shows pre-reset state.
 
@@ -52,8 +54,7 @@ Validity is the policy's `maxSnapshotAgeMs` from `capturedAt`; scope is the prov
 account. Manual readings never become native and never produce a measured consumption:
 `quotaMovement` in the budget gate reports `measured` deltas only when both ends are
 native, otherwise `observed` with `delta: null`. The native mission closure
-(`mission.mjs close`) still uses its own movement summary until it delegates to it,
-so treat a closure delta whose `source` is `manual` as an owner observation.
+(`mission.mjs close`) delegates to it, so a closure with a manual end reports `observed`.
 `prefer-manual` must be part of the `snapshotCommand` given at `begin`.
 
 ## Budget semantics retained
