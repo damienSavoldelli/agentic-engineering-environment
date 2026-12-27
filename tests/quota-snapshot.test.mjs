@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { admitDispatch, normalizeSnapshot, validateBudgetPolicy } from '../core/budget-gate.mjs';
-import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeStoreUpdate } from '../core/quota-snapshot.mjs';
+import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeStoreUpdate, storedClaudeSnapshot } from '../core/quota-snapshot.mjs';
 import { readFile, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { orchestrate } from '../orchestration/programmatic/src/orchestrator.js';
@@ -166,6 +166,14 @@ test('acquisition command prints a native snapshot, fails closed, and drives run
 
 const claudeSnap = (used5, reset5 = 120, capturedMin = 0, weekly = true) => fromClaudeStatusline({ rate_limits: {
   five_hour: { used_percentage: used5, resets_at: sec(reset5) }, ...(weekly ? { seven_day: { used_percentage: 9, resets_at: sec(5000) } } : {}) } }, T0 + capturedMin * 60000);
+
+test('shared Claude store fixture matches the snapshot accepted for writing and reading', async () => {
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/claude-quota-store.json', import.meta.url), 'utf8'));
+  const observed = claudeSnap(40);
+  assert.equal(claudeStoreUpdate(null, observed), true);
+  assert.deepEqual(fixture, observed);
+  assert.deepEqual(storedClaudeSnapshot(fixture), observed);
+});
 
 test('claude store accepts only new information: unchanged, lower or older readings never re-date it', () => {
   const stored = claudeSnap(40);
