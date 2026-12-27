@@ -358,7 +358,9 @@ acceptance) and reconciliation (`reconciliation`, plus the lifecycle transition)
 The strict result contract is unchanged. A rejection writes a private diagnostic,
 `.orchestration/diagnostics/<executionId>.json` (0600, never overwritten), holding
 the violations, the declared-output snapshot and the final provider message (first
-256 KiB, with its full SHA-256 and size). The execution stays unknown and every
+256 KiB, with its full SHA-256 and size; for Claude, the envelope's `subtype`,
+`is_error`, `result` and `structured_output`, not raw stdout). A Claude-reported
+error records `process-exit` but no diagnostic. The execution stays unknown and every
 relaunch refuses it (`duplicate-prevented`); nothing is retried automatically.
 
 ```sh
@@ -378,7 +380,10 @@ strict contract as `completed`. It then journals an ordinary `result` record, so
 next launch reuses it and continues to the independent gates. Missing, ambiguous or
 changed evidence refuses and leaves the execution unknown; legacy starts without an
 `executionId` cannot be reconciled this way. The owner result is an attestation
-recorded with its basis, not a provider result.
+recorded with its basis, not a provider result. Reconciliation is idempotent:
+if interrupted after its journal append, rerunning the same outcome only completes
+the lifecycle update; a different outcome, or `--failed` after an accepted result
+for that execution, is refused.
 
 Provider session identity: Claude `--output-format json` returns `session_id`; only
 its SHA-256 is journaled in `process-exit` (`claude-json-session_id`). Plain `codex

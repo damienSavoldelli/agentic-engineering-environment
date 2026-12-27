@@ -213,13 +213,22 @@ export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.o
     const mine = type => scoped.filter(row => row.type === type && row.id === missionId && row.executionId === record.executionId);
     const [start] = mine('start'), exits = mine('process-exit'), rejected = mine('result-rejected');
     if (!start || exits.length !== 1) return refuse('no single recorded process completion for this execution');
+    // Idempotence: a journaled reconciliation whose lifecycle write was interrupted is only completed,
+    // never re-appended; a different outcome conflicts with the recorded one.
+    const prior = mine('reconciliation');
+    if (prior.length > 1 || (prior.length === 1 && prior[0].outcome !== outcome)) return refuse(`execution already reconciled as ${prior.map(r => r.outcome).join(', ')}`);
+    const completeOnly = prior.length === 1;
+    // An accepted result after this start (e.g. a crash before lifecycle completion) is never overridden here.
+    if (!completeOnly && scoped.slice(scoped.indexOf(start) + 1).some(row => row.type === 'result' && row.id === missionId && row.key === start.key)) {
+      return refuse('an accepted result is already journaled for this execution');
+    }
     const planHash = hash(JSON.stringify({ plan, cwd }));
     const runId = randomUUID();
     const context = correlation({ runId, missionId: ref, executionId: record.executionId, harness: mission.adapter, backend: 'native', role: 'unspecified' });
     const rowFor = (event, sequence) => JSON.stringify({ ...event, telemetryId: opaque(`${runId}:${sequence}`), telemetry: metricEvent(context, event.type),
       planHash, policyHash: hash(JSON.stringify(plan.correction ?? null)), workspace: cwd, runId, at: new Date().toISOString() }) + '\n';
     let appended = '';
-    if (outcome === 'succeeded') {
+    if (!completeOnly && outcome === 'succeeded') {
       if (Object.hasOwn(mission, 'executionBackend') && mission.executionBackend !== 'native') return refuse('only native executions can be reconciled as succeeded');
       if (rejected.length !== 1) return refuse('no single recorded result rejection for this execution');
       const diagnostic = await text(path.join(directory, rejected[0].diagnostic));
@@ -243,11 +252,14 @@ export async function reconcileExecution({ cwd = process.cwd(), journalDir = '.o
       const accepted = validateEvidenceRecord({ type: 'result', id: missionId, key, contractHash: start.contractHash, result, evidence }, mission);
       appended += rowFor(accepted, 0);
     }
-    appended += rowFor({ type: 'reconciliation', id: missionId, executionId: record.executionId, outcome,
+    if (!completeOnly) appended += rowFor({ type: 'reconciliation', id: missionId, executionId: record.executionId, outcome,
       basis: outcome === 'succeeded' ? ['process-exit', 'result-rejected', 'outputs-unchanged', 'key-unchanged', 'owner-result-valid'] : ['process-exit'] }, 1);
-    // Journal first: a crash before the lifecycle write leaves the execution unknown and retryable here.
-    const handle = await open(journalPath, 'a', 0o600);
-    try { await handle.writeFile(appended); await handle.sync(); } finally { await handle.close(); }
+    // Journal first, in one fsynced append: a crash before the lifecycle write leaves the execution
+    // unknown, and rerunning the same outcome completes it without new journal rows.
+    if (appended) {
+      const handle = await open(journalPath, 'a', 0o600);
+      try { await handle.writeFile(appended); await handle.sync(); } finally { await handle.close(); }
+    }
     await lifecycle.reconcile(record.executionId, current => ({ executionId: current.executionId, providerSessionId: current.providerSessionId, state: outcome }));
   } finally {
     await lifecycle?.close();

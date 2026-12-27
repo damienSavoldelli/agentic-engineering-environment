@@ -37,6 +37,7 @@ export function validateMissionPlan(plan) {
 }
 
 // Precise, content-free violations: field names and indexes only, never provider text.
+// Equivalent to the strict contract only for missions validated by validateMissionPlan.
 export function resultViolations(result, mission) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return [`result is ${Array.isArray(result) ? 'an array' : result === null ? 'null' : typeof result}, expected an object`];
   const violations = [];

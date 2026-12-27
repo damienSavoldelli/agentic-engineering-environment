@@ -176,3 +176,58 @@ test('native adapters retain the final message, hash supported session identity 
     assert.deepEqual(codexKept, [{ exitCode: 0, finalMessage: 'Done. Files written.', providerSession: null }]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+// Crash between the journal append and the lifecycle write: restore the lifecycle ledger as it was.
+const ledger = cwd => path.join(cwd, '.orchestration', 'lifecycle', 'sessions.jsonl');
+const count = async (cwd, type) => (await journal(cwd)).filter(r => r.type === type && r.id === 'deliver').length;
+
+test('an interrupted succeeded reconciliation completes idempotently and refuses a conflicting outcome', async t => {
+  const { cwd } = await rejectedRun(t);
+  const before = await readFile(ledger(cwd), 'utf8');
+  assert.equal((await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'succeeded', result: valid(plan.missions[0]) })).reconciled, true);
+  await writeFile(ledger(cwd), before);
+  assert.equal((await inspectSession({ cwd })).state, 'reconciliation-required');
+  const conflict = await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'failed' });
+  assert.equal(conflict.reconciled, false);
+  assert.match(conflict.reason, /already reconciled as succeeded/);
+  assert.equal((await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'succeeded', result: valid(plan.missions[0]) })).reconciled, true);
+  assert.equal(await count(cwd, 'result'), 1);
+  assert.equal(await count(cwd, 'reconciliation'), 1);
+  const calls = [];
+  const report = await orchestrate(plan, { cwd, adapters: { codex: passes(calls) } });
+  assert.deepEqual(calls, ['review']);
+  assert.equal(report.status, 'completed');
+});
+
+test('an interrupted failed reconciliation completes idempotently and refuses succeeded', async t => {
+  const { cwd } = await rejectedRun(t);
+  const before = await readFile(ledger(cwd), 'utf8');
+  assert.equal((await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'failed' })).reconciled, true);
+  await writeFile(ledger(cwd), before);
+  const conflict = await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'succeeded', result: valid(plan.missions[0]) });
+  assert.match(conflict.reason, /already reconciled as failed/);
+  assert.equal((await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'failed' })).reconciled, true);
+  assert.equal(await count(cwd, 'reconciliation'), 1);
+  assert.equal(await count(cwd, 'result'), 0);
+  assert.notEqual((await inspectSession({ cwd })).state, 'reconciliation-required');
+});
+
+test('failed is refused when an accepted result was journaled before lifecycle completion', async t => {
+  const cwd = await workspace(t);
+  const single = { ...plan, missions: [plan.missions[0]] };
+  delete single.correction;
+  assert.equal((await orchestrate(single, { cwd, adapters: { codex: passes([]) } })).status, 'completed');
+  // Simulate a crash after the result row but before `complete`, later marked unknown by recovery.
+  const lines = (await readFile(ledger(cwd), 'utf8')).trim().split('\n');
+  const last = JSON.parse(lines.pop());
+  assert.equal(last.state, 'succeeded');
+  lines.push(JSON.stringify({ ...last, state: 'unknown', telemetry: { ...last.telemetry, operation: 'interrupt' } }));
+  await writeFile(ledger(cwd), lines.join('\n') + '\n');
+  assert.equal((await inspectSession({ cwd })).state, 'reconciliation-required');
+  for (const args of [{ outcome: 'failed' }, { outcome: 'succeeded', result: valid(plan.missions[0]) }]) {
+    const r = await reconcileExecution({ cwd, plan: single, missionId: 'deliver', ...args });
+    assert.equal(r.reconciled, false);
+    assert.match(r.reason, /accepted result is already journaled|no single recorded result rejection/);
+  }
+  assert.equal(await count(cwd, 'reconciliation'), 0);
+});
