@@ -215,17 +215,20 @@ not authorized.
 | --- | --- | --- |
 | A — CLI architecture & command standards | INT-08 | Contract approved: grammar, inventory, options, exit codes, JSON envelope, mapping, deprecation (this package) |
 | B — Technical architecture & runtime strategy | INT-08 | ADR 0005 accepted or amended by the owner; unresolved decisions assigned |
-| C — Daily adoption & project integration | A, B, shared contracts | See contract below |
-| D — Reliability, observability & diagnostics | A, B, shared contracts | See contract below |
-| E — Packaging & release engineering | C, D; ADR 0005 step 3 | Canonical Node entry passes the legacy black-box suites; reproducible archive, checksums, SBOM and provenance produced in CI; signed prerelease built without publication; publication only after owner authorization |
+| C — Daily adoption & project integration | A, B; D0 for canonical wiring | See contract below |
+| D — Reliability, observability & diagnostics | A, B (D0 first) | See contract below |
+| E — Packaging & release engineering | C, D; ADR 0005 decision 3 (runtime option 3) | Canonical Node entry passes the legacy black-box suites; reproducible archive, checksums, SBOM and provenance produced in CI; signed prerelease built without publication; publication only after owner authorization |
 | F — Distribution & cross-platform support | E | Linux and Windows qualified on recorded versions; channels selected in the distribution strategy pass install/upgrade/rollback/uninstall checks; standalone artifacts only where justified |
 | G — Agentic performance & quota optimization | D (telemetry/output), INT-07 open items | Comparable measurements per the benchmark protocol before any optimization or quota-saving claim; model/effort never auto-selected |
 | H — SDK, MCP & extensibility | C, D services; E for publication | SDK and MCP adapters call the same application services as the CLI with identical results and authorization boundaries; typed declarations generated; extension points versioned |
 
-Shared contracts frozen before C/D code (no separate stage): registry schema and
-command inventory, option table, exit-code table, JSON envelope `aee.cli/v1`,
-service result shape `{ok, data, warnings, next, error}`. Changes to them during
-C/D need a contract update reviewed by both workstreams.
+**D0 — shared contracts (first D deliverable, merged before C canonical wiring):**
+JSON command registry with a minimal schema (domain, action, arguments, options,
+conflicts, gate class, stability, aliases, exit codes, examples) and loader;
+dispatcher skeleton routing canonical forms to services; result → exit-code and
+envelope mapping; service result shape `{ok, data, warnings, next, error}`. The
+option table, exit codes, gate classes and envelope `aee.cli/v1` come from the
+[CLI contract](docs/cli-contract.md). Later changes need review by both workstreams.
 
 **January 4 objective:** progressive daily adoption on owner projects through the
 reviewed source distribution and existing legacy commands, plus any C increments
@@ -233,30 +236,34 @@ merged by then. It does not require E or F.
 
 ### INT-09C contract — Daily adoption & project integration
 
-- Owns: command registry entries and service functions for `project`, `harness`,
-  `config`, `rules`, `integration` and `agent`; legacy alias table; registry-driven
-  help/suggestions for those domains; daily workflow and French guide updates.
+- Owns: registry entries (including help text, examples, legacy aliases) and
+  service functions for `project`, `harness`, `config`, `rules`, `integration`,
+  `agent`, `quota`, `budget`, `workflow` and the canonical `mission` forms; the
+  explicit-path parameters `-C` needs in the runner and mission helpers; daily
+  workflow and French guide updates.
 - Delivers: canonical forms per the [mapping](docs/cli-contract.md#5-mapping-from-implemented-commands)
   with every legacy form unchanged in output and exit code; `rules` read-only
   actions, `audit`, `backup`/`restore` and `propose` (no automatic rewriting);
-  `integration enable paseo` refused fail-closed; `harness install` never
+  `integration prepare` writes pins only and `integration enable paseo` is
+  refused fail-closed; `harness install` never
   installs an external harness; native registration stays opt-in.
 - Must not: change model/effort/permissions defaults, alter global configuration
   outside an explicit `--root`, or let `--yes`/non-interactive mode bypass
   authorization or mandatory controls.
-- Acceptance: existing Python lifecycle and CLI suites pass unchanged; new tests
-  cover each canonical/legacy pair, dry-run plan equality, symlink and drift
+- Acceptance: existing Python lifecycle and CLI suites pass unchanged; service-level
+  tests (parallel with D) then, after D0, tests for each canonical/legacy pair, dry-run plan equality, symlink and drift
   refusals, rules restore drift refusal and no-write guarantees of read-only verbs;
   isolated project and harness-root checks on macOS; independent Validator and
   Reviewer on the same frozen candidate.
 
 ### INT-09D contract — Reliability, observability & diagnostics
 
-- Owns: registry-driven dispatcher and global options; output layer (streams,
+- Owns: D0; registry-driven dispatcher, global options, help, suggestions,
+  completion and generated docs; output layer (streams,
   `--json` envelope, NDJSON events, color, verbosity, `--debug`, redaction);
   exit-code mapping; signal/interruption handling and `--timeout`; `aee status`,
-  `aee doctor`, `harness doctor` aggregation; `permissions`, `evidence verify`,
-  `telemetry status/report`, `session list`; completion generation; generated
+  `aee doctor`, `harness doctor` aggregation; `permissions`, `evidence`,
+  `telemetry`, `session` (including `--timeout` with `--timeout-ms` alias); completion generation; generated
   reference docs and drift check; startup-time measurement of entry points.
 - Delivers: the stream, exit-code and signal rules of the
   [contract](docs/cli-contract.md#4-output-exit-codes-and-interaction) for
@@ -272,9 +279,10 @@ merged by then. It does not require E or F.
   completion scripts generated deterministically and in sync, no network or
   provider process spawned by deterministic commands; independent gates as for C.
 
-**Parallelism:** D owns the dispatcher, output and exit modules; C owns domain
-registry entries and services. C services return structured results and can be
-built in parallel; C's canonical wiring merges after D's dispatcher. Each
+**Parallelism:** D0 is small and merges first. D owns the registry loader,
+dispatcher, generation and output/exit modules; C contributes only registry entries
+and services for its domains. C services and their tests proceed in parallel with
+D0; C canonical wiring and pair tests follow D0; the rest of C and D run in parallel. Each
 workstream uses its own worktree, branch and candidate.
 
 ## Shared Runtime & Framework Integration

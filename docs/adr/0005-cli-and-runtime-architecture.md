@@ -32,10 +32,10 @@ completion and reference docs; `os.execv` does not preserve process identity on 
 
 | Option | Effort | Runtime deps | Portability | Testability / maintainability | Startup | Compatibility |
 | --- | --- | --- | --- | --- | --- | --- |
-| A. Keep hybrid as is | None | Python + Node | Windows `execv` gap persists | Four parsers drift; contract enforced by convention only | Python + Node on delegated routes | Full |
-| B. Rewrite in TypeScript | High: all modules, build pipeline | Node + build toolchain | Good | Typed, but discards qualified code and evidence | Node only | Risky; requalification |
-| C. Converge progressively on Node.js, keep JavaScript | Low–medium: port ~800 Python runtime lines (lifecycle, Claude statusline service) | Node 22+ only at runtime | Good; enables npm and single-file executables | One registry, one parser; Python suites reused as black-box tests | Node only | Legacy argv kept by registry aliases and a Python shim |
-| D. Python as permanent CLI shell over Node | Low | Python + Node permanently | Two runtimes for every channel | Registry possible, cross-language services | Python + Node | Full |
+| 1. Keep hybrid as is | None | Python + Node | Windows `execv` gap persists | Four parsers drift; contract enforced by convention only | Python + Node on delegated routes | Full |
+| 2. Rewrite in TypeScript | High: all modules, build pipeline | Node + build toolchain | Good | Typed, but discards qualified code and evidence | Node only | Risky; requalification |
+| 3. Converge progressively on Node.js, keep JavaScript | Low–medium: port ~800 Python runtime lines (lifecycle, Claude statusline service) | Node 22+ only at runtime | Good; enables npm and single-file executables | One registry, one parser; Python suites reused as black-box tests | Node only | Legacy argv kept by registry aliases and a Python shim |
+| 4. Python as permanent CLI shell over Node | Low | Python + Node permanently | Two runtimes for every channel | Registry possible, cross-language services | Python + Node | Full |
 
 Shared application services (structured results, no printing or prompting) are
 orthogonal and required by every option to serve the CLI, the future SDK and MCP (INT-09H).
@@ -51,7 +51,7 @@ orthogonal and required by every option to serve the CLI, the future SDK and MCP
    a structured result; adapters (CLI, SDK, MCP) handle presentation, prompts and
    exit codes. Existing modules already follow this split in places (`claude_quota.py`,
    `core/*.mjs`); extend the pattern, do not rewrite working logic.
-3. **Progressive convergence on Node.js 22+ as the single runtime (option C).** A
+3. **Progressive convergence on Node.js 22+ as the single runtime (option 3).** A
    Node entry point implementing the registry becomes canonical in INT-09E; the
    Python lifecycle and statusline service are ported behind the existing Python
    test suites run as black-box tests against both entry points. `python3 aee`
@@ -72,7 +72,7 @@ orthogonal and required by every option to serve the CLI, the future SDK and MCP
 - Installation will need Node instead of Python after INT-09E; standalone
   artifacts (INT-09F) remove the need for a preinstalled runtime where justified.
 - [U] Whether Python 3.11+ is dropped as a runtime requirement at v1.0 or later in 1.x.
-- [U] Registry format (JSON vs. JavaScript module): JSON is recommended for
-  cross-language use during the transition.
+- [R] Registry format: JSON, for cross-language use during the transition;
+  minimal schema fixed in the INT-09 D0 shared-contracts step.
 - Startup overhead of each entry point is not measured; INT-09D records it before
   and after convergence instead of assuming a gain.

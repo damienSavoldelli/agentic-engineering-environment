@@ -20,13 +20,14 @@ delivery. No channel installs or configures Codex, Claude Code or any external h
 | Program install/upgrade | channel tool (`brew`, `npm`, archive) | program files only | channel's own downgrade |
 | Harness resources | `aee harness install\|update\|rollback\|remove H --root R` | AEE sidecar in that harness root | sidecar snapshot |
 | Project initialization | `aee project init\|update\|rollback\|remove` | `.aee/` in the project | sidecar snapshot |
-| Optional integration activation | `aee integration enable\|disable X` | sidecar selection, pinned optional dependencies | snapshot; disable |
+| Optional integration preparation/activation | `aee integration prepare\|enable\|disable X` | sidecar selection, pinned optional dependencies | snapshot; disable |
 | Configuration | `aee config set`, `--config F` | `config.json` through plan/apply | snapshot |
 
 - [T] Upgrading the program never updates installed resources; `aee status` and
   `aee doctor` report program/resource version skew and the exact `update` command.
-- [T] Native registrations (status line, hooks, profiles) are separate, consented
-  operations recorded with their backup.
+- [T] Native registrations are separate, consented operations recorded with their
+  backup. [I] Only the Claude status line has a command today; hook and profile
+  registration remain manual. [U] whether commands are added for them.
 - [T] **Coherent rollback**: each mutating command records one transaction (sidecar
   snapshot + backups of the native files it touched). `rollback` restores the whole
   transaction or refuses with exit 4 when any touched native file drifted since it was
@@ -44,8 +45,7 @@ delivery. No channel installs or configures Codex, Claude Code or any external h
 | WinGet / Scoop | Need a stable Windows story (signals, paths) and preferably a standalone binary | INT-09F after Windows qualification |
 | Standalone executables (Node single-executable) | Removes the runtime prerequisite; larger artifacts, per-platform signing | INT-09F where Windows or runtime-less users justify it |
 
-The January 4 progressive-adoption objective is met by the existing reviewed source
-distribution plus INT-09C daily workflow; no package channel is required for it.
+No package channel is required for the [January 4 objective](../ROADMAP.md#int-09-cli-product-and-v10-preparation).
 
 ## Versions and channels
 
