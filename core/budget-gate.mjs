@@ -12,6 +12,12 @@ const exact = (value, keys, optional = []) => object(value) && keys.every(k => O
 const points = value => Number.isSafeInteger(value) && value >= 0;
 const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : NaN;
 const sum = (reserve, phases) => phases.reduce((total, p) => total + reserve[p], 0);
+// Provider window lengths, used only to bound an idle-baseline reset-time slide.
+const WINDOW_MS = { fiveHour: 5 * 3600000, weekly: 7 * 86400000 };
+// Timestamp rounding allowance; it only narrows the accepted slide.
+const SLIDE_MARGIN_MS = 60000;
+// Ceilings are increments since the mission baseline, never absolute provider usage.
+export const CEILING_BASIS = 'consumed-since-baseline';
 const sources = value => Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(s => SOURCES.includes(s));
 
 function validReserve(reserve) {
@@ -27,7 +33,10 @@ export function validateBudgetPolicy(policy) {
       !exact(policy.windows, Object.keys(policy.windows)) || !Object.keys(policy.windows).length ||
       Object.keys(policy.windows).some(w => !WINDOWS.includes(w))) throw new Error('invalid budget policy');
   for (const window of Object.values(policy.windows)) {
-    if (!exact(window, ['ceiling', 'reserve']) || !points(window.ceiling) || !validReserve(window.reserve) ||
+    if (window?.basis !== undefined && window.basis !== CEILING_BASIS) {
+      throw new Error(`invalid budget window: basis must be ${CEILING_BASIS} (ceilings are points consumed since the baseline, not absolute usage)`);
+    }
+    if (!exact(window, ['ceiling', 'reserve'], ['basis']) || !points(window.ceiling) || !validReserve(window.reserve) ||
         sum(window.reserve, RESERVED) >= window.ceiling) throw new Error('invalid budget window: reserves must leave execution capacity');
   }
   // Overrides are an append-only owner record; historical ceilings stay in the policy.
@@ -93,6 +102,19 @@ function effective(policy, name, now) {
     reserve: applied.reduce((reserve, o) => o.reserve ?? reserve, base.reserve), overrides: applied.map(o => ({ at: o.at, ceiling: o.ceiling, reason: o.reason })) };
 }
 
+// An idle Codex window (0% used) reports resetsAt = capture time + window length, so it slides
+// between snapshots until usage starts. Accept a changed resetsAt only when the baseline showed 0%
+// and the current window started before any window open at baseline time could have ended:
+// a window started after an earlier one ended has resetsAt >= min(baseline resetsAt, baseline
+// capture + length) + length, so no consumption since the baseline can be hidden. Usage is then
+// counted from 0, the full current window. Anything else stays an unexpected reset.
+export function idleSlide(start, name, before, after) {
+  const length = WINDOW_MS[name];
+  if (start.provider !== 'codex' || before.used !== 0 || !length) return false;
+  const anchor = Math.min(time(before.resetsAt), time(start.capturedAt) + length);
+  return time(after.resetsAt) < anchor + length - SLIDE_MARGIN_MS;
+}
+
 // Accepted sources at `now`: the latest applied source exception, else the policy (absent means any).
 function acceptedSources(policy, now) {
   const last = (policy.overrides ?? []).filter(o => o.snapshotSources && time(o.at) <= now).at(-1);
@@ -119,14 +141,17 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
     for (const name of Object.keys(policy.windows)) {
       const before = start.windows[name], after = snapshot.windows[name];
       if (!before || !after) { reasons.push(`${name}: window missing from snapshot`); continue; }
-      if (before.resetsAt !== after.resetsAt || after.used < before.used) { reasons.push(`${name}: unexpected reset`); continue; }
+      const slid = before.resetsAt !== after.resetsAt;
+      if (after.used < before.used || (slid && !idleSlide(start, name, before, after))) { reasons.push(`${name}: unexpected reset`); continue; }
       if (!(time(after.resetsAt) > now)) { reasons.push(`${name}: reset time passed`); continue; }
       const limit = effective(policy, name, now);
       const consumed = after.used - before.used;
       const later = sum(limit.reserve, LATER[phase]);
       // Strict comparison: an integer display at the threshold means the phase budget is exhausted.
       const threshold = limit.ceiling - later;
-      windows[name] = { consumed, threshold, used: after.used, resetsAt: after.resetsAt, ...limit };
+      // basis: ceiling/threshold/consumed are points since the baseline; used/baselineUsed/stopAtUsed are absolute.
+      windows[name] = { basis: CEILING_BASIS, baselineUsed: before.used, used: after.used, consumed, threshold,
+        stopAtUsed: before.used + threshold, resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}), ...limit };
       if (!(consumed < threshold)) reasons.push(`${name}: ${phase} budget exhausted (${consumed}/${threshold})`);
       // The provider window itself must still hold the later mandatory reserves, whatever the mission ceiling.
       if (!(after.used < 100 - later)) reasons.push(`${name}: ${phase} provider capacity exhausted (${after.used}% used, ${later} reserved)`);
