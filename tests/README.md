@@ -222,3 +222,9 @@ services against synthetic Claude stores, a fake Codex app-server and native mis
 files: capture states and provenance, parity with `scripts/quota-snapshot.mjs`, manual
 observations, dry admission refusals without bypass, and advisory versus hook-configured
 admission.
+
+`node --test tests/workflow-mission-services.test.mjs` checks the INT-09C.5 agent,
+workflow and mission services with synthetic adapters: plan validation, explicit engine
+selection, verified completion, reuse and invalidation on resume, cancellation versus
+interruption, budget refusals before dispatch, Effect gating and native mission
+lifecycle refusals.

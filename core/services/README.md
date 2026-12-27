@@ -1,4 +1,4 @@
-# Project, harness, rules, recovery, integration, quota and budget services (INT-09C.1–C.4)
+# AEE application services (INT-09C.1–C.5)
 
 Status: implemented application services with service-level tests; not yet wired
 to the CLI. Registration with the command registry, `--json` envelopes, gates and
@@ -217,6 +217,86 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   single correction cycle; it is recorded here and in the commit message, not in a native
   lifecycle journal, and no native admission is claimed.
 
-Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs tests/recovery-integration-services.test.mjs tests/quota-budget-services.test.mjs`
+## INT-09C.5: agents, workflows and missions
+
+| Module | Functions | Effects |
+| --- | --- | --- |
+| `agent.mjs` | `listAgents`, `showAgent`, `validateAgents` | Read-only over `agents/*.md` and the dormant harness templates |
+| `workflow.mjs` | `validateWorkflow`, `showWorkflow`, `prepareWorkflow` | Read-only; no provider contact |
+| `workflow.mjs` | `runWorkflow`, `resumeWorkflow` | Launch native harness sessions through the existing runner (provider contact) |
+| `mission.mjs` | `missionStatus` (read-only), `missionBegin`, `missionAdmit`, `missionFreeze`, `missionGate`, `missionOverride`, `missionClose` | Structured wrappers over `orchestration/native/mission.mjs` |
+
+- **Reuse, no new engine**: plan validation is the runner's `validatePlan`; execution is
+  `runMission` (session admission, budget gate, independent gates, corrections, closure)
+  or, experimentally, `runEffectWorkflow`; session state is `inspectSession`; mission
+  semantics are the native helper's. Scheduling, reuse and invalidation stay in the runner.
+- **Engine**: `programmatic` or `effect`, always explicit; no default and no fallback.
+  A journal owned by another engine refuses (`engine-mismatch`). Effect needs
+  `experimental` and a trusted in-process synthetic `activity`, so it is not
+  CLI-reachable. Paseo missions validate but stay fail-closed (no verifier ships).
+- **States reported separately**: plan structure (`validate`), observations from the
+  journal (`show`: `journaled-result:<status>`, `reused`, `started-without-result`, …,
+  never verified completion), readiness (`prepare`), and the run outcome: `dispatched`,
+  `observed` (runner status per mission), `verified.completion` (completed run *and*
+  closed closure; otherwise `status: completed-unverified`), `cancellation` (`requested` versus `effectiveInterruption`) and
+  `resumable` (session state and next action).
+- **Resume** (programmatic engine only; Effect resume is refused as `engine-unsupported`)
+  re-runs the same plan. The runner reuses only verified
+  results (unchanged mission key, inputs and evidence) and re-runs invalidated work. It
+  is refused without journal rows for the exact plan (`nothing-to-resume`; an edited plan is
+  a new plan). `prepare` blocks on `reconciliation-required` only when an outstanding
+  execution belongs to this plan, as `runMission` does. After an
+  interruption during execution the session is `reconciliation-required` and resume is
+  refused until it is reconciled (session domain).
+- **Budget**: `prepare` runs the C.4 dry check; `run` passes the owner budget file to the
+  runner, whose admission refusals stop dispatch. No input overrides a refusal.
+- **Missions**: every admission decision is recorded; `refused` is mandatory for its
+  phase (`mandatory: true`). `missionOverride` is an `authorization` gate: refused unless
+  trusted owner code passes `ownerAuthorized`. Per the accepted D0 gate table and the
+  ROADMAP reservation, no v1.0 CLI input (`--yes`, TTY prompt, environment, `--dry-run`)
+  satisfies it; owners use `orchestration/native/mission.mjs override`. Native helper checks
+  return `refused`; I/O errors return `failed`. Errors are first lines with absolute
+  paths removed; mission status passes mission identity and provenance through.
+  `adapters`, `activity`, `sdkRoot` (module loading) and `ownerAuthorized` are trusted
+  in-process inputs that a CLI must never map from user input.
+
+### Interface requirements for INT-09D
+
+- **D2 (session lifecycle, signals, deadlines, resume)**: pass one `AbortSignal` per
+  `runWorkflow` call, combining signal interruption and the `--timeout` deadline; the plan's
+  own `deadlineMs`/`timeoutMs` stay runner-enforced. Map results: `cancellation.requested`
+  = abort requested; `effectiveInterruption` = runner stopped (`status: interrupted`); exit
+  130/143 for signals and the deadline mapping for `--timeout`. Technical recovery stays
+  `session recover|reconcile` (`inspectSession` states). `resumeWorkflow` adds no session
+  recovery and never passes `recoverAbandoned` unless the user explicitly requests it.
+  Shutdown must let the runner journal `run-stop` and closure before exit.
+- **D2 update (candidate `20c587d`, publication pending) — C.6 wiring requirements**:
+  forward `context.signal` to `runWorkflow` (→ `runMission`); select the deadline with
+  D2's `resolveDeadline` (earliest applicable, never extending an existing one); child
+  processes are spawned inside the runner's native adapters, so registering them through
+  `context.track` (with `group: true` only as D2's pending process-group decision allows)
+  needs an adapter-level hook, not a service change. Never replay interrupted execution
+  with unresolved state: `resumeWorkflow` already refuses while executions of the plan are
+  unreconciled. Map cancellation as *requested* (`cancellation.requested`), *confirmed*
+  (`effectiveInterruption` with no outstanding plan execution, session not
+  `reconciliation-required`/`abandoned`) and *unresolved* (otherwise). Recording `deadline`
+  as the interruption reason needs a minimal orchestrator change: in
+  `orchestration/programmatic/src/orchestrator.js` closure `run.stopReason`, map D2's
+  deadline abort reason to `deadline` (today only the runner's own `AEE_TIMEOUT` maps to
+  `timeout`; any external abort is `cancel-requested`). Affected evidence: orchestrator
+  provenance hashes checked by `scripts/check-integration.py`, closure records and
+  fingerprints, and the runner tests (`budget-gate`, `runner-recovery`, `integration`,
+  `session-*`). Not modified here.
+- **D3 (evidence)**: candidate provenance, freeze bindings, closure fingerprints and
+  journal records stay produced by the native helper and the runner. These services
+  only pass references through and never rewrite evidence.
+- **D4 (telemetry and observability)**: the runner keeps emitting its existing metric
+  events and closure usage. These services add no collection; `measurement` from
+  `runMission` stays journal-receipt-only.
+- **CLI wiring (D0 registry)**: `workflow run` needs an explicit engine. Map the canonical
+  command to `programmatic`, the only CLI-reachable engine, explicitly in the handler.
+  `mission override` stays `authorization`: always exit 3 per the D0 gate table.
+
+Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs tests/recovery-integration-services.test.mjs tests/quota-budget-services.test.mjs tests/workflow-mission-services.test.mjs`
 (isolated temporary fixtures built with the rc.1 lifecycle; `tests/temp-root.mjs`
 provides the validated cleanup).

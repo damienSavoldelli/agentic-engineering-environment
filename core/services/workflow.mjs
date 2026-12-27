@@ -1,0 +1,270 @@
+// @ts-check
+// INT-09C.5 workflow services (cli-contract §2 `workflow run|validate|show`) over the
+// existing runner: `validatePlan`/`orchestrate` (orchestration/programmatic), the
+// integrated `runMission` lifecycle (session admission, runner, closure) and the
+// experimental `runEffectWorkflow`. No scheduling, retry, resume or reuse logic is added:
+// the runner decides reuse from its journal (mission keys and input drift re-checked at
+// run time). The engine is always explicit; there is no fallback between engines.
+// Session lifecycle, signals, deadlines and technical recovery belong to INT-09D2: this
+// module only accepts an AbortSignal and reports what the runner and session observed.
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { runEffectWorkflow } from '../../orchestration/effect/workflow.mjs';
+import { validatePlan } from '../../orchestration/programmatic/src/orchestrator.js';
+import { runMission } from '../../orchestration/programmatic/src/lifecycle.js';
+import { inspectSession } from '../../orchestration/programmatic/src/session.js';
+import { checkBudget, validateBudget } from './budget.mjs';
+
+export const ENGINES = Object.freeze(['programmatic', 'effect']);
+const DEFAULT_JOURNAL = '.orchestration';
+const run = promisify(execFile);
+
+/** @param {string} code @param {string} message */
+const diag = (code, message) => ({ code, message });
+/** First line of an error with absolute paths removed. @param {unknown} error */
+export const sanitize = error => String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0]
+  // Quoted paths (which may contain spaces) first, then unquoted ones after a separator.
+  .replace(/(['"`])\/[^'"`]*\1/g, '$1<path>$1').replace(/(^|[\s(=:,])\/[^\s'")]+/g, '$1<path>').slice(0, 300);
+const sha = value => createHash('sha256').update(value).digest('hex');
+
+/** @param {unknown} file */
+function readPlan(file) {
+  if (typeof file !== 'string' || !isAbsolute(file)) return { error: diag('plan-path-invalid', 'An explicit absolute plan file is required') };
+  let stat;
+  try { stat = lstatSync(file, { throwIfNoEntry: false }); } catch { return { error: diag('plan-unreadable', 'Plan file is not accessible') }; }
+  if (!stat) return { error: diag('plan-missing', 'Plan file not found') };
+  if (stat.isSymbolicLink() || !stat.isFile()) return { error: diag('plan-unsafe', 'Plan file must be a regular, non-linked file') };
+  try { return { plan: JSON.parse(readFileSync(file, 'utf8')) }; } catch { return { error: diag('plan-json', 'Plan file is not valid JSON') }; }
+}
+
+/** @param {unknown} cwd */
+function workspace(cwd) {
+  if (typeof cwd !== 'string' || !isAbsolute(cwd)) return null;
+  try {
+    const stat = lstatSync(cwd);
+    return stat.isSymbolicLink() || !stat.isDirectory() ? null : realpathSync(cwd);
+  } catch { return null; }
+}
+
+/** Dependency levels (topological layers) of a validated plan. @param {any} plan */
+function levels(plan) {
+  const placed = new Map();
+  const result = [];
+  while (placed.size < plan.missions.length) {
+    const layer = plan.missions.filter(m => !placed.has(m.id) && m.dependsOn.every(d => placed.has(d))).map(m => m.id).sort();
+    layer.forEach(id => placed.set(id, result.length));
+    result.push(layer);
+  }
+  return result;
+}
+
+/**
+ * Validates a plan with the runner's own validation (schema, dependencies, cycles,
+ * output owners, execution backends) and describes its structure. Read-only.
+ * @param {{ planFile: string }} input
+ */
+export function validateWorkflow({ planFile }) {
+  const read = readPlan(planFile);
+  if (read.error) return { status: 'invalid', errors: [read.error] };
+  const plan = read.plan;
+  try { validatePlan(plan); } catch (error) { return { status: 'invalid', errors: [diag('plan-invalid', sanitize(error))] }; }
+  const paseo = plan.missions.filter(m => m.executionBackend === 'paseo').map(m => m.id);
+  return {
+    status: 'valid', kind: 'workflow-plan', concurrency: plan.concurrency, deadlineMs: plan.deadlineMs, timeoutMs: plan.timeoutMs,
+    missions: plan.missions.map(m => ({ id: m.id, adapter: m.adapter, executionBackend: m.executionBackend ?? 'native', dependsOn: [...m.dependsOn],
+      inputs: m.inputs.length, outputs: m.outputs.length })),
+    levels: levels(plan),
+    gates: plan.correction ? { deliver: plan.correction.deliver ?? null, checks: [...(plan.correction.checks ?? [])], maxCycles: plan.correction.maxCycles ?? null } : null,
+    capabilities: { paseo: paseo.length ? { missions: paseo, status: 'fail-closed: no subscription verifier ships; execution is refused before sending work' } : null },
+    errors: [],
+  };
+}
+
+/** Runner journal rows for this plan and workspace (read-only, never repaired). @param {string} cwd @param {string} journalDir @param {any} plan */
+function journalObservations(cwd, journalDir, plan) {
+  const file = join(resolve(cwd, journalDir), 'journal.jsonl');
+  let text;
+  try {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return { journal: 'absent', missions: {} };
+    if (stat.isSymbolicLink() || !stat.isFile()) return { journal: 'unsafe', missions: {} };
+    text = readFileSync(file, 'utf8');
+  } catch { return { journal: 'unreadable', missions: {} }; }
+  if (text && !text.endsWith('\n')) return { journal: 'truncated', missions: {} };
+  const planHash = sha(JSON.stringify({ plan, cwd }));
+  let rows;
+  try { rows = text.split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(r => r.workspace === cwd && r.planHash === planHash); } catch { return { journal: 'invalid', missions: {} }; }
+  const missions = {};
+  for (const m of plan.missions) {
+    const last = rows.filter(r => r.id === m.id && ['start', 'result', 'reuse', 'failure', 'result-rejected'].includes(r.type)).at(-1);
+    missions[m.id] = !last ? 'none' : last.type === 'result' ? `journaled-result:${last.result?.status ?? 'unknown'}` : last.type === 'reuse' ? 'reused'
+      : last.type === 'start' ? 'started-without-result' : last.type;
+  }
+  return { journal: rows.length ? 'present' : 'no-rows-for-plan', missions };
+}
+
+/** Engine owner recorded in the journal directory, read-only. @param {string} cwd @param {string} journalDir */
+function engineOwner(cwd, journalDir) {
+  const dir = resolve(cwd, journalDir);
+  try {
+    const engine = lstatSync(join(dir, 'engine.json'), { throwIfNoEntry: false });
+    if (engine) return JSON.parse(readFileSync(join(dir, 'engine.json'), 'utf8')).engine ?? 'unknown';
+    // Legacy journals without an owner record belong to the programmatic engine.
+    return lstatSync(join(dir, 'journal.jsonl'), { throwIfNoEntry: false }) ? 'programmatic' : null;
+  } catch { return 'unknown'; }
+}
+
+/**
+ * Plan structure plus observed state: engine owner, session state and per-mission
+ * journal observations. Observations are not verified completion: the runner re-checks
+ * keys, inputs and evidence before any reuse. Read-only.
+ * @param {{ planFile: string, cwd: string, journalDir?: string }} input
+ */
+export async function showWorkflow({ planFile, cwd, journalDir = DEFAULT_JOURNAL }) {
+  const validation = validateWorkflow({ planFile });
+  if (validation.status !== 'valid') return validation;
+  const root = workspace(cwd);
+  if (!root) return { status: 'invalid', errors: [diag('cwd-invalid', 'An explicit absolute, non-symlinked workspace is required')] };
+  const plan = /** @type {any} */ (readPlan(planFile)).plan;
+  let session;
+  try { session = await inspectSession({ cwd: root, journalDir }); } catch (error) { session = { state: 'unknown', next: null, error: sanitize(error) }; }
+  const observed = journalObservations(root, journalDir, plan);
+  const refs = new Set(plan.missions.map(m => sha(JSON.stringify({ cwd: root, id: m.id }))));
+  const planOutstanding = Array.isArray(session.outstanding) && session.outstanding.some(ref => refs.has(ref));
+  return { ...validation, engine: engineOwner(root, journalDir), session: { state: session.state, next: session.next ?? null, planOutstanding, ...(session.reason ? { reason: session.reason } : {}) },
+    observed, verification: 'Observations only; reuse and completion are verified by the runner (mission keys, input drift, evidence) at run time.' };
+}
+
+/**
+ * Read-only readiness for an explicit engine: plan validity, engine ownership, session
+ * admission preview, mandatory gates and a dry budget check. It records nothing and
+ * contacts no provider; the run itself launches native sessions.
+ * @param {{ planFile: string, cwd: string, engine: string, journalDir?: string, requireGates?: boolean,
+ *   budgetFile?: string, claudeDir?: string, experimental?: boolean, now?: number }} input
+ */
+export async function prepareWorkflow({ planFile, cwd, engine, journalDir = DEFAULT_JOURNAL, requireGates = false, budgetFile, claudeDir, experimental = false, now }) {
+  const shown = await showWorkflow({ planFile, cwd, journalDir });
+  if (shown.status !== 'valid') return shown;
+  const blockers = [];
+  if (!ENGINES.includes(engine)) blockers.push(diag('engine-required', 'Select the engine explicitly: programmatic or effect'));
+  if (engine === 'effect' && experimental !== true) blockers.push(diag('experimental-required', 'Effect is experimental; explicit experimental selection required'));
+  if (engine === 'effect') blockers.push(diag('effect-programmatic-only', 'Effect runs only with a trusted in-process synthetic activity (programmatic API), not from a plan or the CLI'));
+  if (shown.engine && ENGINES.includes(engine) && shown.engine !== engine) blockers.push(diag('engine-mismatch', `Journal belongs to the ${shown.engine} engine; engines are never switched`));
+  if (['active', 'locked-unverified', 'abandoned'].includes(shown.session.state)) {
+    blockers.push(diag('session-' + shown.session.state, `Session ${shown.session.state}: ${shown.session.next ?? 'see session status'}`));
+  }
+  // Same rule as runMission: only unreconciled executions of this plan's missions block it.
+  if (shown.session.state === 'reconciliation-required' && shown.session.planOutstanding) {
+    blockers.push(diag('session-reconciliation-required', 'Unreconciled execution of a plan mission: reconcile it first'));
+  }
+  if (requireGates && !(shown.gates?.checks?.length > 0)) blockers.push(diag('gates-required', 'Plan declares no mandatory independent gates'));
+  let budget = null;
+  if (budgetFile !== undefined) {
+    budget = checkBudget({ phase: 'execution', budgetFile, claudeDir, now });
+    if (budget.status !== 'admissible') blockers.push(diag('budget-' + budget.status, 'Dry budget check does not admit execution'));
+  }
+  return { status: blockers.length ? 'blocked' : 'ready', engine: ENGINES.includes(engine) ? engine : null, plan: { missions: shown.missions.length, levels: shown.levels, gates: shown.gates },
+    session: shown.session, observed: shown.observed, budget: budget ? { status: budget.status, reasons: budget.decision?.reasons ?? budget.errors } : 'not supplied',
+    run: { providerContact: true, note: 'run launches native harness sessions with owner-selected models and effort' }, blockers, errors: [] };
+}
+
+/**
+ * Loads a budget file for the runner (same shape and rules as the runner CLI): the
+ * owner-selected snapshot command is executed by the runner at its own boundaries.
+ * @param {string} file
+ */
+function runnerBudget(file) {
+  const validation = validateBudget({ file });
+  if (validation.status !== 'valid') return { error: validation.errors[0] };
+  const { snapshotCommand, ...budget } = JSON.parse(readFileSync(file, 'utf8'));
+  return { budget: { ...budget, snapshot: async ({ signal }) =>
+    JSON.parse((await run(snapshotCommand[0], snapshotCommand.slice(1), { signal, timeout: 30000, maxBuffer: 1 << 20 })).stdout) } };
+}
+
+/**
+ * Classifies a runner report: requested operation, observed execution, verified
+ * completion, and cancellation versus effective interruption versus resumability.
+ * @param {any} report @param {AbortSignal|undefined} signal
+ */
+export function outcome(report, signal) {
+  const verified = report.status === 'completed' && report.closure?.status === 'closed';
+  return {
+    // A completed run whose closure did not close is not reported as completed.
+    status: report.status === 'refused' ? 'refused' : report.status === 'completed' && !verified ? 'completed-unverified' : report.status,
+    dispatched: report.dispatched !== false,
+    observed: report.status === 'refused' ? null : { run: report.status, missions: Object.fromEntries(Object.entries(report.missions ?? {}).map(([id, r]) => [id, /** @type {any} */ (r)?.status ?? null])), pending: report.pending ?? [] },
+    verified: { completion: verified, closure: report.closure ? { status: report.closure.status, reasons: report.closure.reasons ?? [] } : null },
+    cancellation: { requested: signal?.aborted === true, effectiveInterruption: report.status === 'interrupted', stopReason: report.stopReason ?? null },
+    resumable: { session: report.session?.state ?? report.admission?.session?.state ?? null, next: report.session?.next ?? report.admission?.session?.next ?? null,
+      semantics: 'rerun the same plan: verified journaled results are reused, changed inputs re-run' },
+    ...(report.status === 'refused' ? { refusal: report.admission?.reason ?? null } : {}),
+    ...(report.error ? { failure: { mission: report.error.id ?? null, message: sanitize(report.error.message) } } : {}),
+  };
+}
+
+/**
+ * Runs a validated plan with an explicit engine. `programmatic` delegates to the
+ * integrated runner lifecycle (session admission, budget gate, gates, corrections,
+ * closure) and launches native sessions (provider contact). `effect` requires
+ * `experimental` and a trusted synthetic `activity` (programmatic callers only).
+ * `adapters` and `activity` are trusted in-process injections for tests and
+ * applications; a CLI must never map user input to them.
+ * @param {{ planFile: string, cwd: string, engine: string, journalDir?: string, budgetFile?: string,
+ *   requireGates?: boolean, recoverAbandoned?: boolean, signal?: AbortSignal, adapters?: object,
+ *   experimental?: boolean, sdkRoot?: string, activity?: Function }} input
+ */
+export async function runWorkflow({ planFile, cwd, engine, journalDir = DEFAULT_JOURNAL, budgetFile, requireGates = false, recoverAbandoned = false,
+  signal, adapters, experimental = false, sdkRoot, activity }) {
+  if (!ENGINES.includes(engine)) return { status: 'invalid', errors: [diag('engine-required', 'Select the engine explicitly: programmatic or effect')] };
+  const validation = validateWorkflow({ planFile });
+  if (validation.status !== 'valid') return validation;
+  const root = workspace(cwd);
+  if (!root) return { status: 'invalid', errors: [diag('cwd-invalid', 'An explicit absolute, non-symlinked workspace is required')] };
+  const plan = /** @type {any} */ (readPlan(planFile)).plan;
+  const owner = engineOwner(root, journalDir);
+  if (owner && owner !== engine) return { status: 'refused', errors: [diag('engine-mismatch', `Journal belongs to the ${owner} engine; engines are never switched`)] };
+  if (engine === 'effect') {
+    if (experimental !== true) return { status: 'refused', errors: [diag('experimental-required', 'Effect is experimental; explicit experimental selection required')] };
+    if (typeof activity !== 'function') return { status: 'refused', errors: [diag('effect-programmatic-only', 'Effect requires a trusted synthetic activity supplied by application code')] };
+    try {
+      const report = await runEffectWorkflow(plan, { cwd: root, journalDir, sdkRoot, activity, signal });
+      return { engine, ...outcome(report, signal), errors: [] };
+    } catch (error) {
+      return { engine, status: signal?.aborted ? 'interrupted' : 'failed', cancellation: { requested: signal?.aborted === true, effectiveInterruption: signal?.aborted === true },
+        errors: [diag(signal?.aborted ? 'effect-interrupted' : 'effect-failed', sanitize(error))] };
+    }
+  }
+  let budget;
+  if (budgetFile !== undefined) {
+    const loaded = runnerBudget(budgetFile);
+    if (loaded.error) return { status: 'invalid', errors: [loaded.error] };
+    budget = loaded.budget;
+  }
+  try {
+    const report = await runMission(plan, { cwd: root, journalDir, signal, requireGates, recoverAbandoned, ...(budget ? { budget } : {}), ...(adapters ? { adapters } : {}) });
+    return { engine, ...outcome(report, signal), errors: [] };
+  } catch (error) {
+    return { engine, status: 'failed', errors: [diag('run-failed', sanitize(error))] };
+  }
+}
+
+/**
+ * Application-level resume (programmatic engine): re-runs the same plan. The runner
+ * reuses only verified journaled results (unchanged keys, inputs and evidence) and
+ * re-executes everything else. Refused when the journal holds no rows for this plan.
+ * Technical recovery of abandoned sessions stays `session recover` (INT-09D2).
+ * @param {Parameters<typeof runWorkflow>[0]} input
+ */
+export async function resumeWorkflow(input) {
+  // The Effect engine journals elsewhere and supports one synthetic mission: no resume.
+  if (input.engine === 'effect') return { status: 'refused', errors: [diag('engine-unsupported', 'Resume is supported for the programmatic engine only')] };
+  const root = workspace(input.cwd);
+  const read = readPlan(input.planFile);
+  if (!root || read.error) return runWorkflow(input);
+  const observed = journalObservations(root, input.journalDir ?? DEFAULT_JOURNAL, read.plan);
+  if (observed.journal !== 'present') return { status: 'refused', errors: [diag('nothing-to-resume', `No journal rows for this plan and workspace (${observed.journal})`)] };
+  return runWorkflow(input);
+}

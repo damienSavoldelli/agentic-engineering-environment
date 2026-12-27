@@ -32,16 +32,19 @@
   "core/policies/mission-lifecycle.md",
   "core/quota-snapshot.mjs",
   "core/services/README.md",
+  "core/services/agent.mjs",
   "core/services/budget.mjs",
   "core/services/harness.mjs",
   "core/services/installation.mjs",
   "core/services/integration.mjs",
+  "core/services/mission.mjs",
   "core/services/project-apply.mjs",
   "core/services/project.mjs",
   "core/services/quota.mjs",
   "core/services/recovery.mjs",
   "core/services/rules.mjs",
   "core/services/transaction.mjs",
+  "core/services/workflow.mjs",
   "core/session-lifecycle.md",
   "core/session-lifecycle.mjs",
   "distribution/files.json",
@@ -227,5 +230,6 @@
   "tests/telemetry-measure.test.cjs",
   "tests/telemetry-multiday.test.cjs",
   "tests/telemetry-reliability.test.cjs",
-  "tests/temp-root.mjs"
+  "tests/temp-root.mjs",
+  "tests/workflow-mission-services.test.mjs"
 ]
