@@ -216,3 +216,15 @@ secrets and synthetic home and project roots:
 - doctor and permissions outcomes and exit codes;
 - read-only behavior (the file tree is unchanged after each command);
 - no subprocess, write or network use in the diagnostics services.
+
+`node --test tests/cli-session.test.mjs` checks INT-09D2 with synthetic journals
+and bounded child processes:
+
+- session states and commands;
+- recover and reconcile refusals;
+- cooperative, ignoring and child-process cancellation;
+- SIGKILL escalation and second-signal forcing;
+- deadlines and the backstop;
+- prompts interrupted by a signal;
+- release of listeners and timers;
+- real SIGINT/SIGTERM through the entry point.

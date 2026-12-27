@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { helpModel, renderHelp } from './help.mjs';
 import { fail, ok } from './result.mjs';
 import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS } from '../services/diagnostics/inspect.mjs';
+import * as session from '../services/session/index.mjs';
+import { remaining } from '../services/execution/index.mjs';
 import { doctor, permissionChecks, permissionsDiff, permissionsExplain, permissionsShow, status, summarize } from '../services/diagnostics/index.mjs';
 
 const VERSION_FILE = fileURLToPath(new URL('../VERSION', import.meta.url));
@@ -104,6 +106,51 @@ export function createHandlers(deps = {}) {
         const t = permissionTarget(request, context);
         if (t.error) return t.error;
         return ok(permissionsDiff(await evidence(context, t.roots), { harnesses: t.harnesses }).data);
+      },
+      render: renderJson,
+    },
+    'session.status': {
+      run: async (_request, context) => {
+        const s = await session.status({ cwd: context.cwd });
+        return ok({ kind: 'aee.session.status', version: 1, ...session.describe(s) }, { next: session.nextFor(s) });
+      },
+      render: renderJson,
+    },
+    'session.wait': {
+      // The wait deadline is a result (exit 3), not an interruption; the dispatcher only keeps a backstop.
+      ownsDeadline: true,
+      run: async (_request, context) => {
+        const s = await session.wait({ cwd: context.cwd, timeoutMs: remaining(context.deadline) || 3600000, signal: context.signal });
+        const data = { kind: 'aee.session.wait', version: 1, waited: s.waited, ...session.describe(s) };
+        if (s.waited === 'timeout') return fail('refused', 'session still active at the wait deadline', { reason: 'wait-deadline' }, session.nextFor(s), [], data);
+        if (s.state !== 'closed') return fail('failed', `session stopped in state ${s.state}`, {}, session.nextFor(s), [], data);
+        return ok(data);
+      },
+      render: renderJson,
+    },
+    'session.recover': {
+      run: async (request, context) => {
+        const r = await session.recover({ cwd: context.cwd, stoppedConfirmed: request.options['stopped-confirmed'] === true, dryRun: context.dryRun });
+        const { recovered, dryRun, reason, wouldRecover, wouldMarkUnknown, markedUnknown, ...s } = r;
+        const data = { kind: 'aee.session.recover', version: 1, recovered, dryRun: Boolean(dryRun), ...(reason ? { reason } : {}),
+          ...(wouldRecover ? { wouldRecover, wouldMarkUnknown } : {}), ...(markedUnknown !== undefined ? { markedUnknown } : {}), ...session.describe(s) };
+        if (recovered || wouldRecover) return ok(data, { next: session.nextFor(s) });
+        return fail('refused', `recovery refused: ${reason}`, {}, session.nextFor(s), [], data);
+      },
+      render: renderJson,
+    },
+    'session.reconcile': {
+      run: async (request, context) => {
+        const o = request.options;
+        const chosen = [o.failed && 'failed', o.journaled && 'journaled', o.result !== undefined && 'succeeded'].filter(Boolean);
+        if (chosen.length !== 1) return fail('usage', 'session reconcile requires exactly one of --failed, --journaled or --result FILE');
+        if (o['owner-attested'] && chosen[0] !== 'failed') return fail('usage', '--owner-attested applies only to --failed');
+        if (!o.mission) return fail('usage', 'session reconcile requires --mission ID');
+        const r = await session.reconcile({ cwd: context.cwd, planFile: request.arguments.plan, missionId: o.mission, outcome: chosen[0], resultFile: o.result,
+          ownerAttested: o['owner-attested'] === true, dryRun: context.dryRun });
+        const data = { kind: 'aee.session.reconcile', version: 1, ...r, dryRun: Boolean(r.dryRun) };
+        if (r.reconciled || r.wouldAttempt) return ok(data);
+        return fail('refused', `reconciliation refused: ${r.reason}`, {}, [{ command: 'aee session status', reason: 'Review recorded evidence; nothing was changed' }], [], data);
       },
       render: renderJson,
     },

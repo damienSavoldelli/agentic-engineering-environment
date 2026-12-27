@@ -89,8 +89,6 @@ replace them.
 
 Not yet implemented (INT-09D work):
 
-- deadline enforcement and the signal shutdown lifecycle (D0 maps the exit codes
-  and passes `timeoutMs` and `signal` through);
 - completion scripts (D0 provides only `completionModel`);
 - generated reference docs and the drift check;
 - NDJSON events, color and deprecation notices.
@@ -163,3 +161,61 @@ Limitations:
 `permissions check` with failed checks exits 1 with `data` populated and
 `error.code` `failed`. This is additive to `aee.cli/v1`. In human mode the
 report is rendered on stdout as well.
+
+## Execution supervision (INT-09D2)
+
+| Phase | Behavior |
+| --- | --- |
+| Stop request | The first SIGINT, SIGTERM or deadline expiry aborts `context.signal` with `{reason: 'signal', signal}` or `{reason: 'deadline'}`. A stop before the handler starts, including one during a TTY prompt, executes nothing (`executionStarted: false`). |
+| Acknowledge | The dispatcher waits up to `graceMs` (2 s) for the handler to settle. |
+| Children | Every `ChildProcess` registered with `context.track(child, {group})` gets SIGTERM, a bounded wait, SIGKILL and a bounded wait. Termination is confirmed only by an observed `exit`. A tracked child still running after a normal completion is cleaned up the same way. |
+| Second signal | Skips the grace period and SIGKILLs tracked children immediately. The exit code of the first stop is kept. |
+| Result | Exactly one terminal result. Exit codes: SIGINT 130, SIGTERM 143, deadline 3, all with `error.code` `interrupted`. |
+
+`error.details.cancellation` carries `{requested, executionStarted, acknowledged, inProcess, children: {tracked, confirmed, unresolved}, termination, retry}`, where:
+
+- `inProcess` is `stopped` when the handler settled, `terminated-by-exit` when
+  the entry ended the process after writing the result, or `unresolved` in
+  library mode.
+- `termination` is `confirmed` only when in-process work stopped or ended with
+  the process, and no tracked child is unresolved. Otherwise it is `unresolved`,
+  `retry` is `blocked until reconciled`, and `next` points to
+  `aee session status`.
+
+Deadlines:
+
+- `context.deadline` is absolute epoch milliseconds, or `null`. It comes from
+  `resolveDeadline`, which takes the earliest candidate and never extends an
+  existing deadline.
+- A handler entry with `ownsDeadline: true` (for example `session wait`, whose
+  deadline is a result with exit 3) gets only a backstop at deadline + grace.
+
+Process signal listeners are installed only while a command runs. Timers and
+listeners are released after the result.
+
+Guarantees and limits:
+
+- Confirmed termination covers in-process work and tracked children.
+- These remain `unresolved` rather than guessed:
+  - untracked or detached processes;
+  - remote or provider-side work;
+  - anything with no observed exit.
+- No provider-specific cancellation is claimed.
+
+## Workflow deadline and cancellation contract (for INT-09C)
+
+The `workflow run` handler must:
+
+1. Pass `context.signal` to `runMission`/`orchestrate`. The orchestrator already
+   records interruptions in the lifecycle journal (`cancel-requested`/`unknown`)
+   and blocks a restart while executions are outstanding.
+2. Compute the run deadline with
+   `resolveDeadline({start, inherited: context.deadline, workflowDeadline, missionTimeoutMs: plan.timeoutMs})`.
+   The earliest deadline wins.
+3. Track every child it spawns directly with `context.track`. The native
+   adapters' own children stay under the runner's existing termination.
+4. Never retry or replay after an interruption. Recovery stays `session recover`
+   and `session reconcile`.
+
+Recording `deadline` as an additive journal reason needs a change to the
+provenance-pinned orchestrator. That change is reserved for C/D arbitration.
