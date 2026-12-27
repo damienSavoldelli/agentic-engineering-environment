@@ -133,6 +133,26 @@ test('D2.4 tracked child processes: bounded termination confirmed by exit, escal
   s.dispose();
 });
 
+test('D2.4 correction: a tracked process group is confirmed only when no member survives', async () => {
+  const grand = [];
+  const handler = { run: (_, c) => new Promise(() => {
+    // Leader exits on SIGTERM; its grandchild ignores SIGTERM and must still be terminated.
+    const leader = spawn('/bin/sh', ['-c', `${JSON.stringify(process.execPath)} -e "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)" & echo $!; wait`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    leader.stdout.once('data', d => grand.push(Number(String(d).trim())));
+    c.track(leader, { group: true });
+  }) };
+  const r = await drive(['--json', 'demo', 'run'], harness({ 'demo.run': handler }), { signals: [[400, 'SIGINT']], graceMs: 300, killMs: 1500, exitOnUnresolved: true });
+  try {
+    const c = oneJson(r.stdout).error.details.cancellation;
+    assert.equal(grand.length, 1);
+    assert.deepEqual(c.children, { tracked: 1, confirmed: 1, unresolved: 0 });
+    assert.equal(c.termination, 'confirmed');
+    assert.ok(!alive(grand[0]), 'grandchild survived');
+  } finally {
+    for (const pid of grand) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+  }
+});
+
 test('D2.3 deadlines: interrupted/deadline exit 3 with backstop for handlers that own their deadline', async () => {
   let r = await drive(['--json', 'doctor', '--timeout', '100ms'], harness({ doctor: cooperative }));
   let env = oneJson(r.stdout);
@@ -188,6 +208,8 @@ test('D2.1/D2.5 session status, wait, recover and reconcile over recorded state'
     assert.deepEqual([unresolved.data.state, unresolved.data.execution], ['reconciliation-required', 'unresolved']);
     // Wait: active owner past the deadline → exit 3 (not an interruption); SIGINT during wait → 130.
     const active = journal('active'); dirs.push(active);
+    const idleWait = oneJson((await drive(['--json', '-C', idle, 'session', 'wait', '--timeout', '1s'], h)).stdout);
+    assert.deepEqual([idleWait.exitCode, idleWait.error.message], [1, 'no recorded session to wait for']);
     let r = await drive(['--json', '-C', active, 'session', 'wait', '--timeout', '150ms'], h);
     assert.equal(r.code, 3);
     assert.deepEqual([oneJson(r.stdout).data.waited, oneJson(r.stdout).error.code], ['timeout', 'refused']);

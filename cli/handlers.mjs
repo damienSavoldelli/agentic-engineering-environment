@@ -120,9 +120,12 @@ export function createHandlers(deps = {}) {
       // The wait deadline is a result (exit 3), not an interruption; the dispatcher only keeps a backstop.
       ownsDeadline: true,
       run: async (_request, context) => {
-        const s = await session.wait({ cwd: context.cwd, timeoutMs: remaining(context.deadline) || 3600000, signal: context.signal });
+        // Without --timeout the legacy default of one hour applies; an expired deadline still answers once.
+        const timeoutMs = context.deadline == null ? 3600000 : Math.max(1, remaining(context.deadline));
+        const s = await session.wait({ cwd: context.cwd, timeoutMs, signal: context.signal });
         const data = { kind: 'aee.session.wait', version: 1, waited: s.waited, ...session.describe(s) };
         if (s.waited === 'timeout') return fail('refused', 'session still active at the wait deadline', { reason: 'wait-deadline' }, session.nextFor(s), [], data);
+        if (s.state === 'idle') return fail('failed', 'no recorded session to wait for', {}, [], [], data);
         if (s.state !== 'closed') return fail('failed', `session stopped in state ${s.state}`, {}, session.nextFor(s), [], data);
         return ok(data);
       },

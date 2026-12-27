@@ -25,6 +25,10 @@ export function resolveDeadline({ start = Date.now(), cliTimeoutMs = null, workf
 export const remaining = (deadline, now = Date.now()) => (deadline == null ? null : Math.max(0, deadline - now));
 
 const exited = child => child.exitCode !== null || child.signalCode !== null;
+// A process group is gone only when no member remains (ESRCH on a signal-0 probe of -pgid).
+const groupGone = pid => {
+  try { process.kill(-pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; }
+};
 
 /**
  * Bounded termination of explicitly tracked child processes. Termination is confirmed only by an
@@ -66,12 +70,26 @@ export function createSupervisor({ graceMs = 2000, killMs = 2000 } = {}) {
       terminating = (async () => {
         const entries = [...tracked.entries()];
         let confirmed = 0;
+        // Group mode: the leader's exit is not enough; surviving members are killed and the whole group
+        // must be observed gone within the bound, otherwise the entry stays unresolved.
+        const groupConfirmed = async child => {
+          if (!Number.isSafeInteger(child.pid) || child.pid <= 0) return false;
+          const until = Date.now() + killMs;
+          while (!groupGone(child.pid)) {
+            send(child, 'SIGKILL', true);
+            if (Date.now() >= until) return groupGone(child.pid);
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          return true;
+        };
         await Promise.all(entries.map(async ([child, e]) => {
-          if (exited(child)) { confirmed++; return; }
-          send(child, force ? 'SIGKILL' : 'SIGTERM', e.group);
-          if (await wait(e, force ? killMs : graceMs)) { confirmed++; return; }
-          send(child, 'SIGKILL', e.group);
-          if (await wait(e, killMs)) confirmed++;
+          let leader = exited(child);
+          if (!leader) {
+            send(child, force ? 'SIGKILL' : 'SIGTERM', e.group);
+            leader = await wait(e, force ? killMs : graceMs);
+            if (!leader) { send(child, 'SIGKILL', e.group); leader = await wait(e, killMs); }
+          }
+          if (leader && (!e.group || await groupConfirmed(child))) confirmed++;
         }));
         return { tracked: entries.length, confirmed, unresolved: entries.length - confirmed };
       })();

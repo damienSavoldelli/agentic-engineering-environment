@@ -18,13 +18,17 @@ async function confirm(question, { signal } = {}) {
   const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
   const onSigint = () => process.kill(process.pid, 'SIGINT');
   rl.on('SIGINT', onSigint);
+  const onAbort = () => resolveAnswer(false);
+  let resolveAnswer = () => {};
   try {
     return await new Promise(resolve => {
+      resolveAnswer = resolve;
       if (signal?.aborted) return resolve(false);
-      signal?.addEventListener('abort', () => resolve(false), { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
       rl.question(question, answer => resolve(answer.trim() === 'yes'));
     });
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     rl.off('SIGINT', onSigint);
     rl.close();
   }

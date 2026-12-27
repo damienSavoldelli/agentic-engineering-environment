@@ -189,6 +189,7 @@ Deadlines:
   existing deadline.
 - A handler entry with `ownsDeadline: true` (for example `session wait`, whose
   deadline is a result with exit 3) gets only a backstop at deadline + grace.
+- Without `--timeout`, `session wait` keeps the legacy one-hour default.
 
 Process signal listeners are installed only while a command runs. Timers and
 listeners are released after the result.
@@ -196,6 +197,16 @@ listeners are released after the result.
 Guarantees and limits:
 
 - Confirmed termination covers in-process work and tracked children.
+- In group mode (`track(child, {group: true})`), termination is confirmed only
+  when the leader has exited and no group member remains. Surviving members are
+  SIGKILLed, and the group is probed within the bound.
+- `terminated-by-exit` means the entry ends the process immediately after
+  writing the single result.
+- Races resolve conservatively. A stop observed while a handler completes is
+  reported `interrupted`, so success is never claimed after a stop.
+- `retry: blocked until reconciled` is advisory at the CLI layer. Enforcement
+  comes from the runner journal: outstanding executions block a restart.
+  `workflow run` (INT-09C) must keep relying on it.
 - These remain `unresolved` rather than guessed:
   - untracked or detached processes;
   - remote or provider-side work;
