@@ -1,7 +1,9 @@
 # ADR 0005: CLI contract and runtime convergence
 
-Status: Proposed at INT-09A/B (2026-12-27). Owner decisions of 2026-12-27 recorded
-below; acceptance follows final independent validation.
+Status: Accepted (2026-12-27) after independent final validation and review of
+candidate `ec539b5` (pass with non-blocking reservations, tracked in the
+[INT-09 roadmap](../../ROADMAP.md#int-09ab-acceptance-reservations)). Owner decisions
+of 2026-12-27 are recorded below. Target architecture; not implemented.
 Complements ADRs 0001–0004; does not supersede them. Public contract:
 [CLI contract](../cli-contract.md). Packaging: [distribution strategy](../distribution-strategy.md).
 

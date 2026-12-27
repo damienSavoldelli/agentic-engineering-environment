@@ -7,7 +7,7 @@ User-facing changes are recorded here. No release has been published.
 ### Added
 
 - INT-09A/B (documentation only): target [CLI contract](docs/cli-contract.md),
-  proposed [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md),
+  accepted [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md),
   [distribution strategy](docs/distribution-strategy.md) and INT-09 roadmap with
   INT-09C/D implementation contracts. No command behavior changed.
 

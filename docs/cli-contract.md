@@ -1,7 +1,7 @@
 # CLI contract
 
-Status: **target design (INT-09A/B) with owner decisions of 2026-12-27 recorded; approval
-follows [ADR 0005](adr/0005-cli-and-runtime-architecture.md) acceptance**; not implemented. Baseline
+Status: **approved target design (INT-09A/B)** under accepted
+[ADR 0005](adr/0005-cli-and-runtime-architecture.md); not implemented. Baseline
 `d22654d`. The implemented command surface is described in the
 [daily workflow](guides/daily-workflow.md); this document defines the public
 contract that INT-09C–H implement. Runtime decisions are in

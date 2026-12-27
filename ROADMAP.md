@@ -22,7 +22,7 @@
 | INT-08A–D | Integrated through PR #23; candidate `b9d211e` Validator and Reviewer pass reported by owner, historical A reservation retained; [provenance](qualification/int08-integration.md#reported-final-integration-gates) |
 | INT-08E | CLI facade, installed resource portability, quota/recovery workflow and operational documentation; [bounded qualification](qualification/int08e.md) |
 | INT-08F | Codex and Claude Code live qualifications consolidated with closure measurement and duplicate-comparison corrections; owner-reported results, reservations and deferred findings in [record](qualification/int08f.md) |
-| INT-09A/B | Design package delivered for owner approval: [CLI contract](docs/cli-contract.md), proposed [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md), [distribution strategy](docs/distribution-strategy.md); no implementation; [stages C–H](#int-09-cli-product-and-v10-preparation) |
+| INT-09A/B | Closed at design scope: approved [CLI contract](docs/cli-contract.md), accepted [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md), [distribution strategy](docs/distribution-strategy.md); no implementation; [stages C–H](#int-09-cli-product-and-v10-preparation) |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
 | Candidates | Mistral Vibe, OpenCode and alternative methodologies; no implementation commitment |
@@ -204,7 +204,7 @@ outstanding security and operational prerequisites remain applicable. See the
 ## INT-09: CLI product and v1.0 preparation
 
 INT-09A/B delivers the design package only: [CLI contract](docs/cli-contract.md),
-[ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md) (proposed) and
+[ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md) (accepted) and
 [distribution strategy](docs/distribution-strategy.md). No runtime change,
 dependency, publication or global configuration change is included. INT-08
 evidence is reused; Paseo stays disabled and fail-closed, Effect experimental,
@@ -233,6 +233,25 @@ option table, exit codes, gate classes and envelope `aee.cli/v1` come from the
 **January 4 objective:** progressive daily adoption on owner projects through the
 reviewed source distribution and existing legacy commands, plus any C increments
 merged by then. It does not require E or F.
+
+### INT-09A/B acceptance reservations
+
+Final Validator and Reviewer on candidate `ec539b5`: pass with non-blocking
+reservations. Resolve each in the stage named, through a reviewed contract update,
+before the dependent implementation:
+
+| Reservation | Resolve in / before |
+| --- | --- |
+| Gate class per mutating action and complete legacy option list (or existing usage strings declared normative) in the registry | D0 |
+| Consent target rule: explicit harness and scope, plus `--root` for writes outside the project; `quota statusline` `--claude-dir` as `--root` alias; legacy default-directory consent kept only through 1.x | D0, before C registration |
+| No authorization gate is satisfiable through the v1.0 CLI (including TTY prompts); refuse with exit 3 and an owner `next` | D0 |
+| Prefix-abbreviation ban applies to canonical forms only; legacy argparse parsing kept until removal | D0 |
+| Exit code per §6.1 refusal cause; exit-3 row and envelope (`interrupted`, reason `deadline`) for the `workflow run` deadline | D0 |
+| Hook/profile registration: refuse name/matcher collisions with foreign entries unless `--replace-existing`; per-entry drift in structured native files; `aee-unrecorded` classification and explicit `register --adopt` for prior manual registrations | Before C registration |
+| Snapshot retention mechanics: configuration key, prune after recorded apply only, automatic pinning rules, consent-gated unpin, `rollback --to ID` and snapshot listing | Before C rollback work |
+| `workflow run --timeout` vs plan `timeoutMs` (earlier expiry wins; `deadline` additive journal reason; signal during deadline shutdown); orchestrator change owned by D, reviewed by C | Before D deadline work |
+| `enable effect` (not `prepare`) requires `--experimental`; `harness hook`/`agent profile` in the new-commands mapping row; §6.1 section placement | D0 |
+| TypeScript evaluation owned by D (adoption, if justified, in E); stage B/E acceptance wording for owner decisions; retention wording "default five, configurable" | Next roadmap edit |
 
 ### INT-09C contract — Daily adoption & project integration
 
