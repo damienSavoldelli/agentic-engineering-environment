@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -198,6 +199,56 @@ def quota_service():
 
 QUOTA_ACTIONS = ['status', 'preview', 'enable', 'disable', 'decline']
 
+# Routing only: the native lifecycle, runner and quota service own all decisions.
+ROUTES = {
+    'mission': ('orchestration/native/mission.mjs',
+                'begin|admit|freeze|gate|override|status|doctor|close|hook --dir DIR [options]'),
+    'run': ('orchestration/programmatic/src/cli.js', 'PLAN.json [--budget B.json] [--require-gates]'),
+    'session': ('orchestration/programmatic/src/cli.js',
+                'status|wait|recover|reconcile [options] (current project directory)'),
+    'quota': ('scripts/quota-snapshot.mjs',
+              'codex|claude|manual|prefer-manual|claude-statusline|claude-capture [options]'),
+}
+WORKFLOW = '''Daily workflow (also available from the installed kit's aee):
+  install / update / rollback   reviewed offline distribution lifecycle
+  config / status / validate    installed selection and integrity
+  mission begin / admit        prepare and admit a budgeted native mission
+  mission doctor / status      native trust, configuration and progress diagnostics
+  run PLAN.json --require-gates  execute the existing programmatic lifecycle
+  session status / wait / recover / reconcile   existing journal and recovery
+  mission freeze / gate / close   candidate, independent gates and closure evidence
+  quota manual / prefer-manual  explicit owner observation; never refresh by activity
+  claude-quota status / preview / enable --yes   statusline diagnosis and consent
+Use help TOPIC for a route synopsis. Options and exit codes pass through unchanged.
+Guide: docs/guides/daily-workflow.md (relative to this kit).
+'''
+
+
+def route(argv):
+    if argv and argv[0] == 'help':
+        if len(argv) == 1:
+            print(WORKFLOW)
+        elif len(argv) == 2 and argv[1] in ROUTES:
+            print('aee ' + argv[1] + ' ' + ROUTES[argv[1]][1])
+        else:
+            raise ValueError('Use help or help mission|run|session|quota')
+        return True
+    if not argv or argv[0] not in ROUTES:
+        return False
+    name, *rest = argv
+    script, synopsis = ROUTES[name]
+    if not rest or rest == ['--help'] or rest == ['-h']:
+        print('aee ' + name + ' ' + synopsis)
+        return True
+    if name == 'session' and rest[0] not in ['status', 'wait', 'recover', 'reconcile']:
+        raise ValueError('session requires status, wait, recover or reconcile')
+    node = shutil.which('node')
+    if not node:
+        raise ValueError('Node unavailable; select Node 22+ on PATH for ' + name)
+    # Replace the facade so native signal handling and process identity are retained.
+    # No shell, cwd change, environment mutation, implicit flags or retries.
+    os.execv(node, [node, str(ROOT / script), *rest])
+
 
 def claude_quota(args):
     """Parsing/presentation only; decisions belong to the claude_quota service."""
@@ -256,8 +307,11 @@ def quota_menu(service, paths, node, script, args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['install', 'update', 'validate', 'status', 'version', 'uninstall', 'rollback', 'doctor', 'claude-quota'])
+    if route(sys.argv[1:]):
+        return
+    parser = argparse.ArgumentParser(description=__doc__, epilog=WORKFLOW,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('command', choices=['install', 'update', 'validate', 'status', 'config', 'version', 'uninstall', 'rollback', 'doctor', 'claude-quota'])
     parser.add_argument('action', nargs='?', choices=QUOTA_ACTIONS, help='claude-quota only')
     parser.add_argument('--claude-dir', type=Path, help='claude-quota: Claude Code configuration directory')
     parser.add_argument('--yes', action='store_true', help='claude-quota: explicit consent for enable/disable/decline')
@@ -314,7 +368,7 @@ def main():
     if args.global_harness and old and old['version'] != 'absent':
         if read_json(safe(home, 'config.json'))['harness'] != args.global_harness:
             raise ValueError("Global harness mismatch; use the matching root and scope")
-    if args.command in ['status', 'validate']:
+    if args.command in ['status', 'validate', 'config']:
         if not old:
             raise ValueError("AEE is not installed")
         if old['version'] == 'absent':
@@ -322,10 +376,13 @@ def main():
             return
         config(read_json(safe(home, 'config.json')))
         changed = conflicts(home, old)
-        print(json.dumps(dict(version=old['version'], changed=changed,
-                              nativeActivation='manual; not diagnosed', historyRetained=True)))
+        if args.command != 'config':
+            print(json.dumps(dict(version=old['version'], changed=changed,
+                                  nativeActivation='manual; not diagnosed', historyRetained=True)))
         if changed:
             raise ValueError("Managed files changed; preserve edits, restore from reviewed source, or use another project")
+        if args.command == 'config':
+            print(json.dumps(read_json(safe(home, 'config.json')), indent=2))
         return
     changed = conflicts(home, old)
     if changed:

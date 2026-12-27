@@ -29,7 +29,8 @@ def default_claude_dir():
 
 class Paths:
     def __init__(self, claude_dir):
-        self.claude_dir = Path(claude_dir)
+        # Native statusline commands must work from any project cwd, including spaces.
+        self.claude_dir = Path(claude_dir).absolute()
         self.settings = self.claude_dir / 'settings.json'
         self.private = self.claude_dir / 'aee-quota'
         self.store = self.private / 'claude.json'
@@ -203,12 +204,30 @@ def inspect(paths, node, script, max_age_seconds=300, project_dir=None, managed=
         kind = 'aee'
     else:
         kind = 'custom'
+    overrides = overriding_settings(project_dir, managed)
+    node_available = Path(node).is_file() and os.access(node, os.X_OK)
+    script_available = script.is_file()
+    capture = store_status(paths, max_age_seconds)
+    if overrides:
+        next_action = 'Owner: inspect overriddenBy settings before changing the user statusLine; use a manual observation meanwhile'
+    elif not node_available:
+        next_action = 'Owner: select an existing executable with --node, preview, then enable --yes to register its path'
+    elif not script_available:
+        next_action = 'Owner: restore a reviewed kit, preview, then enable --yes; use a manual observation meanwhile'
+    elif kind != 'aee':
+        next_action = 'Owner: preview before enable --yes (custom statusLine needs --replace-existing), or retain it and use a manual observation'
+    elif current != desired:
+        next_action = 'Owner: preview then enable --yes to register the selected kit and Node paths'
+    elif capture.get('next'):
+        next_action = capture['next']
+    else:
+        next_action = 'Use the budget admission command; a fresh capture alone does not grant execution'
     return dict(settings=str(paths.settings), statusLine=kind, current=current, desired=desired,
                 enabled=kind == 'aee', upToDate=kind == 'aee' and current == desired,
                 declined=bool(state.get('declinedAt')), staleOwnership=installed is not None and kind != 'aee',
                 hooksDisabled=settings.get('disableAllHooks') is True, script=str(script), scriptSource=script_kind,
-                overriddenBy=overriding_settings(project_dir, managed),
-                store=str(paths.store), capture=store_status(paths, max_age_seconds))
+                overriddenBy=overrides, nodeAvailable=node_available, scriptAvailable=script_available,
+                next=next_action, store=str(paths.store), capture=capture)
 
 
 def plan_enable(paths, node, script, replace_existing=False):

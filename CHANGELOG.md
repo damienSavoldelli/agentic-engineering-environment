@@ -6,6 +6,12 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-08E: portable `python3 aee` entry point, deterministic routing for mission,
+  runner/session and quota commands, validated `config` inspection, absolute Claude
+  configuration roots and prioritized statusline diagnostics. Consolidated daily
+  workflow, isolated installation/update/rollback procedures, G-08 protection gaps
+  and owner-reported final INT-08 integration gates; [scope](qualification/int08e.md).
+
 - INT-08 integration: A–D integrated. Native closure uses the core `quotaMovement`
   (manual ends stay `observed`). Supersedes the INT-08A refreshed-unchanged rule: a
   provider response alone never re-dates an unchanged Claude reading (`response-unchanged`

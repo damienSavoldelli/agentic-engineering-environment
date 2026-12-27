@@ -2,10 +2,15 @@
 
 AEE v0.1.0 release candidate is an offline project-local kit. Use a reviewed checkout
 or extracted source archive. Python 3.11+ is required for installation and checks;
-Node.js 22+ is required only for the programmatic runner and its tests. There are
+Node.js 22+ is required for mission/quota/session routes, the programmatic runner and its tests. There are
 no required Python/npm packages, global runtime, background server or network calls.
 INT-06E adds explicitly selected global AEE sidecars and optional dependency manifests.
 See the [compatibility matrix](../compatibility.md) for measured platform scope.
+
+The [Quick Start and daily workflow](daily-workflow.md) uses `python3 aee` for all
+command families. Installed use is `python3 .aee/kit/aee`; resources resolve relative
+to that distribution, with no executable-bit or shell wrapper requirement. The legacy
+entry points below remain supported.
 
 ## Quick start: new or existing project
 
@@ -14,7 +19,7 @@ Run from the AEE source directory; the project may be absent or already contain 
 ```sh
 python3 scripts/aee.py version
 python3 scripts/aee.py install --project ../demo --dry-run
-python3 scripts/aee.py install --project ../demo --interactive
+python3 scripts/aee.py install --project ../demo
 python3 scripts/aee.py validate --project ../demo
 python3 scripts/aee.py status --project ../demo
 ```
@@ -33,6 +38,7 @@ public version control, for example in the runner's ignored `.orchestration/` di
 
 ## Configuration reference
 
+Inspect the validated installed selection with `python3 aee config --project ../demo`.
 Use `--config requested.json` with install or update. The original seven keys are
 required; only the optional `dependencies` key may be added. Invalid keys/types/values
 are rejected before writes. Existing schema-1 configurations need no conversion:
