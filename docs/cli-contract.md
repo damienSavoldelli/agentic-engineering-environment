@@ -1,7 +1,10 @@
 # CLI contract
 
 Status: **approved target design (INT-09A/B)** under accepted
-[ADR 0005](adr/0005-cli-and-runtime-architecture.md); not implemented. Baseline
+[ADR 0005](adr/0005-cli-and-runtime-architecture.md). The INT-09D0 foundation
+(registry, parser, dispatcher, envelope, exit codes and gates) is implemented in
+[`cli/`](../cli/README.md); see [§8](#8-int-09d0-implementation-clarifications).
+Domain services are still planned. Baseline
 `d22654d`. The implemented command surface is described in the
 [daily workflow](guides/daily-workflow.md); this document defines the public
 contract that INT-09C–H implement. Runtime decisions are in
@@ -54,7 +57,7 @@ status lines; excluded from help and completion but versioned).
 | `budget` | `show`, `validate`, `check` | S | `check` = dry admission; recorded admission remains `mission admit` |
 | `evidence` | `list`, `show`, `verify`, `provenance` | E | Curated evidence, fingerprints and provenance |
 | `telemetry` | `status`, `declare`, `report` | E | Optional; consent and ledgers unchanged |
-| `integration` | `list`, `status`, `prepare`, `enable`, `disable` | S | `prepare paseo\|effect\|both\|none` writes pinned dependency selections only (legacy `--dependencies`), never loads or activates; `enable paseo` refuses (fail-closed); `effect` requires `--experimental`; `rtk`, `context-mode` optional |
+| `integration` | `list`, `status`, `prepare`, `enable`, `disable` | S | `prepare paseo\|effect\|both\|none` writes pinned dependency selections only (legacy `--dependencies`), never loads or activates; `enable paseo` refuses (fail-closed); `enable effect` (not `prepare`) requires `--experimental`; `rtk`, `context-mode` optional |
 | `config` | `show`, `get`, `set`, `validate`, `diff` | S | AEE configuration only; `set` writes through the plan/apply lifecycle |
 | *(hidden)* | `mission hook`, `quota statusline-hook`, `quota capture` | H | Stable argv protocols for registered native hooks/status lines |
 
@@ -170,7 +173,7 @@ environment-variable equivalent.
 | 0 | Success; requested outcome reached | [I] all routes |
 | 1 | Operation failed (runtime error, failed check) | [I] all routes |
 | 2 | Usage or argument validation error; nothing executed | [I] facade argparse only, and hook protocol fail-closed refusal (kept). Node routes and facade cross-option checks exit 1 today |
-| 3 | Not granted or not reached: policy/admission refusal, missing confirmation in non-interactive mode, consent required, wait deadline without terminal state | [I] `mission admit` refusal, `session wait` timeout |
+| 3 | Not granted or not reached: policy/admission refusal, missing confirmation in non-interactive mode, consent required, authorization required (never satisfiable through the v1.0 CLI), registration refusal (§6.1), wait deadline without terminal state, `workflow run` deadline (`interrupted`, reason `deadline`) | [I] `mission admit` refusal, `session wait` timeout |
 | 4 | Conflict or integrity failure: managed-file drift, version/schema mismatch, corrupt snapshot | [T] (today exit 1) |
 | 5 | Prerequisite unavailable: runtime, harness, installation or input missing | [T] (today exit 1) |
 | 130 / 143 | Interrupted by SIGINT / terminated by SIGTERM (128 + signal) | [I] runner exits 130 for both signals; quota snapshot exits 1. 143 is [T] for canonical forms |
@@ -256,7 +259,7 @@ checkout entry point (`python3 aee`, `python3 scripts/aee.py`).
 | `session status\|wait\|recover\|reconcile` | unchanged; `--timeout-ms N` → `--timeout Nms` |
 | `help [mission\|run\|session\|quota]` | `aee help [domain [action]]` |
 | `scripts/candidate.py`, `check-*.py` | maintainer tooling, outside the public CLI |
-| *(none)* | `rules`, `permissions`, `agent`, `budget`, `evidence`, `telemetry`, `integration`, `config get/set/diff`, `completion` — new |
+| *(none)* | `rules`, `permissions`, `agent` (including `agent profile`), `harness hook`, `budget`, `evidence`, `telemetry`, `integration`, `config get/set/diff`, `completion` — new |
 
 Terminology: the public CLI says **harness resources**. [T] Installed paths
 (`.aee/kit/`), manifests and existing hook/status-line argv keep their names
@@ -315,7 +318,7 @@ share write paths, and neither changes model, effort or native approvals.
   one rollback transaction with backups of the touched native files.
 - `remove` deletes only AEE-owned entries recorded by a prior `register`. Drift in
   a touched file, a higher-precedence managed/policy setting, or an unsupported
-  configuration refuses (exit 4 or 3) instead of overriding it. Registration never
+  configuration refuses instead of overriding it: a collision or drift exits 4 (`conflict`); a refusal (policy, missing consent, higher-precedence managed setting) exits 3 (`refused`). Registration never
   weakens native permissions or disables fail-closed hook behavior; hook argv paths
   stay stable (section 7). [I] Today hook and profile registration are manual.
 
@@ -337,3 +340,173 @@ share write paths, and neither changes model, effort or native approvals.
 - [R] Migration order: shared contracts and dispatcher skeleton (D0), domain
   services and aliases (C) with output/exit/signal layer (D), then runtime
   convergence (ADR 0005 option 3, in E) behind unchanged black-box tests.
+
+## 8. INT-09D0 implementation clarifications
+
+Implemented in [`cli/`](../cli/README.md). [registry.json](../cli/registry.json) is the
+single normative source for the command inventory, the gate class of every mutation
+and the legacy option inventory. Tests:
+[foundation tests](../tests/cli-foundation.test.mjs).
+
+- **Gate classes.** Every write carries one of `none`, `confirmation`, `consent`,
+  `authorization` or `refused`. Argument-dependent rules are allowed, for example
+  `integration enable paseo` → `refused` and `rules restore --scope global` →
+  `consent`. `none` keeps existing no-prompt semantics, such as mission
+  lifecycle records, journals and proposal files. A missing or unknown class
+  fails registry validation. `mission override` is `authorization`.
+- **Consent targets.** Consent requires an explicit single `--harness` (or a
+  harness argument) and a scope. The scope is either typed with `--scope` or
+  fixed by an action that has a single scope (the `quota statusline` actions are
+  `global`). `--root` is required for out-of-project writes, either always
+  (`harness install/update/rollback/remove`, `quota statusline`) or for
+  `--scope global`. A missing target is exit 2. `--root` must be absolute and
+  must not itself be a symbolic link (exit 3). Services re-validate at apply
+  time. `--claude-dir` is accepted as an alias of `--root` only on
+  `quota statusline` actions. Legacy `claude-quota` default-directory consent is
+  unchanged through 1.x.
+- **Authorization.** No `authorization` gate can be satisfied through the
+  v1.0 CLI: not by `--yes`, a TTY prompt, an environment variable or
+  `--dry-run`. Such commands exit 3 with an owner `next`. `refused` behaves the
+  same way. No environment variable satisfies any gate. A TTY prompt can satisfy
+  only a `confirmation` gate. `consent` requires `--yes` with the explicit target.
+  Interactive consent flows (`quota statusline configure`) need a reviewed contract
+  update before INT-09C implements them.
+- **Abbreviations.** Prefix abbreviation is rejected for canonical forms only.
+  Legacy facade forms keep argparse parsing, including its abbreviations, until
+  they are removed.
+- **Unimplemented commands.** A `planned` canonical command exits 5
+  (`unavailable`) without invoking anything, and names its legacy form in
+  `next` when one exists.
+- **Exit codes.**
+  - Registration: refusal → 3, collision or drift → 4 (§6.1).
+  - `workflow run` deadline: `interrupted` with reason `deadline` → 3,
+    as in §4.6. Exit 124 is not used; changing it would require an owner
+    contract decision.
+  - Signals: SIGINT → 130 and SIGTERM → 143 for canonical forms.
+  - Deadline enforcement and signal shutdown remain INT-09D work.
+- **`--experimental`.** Accepted only on `integration enable`. It is required
+  and permitted only for `effect`.
+- **`--timeout`.** Restricted to `workflow run`, `session wait`, `quota read`,
+  `doctor` and `harness doctor`. `--timeout-ms` (milliseconds) is accepted only
+  on `session wait`.
+- **Option forms.** Short options cannot be bundled (except `-vv`/`-vvv`) and
+  cannot take attached values. `--opt=value` is accepted for long options.
+- **Legacy option inventory.** It is recorded verbatim from the facade,
+  `mission.mjs`, the runner and `quota-snapshot.mjs` usage strings, which are
+  declared normative. A test checks it against those parsers.
+- **Facade routing.**
+  - Routed to Node: canonical-only first tokens and a root `-V`/`--version`.
+  - Kept on the facade: legacy tokens (`status`, `doctor`, `help`, `version`,
+    `config`, `mission`, `session`, `quota`, …) and bare `aee`. Their canonical
+    meanings are reachable through `node cli/aee.mjs` until INT-09C/D switch the
+    alias phase.
+
+### INT-09D1 additions
+
+- **Implemented.** `status`, `doctor` and `permissions show|check|diff|explain`
+  ([services](../services/README.md)). `permissions explain` accepts a
+  multi-word action, up to 4 tokens. `permissions propose` remains planned.
+- **Failures with data.** A failure envelope may carry `data` when the result is
+  a diagnostic report. `doctor` or `permissions check` with a failed check exits
+  1, with `error.code` `failed`.
+- **Output redaction.** All output is redacted by key and by text pattern. The
+  guarantees and limitations are documented in the
+  [CLI README](../cli/README.md#output-redaction-int-09d1).
+- **Registry integrity.** Duplicate JSON object keys at any depth, and malformed
+  JSON, fail registry loading (exit 4).
+
+### INT-09D2 additions
+
+- **Implemented.** `session status|wait|recover|reconcile`. `session list`
+  remains planned (experimental). Exit codes follow the legacy forms: `wait`
+  closed → 0, deadline with the session still active → 3 (`refused`), stopped in
+  another state → 1. `recover` and `reconcile` refusals → 3. `--stopped-confirmed`
+  and `--owner-attested` stay explicit owner attestations, never implied by `--yes`.
+- **Signals.** SIGINT/SIGTERM and the deadline follow §4.6: bounded acknowledge,
+  bounded termination of tracked children, a second signal forces termination,
+  exactly one result, and 130/143/3 with `interrupted`. Unconfirmed termination
+  is reported `unresolved` and blocks retry until reconciled. See
+  [execution supervision](../cli/README.md#execution-supervision-int-09d2).
+- **Deadlines.** The earliest deadline wins and is never extended. Recording the
+  journal reason `deadline` for `workflow run` needs an orchestrator change
+  (reserved for C/D arbitration).
+
+## 9. INT-09C reconciliation (C.6A)
+
+INT-09C.1–C.5 application services are implemented in
+[`core/services/`](../core/services/README.md) and qualified on fixtures only. Their
+canonical commands stay `planned` until wired in INT-09C.6B–E. The
+[command-to-service mapping](../core/services/README.md#command-to-service-mapping-c6)
+lists each INT-09C registry command, its service and the gaps that remain.
+
+- **Rules restore.** The owner decision in §6 applies. The `rules restore` registry
+  summary states it.
+- **Snapshots, rollback and recovery.** Services exist for:
+  - snapshot listing, rollback by transaction id and interrupted-transaction recovery;
+  - pin and unpin;
+  - retention: default five, 1–100, kept in `.aee/retention.json` because the rc.1
+    `config.json` schema is exact;
+  - prune.
+
+  Gates required by the services:
+  - rollback and recovery: `consent` when a target is under `.claude/`, otherwise
+    `confirmation` (recovery `accept`, or a revert with nothing to restore, is always
+    `confirmation`);
+  - pin, retention and prune: `confirmation`;
+  - unpin: `consent` (ROADMAP retention reservation).
+
+  [U] Their canonical command forms are not in the registry and need owner
+  arbitration before wiring: `rollback --to ID`, snapshot listing, `recover`, `pin`,
+  `unpin`, `prune`, and whether retention is set through `aee config`. Until then,
+  `project rollback` maps only to the rc.1 whole-sidecar rollback.
+- **Prune precondition.** [U] "Prune only after a recorded apply" is not enforced by
+  the prune service today. It refuses only while a lock is held or a transaction is
+  interrupted. Recommended enforcement layer: the service, so that every adapter
+  inherits it. The exact precondition is an owner decision. Prune stays unwired until
+  then.
+- **Single-key configuration rollback.** [T] Outstanding. Configuration rollback is
+  the rc.1 whole-sidecar rollback.
+- **`quota statusline configure`.** Owner decision, option A: a TTY-only canonical
+  command that delegates to the existing Python `claude-quota --interactive` menu.
+  - It keeps an explicit target (`--root` or `--claude-dir`) and native permissions.
+  - Without a TTY it is refused (exit 3).
+  - Under `--json` the parser rejects it as a usage error (exit 2).
+
+  [U] **How consent is satisfied remains an owner decision**, and it is not implemented
+  until settled. §8 allows a TTY prompt to satisfy only `confirmation`, while the
+  legacy menu asks for a typed `yes` and records `decline` without one. The options:
+  - **(a)** require `--yes` with the explicit target before the menu opens, so the
+    menu's prompts only confirm further;
+  - **(b)** explicitly exempt the menu from the §8 TTY rule for these actions.
+
+  Recommended: (a), which keeps §8 unchanged.
+- **Authorization.** `mission override` always exits 3 (§8). Owners use
+  `orchestration/native/mission.mjs override`.
+- **Engines.** The `workflow run` handler passes the `programmatic` engine
+  explicitly. Effect is experimental and not reachable through the CLI. Paseo is
+  disabled and fail-closed.
+- **Trusted in-process inputs.** `adapters`, `activity`, `sdkRoot` and
+  `ownerAuthorized` are never populated from CLI input.
+- **INT-09D2 restrictions for C wiring.**
+  - Forward `context.signal`.
+  - Select the deadline with `resolveDeadline`: the earliest wins and it is never
+    extended.
+  - Track processes only within qualified ownership boundaries. C never uses
+    `track(child, {group: true})`, because the residual process-group ownership race
+    is unresolved (owner restriction, INT-09C.6A). This supersedes, for INT-09C, step 3
+    of the [workflow deadline and cancellation contract](../cli/README.md) (`{group: true}`
+    for detached children) until a corrected termination contract is accepted. C
+    services spawn non-detached child processes (`execFile`/`execFileSync` with
+    timeouts): the Python lifecycle (`scripts/aee.py` install, update and rollback), budget
+    snapshot commands, and the quota snapshot command `quota-snapshot.mjs codex`, which
+    starts the Codex app-server. CLI wiring must track these directly spawned children
+    within D2-R1's qualified ownership boundaries, without `group: true`. The native
+    adapters' detached harness processes stay under the runner's own termination.
+    Termination of any descendant, including the Codex app-server, stays `unresolved`
+    unless effective termination is established, and it is never claimed as cleaned up.
+    An orphan-group warning is not evidence of successful cleanup.
+  - An orphan-group warning is not evidence of cleanup.
+  - Uncertain execution is reconciled before any resume; `resumeWorkflow` refuses
+    unreconciled plan executions.
+  - The journal reason `deadline` still needs the coordinated orchestrator change
+    noted in §8. The orchestrator is unchanged.

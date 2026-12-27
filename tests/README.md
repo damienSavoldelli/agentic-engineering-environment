@@ -228,3 +228,36 @@ workflow and mission services with synthetic adapters: plan validation, explicit
 selection, verified completion, reuse and invalidation on resume, cancellation versus
 interruption, budget refusals before dispatch, Effect gating and native mission
 lifecycle refusals.
+
+`node --test tests/cli-foundation.test.mjs` checks the INT-09D0 CLI foundation with
+synthetic registries and spy handlers:
+
+- registry integrity and rejection of malformed definitions;
+- parsing, help, gates, consent targets, `--root` and dry-run;
+- JSON envelope purity and exit-code mapping;
+- facade routing that leaves legacy forms unchanged;
+- drift between the legacy option inventory and the existing parsers.
+
+No provider, LLM or network is involved.
+
+`node --test tests/cli-diagnostics.test.mjs` checks INT-09D1 with synthetic
+secrets and synthetic home and project roots:
+
+- redaction on every output path;
+- duplicate-key and malformed-registry rejection;
+- status capability states;
+- doctor and permissions outcomes and exit codes;
+- read-only behavior (the file tree is unchanged after each command);
+- no subprocess, write or network use in the diagnostics services.
+
+`node --test tests/cli-session.test.mjs` checks INT-09D2 with synthetic journals
+and bounded child processes:
+
+- session states and commands;
+- recover and reconcile refusals;
+- cooperative, ignoring and child-process cancellation;
+- SIGKILL escalation and second-signal forcing;
+- deadlines and the backstop;
+- prompts interrupted by a signal;
+- release of listeners and timers;
+- real SIGINT/SIGTERM through the entry point.

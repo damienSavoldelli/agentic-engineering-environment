@@ -224,6 +224,52 @@ Guide: docs/guides/daily-workflow.md (relative to this kit).
 '''
 
 
+# INT-09D0: canonical forms are dispatched by the registry-driven Node CLI (cli/aee.mjs).
+# Only canonical-only first tokens (registry domains/commands without a legacy meaning) and a
+# root -V/--version are routed; every legacy form, including its errors, stays on this facade.
+LEGACY_TOKENS = {'install', 'update', 'validate', 'status', 'config', 'version', 'uninstall', 'rollback',
+                 'doctor', 'claude-quota', 'help', *ROUTES}
+CANONICAL_GLOBALS = {'-v', '-vv', '-vvv', '--verbose', '-q', '--quiet', '--json', '--no-color',
+                     '--non-interactive', '--debug'}
+
+
+def canonical(argv):
+    i, version = 0, False
+    while i < len(argv):
+        token = argv[i]
+        if token in ('-C', '--directory'):
+            i += 2
+        elif token.startswith('--directory='):
+            i += 1
+        elif token in ('-V', '--version'):
+            version, i = True, i + 1
+        elif token in CANONICAL_GLOBALS:
+            i += 1
+        else:
+            break
+    rest = argv[i:]
+    if not rest:
+        return version and i == len(argv)
+    if rest[0].startswith('-') or rest[0] in LEGACY_TOKENS:
+        return False
+    try:
+        registry = json.loads((ROOT / 'cli/registry.json').read_text())
+        names = set(registry['domains']) | {c['path'][0] for c in registry['commands']}
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return rest[0] in names
+
+
+def dispatch_canonical(argv):
+    node = shutil.which('node')
+    if not node:
+        print('aee: unavailable: Node.js 22+ on PATH is required for canonical commands; legacy forms are unaffected',
+              file=sys.stderr)
+        sys.exit(5)
+    # Same process-replacement contract as the legacy routes: no shell, cwd change or environment mutation.
+    os.execv(node, [node, str(ROOT / 'cli/aee.mjs'), *argv])
+
+
 def route(argv):
     if argv and argv[0] == 'help':
         if len(argv) == 1:
@@ -307,6 +353,8 @@ def quota_menu(service, paths, node, script, args):
 
 
 def main():
+    if canonical(sys.argv[1:]):
+        dispatch_canonical(sys.argv[1:])
     if route(sys.argv[1:]):
         return
     parser = argparse.ArgumentParser(description=__doc__, epilog=WORKFLOW,

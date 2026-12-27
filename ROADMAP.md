@@ -216,7 +216,7 @@ not authorized.
 | A — CLI architecture & command standards | INT-08 | Contract approved: grammar, inventory, options, exit codes, JSON envelope, mapping, deprecation (this package) |
 | B — Technical architecture & runtime strategy | INT-08 | ADR 0005 accepted or amended by the owner; unresolved decisions assigned |
 | C — Daily adoption & project integration | A, B; D0 for canonical wiring | See contract below |
-| D — Reliability, observability & diagnostics | A, B (D0 first) | See contract below |
+| D — Reliability, observability & diagnostics | A, B (D0 first) | See contract below; D0 foundation implemented ([cli/](cli/README.md)) |
 | E — Packaging & release engineering | C, D; ADR 0005 decision 3 (runtime option 3) | Canonical Node entry passes the legacy black-box suites; reproducible archive, checksums, SBOM and provenance produced in CI; signed prerelease built without publication; publication only after owner authorization |
 | F — Distribution & cross-platform support | E | Linux and Windows qualified on recorded versions; channels selected in the distribution strategy pass install/upgrade/rollback/uninstall checks; standalone artifacts only where justified |
 | G — Agentic performance & quota optimization | D (telemetry/output), INT-07 open items | Comparable measurements per the benchmark protocol before any optimization or quota-saving claim; model/effort never auto-selected |
@@ -252,6 +252,46 @@ before the dependent implementation:
 | `workflow run --timeout` vs plan `timeoutMs` (earlier expiry wins; `deadline` additive journal reason; signal during deadline shutdown); orchestrator change owned by D, reviewed by C | Before D deadline work |
 | `enable effect` (not `prepare`) requires `--experimental`; `harness hook`/`agent profile` in the new-commands mapping row; §6.1 section placement | D0 |
 | TypeScript evaluation owned by D (adoption, if justified, in E); stage B/E acceptance wording for owner decisions; retention wording "default five, configurable" | Next roadmap edit |
+
+D0 disposition (implemented, see [contract §8](docs/cli-contract.md#8-int-09d0-implementation-clarifications)).
+
+Resolved in D0:
+
+- gate class per mutating action;
+- the legacy option inventory, with the usage strings declared normative;
+- the consent target rule and the `--claude-dir` alias;
+- no authorization through the v1.0 CLI;
+- the canonical-only abbreviation ban;
+- exit codes for §6.1 refusal (3) and conflict (4), and for the `workflow run`
+  deadline (3, `interrupted`/`deadline`);
+- `enable effect` requires `--experimental`;
+- the new-commands mapping row and the integration-row wording.
+
+Still open:
+
+- the remaining "next roadmap edit" editorial items;
+- the INT-09C registration and rollback reservations;
+- the INT-09D deadline-precedence reservation.
+
+INT-09D1 (security, integrity and diagnostics): resolves the D0 follow-ups for
+JSON and sensitive-key redaction and for duplicate registry keys. It also adds
+read-only `status`, `doctor` and `permissions` diagnostics. Handler interruption
+enforcement remains INT-09D signal/deadline work.
+
+INT-09D2 (session lifecycle and execution reliability):
+
+- `session status|wait|recover|reconcile`;
+- deterministic SIGINT/SIGTERM and deadline supervision, with confirmed versus
+  unresolved termination;
+- the workflow deadline and cancellation contract for INT-09C.
+
+Still open: the journal reason `deadline` in the pinned orchestrator (C/D
+arbitration) and `session list`.
+
+INT-09C.1–C.5 (application services, fixture-qualified) and C.6A (integration
+baseline with D0–D2): services in `core/services/`; command wiring is C.6B–E.
+Open owner decisions: canonical forms for snapshot rollback, recovery, pins,
+retention and prune, and the prune precondition (cli-contract §9).
 
 ### INT-09C contract — Daily adoption & project integration
 

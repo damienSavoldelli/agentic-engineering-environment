@@ -141,7 +141,9 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   (failure evidence) or recovery records. They are never pruned and are not counted.
   `planPrune` keeps the newest `keep` unprotected committed snapshots. `applyPrune`
   re-verifies under the lock and refuses while a transaction is interrupted. Pruning is
-  explicit; the CLI adapter runs it after a recorded apply.
+  explicit. [U] The "only after a recorded apply" precondition is not enforced by
+  `applyPrune`; its enforcement layer is an owner decision (cli-contract §9), and prune
+  stays unwired until then.
 - **Integrations**: `prepare paseo|effect|both|none` sets the pinned dependency selection.
   `enable|disable` covers `effect` (enable needs `experimental`), `paseo` (enable refused,
   fail-closed; disable allowed), `rtk` and `context-mode` (the contract's integration
@@ -270,12 +272,15 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   `session recover|reconcile` (`inspectSession` states). `resumeWorkflow` adds no session
   recovery and never passes `recoverAbandoned` unless the user explicitly requests it.
   Shutdown must let the runner journal `run-stop` and closure before exit.
-- **D2 update (candidate `20c587d`, publication pending) — C.6 wiring requirements**:
+- **D2 (D2-R1 accepted as `abce196`, integrated in main) — C.6 wiring requirements**:
   forward `context.signal` to `runWorkflow` (→ `runMission`); select the deadline with
   D2's `resolveDeadline` (earliest applicable, never extending an existing one); child
   processes are spawned inside the runner's native adapters, so registering them through
-  `context.track` (with `group: true` only as D2's pending process-group decision allows)
-  needs an adapter-level hook, not a service change. Never replay interrupted execution
+  `context.track` needs an adapter-level hook, not a service change, and only within
+  qualified ownership boundaries. **Restriction (D2-R1, accepted):** C never activates
+  `track(child, {group: true})`; the residual process-group ownership race is unresolved,
+  and no local workaround or duplicate termination mechanism is allowed. An orphan-group
+  warning is not evidence of successful cleanup. Never replay interrupted execution
   with unresolved state: `resumeWorkflow` already refuses while executions of the plan are
   unreconciled. Map cancellation as *requested* (`cancellation.requested`), *confirmed*
   (`effectiveInterruption` with no outstanding plan execution, session not
@@ -300,3 +305,42 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 Tests: `node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs tests/recovery-integration-services.test.mjs tests/quota-budget-services.test.mjs tests/workflow-mission-services.test.mjs`
 (isolated temporary fixtures built with the rc.1 lifecycle; `tests/temp-root.mjs`
 provides the validated cleanup).
+
+## Command-to-service mapping (C.6)
+
+All rows are `planned` in the registry until wired. *Gate* is the registry class.
+
+| Canonical command | Service (`core/services/…`) | Gate | Gap / note |
+| --- | --- | --- | --- |
+| `project status`, `project validate` | `project.discoverProject`, `installation.inspectInstallation` | read | — |
+| `project init` | `project.planProjectRegistration`, `project-apply.registerProject` | confirmation | `--config`/`--migrate-from` stay rc.1 options |
+| `project update` | rc.1 `update` (`planConfigChange` validates config changes) | confirmation | no generic `config set` apply service yet |
+| `project rollback` | `integration.planProjectRollback` / `applyProjectRollback` | confirmation | whole-sidecar rc.1 rollback |
+| `project remove` | rc.1 `uninstall` | confirmation | no C service |
+| `harness install\|update\|rollback\|remove\|status\|validate` | rc.1 global lifecycle | consent | no C service (global sidecar) |
+| `harness list` | `harness.HARNESS_CAPABILITIES` / `listHarnesses` | read | capabilities and limitations per harness |
+| `harness hook list\|show`, `agent profile list\|show` | `harness.listHarnesses` | read | `--scope global`/`--root`: unsupported (documented contract is project scope) |
+| `harness hook register\|remove`, `agent profile register\|remove` | `harness.planHarnessChange` / `applyHarnessChange` | consent | `--replace-existing` → `replace` with observed fingerprint; `--adopt` → `adopt`; Codex refused |
+| `rules list\|show\|validate\|audit\|diff` | `rules.listRules`, `showRule`, `validateRules`, `auditRules`, `diffRules` | read | `showRule` returns content: redaction applies |
+| `rules backup`, `rules propose` | `rules.backupRules`, `proposeRuleSection` | none | project scope only |
+| `rules restore` | `rules.planRuleRestore` / `applyRuleRestore` | confirmation | global scope unsupported |
+| `config show\|get\|validate\|diff` | `project.resolveConfiguration`, `installation.inspectInstallation` | read | `diff` between scopes not implemented |
+| `config set` | `project.planConfigChange` | confirmation | apply step missing (single-key rollback outstanding) |
+| `integration list\|status` | `integration.listIntegrations` | read | — |
+| `integration prepare\|enable\|disable` | `integration.planIntegrationChange` / `applyIntegrationChange` | confirmation (`enable paseo`: refused) | `--experimental` → `experimental` |
+| `quota read` | `quota.readClaudeQuota`, `quota.readCodexQuota` | read (Codex: provider contact) | explicit `--root`/Codex binary |
+| `quota record` | `quota.validateManualObservation` | read | — |
+| `quota status` | `quota.quotaStatus` | read | — |
+| `quota statusline status\|preview\|enable\|disable\|decline` | existing Python `claude_quota` | read / consent | legacy implementation reused |
+| `quota statusline configure` | Python `claude-quota --interactive` (option A) | consent, TTY only | not implemented; consent mechanism [U] (cli-contract §9) |
+| `budget show\|validate\|check` | `budget.showBudget`, `validateBudget`, `checkBudget` | read | `admissionMode` for enforcement view |
+| `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | — |
+| `workflow validate\|show` | `workflow.validateWorkflow`, `showWorkflow` | read | `prepareWorkflow` has no registry entry |
+| `workflow run` | `workflow.runWorkflow` (`engine: 'programmatic'`) | none, provider | rerun = `resumeWorkflow` semantics; D2 signal/deadline wiring |
+| `mission status` | `mission.missionStatus` | read | — |
+| `mission begin\|admit\|freeze\|gate\|close` | `mission.missionBegin`, `missionAdmit`, `missionFreeze`, `missionGate`, `missionClose` | none | admit refusal → exit 3 |
+| `mission override` | `mission.missionOverride` | authorization | always exit 3 through the CLI |
+| `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | protocol entry point; registered argv unchanged, not wrapped |
+| `quota statusline-hook`, `quota capture` (hidden) | existing `scripts/quota-snapshot.mjs claude-capture` | none | protocol entry points reusing the legacy capture |
+| *(no registry entry)* | `recovery.listSnapshots`, `planRollback`/`applyRollback`, `planRecovery`/`applyRecovery`, `setPin`, `setRetention`, `planPrune`/`applyPrune` | [U] | command forms and prune precondition need owner arbitration (cli-contract §9) |
+| *(no registry entry)* | `project-apply.adoptRegistrations` | — | reachable as `register --adopt` |

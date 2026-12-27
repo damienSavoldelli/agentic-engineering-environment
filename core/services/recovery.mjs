@@ -394,7 +394,8 @@ export function planPrune({ directory }) {
 }
 
 /**
- * Prunes the planned snapshots. Runs only after a recorded apply: refused while a lock
+ * Prunes the planned snapshots. The "only after a recorded apply" precondition is NOT
+ * enforced here (owner decision pending, cli-contract §9); it is refused while a lock
  * is held or a transaction is interrupted. Plan and journals are re-verified under the lock.
  * @param {{ directory: string, expected: string, confirmed?: boolean }} input
  */

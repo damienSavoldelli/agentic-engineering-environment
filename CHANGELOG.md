@@ -6,6 +6,34 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.1–C.5: [application services](core/services/README.md) for
+  project, configuration, harness registration, rules, transactions and recovery,
+  integrations, quota, budget, agents, workflows and missions. Fixture-qualified;
+  not yet wired to canonical commands (each still reports `unavailable`).
+
+- INT-09D2:
+  - canonical `session status|wait|recover|reconcile` over the existing runner
+    journal;
+  - supervised execution: bounded cancellation, termination of tracked children
+    confirmed by exit, a second signal forces termination, exactly one result,
+    130/143/3;
+  - earliest-wins deadline resolution;
+  - explicit `unresolved` termination that blocks retry until reconciled.
+
+- INT-09D1: consistent output redaction (structured envelope plus text patterns
+  on every stdout and stderr path), duplicate-key rejection for the CLI registry,
+  and read-only canonical `status`, `doctor` and
+  `permissions show|check|diff|explain` [diagnostics](services/README.md).
+  Nothing is written, spawned or sent over the network.
+
+- INT-09D0: [CLI foundation](cli/README.md). A JSON command registry with strict
+  validation, a registry-driven parser and dispatcher, contextual help, the
+  `aee.cli/v1` envelope, exit-code mapping and gate classification for every
+  mutation. Canonical-only domains and a root `-V`/`--version` are routed from
+  `python3 aee` to `node cli/aee.mjs`. Only `help` and `version` are implemented;
+  every other canonical command reports `unavailable` (exit 5). Legacy forms,
+  their outputs and their exit codes are unchanged.
+
 - INT-09A/B (documentation only): target [CLI contract](docs/cli-contract.md),
   accepted [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md),
   [distribution strategy](docs/distribution-strategy.md) and INT-09 roadmap with
