@@ -97,7 +97,7 @@ Not yet implemented (INT-09D work):
 
 ## Output redaction (INT-09D1)
 
-Covered output paths. Every byte the CLI writes passes through redaction:
+Covered output paths. Everything `runCli` and the entry point's early failures write passes through redaction:
 
 - the JSON envelope, redacted structurally, including nested `error.details`,
   `warnings` and `next`;
@@ -115,24 +115,38 @@ Two layers apply:
    - `api key`, `private key`, `secret key`, `access key`, `client secret`;
    - `session id/key`, `dsn`, `connection string`.
 
-   A primitive value under such a key is masked. An object under such a key is
-   still traversed, so status objects such as `authorization: {status}` stay
-   visible. Measurement keys are not masked: `inputTokens`, `maxTokens`,
-   `tokenCount`.
+   The list also includes:
+   - adjacent pairs such as `authHeader`, `privateKeyPem`, `refreshTokens` and
+     `apiKeys`;
+   - `<word>_KEY`, `*_PASS` and `*_PAT` environment-style names. Plain names such
+     as `sortKey` and `primaryKey` are excluded.
+
+   Under such a key, every string or number leaf is masked at any depth. Only
+   explicit status fields stay visible (`status`, `state`, `present`,
+   `configured`, `available`, `reason`, `source`, `kind`, `version`, `scope`,
+   `updatedAt`, `expiresAt`), so `authorization: {status: "missing"}` is still
+   readable. Measurement keys are never secret-bearing: `inputTokens`,
+   `maxToken`, `tokenCount`.
 2. **Text.** Applied to every string:
    - PEM private key blocks;
    - `Bearer|Basic|Token|Digest <value>`;
    - URL userinfo passwords;
-   - labelled assignments (`key=value`, `key: value`, `"key": "value"`, which
-     need a separator, so prose such as "invalid session token format" is kept);
+   - labelled assignments (`key=value`, `key: value`, `"key": "value"`, with
+     escaped quotes handled). A separator is required, so prose such as
+     "invalid session token format" is kept;
+   - `--token VALUE` style flags;
+   - secret URL query parameters (`?key=`, `&token=`, …);
    - well-known token shapes (`sk-…`, `ghp_…`, `github_pat_…`, `xox?-…`,
-     `glpat-…`, `AKIA…`, `AIza…`);
+     `glpat-…`, `npm_…`, `AKIA…`, `AIza…`);
    - JWTs.
 
 Limitations:
 
 - This is pattern-based defense in depth, not universal secret detection.
 - An unlabeled secret with no known shape in free text is not recognized.
+  Examples: `mysql -pVALUE`, or an `authorization: VALUE` header with no scheme.
+- Uncaught errors that Node itself prints before the CLI starts are not
+  redacted.
 - A value labelled with a secret-bearing word (for example `token: missing`) is
   masked even when it is harmless.
 - Services remain responsible for never returning secrets.

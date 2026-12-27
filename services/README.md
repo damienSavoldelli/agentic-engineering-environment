@@ -23,10 +23,16 @@ these files:
 Reading rules:
 
 - Files are bounded to 1 MiB.
-- Symbolic links are reported, never followed.
+- Files are opened with `O_NOFOLLOW`: a symbolic link as the final path
+  component is reported, never followed.
+- Type and size are checked on the opened descriptor.
+- Parent directories resolve normally.
 - Settings are reduced to a safe projection: permission mode and rules, hook
   counts, AEE ownership, the sandbox flag and the `statusLine` ownership.
 - `env`, MCP servers, hook commands and unrecognized values are never output.
+- Permission rule strings (`allow`/`ask`/`deny`) are output as configured,
+  text-redacted and truncated to 300 characters, because they are the diagnostic
+  itself.
 - Codex keys are read by a top-level line scan, not by a TOML parser.
 
 [index.mjs](diagnostics/index.mjs) builds `status`, `doctor` and the read-only

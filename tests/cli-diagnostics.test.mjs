@@ -64,6 +64,24 @@ test('D1.1 secrets cannot leak through JSON, human, stderr, verbose or debug out
   assert.equal(redactText('jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36P'), 'jwt [redacted]');
 });
 
+test('D1.1 correction: nested secret subtrees, key variants and text bypasses', () => {
+  const v = 'plainSynthValue';
+  const masked = redact({ token: { value: v }, credentials: { github: v, nested: [{ deep: v }], status: 'present' }, refreshTokens: [v], apiKeys: [v],
+    authHeader: v, privateKeyPem: v, OPENAI_KEY: v, GITHUB_PAT: v, DB_PASS: v, authorization: { status: 'missing', value: v },
+    maxToken: 4096, inputTokens: 1, sortKey: 'ok', bypass: 'ok' });
+  assert.ok(!JSON.stringify(masked).includes(v), JSON.stringify(masked));
+  assert.deepEqual([masked.credentials.status, masked.authorization.status, masked.maxToken, masked.inputTokens, masked.sortKey, masked.bypass], ['present', 'missing', 4096, 1, 'ok', 'ok']);
+  for (const [input, expected] of [
+    ['export DB_PASS=hunter2', 'export DB_PASS=[redacted]'],
+    ['GET /x?key=abc123&q=1', 'GET /x?key=[redacted]&q=1'],
+    ['tool --token SYNTHVAL --verbose', 'tool --token [redacted] --verbose'],
+    ['secret: "abc\\"def" tail', 'secret: [redacted] tail'],
+    ['token=[redacted]realsecret', 'token=[redacted]'],
+    ['npm_abcdefghijklmnopqrstuvwxyz0123456789', '[redacted]'],
+    ['defaultMode bypassPermissions', 'defaultMode bypassPermissions'],
+  ]) assert.equal(redactText(input), expected, input);
+});
+
 test('D1.2 registry rejects duplicate keys, malformed input and ambiguous definitions', () => {
   assert.deepEqual(duplicateKeys('{"a":1,"b":{"x":1,"x":2},"c":[{"k":1},{"k":1,"k":3}],"s":"q\\"{,","a":2}'), ['$.b.x', '$.c[1].k', '$.a']);
   assert.deepEqual(duplicateKeys(readFileSync(path.join(ROOT, 'cli/registry.json'), 'utf8')), []);
@@ -231,6 +249,24 @@ test('D1.3 permissions show/check/diff/explain are read-only and never expose se
     assert.equal((await run(['-C', w.project, 'permissions', 'show', '--harness', 'codex', '--root', path.join(w.base, 'link')], w)).code, 3);
     assert.equal((await run(['permissions', 'propose'], w)).code, 5); // mutation stays unavailable
     assert.deepEqual(tree(w.base).filter(p => !p.includes(`${path.sep}link:`)), before);
+  } finally {
+    rmSync(w.base, { recursive: true, force: true });
+  }
+});
+
+test('D1.3 correction: unrecognized modes, unset sandbox and symlinked settings', async () => {
+  const w = world({ risky: false });
+  try {
+    writeFileSync(path.join(w.home, '.claude', 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'yolo' } }));
+    writeFileSync(path.join(w.home, '.codex', 'config.toml'), 'approval_policy = "never"\n');
+    const data = oneJson((await run(['--json', '-C', w.project, 'permissions', 'check'], w)).stdout).data;
+    const byId = Object.fromEntries(data.checks.map(c => [c.id, c]));
+    assert.equal(byId['claude.bypass'].status, 'unknown');
+    assert.equal(byId['codex.approval'].status, 'unknown');
+    rmSync(path.join(w.project, '.claude', 'settings.local.json'));
+    symlinkSync(path.join(w.home, '.claude', 'settings.json'), path.join(w.project, '.claude', 'settings.local.json'));
+    const show = oneJson((await run(['--json', '-C', w.project, 'permissions', 'show', '--harness', 'claude-code'], w)).stdout).data;
+    assert.equal(show.harnesses['claude-code'].scopes.find(s => s.scope === 'local').state, 'symlink');
   } finally {
     rmSync(w.base, { recursive: true, force: true });
   }

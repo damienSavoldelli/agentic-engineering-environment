@@ -3,7 +3,7 @@
 // Reads a fixed, bounded set of files once; never writes, prompts, spawns processes or contacts a network.
 // Secret-bearing configuration (e.g. settings `env`, MCP credentials) is never projected.
 import { constants } from 'node:fs';
-import { access, lstat, readFile } from 'node:fs/promises';
+import { access, lstat, open } from 'node:fs/promises';
 import path from 'node:path';
 
 /** Optional dependency pins; mirrors scripts/aee.py PINS (drift-tested). */
@@ -20,18 +20,33 @@ export const MANAGED_SETTINGS = Object.freeze(['/Library/Application Support/Cla
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** @returns {Promise<{state: 'absent'|'present'|'symlink'|'unreadable'|'too-large'|'not-file', text?: string}>} */
+/**
+ * Open with O_NOFOLLOW (a symbolic link as the final component is refused, not followed) and check type
+ * and size on the opened descriptor, so a file swapped after the check cannot bypass them. Parent
+ * directories are resolved normally (e.g. a symlinked dotfiles directory).
+ * @returns {Promise<{state: 'absent'|'present'|'symlink'|'unreadable'|'too-large'|'not-file', text?: string}>}
+ */
 async function readBounded(file) {
-  const info = await lstat(file).catch(e => (e.code === 'ENOENT' || e.code === 'ENOTDIR' ? null : e));
-  if (info === null) return { state: 'absent' };
-  if (info instanceof Error) return { state: 'unreadable' };
-  if (info.isSymbolicLink()) return { state: 'symlink' };
-  if (!info.isFile()) return { state: 'not-file' };
-  if (info.size > MAX_FILE) return { state: 'too-large' };
+  let handle;
   try {
-    return { state: 'present', text: await readFile(file, 'utf8') };
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return { state: 'absent' };
+    if (e.code === 'ELOOP' || e.code === 'EMLINK') return { state: 'symlink' };
+    return { state: 'unreadable' };
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return { state: 'not-file' };
+    if (info.size > MAX_FILE) return { state: 'too-large' };
+    const buffer = Buffer.alloc(MAX_FILE + 1);
+    const { bytesRead } = await handle.read(buffer, 0, MAX_FILE + 1, 0);
+    if (bytesRead > MAX_FILE) return { state: 'too-large' };
+    return { state: 'present', text: buffer.subarray(0, bytesRead).toString('utf8') };
   } catch {
     return { state: 'unreadable' };
+  } finally {
+    await handle.close().catch(() => {});
   }
 }
 

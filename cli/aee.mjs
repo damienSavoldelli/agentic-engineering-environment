@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { RegistryError, loadRegistry } from './registry.mjs';
 import { HANDLERS } from './handlers.mjs';
 import { runCli } from './run.mjs';
-import { EXIT, envelope, fail } from './result.mjs';
+import { EXIT, envelope, fail, redactText } from './result.mjs';
 
 const write = stream => text => { stream.write(text); };
 const argv = process.argv.slice(2);
@@ -24,7 +24,7 @@ async function confirm(question) {
 function earlyFailure(code, message, exitCode) {
   const end = argv.indexOf('--');
   if ((end === -1 ? argv : argv.slice(0, end)).includes('--json')) process.stdout.write(JSON.stringify(envelope(null, fail(code, message))) + '\n');
-  process.stderr.write(`aee: ${code}: ${message}\n`);
+  process.stderr.write(redactText(`aee: ${code}: ${message}\n`));
   process.exitCode = exitCode;
 }
 
@@ -35,8 +35,8 @@ if (!Number.isInteger(major) || major < 22) {
   try {
     registry = loadRegistry({ handlers: HANDLERS });
   } catch (error) {
-    if (!(error instanceof RegistryError)) throw error;
-    earlyFailure('conflict', error.message, EXIT.conflict);
+    if (error instanceof RegistryError) earlyFailure('conflict', error.message, EXIT.conflict);
+    else earlyFailure('failed', `cannot load the CLI: ${error?.message ?? error}`, EXIT.failed);
   }
   if (registry) {
     const controller = new AbortController();

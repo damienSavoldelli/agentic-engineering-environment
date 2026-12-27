@@ -88,12 +88,13 @@ export function permissionChecks(ev, meta, harnesses = ['codex', 'claude-code'])
   if (harnesses.includes('claude-code')) {
     const scopes = readable(ev.claude.scopes);
     if (!scopes.length) checks.push(check('claude.configuration', 'unknown', 'No readable Claude Code settings; harness defaults are not evaluated'));
-    for (const bad of ev.claude.scopes.filter(s => ['invalid', 'unreadable', 'symlink', 'too-large', 'not-file'].includes(s.state))) {
-      checks.push(check(`claude.settings.${bad.scope}`, 'fail', `${bad.scope} settings ${bad.state}: ${bad.path}`, 'Repair or remove the file manually; AEE never rewrites it'));
+    for (const [i, bad] of ev.claude.scopes.filter(s => ['invalid', 'unreadable', 'symlink', 'too-large', 'not-file'].includes(s.state)).entries()) {
+      checks.push(check(`claude.settings.${bad.scope}${ev.claude.scopes.filter(s => s.scope === bad.scope).length > 1 ? `.${i}` : ''}`, 'fail', `${bad.scope} settings ${bad.state}: ${bad.path}`, 'Repair or remove the file manually; AEE never rewrites it'));
     }
     const all = list => scopes.flatMap(s => s.settings[list].map(rule => ({ rule, scope: s.scope })));
     const mode = scopes.find(s => s.settings.defaultMode !== null);
     if (mode?.settings.defaultMode === 'bypassPermissions') checks.push(check('claude.bypass', 'fail', `defaultMode bypassPermissions (${mode.scope})`, 'Use default or acceptEdits; approvals are a mandatory control'));
+    else if (mode?.settings.defaultMode === 'unrecognized') checks.push(check('claude.bypass', 'unknown', `defaultMode unrecognized (${mode.scope})`, 'Check the value against the harness documentation'));
     else if (scopes.length) checks.push(check('claude.bypass', 'pass', `defaultMode ${mode?.settings.defaultMode ?? 'unset (harness default)'}`));
     const allow = all('allow');
     const broad = allow.filter(r => /^Bash(\((\*|:\*)?\))?$/.test(r.rule));
@@ -114,7 +115,8 @@ export function permissionChecks(ev, meta, harnesses = ['codex', 'claude-code'])
     else {
       if (c.sandboxMode === 'danger-full-access') checks.push(check('codex.sandbox', 'fail', 'sandbox_mode danger-full-access', 'Use workspace-write or read-only'));
       else checks.push(check('codex.sandbox', c.sandboxMode === null || c.sandboxMode === 'unrecognized' ? 'unknown' : 'pass', `sandbox_mode ${c.sandboxMode ?? 'unset (harness default)'}`));
-      if (c.approvalPolicy === 'never' && c.sandboxMode !== 'read-only') checks.push(check('codex.approval', 'warn', 'approval_policy never with a writable sandbox', 'Prefer on-request'));
+      if (c.approvalPolicy === 'never' && ['workspace-write', 'danger-full-access'].includes(c.sandboxMode)) checks.push(check('codex.approval', 'warn', `approval_policy never with sandbox_mode ${c.sandboxMode}`, 'Prefer on-request'));
+      else if (c.approvalPolicy === 'never' && c.sandboxMode !== 'read-only') checks.push(check('codex.approval', 'unknown', `approval_policy never; sandbox_mode ${c.sandboxMode ?? 'unset'} (harness default not evaluated)`, 'Set sandbox_mode explicitly'));
       else checks.push(check('codex.approval', c.approvalPolicy === null || c.approvalPolicy === 'unrecognized' ? 'unknown' : 'pass', `approval_policy ${c.approvalPolicy ?? 'unset (harness default)'}`));
     }
   }

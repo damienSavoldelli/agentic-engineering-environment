@@ -93,16 +93,23 @@ export function normalizeResult(result) {
 
 // ---------------------------------------------------------------------------------------------
 // Redaction (defense in depth; services must still never return secrets).
-// Guarantees: every string written by the CLI (stdout result, JSON envelope including nested error
-// details, warnings, next, stderr diagnostics, verbose/debug output) passes through redactText; values
-// under secret-bearing keys are masked whatever their shape. Limitations: pattern-based, not universal
-// secret detection; an unlabeled secret with no known shape in free text is not recognized.
+// Guarantees: every string written by the CLI entry and runCli (stdout result, JSON envelope including nested
+// error details, warnings, next, stderr diagnostics, verbose/debug output) passes through redaction; every
+// string or number leaf under a secret-bearing key is masked whatever its nesting, except explicit status
+// fields. Limitations: pattern-based, not universal secret detection (see cli/README.md).
 
-// Secret-bearing key words, matched against the last word(s) of a key split on case, `_`, `-`, `.`.
-// `inputTokens`, `maxTokens`, `tokenCount`, `authorizationStatus` are not secret-bearing.
-const SECRET_LAST = new Set(['token', 'secret', 'password', 'passwd', 'passphrase', 'pwd', 'credential', 'credentials',
-  'cookie', 'authorization', 'auth', 'bearer', 'signature', 'apikey', 'privatekey', 'secretkey', 'accesskey', 'clientsecret',
-  'sessionkey', 'sessionid', 'dsn', 'connectionstring']);
+// Secret-bearing key terms. A key is split on case, `_`, `-`, `.`; any adjacent pair or the last word matches.
+const SECRET_WORDS = new Set(['token', 'secret', 'password', 'passwd', 'passphrase', 'pwd', 'pass', 'pat', 'credential', 'credentials',
+  'cookie', 'cookies', 'authorization', 'auth', 'bearer', 'signature', 'dsn', 'pem']);
+const SECRET_PAIRS = new Set(['apikey', 'apikeys', 'privatekey', 'privatekeys', 'secretkey', 'accesskey', 'signingkey', 'encryptionkey', 'sshkey',
+  'clientsecret', 'sessionkey', 'sessionid', 'connectionstring', 'authheader', 'authorizationheader', 'accesstokens', 'refreshtokens', 'idtokens',
+  'authtokens', 'sessiontokens', 'bearertokens', 'apitokens']);
+// Count/measurement qualifiers: `maxToken`, `inputTokens`, `tokenCount` are not secrets.
+const MEASURE = new Set(['max', 'min', 'input', 'output', 'total', 'count', 'counts', 'limit', 'used', 'remaining', 'cached', 'prompt', 'completion', 'reasoning', 'usage']);
+// Non-secret `<word>Key` names.
+const PLAIN_KEY = new Set(['sort', 'primary', 'foreign', 'cache', 'partition', 'map', 'lookup', 'hash', 'group', 'idempotency', 'dedupe', 'registry', 'object', 'row', 'public']);
+// Status fields that stay visible under a secret-bearing ancestor.
+const STATUS_FIELDS = new Set(['status', 'state', 'present', 'configured', 'available', 'reason', 'source', 'kind', 'version', 'scope', 'updatedat', 'expiresat']);
 
 function keyWords(key) {
   return String(key).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -111,25 +118,32 @@ function keyWords(key) {
 /** True when a key name labels a secret-bearing value. */
 export function sensitiveKey(key) {
   const w = keyWords(key);
-  if (!w.length) return false;
+  if (!w.length || w.some(x => MEASURE.has(x))) return false;
+  for (let i = 0; i + 1 < w.length; i++) if (SECRET_PAIRS.has(w[i] + w[i + 1])) return true;
   const last = w[w.length - 1];
-  const pair = w.length > 1 ? w[w.length - 2] + last : '';
-  return SECRET_LAST.has(last) || SECRET_LAST.has(pair) || (last === 'key' && ['api', 'private', 'secret', 'access', 'signing', 'encryption'].includes(w[w.length - 2] ?? ''));
+  if (SECRET_WORDS.has(last)) return true;
+  if ((last === 'key' || last === 'keys') && w.length > 1 && !PLAIN_KEY.has(w[w.length - 2])) return true;
+  return false;
 }
 
-const KEY_NAME = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|passphrase|pwd|credentials?|cookie|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|client[-_]?secret|signature|dsn)`;
+const KEY_NAME = String.raw`(?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|passphrase|pwd|credentials?|cookie|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|client[-_]?secret|signature|dsn)|[A-Za-z0-9.]*[_-](?:pass|pat|key)|pass|pat)`;
+const VALUE = String.raw`(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:Bearer|Basic|Token)\s+)?[^\s,;"'}]+)`;
+const ALREADY = String.raw`(?!(?:(?:Bearer|Basic|Token|Digest)\s+)?\[redacted\](?:[\s,;"'}\]&]|$))`;
 const TEXT_RULES = [
   // PEM private key blocks.
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted private key]'],
   // HTTP authorization schemes.
-  [/\b(Bearer|Basic|Token|Digest)\s+[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
-  // URL userinfo passwords: scheme://user:pass@host
+  [/\b(Bearer|Basic|Token|Digest)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
+  // URL userinfo passwords and secret query parameters.
   [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s@/]+@/gi, '$1:[redacted]@'],
+  [/([?&](?:key|api[-_]?key|token|access[-_]?token|sig|signature|password|secret)=)[^&#\s]+/gi, '$1[redacted]'],
   // Labelled assignments: key=value, key: value, "key": "value" (separator required; prose untouched).
   // `authorization` labels are covered by the scheme rule above (prose like "authorization: required" stays).
-  [new RegExp(String.raw`(["']?\b${KEY_NAME}["']?\s*[:=]\s*)(?!(?:(?:Bearer|Basic|Token|Digest)\s+)?\[redacted)(?:"[^"]*"|'[^']*'|(?:(?:Bearer|Basic|Token)\s+)?[^\s,;"'}\]]+)`, 'gi'), '$1[redacted]'],
+  [new RegExp(String.raw`(["']?\b${KEY_NAME}["']?\s*[:=]\s*)${ALREADY}${VALUE}`, 'gi'), '$1[redacted]'],
+  // Command-line flags: --token VALUE, --api-key VALUE, --password VALUE.
+  [new RegExp(String.raw`(\s--${KEY_NAME}\s+)${ALREADY}(?!-)${VALUE}`, 'gi'), '$1[redacted]'],
   // Well-known credential shapes.
-  [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
+  [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
   // JSON Web Tokens.
   [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[redacted]'],
 ];
@@ -141,20 +155,25 @@ export function redactText(text) {
   return out;
 }
 
-/** Recursively redact a structured value: secret-bearing keys are masked, every string is text-redacted. */
+// Under a secret-bearing ancestor: every string/number leaf is masked except explicit status fields.
+function maskSecret(value, depth) {
+  if (depth > 32) return '[truncated]';
+  if (value === null || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) return value.map(v => maskSecret(v, depth + 1));
+  if (isObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactText(k),
+      STATUS_FIELDS.has(k.toLowerCase()) && !isObject(v) && !Array.isArray(v) ? redact(v, depth + 1) : maskSecret(v, depth + 1)]));
+  }
+  return '[redacted]';
+}
+
+/** Recursively redact a structured value: secret-bearing subtrees are masked, every other string is text-redacted. */
 export function redact(value, depth = 0) {
   if (depth > 32) return '[truncated]';
   if (typeof value === 'string') return redactText(value);
   if (Array.isArray(value)) return value.map(v => redact(v, depth + 1));
   if (isObject(value)) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => {
-      if (sensitiveKey(k) && v !== null && typeof v !== 'boolean') {
-        if (typeof v !== 'object') return [k, '[redacted]'];
-        // Status objects stay visible; their own leaves are still checked.
-        return [k, Array.isArray(v) ? v.map(() => '[redacted]') : redact(v, depth + 1)];
-      }
-      return [redactText(k), redact(v, depth + 1)];
-    }));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactText(k), sensitiveKey(k) ? maskSecret(v, depth + 1) : redact(v, depth + 1)]));
   }
   return value;
 }
