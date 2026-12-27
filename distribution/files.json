@@ -181,6 +181,7 @@
   "tests/session-lifecycle.test.mjs",
   "tests/telemetry-claude.test.cjs",
   "tests/telemetry-coverage.test.cjs",
+  "tests/telemetry-declare.test.cjs",
   "tests/telemetry-measure.test.cjs",
   "tests/telemetry-multiday.test.cjs"
 ]
