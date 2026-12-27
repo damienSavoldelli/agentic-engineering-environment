@@ -52,6 +52,21 @@ class AffectedChecks(unittest.TestCase):
         deleted = {(self.root / "docs/removed.md").resolve()}
         self.assertEqual(self.check.inbound([linking, other], deleted), [linking])
 
+    def test_inbound_links_to_directories_removed_with_their_contents(self):
+        direct = self.write("direct.md", "[removed](docs/direct/)\n")
+        ancestor = self.write("ancestor.md", "[removed](docs/nested/)\n")
+        nested = self.write("nested.md", "[removed](docs/nested/deep/)\n")
+        self.write("docs/keep.md", "Surviving directory\n")
+        other = self.write("other.md", "[surviving](docs/) [unrelated](elsewhere/) [prefix](docs/nested-other/)\n")
+        deleted = {self.root / "docs/direct/file.md", self.root / "docs/nested/deep/file.md"}
+        files = [direct, ancestor, nested, other]
+        selected = self.check.inbound(files, deleted)
+        self.assertEqual(selected, [direct, ancestor, nested])
+        errors, links, _ = self.check.artifact_errors(selected, set(files))
+        self.assertEqual(links, 3)
+        self.assertEqual(len(errors), 3)
+        self.assertTrue(all("Broken/escaping/unpackaged local link:" in error for error in errors))
+
 
 if __name__ == "__main__":
     unittest.main()
