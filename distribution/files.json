@@ -210,6 +210,7 @@
   "tests/evidence-provenance.test.mjs",
   "tests/execution-contract.test.mjs",
   "tests/execution-deadline.test.mjs",
+  "tests/execution-evidence.test.mjs",
   "tests/fixtures/claude-quota-store.json",
   "tests/int08-integration.test.mjs",
   "tests/integration.test.mjs",

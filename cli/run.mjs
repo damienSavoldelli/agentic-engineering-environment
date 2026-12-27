@@ -238,9 +238,9 @@ export async function runCli(argv, deps) {
       reportExecution: evidence => {
         const v = validateExecutionEvidence(evidence);
         if (!v) return false;
-        // Never upgrade from an unresolved/unobserved report to confirmed without fully confirmed counts.
+        // Never upgrade an unresolved/unobserved report to confirmed or not-applicable without fully confirmed counts.
         const weaker = ['unresolved', 'unobserved'].includes(reported?.descendants.state);
-        if (weaker && v.descendants.state === 'confirmed' && !v.descendants.runnerManaged) v.descendants = { ...v.descendants, state: reported.descendants.state };
+        if (weaker && ['confirmed', 'not-applicable'].includes(v.descendants.state) && !v.descendants.runnerManaged) v.descendants = { ...v.descendants, state: reported.descendants.state };
         reported = { ...v, afterStop: Boolean(stop) };
         return true;
       },
@@ -276,9 +276,11 @@ export async function runCli(argv, deps) {
     const groupEvidence = cov.tracked > 0 && cov.groups === cov.tracked && cov.groupsGone === cov.tracked
       ? { state: 'confirmed', boundary: 'tracked process groups', reason: 'every tracked group observed empty', runnerManaged: null, source: 'supervisor' } : null;
     // A handler still pending at shutdown cannot confirm through a report made before the stop request.
-    const usable = reported && !(handlerSettled === null && !reported.afterStop && ['confirmed', 'not-applicable'].includes(reported.descendants.state))
+    let usable = reported && !(handlerSettled === null && !reported.afterStop && ['confirmed', 'not-applicable'].includes(reported.descendants.state))
       ? reported.descendants
       : reported ? { ...reported.descendants, state: 'unobserved', reason: 'report predates the stop and the handler did not settle' } : null;
+    // "not-applicable" is incoherent while a direct child was tracked: a relevant execution boundary exists.
+    if (usable?.state === 'not-applicable' && childResult.tracked > 0) usable = { ...usable, state: 'unobserved', reason: 'a direct child was tracked; descendant termination not observed' };
     const descendants = usable ?? groupEvidence ?? { state: childResult.tracked ? 'unobserved' : 'not-applicable', boundary: null, reason: childResult.tracked ? 'no descendant evidence reported' : null, runnerManaged: null, source: 'dispatcher' };
     const termination = inProcess !== 'unresolved' && childResult.unresolved === 0 && ['confirmed', 'not-applicable'].includes(descendants.state) ? 'confirmed' : 'unresolved';
     const reconcileRequired = termination !== 'confirmed' || reported?.reconcile?.required === true;

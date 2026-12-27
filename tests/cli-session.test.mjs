@@ -55,7 +55,7 @@ function childHandler(ignoreTerm, pids) {
     pids.push(child.pid);
     c.track(child);
     // Reported after the stop request: a pending handler cannot confirm through a pre-stop report.
-    c.signal.addEventListener('abort', () => c.reportExecution({ descendants: { state: 'not-applicable', boundary: 'synthetic leaf child', reason: 'spawns no descendants' } }));
+    c.signal.addEventListener('abort', () => c.reportExecution({ descendants: { state: 'confirmed', boundary: 'synthetic leaf child', reason: 'spawns no descendants' } }));
   }) };
 }
 

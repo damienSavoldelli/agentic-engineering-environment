@@ -267,3 +267,7 @@ processes:
 
 `node --test tests/execution-deadline.test.mjs` checks the INT-09D2.1 deadline
 journal mapping through `orchestrate`, with in-process adapters only.
+
+`node --test tests/execution-evidence.test.mjs` checks the INT-09D2.1-R1 descendant
+evidence rules in memory: no upgrade to `not-applicable`, coherence with a
+tracked child, and preserved legitimate cases.

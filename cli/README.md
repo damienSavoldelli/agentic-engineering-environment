@@ -270,6 +270,9 @@ How descendant evidence is gathered:
 - The call is synchronous and validated: unknown or malformed fields are
   dropped, and a state is never upgraded. A `confirmed` claim with unresolved
   runner-managed descendants becomes `unresolved`.
+- An `unresolved` or `unobserved` report is never upgraded to `confirmed` or
+  `not-applicable` without fully confirmed counts.
+- `not-applicable` while a direct child was tracked becomes `unobserved`.
 - The last valid report is read at shutdown without waiting.
 - A direct-child exit never implies descendant termination: with tracked
   children and no report, `descendants.state` is `unobserved` and termination is
