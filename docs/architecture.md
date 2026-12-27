@@ -71,3 +71,8 @@ KIT-01C distribution: `scripts/aee.py` copies the explicit `distribution/files.j
 inventory into a private project-local `.aee/kit/`. Declarative configuration and
 hash manifests govern its lifecycle; no native settings are registered or modified.
 The kit remains separate from harness execution and optional methodology resources.
+
+INT-09A/B target CLI and runtime direction: [CLI contract](cli-contract.md),
+[ADR 0005](adr/0005-cli-and-runtime-architecture.md) (accepted) and
+[distribution strategy](distribution-strategy.md). The facade above remains the
+implemented interface.

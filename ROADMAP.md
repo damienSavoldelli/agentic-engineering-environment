@@ -22,6 +22,7 @@
 | INT-08A–D | Integrated through PR #23; candidate `b9d211e` Validator and Reviewer pass reported by owner, historical A reservation retained; [provenance](qualification/int08-integration.md#reported-final-integration-gates) |
 | INT-08E | CLI facade, installed resource portability, quota/recovery workflow and operational documentation; [bounded qualification](qualification/int08e.md) |
 | INT-08F | Codex and Claude Code live qualifications consolidated with closure measurement and duplicate-comparison corrections; owner-reported results, reservations and deferred findings in [record](qualification/int08f.md) |
+| INT-09A/B | Closed at design scope: approved [CLI contract](docs/cli-contract.md), accepted [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md), [distribution strategy](docs/distribution-strategy.md); no implementation; [stages C–H](#int-09-cli-product-and-v10-preparation) |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
 | Candidates | Mistral Vibe, OpenCode and alternative methodologies; no implementation commitment |
@@ -199,6 +200,115 @@ current readiness record states its separate owner-authorized measurement scope.
 outstanding security and operational prerequisites remain applicable. See the
 [INT-06B.5 reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) and
 [existing OPT evidence](qualification/opt-telemetry.md).
+
+## INT-09: CLI product and v1.0 preparation
+
+INT-09A/B delivers the design package only: [CLI contract](docs/cli-contract.md),
+[ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md) (accepted) and
+[distribution strategy](docs/distribution-strategy.md). No runtime change,
+dependency, publication or global configuration change is included. INT-08
+evidence is reused; Paseo stays disabled and fail-closed, Effect experimental,
+RTK and Context Mode optional. The adopting project's B2.4 remains NO-GO; B2.5 is
+not authorized.
+
+| Stage | Depends on | Acceptance criteria |
+| --- | --- | --- |
+| A — CLI architecture & command standards | INT-08 | Contract approved: grammar, inventory, options, exit codes, JSON envelope, mapping, deprecation (this package) |
+| B — Technical architecture & runtime strategy | INT-08 | ADR 0005 accepted or amended by the owner; unresolved decisions assigned |
+| C — Daily adoption & project integration | A, B; D0 for canonical wiring | See contract below |
+| D — Reliability, observability & diagnostics | A, B (D0 first) | See contract below |
+| E — Packaging & release engineering | C, D; ADR 0005 decision 3 (runtime option 3) | Canonical Node entry passes the legacy black-box suites; reproducible archive, checksums, SBOM and provenance produced in CI; signed prerelease built without publication; publication only after owner authorization |
+| F — Distribution & cross-platform support | E | Linux and Windows qualified on recorded versions; channels selected in the distribution strategy pass install/upgrade/rollback/uninstall checks; standalone artifacts only where justified |
+| G — Agentic performance & quota optimization | D (telemetry/output), INT-07 open items | Comparable measurements per the benchmark protocol before any optimization or quota-saving claim; model/effort never auto-selected |
+| H — SDK, MCP & extensibility | C, D services; E for publication | SDK and MCP adapters call the same application services as the CLI with identical results and authorization boundaries; typed declarations generated; extension points versioned |
+
+**D0 — shared contracts (first D deliverable, merged before C canonical wiring):**
+JSON command registry with a minimal schema (domain, action, arguments, options,
+conflicts, gate class, stability, aliases, exit codes, examples) and loader;
+dispatcher skeleton routing canonical forms to services; result → exit-code and
+envelope mapping; service result shape `{ok, data, warnings, next, error}`. The
+option table, exit codes, gate classes and envelope `aee.cli/v1` come from the
+[CLI contract](docs/cli-contract.md). Later changes need review by both workstreams.
+
+**January 4 objective:** progressive daily adoption on owner projects through the
+reviewed source distribution and existing legacy commands, plus any C increments
+merged by then. It does not require E or F.
+
+### INT-09A/B acceptance reservations
+
+Final Validator and Reviewer on candidate `ec539b5`: pass with non-blocking
+reservations. Resolve each in the stage named, through a reviewed contract update,
+before the dependent implementation:
+
+| Reservation | Resolve in / before |
+| --- | --- |
+| Gate class per mutating action and complete legacy option list (or existing usage strings declared normative) in the registry | D0 |
+| Consent target rule: explicit harness and scope, plus `--root` for writes outside the project; `quota statusline` `--claude-dir` as `--root` alias; legacy default-directory consent kept only through 1.x | D0, before C registration |
+| No authorization gate is satisfiable through the v1.0 CLI (including TTY prompts); refuse with exit 3 and an owner `next` | D0 |
+| Prefix-abbreviation ban applies to canonical forms only; legacy argparse parsing kept until removal | D0 |
+| Exit code per §6.1 refusal cause; exit-3 row and envelope (`interrupted`, reason `deadline`) for the `workflow run` deadline | D0 |
+| Hook/profile registration: refuse name/matcher collisions with foreign entries unless `--replace-existing`; per-entry drift in structured native files; `aee-unrecorded` classification and explicit `register --adopt` for prior manual registrations | Before C registration |
+| Snapshot retention mechanics: configuration key, prune after recorded apply only, automatic pinning rules, consent-gated unpin, `rollback --to ID` and snapshot listing | Before C rollback work |
+| `workflow run --timeout` vs plan `timeoutMs` (earlier expiry wins; `deadline` additive journal reason; signal during deadline shutdown); orchestrator change owned by D, reviewed by C | Before D deadline work |
+| `enable effect` (not `prepare`) requires `--experimental`; `harness hook`/`agent profile` in the new-commands mapping row; §6.1 section placement | D0 |
+| TypeScript evaluation owned by D (adoption, if justified, in E); stage B/E acceptance wording for owner decisions; retention wording "default five, configurable" | Next roadmap edit |
+
+### INT-09C contract — Daily adoption & project integration
+
+- Owns: registry entries (including help text, examples, legacy aliases) and
+  service functions for `project`, `harness`, `config`, `rules`, `integration`,
+  `agent`, `quota`, `budget`, `workflow` and the canonical `mission` forms; the
+  explicit-path parameters `-C` needs in the runner and mission helpers; daily
+  workflow and French guide updates.
+- Delivers: canonical forms per the [mapping](docs/cli-contract.md#5-mapping-from-implemented-commands)
+  with every legacy form unchanged in output and exit code; `rules` read-only
+  actions, `audit`, `backup`/`restore` and `propose` (no automatic rewriting);
+  `integration prepare` writes pins only and `integration enable paseo` is
+  refused fail-closed; `harness install` never installs an external harness;
+  `harness hook` and `agent profile` list/show/register/remove per
+  [contract §6.1](docs/cli-contract.md#61-native-hook-and-agent-profile-registration-t),
+  opt-in; rollback retention of five configurable snapshots with pinned recovery evidence.
+- Must not: change model/effort/permissions defaults, alter global configuration
+  outside an explicit `--root`, or let `--yes`/non-interactive mode bypass
+  authorization or mandatory controls.
+- Acceptance: existing Python lifecycle and CLI suites pass unchanged; service-level
+  tests (parallel with D) then, after D0, tests for each canonical/legacy pair, dry-run plan equality, symlink and drift
+  refusals, rules restore drift refusal, hook/profile register/remove (dry-run,
+  consent, AEE-owned-only removal, precedence and drift refusal), snapshot
+  pruning that preserves pinned evidence, and no-write guarantees of read-only verbs;
+  isolated project and harness-root checks on macOS; independent Validator and
+  Reviewer on the same frozen candidate.
+
+### INT-09D contract — Reliability, observability & diagnostics
+
+- Owns: D0; registry-driven dispatcher, global options, help, suggestions,
+  completion and generated docs; output layer (streams,
+  `--json` envelope, NDJSON events, color, verbosity, `--debug`, redaction);
+  exit-code mapping; signal/interruption handling and `--timeout`; `aee status`,
+  `aee doctor`, `harness doctor` aggregation; `permissions`, `evidence`,
+  `telemetry`, `session` (including `--timeout` with `--timeout-ms` alias);
+  `workflow run --timeout` deadline handling; reference-doc drift check;
+  evaluation of `typescript` as a dev-only checking dependency; startup-time measurement of entry points.
+- Delivers: the stream, exit-code and signal rules of the
+  [contract](docs/cli-contract.md#4-output-exit-codes-and-interaction) for
+  canonical forms; doctor checks with `pass/warn/fail/unknown` and one `next`;
+  version-skew and interrupted-write detection; completion for Bash, Zsh, Fish and
+  PowerShell from the registry.
+- Must not: invoke an LLM or generate provider activity in help, version,
+  completion, parsing or diagnostics; let verbosity change model, effort or
+  behavior; infer telemetry bindings or effective rules; change legacy outputs.
+- Acceptance: tests for each exit code, stdout purity under `--json` (single
+  envelope on success, failure and usage error), conflict rules, SIGINT/SIGTERM
+  on wait and run paths (journal preserved, 130/143), timeout semantics including
+  the `workflow run` total deadline (exit 3, `deadline` journal reason, no retry),
+  completion scripts generated deterministically and in sync, no network or
+  provider process spawned by deterministic commands; independent gates as for C.
+
+**Parallelism:** D0 is small and merges first. D owns the registry loader,
+dispatcher, generation and output/exit modules; C contributes only registry entries
+and services for its domains. C services and their tests proceed in parallel with
+D0; C canonical wiring and pair tests follow D0; the rest of C and D run in parallel. Each
+workstream uses its own worktree, branch and candidate.
 
 ## Shared Runtime & Framework Integration
 
