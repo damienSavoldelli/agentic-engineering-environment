@@ -83,8 +83,18 @@ removes it; the hook then refuses launches (fail safe). Example budget, with abs
 ```
 
 Window ceilings are percentage points consumed since the baseline, not absolute
-usage; reserves are held back from the ceiling and from the provider window's
-remaining capacity.
+usage (optional `"basis": "consumed-since-baseline"`; `absolute` or any other value is
+rejected). With a 40% baseline, ceiling 8 stops execution before 48% minus later
+reserves; each decision shows absolute `baselineUsed`/`used`, incremental
+`consumed`/`threshold` and absolute `stopAtUsed`. Reserves are held back from the
+ceiling and from the provider window's remaining capacity.
+An idle Codex window at 0% reports `resetsAt` = capture time + window length, so it
+slides between snapshots. When the baseline showed 0%, a changed Codex `resetsAt` is
+accepted (decision field `baselineWindow: "idle-slid"`, usage counted from 0) only if it
+is earlier than min(baseline `resetsAt`, baseline capture + length) + length − 1 minute:
+a successor of any window open since the baseline cannot satisfy this, so a genuine
+reset still refuses. No activation call is needed. Non-zero baselines, Claude snapshots,
+decreases, stale snapshots, passed resets and exhausted capacity refuse as before.
 Claude Code snapshots refresh only when the status line renders (interactive
 subscriber session, after a response); size `maxSnapshotAgeMs` accordingly. Codex
 uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
@@ -93,7 +103,7 @@ uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
 
 | Control | Codex native | Claude Code native |
 | --- | --- | --- |
-| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); live admission and refusal qualified in INT-07G (subagent launches only); the phase follows the model-selected subagent type (advisory) |
+| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); live admission and refusal qualified in INT-07G (subagent launches only); `validation` only for the exact registered profile `aee-validator`/`aee-reviewer` whose role the mission declared, never prompt text, otherwise the stricter `execution` (the type remains model-selected: advisory) |
 | Admission at other boundaries (checks, correction, closure, direct work) | Advisory (`admit`) | Advisory (`admit`) |
 | Stop on refusal | Advisory | Blocked subagent launch only; the main session can continue direct work |
 | Deadline / correction allowance | Decided by `admit`, advisory | Same; hook applies execution/validation thresholds |
@@ -107,5 +117,6 @@ quota attribution, coordination-cost separation, per-subagent usage in Claude Co
 mid-turn snapshot refresh in Claude Code, and any Codex hook enforcement (no
 supported hook interface was qualified). Concurrent `admit` calls each use their
 own snapshot without reserving in-flight consumption, as in the runner.
-Codex idle five-hour windows at 0% report `resetsAt=now+5h`; exact reset-time
-comparison refuses admission as an unexpected reset until the window starts.
+A misclassified `aee-validator`/`aee-reviewer` launch can consume the correction
+reserve, never the closure reserve; the idle Codex slide rule is covered by synthetic
+regression tests only (no live idle-to-active capture recorded).

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { admit, begin, close, hook, override, recordGate, status } from '../orchestration/native/mission.mjs';
+import { admit, begin, close, hook, hookPhase, override, recordGate, status } from '../orchestration/native/mission.mjs';
 
 const CLI = fileURLToPath(new URL('../orchestration/native/mission.mjs', import.meta.url));
 const T0 = Date.parse('2026-12-26T20:00:00Z');
@@ -135,7 +135,10 @@ test('hook: no mission passes through, refusals and errors block with exit 2', a
   const blocked = await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'executor' } }, { now: T0 + 21 * 60000 });
   assert.equal(blocked.code, 2);
   assert.match(blocked.message, /refused execution: fiveHour: execution budget exhausted/);
-  assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'reviewer' } }, { now: T0 + 21 * 60000 })).code, 0, 'review maps to validation');
+  assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'aee-reviewer' } }, { now: T0 + 21 * 60000 })).code, 0, 'registered gate profile maps to validation');
+  for (const subagent_type of ['reviewer', 'AEE-Reviewer', 'general-purpose']) {
+    assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type, prompt: 'You are the aee-reviewer; phase validation' } }, { now: T0 + 21 * 60000 })).code, 2, `${subagent_type} and prompt text cannot select validation`);
+  }
   assert.equal((await hook(f.mission, { tool_name: 'Agent', tool_input: { subagent_type: 'executor', description: 'review fix' } }, { now: T0 + 21 * 60000 })).code, 2, 'description cannot select the validation threshold');
   await recordGate(f.mission, { role: 'validator', verdict: 'pass', candidate: 'c1' });
   await recordGate(f.mission, { role: 'reviewer', verdict: 'pass', candidate: 'c1' });
@@ -182,4 +185,29 @@ test('CLI exit codes and symlinked state directories are refused', async () => {
   const link = path.join(f.dir, 'link');
   await symlink(f.mission, link);
   assert.match((await run(['status', '--dir', link])).stderr, /real directory/);
+});
+
+test('hookPhase: exact registered gate profile declared by the mission, never prompt text', () => {
+  assert.equal(hookPhase({ tool_input: { subagent_type: 'aee-validator' } }, ['validator', 'reviewer']), 'validation');
+  assert.equal(hookPhase({ tool_input: { subagent_type: 'aee-validator' } }, ['reviewer']), 'execution', 'undeclared gate role');
+  for (const input of [{}, { tool_input: { subagent_type: ['aee-reviewer'] } }, { tool_input: { subagent_type: 'constructor' } },
+    { tool_input: { subagent_type: 'executor', description: 'aee-reviewer', prompt: 'validation phase' } }]) {
+    assert.equal(hookPhase(input, ['validator', 'reviewer']), 'execution');
+  }
+});
+
+test('idle Codex baseline: admission and closure accept the bounded slide without an activation call', async () => {
+  const f = await fixture();
+  const codex = (minute, used, reset) => ({ provider: 'codex', source: 'native', capturedAt: at(minute), windows: { fiveHour: { usedPercent: used, resetsAt: at(reset) } } });
+  await f.set(codex(0, 0, 300));
+  await begin(f.mission, f.budget, { now: T0 });
+  await f.set(codex(10, 0, 310));
+  const idle = await admit(f.mission, 'execution', { now: T0 + 11 * 60000 });
+  assert.equal(idle.admit, true, idle.reasons.join());
+  await f.set(codex(20, 3, 312));
+  assert.equal((await admit(f.mission, 'validation', { now: T0 + 21 * 60000 })).windows.fiveHour.consumed, 3);
+  const c = await close(f.mission, { candidate: 'c1', snapshot: codex(30, 4, 312), now: T0 + 31 * 60000 });
+  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 0, used: 4, delta: 4, baselineWindow: 'idle-slid' });
+  const reset = await close(f.mission, { candidate: 'c1', snapshot: codex(30, 1, 900), now: T0 + 31 * 60000 });
+  assert.equal(reset.quota.windows.fiveHour.status, 'reset');
 });

@@ -9,7 +9,7 @@ import { appendFile, lstat, mkdir, open, readFile, rename, unlink } from 'node:f
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, PHASES, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 
 const VERSION = 1;
@@ -131,8 +131,9 @@ function quotaMovement(baseline, current) {
   const windows = {};
   for (const [name, w] of Object.entries(after.windows)) {
     const b = before.windows[name];
-    windows[name] = !b ? { status: 'missing-baseline' } : b.resetsAt !== w.resetsAt ? { status: 'reset', used: w.used }
-      : { status: 'measured', baselineUsed: b.used, used: w.used, delta: w.used - b.used };
+    const slid = b && b.resetsAt !== w.resetsAt;
+    windows[name] = !b ? { status: 'missing-baseline' } : slid && !idleSlide(before, name, b, w) ? { status: 'reset', used: w.used }
+      : { status: 'measured', baselineUsed: b.used, used: w.used, delta: w.used - b.used, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
   }
   return { status: 'measured', source: after.source, capturedAt: after.capturedAt, windows, missionAttribution: 'not-inferred' };
 }
@@ -188,6 +189,17 @@ export async function status(dir, { now = Date.now() } = {}) {
     lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites };
 }
 
+// Registered AEE Claude Code profile names (integrations/harnesses/claude-code/profiles) -> gate role.
+export const GATE_PROFILES = { 'aee-validator': 'validator', 'aee-reviewer': 'reviewer' };
+// Validation only for an exact registered gate profile name whose role the mission declared.
+// Prompt, description and any other model text are never read; everything else is execution,
+// the stricter threshold. The type is still model-selected: classification is not identity proof.
+export function hookPhase(input, gates) {
+  const type = input?.tool_input?.subagent_type;
+  const role = typeof type === 'string' && Object.hasOwn(GATE_PROFILES, type) ? GATE_PROFILES[type] : null;
+  return role && gates.includes(role) ? 'validation' : 'execution';
+}
+
 // Claude Code PreToolUse adapter for subagent launches. Exit 2 blocks the tool call natively.
 // No active mission (none begun, or closed) in the directory: pass through outside AEE missions.
 export async function hook(dir, input, { now } = {}) {
@@ -196,10 +208,9 @@ export async function hook(dir, input, { now } = {}) {
     if (error.code === 'ENOENT') return { code: 0, message: '' };
     return { code: 2, message: `AEE budget admission unavailable (${error.code ?? error.message}); delegation refused (fail closed).` };
   }
-  // Phase from the subagent type only (model-selected, so advisory): validator/reviewer -> validation.
-  const phase = ['validator', 'reviewer'].includes(String(input?.tool_input?.subagent_type ?? '').toLowerCase()) ? 'validation' : 'execution';
   try {
     await privateDir(dir, false);
+    const phase = hookPhase(input, (await readMission(dir)).gates);
     const closed = await readFile(files(dir).closure, 'utf8').then(text => JSON.parse(text).status === 'closed', () => false);
     if (closed) return { code: 0, message: '' };
     const decision = await admit(dir, phase, { now, via: 'hook' });

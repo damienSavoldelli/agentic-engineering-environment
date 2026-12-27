@@ -161,7 +161,8 @@ Snapshots declare `provider`, `capturedAt` and integer windows (`fiveHour`, `wee
 with `resetsAt`: manual Codex readings supply displayed `remainingPercent`, manual
 Claude and all native readings `usedPercent`; all normalize to used points. The policy has an absolute `deadline`,
 `maxSnapshotAgeMs`, `correction.maxCycles`, per-window `ceiling` and `reserve`
-points, and `timeReserveMs`, each reserving `correction`, `validation` and `closure`.
+points (ceilings count points consumed since the baseline, never absolute provider usage;
+an optional `"basis": "consumed-since-baseline"` states this, any other value is rejected), and `timeReserveMs`, each reserving `correction`, `validation` and `closure`.
 Each phase is admitted only while consumption stays strictly below the ceiling minus
 later reserves, and before the deadline minus later time reserves: execution leaves
 correction, validation and closure capacity; correction leaves validation and closure;
@@ -170,7 +171,8 @@ correction; other missions are execution unless listed in `closure`.
 
 Refusal records a `budget` journal event, stops new dispatch and fails the run
 with reason `budget`; missing, invalid, stale or future snapshots, provider changes,
-resets or decreases, expired deadlines and exhausted corrections all refuse. The
+resets or decreases (except the bounded idle Codex slide described in the
+[native lifecycle](../native/README.md#native-mission-lifecycle)), expired deadlines and exhausted corrections all refuse. The
 first baseline and the policy are journaled per workspace; on resume, even after plan
 edits, a different baseline or changed base policy is rejected. Owner `overrides`
 (`at`, `window`, `ceiling`, nonempty `reason`, optional `reserve`) may only be
@@ -222,7 +224,9 @@ identical reset times, so a manual fallback normally needs a new baseline (new
 workspace) under a policy accepting `manual`. Besides ceilings, every decision refuses when the
 provider reports a reached limit, a window's reset time has passed, or used points
 plus the later phases' reserves reach 100, so validation and closure capacity is
-kept in the provider window itself. Decisions record the source, used and reset.
+kept in the provider window itself. Decisions record the source and, per window, `basis`,
+absolute `baselineUsed` and `used`, incremental `consumed` and `threshold`, absolute
+`stopAtUsed` (`baselineUsed + threshold`, the usage at which the phase is refused) and reset.
 
 ## Deterministic mission closure
 
