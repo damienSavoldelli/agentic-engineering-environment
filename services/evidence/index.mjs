@@ -6,7 +6,7 @@
 // Read-only: bounded reads (O_NOFOLLOW, 1 MiB), fixed directories, no report bodies loaded, no tests/agents launched.
 // Integrity, applicability and historical verdicts are reported separately; unknown stays explicit.
 import { execFile } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -62,8 +62,11 @@ export async function listRecords(root) {
     }
   }
   const mdir = path.join(root, '.aee', 'missions');
-  const missions = (await readdir(mdir, { withFileTypes: true }).catch(() => [])).filter(e => e.isDirectory() && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(e.name)).slice(0, MAX_MISSIONS);
-  for (const e of missions.sort((a, b) => a.name.localeCompare(b.name))) records.push(await missionRecord(root, e.name));
+  const missions = (await readdir(mdir, { withFileTypes: true }).catch(() => [])).filter(e => (e.isDirectory() || e.isSymbolicLink()) && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(e.name)).slice(0, MAX_MISSIONS);
+  for (const e of missions.sort((a, b) => a.name.localeCompare(b.name))) {
+    // Symbolic links are reported, never followed.
+    records.push(e.isSymbolicLink() ? { id: `mission:${e.name}`, type: 'mission', file: `.aee/missions/${e.name}`, state: 'symlink' } : await missionRecord(root, e.name));
+  }
   return records;
 }
 
@@ -111,9 +114,10 @@ export async function show(root, record) {
       relationships: { crossMission: 'not recorded (GOV-03 deferred)' } };
   }
   const report = record.type === 'provenance' ? `qualification/${record.id}.md` : null;
-  const reportFile = report ? await readBounded(path.join(root, report)) : null;
+  const info = report ? await lstat(path.join(root, report)).catch(() => null) : null; // size only; body never read
+  const state = !info ? 'absent' : info.isSymbolicLink() ? 'symlink' : info.isFile() ? 'present' : 'not-file';
   return { ...base, scope: record.scope ?? null, targets: (record.targets ?? []).map(t => t.path),
-    report: report ? { path: report, state: reportFile?.state === 'present' ? 'present' : reportFile?.state ?? 'absent', bytes: reportFile?.text ? Buffer.byteLength(reportFile.text) : null } : null };
+    report: report ? { path: report, state, bytes: state === 'present' ? info.size : null } : null };
 }
 
 // Current content hash of a target (bounded, symlink refused at the final component).
@@ -156,34 +160,53 @@ async function verifyMission(root, record, current) {
   const out = { id: record.id, type: 'mission', mission: record.mission ?? null };
   if (!record.closure) return { ...out, integrity: { closure: 'absent' }, applicability: 'unknown', reason: 'mission not closed; no closed verdict to reuse' };
   const { fingerprint, closedAt, next, ...body } = record.closure.raw;
+  // "established" = the closure is internally consistent with its fingerprint (no keyed signature: not authenticity).
   const integrity = { closure: typeof fingerprint === 'string' && sha256(canonical(body)) === fingerprint ? 'established' : 'mismatch' };
   const finalCandidate = record.closure.candidate;
-  const gates = (record.gates ?? []).map(g => ({ ...g, scope: g.candidate === finalCandidate ? 'final-candidate' : 'superseded-candidate' }));
+  // Authoritative verdicts are the fingerprinted closure gates; journal rows are context and are cross-checked.
+  const attested = Array.isArray(body.gates) ? body.gates.filter(g => isObject(g)).map(g => ({ role: g.role, verdict: g.verdict })) : [];
+  const key = g => `${g.role}:${g.verdict}`;
+  const attestedKeys = new Set(attested.map(key));
+  const gates = (record.gates ?? []).map(g => ({ ...g, scope: g.candidate !== finalCandidate ? 'superseded-candidate' : attestedKeys.has(key(g)) ? 'final-candidate' : 'not-in-closure' }));
+  const disagreement = gates.some(g => g.scope === 'not-in-closure');
+  // The gated commit is the one captured at freeze (binding), never today's resolution of a symbolic name.
   const frozen = [...(record.candidates ?? [])].reverse().find(c => c.candidate === finalCandidate);
+  const bound = frozen?.binding?.kind === 'commit' && /^[0-9a-f]{40,64}$/.test(frozen.binding.commit ?? '') ? frozen.binding.commit : null;
   let binding = { status: 'not-captured' };
   if (frozen?.binding) {
-    binding = await verifyBinding(frozen.binding, root, frozen.exclude, { candidate: frozen.binding.kind === 'commit' ? frozen.binding.commit : undefined, baseline: frozen.baseline })
-      .catch(() => ({ status: 'unverifiable' }));
+    binding = await verifyBinding(frozen.binding, root, frozen.exclude, { candidate: bound ?? undefined, baseline: frozen.baseline }).catch(() => ({ status: 'unverifiable' }));
   }
-  const base = { ...out, integrity: { ...integrity, binding: binding.status }, closure: { status: record.closure.status, candidate: finalCandidate }, gates };
+  let recordedName = null;
+  if (bound && finalCandidate !== bound) {
+    const resolves = await git(root, ['rev-parse', '--verify', '--quiet', `${finalCandidate}^{commit}`]).catch(() => null);
+    recordedName = { name: finalCandidate, resolvesTo: resolves, drift: resolves !== bound };
+  }
+  const base = { ...out, integrity: { ...integrity, binding: binding.status }, closure: { status: record.closure.status, candidate: finalCandidate, commit: bound },
+    verdicts: attested, gates, ...(disagreement ? { gateRecordDisagreement: true } : {}), ...(recordedName ? { recordedName } : {}) };
   if (integrity.closure !== 'established') return { ...base, applicability: 'unknown', reason: 'closure fingerprint mismatch; recorded verdicts cannot be trusted' };
   if (record.closure.status !== 'closed') return { ...base, applicability: 'not-applicable', reason: `mission closed as ${record.closure.status}; its verdicts are historical only` };
+  if (disagreement) return { ...base, applicability: 'unknown', reason: 'gate journal rows for the final candidate are not attested by the closure' };
+  if (!bound || !['commit', 'baseline-changed'].includes(binding.status)) return { ...base, applicability: 'unknown', reason: 'no verifiable commit binding for the gated candidate' };
   let target;
-  let finalCommit;
   try {
     target = await git(root, ['rev-parse', '--verify', '--quiet', `${current ?? 'HEAD'}^{commit}`]);
-    finalCommit = await git(root, ['rev-parse', '--verify', '--quiet', `${finalCandidate}^{commit}`]);
-  } catch { return { ...base, applicability: 'unknown', reason: 'candidate identity cannot be resolved (no Git commit)' }; }
-  if (target === finalCommit) return { ...base, applicability: 'applicable', candidate: target };
+  } catch { return { ...base, applicability: 'unknown', reason: 'current candidate identity cannot be resolved (no Git commit)' }; }
+  // Uncommitted changes are never covered by commit evidence (reported, not hashed).
+  const workingTree = current ? null : await git(root, ['diff-index', '--quiet', 'HEAD', '--']).then(() => 'clean', () => 'uncommitted-changes-not-covered');
+  const extra = { candidate: target, ...(workingTree ? { workingTree } : {}) };
+  if (target === bound) {
+    if (binding.status === 'baseline-changed') return { ...base, ...extra, applicability: 'unknown', reason: 'gated commit matches but its recorded baseline changed' };
+    return { ...base, ...extra, applicability: 'applicable' };
+  }
   let paths;
-  try { paths = (await git(root, ['diff', '--name-only', finalCommit, target])).split('\n').filter(Boolean); }
-  catch { return { ...base, applicability: 'unknown', reason: 'change set cannot be computed', candidate: target }; }
+  try { paths = (await git(root, ['diff', '--name-only', bound, target])).split('\n').filter(Boolean); }
+  catch { return { ...base, ...extra, applicability: 'unknown', reason: 'change set cannot be computed' }; }
   // Same tree under a different commit (e.g. squash merge): content evidence holds, identity differs.
-  if (!paths.length) return { ...base, applicability: 'content-identical', candidate: target, delta: { from: finalCommit, to: target, files: 0, paths: [], truncated: false },
+  if (!paths.length) return { ...base, ...extra, applicability: 'content-identical', delta: { from: bound, to: target, files: 0, paths: [], truncated: false },
     reason: 'identical content under a different candidate identity; mandatory gates still apply to the new candidate' };
-  return { ...base, applicability: 'requalify', candidate: target,
-    delta: { from: finalCommit, to: target, files: paths.length, paths: paths.slice(0, MAX_PATHS), truncated: paths.length > MAX_PATHS },
-    reason: 'verdicts apply only to their candidate; review the delta and renew the mandatory gates on the new candidate' };
+  return { ...base, ...extra, applicability: 'requalify',
+    delta: { from: bound, to: target, files: paths.length, paths: paths.slice(0, MAX_PATHS), truncated: paths.length > MAX_PATHS },
+    reason: 'verdicts apply only to their gated commit; review the delta and renew the mandatory gates on the new candidate' };
 }
 
 /** Verify one record, or all records with a selective requalification summary. */

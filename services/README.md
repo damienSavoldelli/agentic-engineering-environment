@@ -102,9 +102,9 @@ Results:
 
 | Field | Values |
 | --- | --- |
-| Integrity | record present or malformed; target hashes checked; closure fingerprint `established` or `mismatch`; candidate binding (`verifyBinding`) |
+| Integrity | record present or malformed; target hashes checked; closure fingerprint `established` (internally consistent; not a keyed signature, so not proof of authenticity) or `mismatch`; candidate binding (`verifyBinding`) |
 | Applicability of a curated record | depends only on its own targets: `applicable`, `superseded` (a later record continues the `previousSha256` chain), `invalidated`, `missing-target`, `unknown` (unreadable or symlinked target, malformed record) |
-| Applicability of a mission | a verdict applies only to its own candidate: `applicable`, `content-identical` (same tree under a new commit, for example a squash merge), `requalify` (bounded changed-path delta), `not-applicable` (closed as blocked or incomplete: historical only), `unknown` |
+| Applicability of a mission | a verdict applies only to its gated commit (the binding captured at freeze, never today's resolution of a recorded name such as `HEAD`); the fingerprinted closure gates are authoritative (journal rows not attested by the closure → `unknown`); uncommitted changes are reported as not covered: `applicable`, `content-identical` (same tree under a new commit, for example a squash merge), `requalify` (bounded changed-path delta), `not-applicable` (closed as blocked or incomplete: historical only), `unknown` |
 
 Notes:
 

@@ -176,10 +176,13 @@ export function createHandlers(deps = {}) {
     'evidence.verify': {
       run: async (request, context) => {
         const id = request.arguments.record ?? null;
-        if (id !== null && !(await evidenceRecords.findRecord(context.cwd, id)).record) {
-          return fail('unavailable', `evidence record not found or invalid: ${id}`, {}, [{ command: 'aee evidence list', reason: 'List known records' }]);
+        const candidate = request.options.candidate ?? null;
+        if (candidate !== null && !/^[A-Za-z0-9][A-Za-z0-9._/@{}^~-]{0,199}$/.test(candidate)) return fail('usage', '--candidate must be a Git revision (no leading "-", no spaces)');
+        if (id !== null) {
+          const found = await evidenceRecords.findRecord(context.cwd, id);
+          if (found.error) return fail(found.error === 'invalid-id' ? 'usage' : 'unavailable', `evidence record ${found.error === 'invalid-id' ? 'id is invalid' : 'not found'}: ${id}`, {}, [{ command: 'aee evidence list', reason: 'List known records' }]);
         }
-        const data = await evidenceRecords.verify(context.cwd, { id, candidate: request.options.candidate ?? null });
+        const data = await evidenceRecords.verify(context.cwd, { id, candidate });
         // Integrity failures of a requested record are conflicts (exit 4); applicability changes are information.
         const broken = id !== null && data.records.some(r => r.integrity?.closure === 'mismatch' || ['malformed', 'invalid'].includes(r.integrity?.record));
         return broken ? fail('conflict', `evidence integrity not established for ${id}`, {}, [], [], data) : ok(data);

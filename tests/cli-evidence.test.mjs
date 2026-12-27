@@ -49,13 +49,13 @@ function repo() {
 }
 
 // Closed mission record with a fingerprint computed exactly as the native lifecycle does.
-function missionRecord(dir, name, { candidate, status = 'closed', gates }) {
+function missionRecord(dir, name, { candidate, status = 'closed', gates, bindingCommit = candidate, journalOnly = [] }) {
   const m = path.join(dir, '.aee', 'missions', name);
   mkdirSync(m, { recursive: true });
   writeFileSync(path.join(m, 'mission.json'), JSON.stringify({ version: 1, task: name.toUpperCase() }));
   writeFileSync(path.join(m, 'candidates.jsonl'), gates.map(g => g.candidate).filter((c, i, a) => a.indexOf(c) === i)
-    .map(c => JSON.stringify({ type: 'candidate', candidate: c, structural: { status: 'pass' }, circular: [], exclude: [`.aee/missions/${name}`], provenance: { binding: { kind: 'commit', commit: c } } })).join('\n') + '\n');
-  writeFileSync(path.join(m, 'gates.jsonl'), gates.map(g => JSON.stringify({ type: 'gate', ...g })).join('\n') + '\n');
+    .map(c => JSON.stringify({ type: 'candidate', candidate: c, structural: { status: 'pass' }, circular: [], exclude: [`.aee/missions/${name}`], provenance: { binding: { kind: 'commit', commit: c === candidate ? bindingCommit : c } } })).join('\n') + '\n');
+  writeFileSync(path.join(m, 'gates.jsonl'), [...gates, ...journalOnly].map(g => JSON.stringify({ type: 'gate', ...g })).join('\n') + '\n');
   const body = { version: 1, task: name.toUpperCase(), status, reasons: [], candidate, gates: gates.filter(g => g.candidate === candidate).map(({ role, verdict }) => ({ role, verdict })), budget: { correctionsUsed: 1 } };
   writeFileSync(path.join(m, 'closure.json'), JSON.stringify({ ...body, fingerprint: sha(canonical(body)), closedAt: new Date().toISOString(), next: 'stop' }));
   return m;
@@ -148,6 +148,36 @@ test('D3.2/D3.4 mission evidence: fingerprint, candidate identity, historical ve
     assert.equal(oneJson(bad.stdout).data.records[0].integrity.closure, 'mismatch');
     const prov = oneJson((await aee(['--json', 'evidence', 'provenance', 'mission:m2'], dir)).stdout).data;
     assert.equal(prov.chain[0].role, 'original');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('D3 correction: symbolic candidates, attested verdicts, ids, candidate refs and working tree', async () => {
+  const { dir, c1 } = repo();
+  try {
+    // Closure recorded the symbolic name HEAD; the freeze bound commit c1. A later commit must not reuse it.
+    missionRecord(dir, 'sym', { candidate: 'HEAD', bindingCommit: c1, gates: [{ role: 'validator', verdict: 'pass', candidate: 'HEAD' }, { role: 'reviewer', verdict: 'pass', candidate: 'HEAD' }] });
+    let r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:sym'], dir)).stdout).data.records[0];
+    assert.deepEqual([r.applicability, r.closure.commit, r.workingTree], ['applicable', c1, 'clean']); // HEAD still at c1
+    writeFileSync(path.join(dir, 'b.js'), 'export const b = 5;\n');
+    git(dir, 'commit', '-qam', 'c2');
+    r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:sym'], dir)).stdout).data.records[0];
+    assert.deepEqual([r.applicability, r.delta.from, r.recordedName.drift], ['requalify', c1, true]);
+    r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:sym', '--candidate', c1], dir)).stdout).data.records[0];
+    assert.equal(r.applicability, 'applicable'); // the gated commit itself
+    writeFileSync(path.join(dir, 'b.js'), 'dirty\n');
+    r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:sym'], dir)).stdout).data.records[0];
+    assert.equal(r.workingTree, 'uncommitted-changes-not-covered');
+    // A journal row not attested by the fingerprinted closure makes applicability unknown.
+    const c2 = git(dir, 'rev-parse', 'HEAD');
+    missionRecord(dir, 'appended', { candidate: c2, gates: [{ role: 'validator', verdict: 'pass', candidate: c2 }], journalOnly: [{ role: 'reviewer', verdict: 'fail', candidate: c2 }] });
+    r = oneJson((await aee(['--json', 'evidence', 'verify', 'mission:appended', '--candidate', c2], dir)).stdout).data.records[0];
+    assert.deepEqual([r.applicability, r.gateRecordDisagreement, r.verdicts], ['unknown', true, [{ role: 'validator', verdict: 'pass' }]]);
+    // Invalid id → 2; hostile candidate ref → 2; symlinked mission directory reported, not followed.
+    assert.equal((await aee(['--json', 'evidence', 'verify', '../x'], dir)).code, 2);
+    assert.equal((await aee(['--json', 'evidence', 'verify', 'mission:sym', '--candidate', '--output=/tmp/x'], dir)).code, 2);
+    symlinkSync(path.join(dir, '.aee', 'missions', 'sym'), path.join(dir, '.aee', 'missions', 'link'));
+    const list = oneJson((await aee(['--json', 'evidence', 'list'], dir)).stdout).data.records;
+    assert.equal(list.find(x => x.id === 'mission:link').state, 'symlink');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
