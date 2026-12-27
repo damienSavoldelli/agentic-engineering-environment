@@ -27,7 +27,7 @@ const HARNESSES = ['codex', 'claude-code'];
  * @typedef {{ run: (request: Request, context: Context) => Promise<any>|any, render?: (data: any) => string }} Handler
  */
 
-const commandsMeta = registry => registry.commands.map(c => ({ id: c.id, effect: c.effect, provider: c.provider, gate: c.gate, gateRules: c.gateRules }));
+const commandsMeta = registry => registry.commands.map(c => ({ id: c.id, effect: c.effect, provider: c.provider, providerContact: c.providerContact, gate: c.gate, gateRules: c.gateRules }));
 const mark = { pass: 'ok  ', warn: 'warn', fail: 'FAIL', unknown: '??  ' };
 const renderChecks = data => `${data.checks.map(c => `${mark[c.status]} ${c.id} — ${c.summary}${c.next ? `\n       next: ${c.next}` : ''}`).join('\n')}\n${Object.entries(data.summary).map(([k, v]) => `${v} ${k}`).join(', ')}\n`;
 

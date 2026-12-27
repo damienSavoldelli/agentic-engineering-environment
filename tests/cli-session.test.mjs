@@ -33,13 +33,13 @@ function harness(handlers, extraCommands = []) {
 }
 
 // Drive runCli with a controllable signal source; `signals` = [[delayMs, name], ...].
-async function drive(argv, h, { signals = [], graceMs = 100, killMs = 500, exitOnUnresolved = false, tty = false, confirm, cwd = ROOT, signalProcess } = {}) {
+async function drive(argv, h, { signals = [], graceMs = 100, killMs = 500, exitOnUnresolved = false, tty = false, confirm, cwd = ROOT, signalProcess, allowGroupTracking = false } = {}) {
   let stdout = '', stderr = '';
   const listeners = new Set();
   let settledInfo = null;
   const timers = signals.map(([ms, name]) => setTimeout(() => listeners.forEach(l => l(name)), ms));
   const started = Date.now();
-  const code = await runCli(argv, { registry: h.registry, handlers: h.handlers, env: {}, cwd, graceMs, killMs, exitOnUnresolved, signalProcess,
+  const code = await runCli(argv, { registry: h.registry, handlers: h.handlers, env: {}, cwd, graceMs, killMs, exitOnUnresolved, signalProcess, allowGroupTracking,
     onSignal: l => { listeners.add(l); return () => listeners.delete(l); }, onSettled: o => { settledInfo = o; },
     io: { stdout: s => { stdout += s; }, stderr: s => { stderr += s; }, stdinIsTTY: tty, stderrIsTTY: tty, confirm } });
   timers.forEach(clearTimeout);
@@ -54,6 +54,7 @@ function childHandler(ignoreTerm, pids) {
     const child = spawn(process.execPath, ['-e', childScript(ignoreTerm)], { stdio: ['ignore', 'pipe', 'ignore'] });
     pids.push(child.pid);
     c.track(child);
+    c.reportExecution({ descendants: { state: 'not-applicable', boundary: 'synthetic leaf child', reason: 'spawns no descendants' } });
   }) };
 }
 
@@ -74,8 +75,10 @@ test('D2.2 SIGINT/SIGTERM: cooperative cancellation, 130/143, one result, listen
     const env = oneJson(r.stdout);
     assert.equal(env.error.code, 'interrupted');
     assert.deepEqual([env.error.details.reason, env.error.details.signal], ['signal', name]);
-    assert.deepEqual(env.error.details.cancellation, { requested: true, executionStarted: true, acknowledged: true, inProcess: 'stopped',
-      children: { tracked: 0, confirmed: 0, unresolved: 0 }, termination: 'confirmed', retry: 'reconcile recorded side effects before any retry' });
+    const none = { tracked: 0, confirmed: 0, unresolved: 0 };
+    assert.deepEqual(env.error.details.cancellation, { requested: true, executionStarted: true, acknowledged: true, handler: 'threw', inProcess: 'stopped',
+      children: none, directChildren: none, descendants: { state: 'not-applicable', boundary: null, reason: null, runnerManaged: null },
+      termination: 'confirmed', reconciliation: { required: false }, retry: 'reconcile recorded side effects before any retry' });
     assert.equal(r.listeners, 0);
     r.fire('SIGINT'); // late signal after completion: no second result
     assert.equal(r.stdout.trim().split('\n').length, 1);
@@ -142,7 +145,7 @@ test('D2.4 correction: a tracked process group is confirmed only when no member 
     leader.stdout.once('data', d => grand.push(Number(String(d).trim())));
     c.track(leader, { group: true });
   }) };
-  const r = await drive(['--json', 'demo', 'run'], harness({ 'demo.run': handler }), { signals: [[400, 'SIGINT']], graceMs: 300, killMs: 1500, exitOnUnresolved: true });
+  const r = await drive(['--json', 'demo', 'run'], harness({ 'demo.run': handler }), { signals: [[400, 'SIGINT']], graceMs: 300, killMs: 1500, exitOnUnresolved: true, allowGroupTracking: true });
   try {
     const c = oneJson(r.stdout).error.details.cancellation;
     assert.equal(grand.length, 1);
@@ -222,7 +225,7 @@ test('D2-R1 process-group ownership: stale PGIDs are never signalled', async () 
   // 4. Normal completion cleanup through the dispatcher: a released group is reported, never signalled.
   os = fakeOs();
   const handler = { run: (_, c) => { const l = fakeLeader(4005); os.groups.set(4005, { owner: 'ours' }); c.track(l, { group: true }); l.die(); os.groups.set(4005, { owner: 'foreign' }); return ok({ kind: 'k', version: 1 }); } };
-  const r = await drive(['--json', 'demo', 'run'], harness({ 'demo.run': handler }), { signalProcess: os.signalProcess, killMs: 60 });
+  const r = await drive(['--json', 'demo', 'run'], harness({ 'demo.run': handler }), { signalProcess: os.signalProcess, killMs: 60, allowGroupTracking: true });
   const env = oneJson(r.stdout);
   assert.equal(r.code, 0);
   assert.match(env.warnings[0], /not confirmed terminated; ownership could not be established, no signal sent/);

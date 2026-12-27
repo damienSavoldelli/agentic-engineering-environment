@@ -6,6 +6,16 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09D2.1:
+  - structured interruption evidence through `context.reportExecution`
+    (handler, direct children, descendants, reconciliation); a direct-child exit
+    never implies descendant termination;
+  - orchestrator `run.stopReason: deadline` for dispatcher deadlines (owner
+    authorized, provenance record `int09d2-1`);
+  - registry `providerContact` (none, conditional, required), with mission
+    begin, admit and close marked conditional;
+  - process-group tracking refused by the dispatcher.
+
 - INT-09D4.1: quota observation freshness.
   - Receipt is kept apart from value change and measurement: activity record
     schema 3 adds `observedAt`.
