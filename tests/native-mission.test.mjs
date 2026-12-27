@@ -6,8 +6,10 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { admit, begin, close, freeze, hook, hookObservations, hookPhase, override, recordGate, status } from '../orchestration/native/mission.mjs';
 
+const { INTERFACE: MEASUREMENT_INTERFACE } = createRequire(import.meta.url)('../scripts/telemetry-measure.cjs');
 const CLI = fileURLToPath(new URL('../orchestration/native/mission.mjs', import.meta.url));
 const T0 = Date.parse('2026-12-26T20:00:00Z');
 const at = minutes => new Date(T0 + minutes * 60000).toISOString();
@@ -111,12 +113,15 @@ test('closure requires every declared gate on the same frozen candidate and is d
   assert.equal(c.status, 'incomplete');
   assert.deepEqual(c.reasons, ['reviewer: missing', 'verdicts on other candidates ignored: validator']);
   await recordGate(f.mission, { role: 'reviewer', verdict: 'pass', candidate: 'c1' });
-  const measurement = { schema: 'aee.mission-measurement/v1', status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc', private: 'dropped' };
+  const measurement = { interface: MEASUREMENT_INTERFACE, status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc', private: 'dropped' };
   c = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement, now: T0 + 31 * 60000 });
   assert.equal(c.status, 'closed');
   assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 20, used: 27, delta: 7 });
   assert.equal(c.quota.missionAttribution, 'not-inferred');
-  assert.deepEqual(c.measurement, { schema: 'aee.mission-measurement/v1', status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc' });
+  assert.deepEqual(c.measurement, { schema: MEASUREMENT_INTERFACE, status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc' });
+  // F-C01: the identifier comes from the measurement's declared `interface`; an undeclared `schema` field is not trusted.
+  const legacy = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement: { schema: MEASUREMENT_INTERFACE, status: 'measured' }, now: T0 + 31 * 60000 });
+  assert.equal(legacy.measurement.schema, null);
   assert.deepEqual({ admitted: c.budget.admitted, refused: c.budget.refused, enforced: c.budget.enforced, enforcement: c.budget.enforcement },
     { admitted: 1, refused: 0, enforced: false, enforcement: 'advisory' }, 'recorded decisions never claim enforcement');
   const again = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement, now: T0 + 40 * 60000 });

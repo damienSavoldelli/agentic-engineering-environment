@@ -172,3 +172,10 @@ content review. Confidentiality checking is targeted, not exhaustive secret dete
 checks, operational documentation and explicit INT-08F live qualification transfer.
 [Final integration gate provenance](int08-integration.md#reported-final-integration-gates)
 is owner-reported; historical INT-08A missing Validator reservation is preserved.
+
+## INT-08F — Live qualification consolidation
+
+[Scoped record](int08f.md): Codex and Claude Code qualification branches merged,
+F-C01 closure measurement interface and F-C02 measurement duplicate comparison
+corrected with regressions. Live results are owner-reported; historical Q3 and
+remaining reservations preserved; deferred findings recorded.

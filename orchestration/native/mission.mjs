@@ -316,7 +316,7 @@ export async function close(dir, { candidate, snapshot, measurement = null, admi
     if (current === undefined) current = (await acquire(mission.snapshotCommand)).snapshot;
     try { quota = quotaMovement(mission.baseline, current); } catch { quota = { status: 'invalid' }; }
   }
-  const measured = measurement ? { schema: measurement.schema ?? null, status: measurement.status ?? null, gaps: measurement.gaps ?? [],
+  const measured = measurement ? { schema: measurement.interface ?? null, status: measurement.status ?? null, gaps: measurement.gaps ?? [],
     inputFingerprint: measurement.inputFingerprint ?? null } : { status: 'not-supplied' };
   const status = verdicts.some(v => v.verdict === 'blocked') || (lastDecision && !lastDecision.admit) ? 'blocked'
     : verdicts.every(v => v.verdict === 'pass') && decisions.length && accepted && !unbound ? 'closed' : 'incomplete';
