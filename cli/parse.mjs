@@ -53,6 +53,9 @@ function convert(spec, raw, flag) {
       if (!raw) throw usage(`${flag} requires a path`);
       if (spec.absolute && !path.isAbsolute(raw)) throw usage(`${flag} must be an absolute path`);
       return raw;
+    case 'identifier':
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(raw ?? '')) throw usage(`${flag} requires one exact resource identifier`);
+      return raw;
     default:
       if (!raw) throw usage(`${flag} requires a value`);
       return raw;
@@ -215,7 +218,7 @@ function finish(resolved, positionals, raw, globals, passthrough) {
   for (const spec of command.optionSpecs.values()) {
     const present = options[spec.dest ?? spec.name] !== undefined;
     if (present && spec.when && !matches(spec.when, values)) throw usage(`--${spec.name} is not permitted for these arguments`);
-    if (!present && spec.requiredWhen && matches(spec.requiredWhen, values)) throw usage(`--${spec.name} is required for these arguments`);
+    if (!present && (spec.required || (spec.requiredWhen && matches(spec.requiredWhen, values)))) throw usage(`--${spec.name} is required for these arguments`);
   }
   if (passthrough.length && !command.passthrough) throw usage(`aee ${command.path.join(' ')} accepts no arguments after --`);
   if (globals.json && command.interactiveOnly) throw usage(`--json conflicts with the interactive-only aee ${command.path.join(' ')}`);
@@ -223,6 +226,7 @@ function finish(resolved, positionals, raw, globals, passthrough) {
 }
 
 function checkValue(def, v) {
+  if (def.type === 'identifier') convert(def, v, `<${def.name}>`);
   if (def.values && !def.values.includes(v)) throw usage(`<${def.name}> must be one of ${def.values.join(', ')}`, { suggestions: suggest(v, def.values) });
 }
 

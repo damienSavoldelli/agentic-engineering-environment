@@ -31,7 +31,7 @@ const OWNERS = ['D0', 'INT-09C', 'INT-09D'];
 export const PROVIDER_CONTACT = Object.freeze(['none', 'conditional', 'required']);
 /** Effective provider contact class; legacy entries derive it from the boolean `provider`. */
 export const providerContactOf = c => c.providerContact ?? (c.provider ? 'required' : 'none');
-const TYPES = ['boolean', 'string', 'path', 'enum', 'integer', 'duration', 'milliseconds'];
+const TYPES = ['boolean', 'string', 'path', 'enum', 'integer', 'duration', 'milliseconds', 'identifier'];
 // Shared read-only verbs (contract §1): never write, prompt or contact a provider.
 const READ_VERBS = ['list', 'show', 'status', 'validate', 'diff', 'check', 'explain', 'audit'];
 // Contextual options restricted by the contract to named commands (§3.2, D0 reservations).
@@ -138,7 +138,7 @@ export function validateRegistry(raw, opts = {}) {
       if (!a.required) optionalSeen = true;
       if (a.variadic && j !== args.length - 1) fail(`command ${where}: variadic argument must be last`);
       if (a.values !== undefined && (!Array.isArray(a.values) || !a.values.length)) fail(`command ${where}: invalid values for ${a.name}`);
-      if (a.type !== undefined && !['string', 'path'].includes(a.type)) fail(`command ${where}: invalid argument type`);
+      if (a.type !== undefined && !['string', 'path', 'identifier'].includes(a.type)) fail(`command ${where}: invalid argument type`);
     }
 
     // Options
@@ -146,12 +146,13 @@ export function validateRegistry(raw, opts = {}) {
     const names = new Set();
     for (const ref of c.options ?? []) {
       const spec = typeof ref === 'string' ? { ref } : ref;
-      if (!isObject(spec) || keysWithin(spec, ['ref', 'values', 'repeatable', 'aliases', 'when', 'requiredWhen']).length || !Object.hasOwn(raw.options, spec.ref)) {
+      if (!isObject(spec) || keysWithin(spec, ['ref', 'values', 'repeatable', 'aliases', 'when', 'requiredWhen', 'required']).length || !Object.hasOwn(raw.options, spec.ref)) {
         fail(`command ${where}: unsupported option declaration ${JSON.stringify(ref)}`); continue;
       }
       if (optionSpecs.has(spec.ref)) fail(`command ${where}: duplicate option ${spec.ref}`);
       const def = raw.options[spec.ref];
       const merged = { ...def, ...spec, name: spec.ref };
+      if (spec.required !== undefined && typeof spec.required !== 'boolean') fail(`command ${where}: invalid required on ${spec.ref}`);
       if (spec.values && (def.type !== 'enum' || !spec.values.every(v => def.values.includes(v)))) fail(`command ${where}: option ${spec.ref} values must narrow the definition`);
       for (const n of [spec.ref, ...(spec.aliases ?? [])]) {
         if (!TOKEN.test(n) || names.has(n) || Object.hasOwn(GLOBAL_OPTIONS, n)) fail(`command ${where}: option name collision ${n}`);
@@ -242,17 +243,31 @@ function conditionValid(when, args, options, optionSpecs) {
   });
 }
 
-// Consent targets must be explicit: harness, scope (typed or fixed by the action) and root rule.
+// Existing targets default to native ownership. AEE consent instead names one exact resource.
 function checkTarget(target, gate, where, args, optionSpecs, fail) {
   if (target !== undefined) {
-    if (!isObject(target) || keysWithin(target, ['require', 'root', 'rootWhen', 'scope']).length) { fail(`command ${where}: invalid target`); return; }
+    if (!isObject(target) || keysWithin(target, ['require', 'root', 'rootWhen', 'scope', 'ownership', 'resource']).length) { fail(`command ${where}: invalid target`); return; }
+    if (target.ownership !== undefined && !['aee', 'native'].includes(target.ownership)) fail(`command ${where}: invalid resource ownership`);
+    if (target.require !== undefined && (!Array.isArray(target.require) || !target.require.every(r => typeof r === 'string'))) { fail(`command ${where}: invalid target.require`); return; }
     for (const r of target.require ?? []) if (!optionSpecs.has(r)) fail(`command ${where}: target requires undeclared option ${r}`);
     if ((target.root === 'required' || target.rootWhen) && !optionSpecs.has('root')) fail(`command ${where}: root rule requires --root`);
     if (target.root !== undefined && target.root !== 'required') fail(`command ${where}: target.root must be "required"`);
     if (target.rootWhen !== undefined && !conditionValid(target.rootWhen, args, {}, optionSpecs)) fail(`command ${where}: invalid rootWhen`);
-    if (target.scope !== undefined && typeof target.scope !== 'string') fail(`command ${where}: invalid fixed scope`);
+    if (target.scope !== undefined && !['project', 'local', 'global'].includes(target.scope)) fail(`command ${where}: invalid fixed scope`);
+    if (target.resource !== undefined) {
+      const r = target.resource;
+      if (!isObject(r) || keysWithin(r, ['kind', 'argument', 'option']).length || !TOKEN.test(r.kind ?? '') ||
+          (typeof r.argument === 'string') === (typeof r.option === 'string') ||
+          (r.argument !== undefined && !args.some(a => a.name === r.argument && a.required && a.type === 'identifier' && !a.variadic)) ||
+          (r.option !== undefined && optionSpecs.get(r.option)?.type !== 'identifier')) fail(`command ${where}: invalid exact resource selector`);
+    }
   }
   if (gate !== 'consent') return;
+  if (target?.ownership === 'aee') {
+    if (!target.resource || target.scope !== 'project' || (target.require ?? []).includes('harness') || target.root || target.rootWhen)
+      fail(`command ${where}: AEE consent requires an exact project resource, without a harness or external root`);
+    return;
+  }
   const req = target?.require ?? [];
   const harness = req.includes('harness') || args.some(a => a.name === 'harness' && a.required);
   const scope = req.includes('scope') || typeof target?.scope === 'string';

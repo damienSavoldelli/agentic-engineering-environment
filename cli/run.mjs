@@ -102,7 +102,7 @@ export async function validateRoot(root) {
 }
 
 function requireTarget(command, target, values) {
-  if (!target) return;
+  if (!target) return null;
   for (const name of target.require ?? []) {
     if (values[name] === undefined || (Array.isArray(values[name]) && values[name].length !== 1)) {
       throw new CliError('usage', `aee ${command.path.join(' ')} requires an explicit single --${name}`, { gate: 'target', missing: name });
@@ -110,6 +110,14 @@ function requireTarget(command, target, values) {
   }
   const rootNeeded = target.root === 'required' || (target.rootWhen && Object.entries(target.rootWhen).every(([k, allowed]) => allowed.includes(values[k])));
   if (rootNeeded && values.root === undefined) throw new CliError('usage', `aee ${command.path.join(' ')} writes outside the project and requires an explicit --root`, { gate: 'target', missing: 'root' });
+  if (target.scope && values.scope !== undefined && values.scope !== target.scope) throw new CliError('usage', 'scope does not match the resource target');
+  const selector = target.resource;
+  const id = selector ? values[selector.argument ?? selector.option] : undefined;
+  if (selector && (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id))) throw new CliError('usage', 'consent requires one exact resource identifier');
+  return Object.freeze({ ownership: target.ownership ?? 'native', scope: target.scope ?? values.scope,
+    ...(selector ? { resource: Object.freeze({ kind: selector.kind, id }) } : {}),
+    ...(values.harness !== undefined ? { harness: Array.isArray(values.harness) ? values.harness[0] : values.harness } : {}),
+    ...(values.root !== undefined ? { root: values.root } : {}), command: command.path.join('.') });
 }
 
 /**
@@ -129,15 +137,16 @@ export async function enforceGate(command, parsed, io, interactive, signal = und
     throw new CliError('refused', `aee ${id} requires business authorization, which the v1.0 CLI cannot satisfy (not by --yes, a prompt or the environment)`,
       { gate }, [{ command: 'owner decision', reason: 'The owner records the authorization through the reviewed owner-controlled mechanism' }]);
   }
-  requireTarget(command, target, values);
-  if (gate === 'none') return { class: gate, satisfiedBy: null };
-  if (dryRun) return { class: gate, satisfiedBy: 'dry-run' };
-  if (parsed.options.yes === true) return { class: gate, satisfiedBy: 'yes' };
+  const binding = requireTarget(command, target, values);
+  const decision = satisfiedBy => Object.freeze({ class: gate, satisfiedBy, ...(binding ? { target: binding } : {}) });
+  if (gate === 'none') return decision(null);
+  if (dryRun) return decision('dry-run');
+  if (parsed.options.yes === true) return decision('yes');
   // Contract §3.2: consent is satisfied by --yes together with the explicit target, never by a bare prompt.
   if (gate === 'confirmation' && interactive && io.confirm) {
     const accepted = await io.confirm(`Confirm: aee ${id}? Type yes: `, { signal });
     if (signal?.aborted) return { class: gate, satisfiedBy: null, interrupted: true };
-    if (accepted) return { class: gate, satisfiedBy: 'prompt' };
+    if (accepted) return decision('prompt');
     throw new CliError('refused', `aee ${id} was not confirmed; nothing changed`, { gate });
   }
   throw new CliError('refused', `aee ${id} requires ${gate}; rerun with --yes${gate === 'consent' ? ' and the explicit target' : ''} (use --dry-run to see the plan)`,
@@ -242,7 +251,10 @@ export async function runCli(argv, deps) {
       timers.push(setTimeout(() => requestStop({ reason: 'deadline' }), Math.max(0, at - Date.now())));
     }
     if (stop) throw stopError(false);
-    const gate = await enforceGate(command, parsed, io, interactive, controller.signal);
+    const gateDecision = await enforceGate(command, parsed, io, interactive, controller.signal);
+    const resolvedDirectory = await realpath(directory);
+    const gate = gateDecision?.target ? Object.freeze({ ...gateDecision,
+      target: Object.freeze({ ...gateDecision.target, directory: resolvedDirectory }) }) : gateDecision;
     if (stop || gate?.interrupted) throw stopError(false);
     log(2, `resolved ${command.id} in ${directory}${gate ? ` (gate ${gate.class}${gate.satisfiedBy ? ` via ${gate.satisfiedBy}` : ''})` : ''}`);
     const request = Object.freeze({ arguments: Object.freeze({ ...parsed.args }), options: Object.freeze({ ...parsed.options }), passthrough: Object.freeze([...parsed.passthrough]) });
@@ -251,7 +263,7 @@ export async function runCli(argv, deps) {
     let reported = null;
     let groupRefused = false;
     const context = Object.freeze({
-      command: command.id, cwd: await realpath(directory), root, dryRun: parsed.options['dry-run'] === true, gate,
+      command: command.id, cwd: resolvedDirectory, root, dryRun: parsed.options['dry-run'] === true, gate,
       output: Object.freeze({ json: g.json, quiet: g.quiet, verbosity: g.verbose, debug: g.debug, color: !g.json && !g.noColor && Boolean(io.stderrIsTTY) && env.NO_COLOR === undefined, interactive }),
       timeoutMs: parsed.options.timeout ?? null, deadline, signal, log, registry,
       // Register a spawned ChildProcess for bounded termination on cancellation. Process-group mode stays
