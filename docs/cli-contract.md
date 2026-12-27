@@ -431,15 +431,22 @@ and the legacy option inventory. Tests:
   journal reason `deadline` for `workflow run` needs an orchestrator change
   (reserved for C/D arbitration).
 
-## 9. INT-09C reconciliation (C.6A, C.6B)
+## 9. INT-09C reconciliation (C.6A, C.6B, C.6C)
 
 INT-09C.1–C.5 application services are in [`core/services/`](../core/services/README.md)
 and are qualified on fixtures only. INT-09C.6B wires the project, harness, config,
 rules, integration, quota and budget commands through
 [`services/adoption/`](../services/README.md) into the trusted handler table. The
 [command-to-service mapping](../core/services/README.md#command-to-service-mapping-c6)
-lists each INT-09C registry command, its wiring status and the gaps that remain. Agent,
-workflow and mission commands are wired in C.6C.
+lists each INT-09C registry command, its wiring status and the gaps that remain.
+INT-09C.6C wires these commands through
+[`services/orchestration/`](../services/README.md):
+- `agent list|show|validate` and `agent profile list|show|register|remove`;
+- `workflow validate|show`;
+- `mission status|begin|admit|gate|close`;
+- `mission override`, which exits 3 at the `authorization` gate.
+
+`workflow run`, `mission freeze` and `mission hook` stay `planned` for the reasons below.
 
 Owner decisions:
 
@@ -474,9 +481,38 @@ Owner decisions:
 
 Other reconciled rules:
 
-- **Engines.** The `workflow run` handler (C.6C) passes the `programmatic` engine
-  explicitly. Effect is experimental and not reachable through the CLI. Paseo is
-  disabled and fail-closed (`integration enable paseo` is `refused`).
+- **Engines.** The workflow service requires the `programmatic` engine explicitly.
+  Effect is experimental and not reachable through the CLI. Paseo is disabled and
+  fail-closed (`integration enable paseo` is `refused`).
+- **Admission vocabulary.** Six distinct kinds:
+  - *advisory admission*: `budget check` and `mission admit --dry-run`, never recorded;
+  - *recorded native admission*: `mission admit` appends a decision, and a refusal exits
+    3 and is mandatory for its phase;
+  - *enforcement*: `admissionMode` reports `advisory`, `hook-configured` (Claude Code
+    subagent launches only, activation unknown) or `unknown`;
+  - *business authorization*: `mission override`, never satisfiable through the CLI;
+  - *technical consent*: `agent profile` and `harness hook` writes;
+  - *owner confirmation*: AEE-local project writes.
+
+  A failed snapshot acquisition is recorded as a refusal (missing current snapshot), with
+  the acquisition error in the decision row's `observation`, and never as an admission.
+  `mission close --admit` records its closure admission with the same tracked
+  acquisition. A failed acquisition at close reports quota `unavailable`, never
+  `not-requested`.
+- **Restricted until coordinated with INT-09D.**
+  - `workflow run` stays `planned`; the legacy `run PLAN.json` stays available.
+    - The runner terminates its native harness process groups itself and observes only
+      each leader's exit.
+    - On a stop, the D2 dispatcher replaces the handler result, so it cannot disclose
+      unobserved group descendants. An interrupted run could therefore report
+      `termination: confirmed` with nothing to qualify it.
+    - Required D change: a way for the handler to contribute descendant or termination
+      evidence to the interrupt envelope, or a `termination` value for "in-process
+      stopped, runner-managed descendants unobserved".
+  - `mission freeze` stays `planned`; the legacy `mission freeze` stays available.
+    `orchestration/native/mission.mjs` spawns `git` and `check-applicable.py` internally
+    without exposing the children for tracking.
+  - `mission hook` stays the registered native argv entry point.
 - **Trusted in-process inputs.** `adapters`, `activity`, `sdkRoot` and
   `ownerAuthorized` are never populated from CLI input. `confirmed` and `consent` are
   derived only from the dispatcher's gate result.
@@ -494,17 +530,19 @@ Other reconciled rules:
     restriction). This supersedes, for INT-09C, step 3 of the
     [workflow deadline and cancellation contract](../cli/README.md) until a corrected
     termination contract is accepted.
-  - The C.6B services spawn non-detached child processes asynchronously, each with its
+  - The C services spawn non-detached child processes asynchronously, each with its
     existing timeout:
     - the Python lifecycle (`scripts/aee.py` install, update and rollback);
     - the quota snapshot command `quota-snapshot.mjs codex`, which starts the Codex
       app-server;
-    - the legacy `claude-quota` status line service.
+    - the legacy `claude-quota` status line service;
+    - since C.6C, the owner's budget snapshot command for `mission begin|admit|close`
+      (acquired by the C service, then passed to the native helper, which spawns nothing
+      for it) and for the workflow runner budget.
 
-    The handlers register each such child with `context.track(child)`. Budget snapshot
-    commands run inside the mission helper and the workflow runner. They are not yet
-    tracked by the CLI; that wiring is C.6C, and `budget check` spawns nothing. The native
-    adapters' detached harness processes stay under the runner's own termination.
+    The handlers register each such child with `context.track(child)`. `budget check`
+    spawns nothing. The native adapters' detached harness processes stay under the
+    runner's own termination.
   - On an interrupted `quota read --harness codex`, the envelope's `termination` covers
     the tracked acquisition child only (INT-09D2-R1 definition). The Codex app-server it
     started is stopped by `quota-snapshot.mjs` itself and is not independently observed
@@ -514,5 +552,18 @@ Other reconciled rules:
     An orphan-group warning is not evidence of successful cleanup.
   - Uncertain execution is reconciled before any resume; `resumeWorkflow` refuses
     unreconciled plan executions.
-  - The journal reason `deadline` still needs the coordinated orchestrator change noted
-    in §8 (C.6C dependency). The orchestrator is unchanged.
+  - **Deadline journal mapping (coordinated C/D change, not made here).**
+    - Required change: in `orchestration/programmatic/src/orchestrator.js`, the closure's
+      `run.stopReason` maps only the runner's own `AEE_TIMEOUT` to `timeout`. Any external
+      abort becomes `cancel-requested`. The change maps the D2 dispatcher's deadline abort
+      reason (`signal.reason.reason === 'deadline'`) to `deadline`.
+    - Affected provenance: the orchestrator's provenance hashes. A new evolution record is
+      needed in `qualification/` and in the record list of `scripts/check-integration.py`.
+    - Affected evidence: closure records and fingerprints.
+    - Targeted verification: `budget-gate`, `runner-recovery`, `integration`,
+      `session-*` and `cli-session` tests, plus a deadline-run regression.
+    - Dependent capability: `workflow run` (with `--timeout` and deadline-classified
+      interruption).
+  - **Registry classification.** `mission begin|admit|close` are `provider: false`, but
+    the owner's snapshot command may contact a provider (for example Codex). The
+    classification needs review (D0 registry).

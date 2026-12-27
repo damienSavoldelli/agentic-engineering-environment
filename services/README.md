@@ -85,3 +85,11 @@ config, rules, integration, quota and budget commands. Each handler calls one IN
 application service in [`core/services/`](../core/services/README.md) and maps its
 result to `ok`/`fail`. Gates stay with the dispatcher. Children are registered with
 `context.track(child)` only, never in process-group mode.
+
+## Agent, workflow and mission adapters (INT-09C.6C)
+
+[`orchestration/index.mjs`](orchestration/index.mjs) wires `agent`, `workflow validate|show`
+and `mission status|begin|admit|gate|close|override` to the INT-09C services. Budget
+snapshot acquisition runs as a child tracked with `context.track(child)` (never in
+process-group mode). `workflow run` and `mission freeze` stay `planned`; see
+[cli-contract §9](../docs/cli-contract.md#9-int-09c-reconciliation-c6a-c6b-c6c).

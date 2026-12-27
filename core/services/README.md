@@ -319,7 +319,7 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `harness list` | `harness.HARNESS_CAPABILITIES` / `listHarnesses` | read | implemented | — |
 | `harness hook list\|show` | `harness.listHarnesses` | read | implemented | entry `mission-admission`; `--scope global`/`--root` refused |
 | `harness hook register\|remove` | `harness.planHarnessChange` / `applyHarnessChange` | consent | implemented | Codex and global scope refused; registry has no `--adopt`/`--replace-existing` option on hooks |
-| `agent profile list\|show\|register\|remove` | `harness.listHarnesses` / `planHarnessChange` | read / consent | planned | agent domain (C.6C) |
+| `agent profile list\|show\|register\|remove` | `harness.listHarnesses` / `planHarnessChange` / `applyHarnessChange` | read / consent | implemented (C.6C) | project scope, Claude Code; Codex and global refused; activation `unknown` |
 | `rules list\|show\|validate\|audit` | `rules.listRules`, `showRule`, `validateRules`, `auditRules` | read | implemented | `rules show` content passes D1 redaction |
 | `rules backup`, `rules restore` | `rules.backupRules`, `planRuleRestore` / `applyRuleRestore` | none / confirmation | implemented | `--scope project\|local` required; global refused |
 | `rules diff`, `rules propose` | `rules.diffRules`, `proposeRuleSection` | read / none | planned | registry lacks the snapshot / section / content arguments (owner arbitration) |
@@ -334,9 +334,12 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `quota statusline configure` | legacy `claude-quota --interactive` (option A) | consent, TTY only | implemented | refused without TTY; usage error under `--json` |
 | `quota statusline-hook`, `quota capture` (hidden) | `scripts/quota-snapshot.mjs claude-statusline`, `claude-capture` | none | planned | registered argv paths unchanged |
 | `budget show\|validate\|check` | `budget.showBudget`, `validateBudget`, `checkBudget` | read | implemented | `check` refusal → 3 |
-| `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | planned | C.6C |
-| `workflow validate\|show\|run` | `workflow.*` (`engine: 'programmatic'`) | read / none, provider | planned | C.6C; D2 deadline journal mapping dependency |
-| `mission begin\|admit\|status\|freeze\|gate\|close\|override` | `mission.*` | none / authorization | planned | C.6C; `override` always exit 3 |
+| `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | implemented (C.6C) | profile `validator` or `aee-validator` |
+| `workflow validate\|show` | `workflow.validateWorkflow`, `showWorkflow` | read | implemented (C.6C) | plan path relative to `-C` |
+| `workflow run` | `workflow.runWorkflow` (`engine: 'programmatic'`) | none, provider | planned | restricted: interrupt-envelope descendant disclosure and deadline journal mapping (cli-contract §9); legacy `run PLAN.json` |
+| `mission status\|begin\|admit\|gate\|close` | `mission.*` (tracked snapshot acquisition) | read / none | implemented (C.6C) | recorded admit refusal → 3 (mandatory); close not closed → 3 |
+| `mission override` | — (dispatcher `authorization` gate) | authorization | implemented (C.6C) | always exit 3; service never called |
+| `mission freeze` | `mission.missionFreeze` | none | planned | restricted: untracked `git`/check children inside the native helper; legacy `mission freeze` |
 | `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
 | *(no registry entry)* | `recovery.listSnapshots`, `planRollback`/`applyRollback`, `planRecovery`/`applyRecovery`, `setPin`, `planPrune`/`applyPrune` | — | not exposed | canonical forms must follow ADR 0005 and the registry (cli-contract §9) |
 | *(no registry entry)* | `project-apply.adoptRegistrations` | — | not exposed | needs an `--adopt` registry option |

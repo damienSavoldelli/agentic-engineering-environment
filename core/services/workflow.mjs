@@ -8,19 +8,17 @@
 // Session lifecycle, signals, deadlines and technical recovery belong to INT-09D2: this
 // module only accepts an AbortSignal and reports what the runner and session observed.
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { runEffectWorkflow } from '../../orchestration/effect/workflow.mjs';
 import { validatePlan } from '../../orchestration/programmatic/src/orchestrator.js';
 import { runMission } from '../../orchestration/programmatic/src/lifecycle.js';
 import { inspectSession } from '../../orchestration/programmatic/src/session.js';
 import { checkBudget, validateBudget } from './budget.mjs';
+import { runChild } from './child.mjs';
 
 export const ENGINES = Object.freeze(['programmatic', 'effect']);
 const DEFAULT_JOURNAL = '.orchestration';
-const run = promisify(execFile);
 
 /** @param {string} code @param {string} message */
 const diag = (code, message) => ({ code, message });
@@ -176,12 +174,14 @@ export async function prepareWorkflow({ planFile, cwd, engine, journalDir = DEFA
  * owner-selected snapshot command is executed by the runner at its own boundaries.
  * @param {string} file
  */
-function runnerBudget(file) {
+function runnerBudget(file, onSpawn) {
   const validation = validateBudget({ file });
   if (validation.status !== 'valid') return { error: validation.errors[0] };
   const { snapshotCommand, ...budget } = JSON.parse(readFileSync(file, 'utf8'));
+  // INT-09C.6C: tracked asynchronous child (no shell, existing 30 s bound); cancellation
+  // belongs to the caller's supervisor via `onSpawn`, plus the runner's own signal check.
   return { budget: { ...budget, snapshot: async ({ signal }) =>
-    JSON.parse((await run(snapshotCommand[0], snapshotCommand.slice(1), { signal, timeout: 30000, maxBuffer: 1 << 20 })).stdout) } };
+    JSON.parse((await runChild(snapshotCommand[0], snapshotCommand.slice(1), { signal, timeoutMs: 30000, maxBuffer: 1 << 20, onSpawn })).stdout) } };
 }
 
 /**
@@ -217,7 +217,7 @@ export function outcome(report, signal) {
  *   experimental?: boolean, sdkRoot?: string, activity?: Function }} input
  */
 export async function runWorkflow({ planFile, cwd, engine, journalDir = DEFAULT_JOURNAL, budgetFile, requireGates = false, recoverAbandoned = false,
-  signal, adapters, experimental = false, sdkRoot, activity }) {
+  signal, adapters, experimental = false, sdkRoot, activity, onSpawn }) {
   if (!ENGINES.includes(engine)) return { status: 'invalid', errors: [diag('engine-required', 'Select the engine explicitly: programmatic or effect')] };
   const validation = validateWorkflow({ planFile });
   if (validation.status !== 'valid') return validation;
@@ -239,7 +239,7 @@ export async function runWorkflow({ planFile, cwd, engine, journalDir = DEFAULT_
   }
   let budget;
   if (budgetFile !== undefined) {
-    const loaded = runnerBudget(budgetFile);
+    const loaded = runnerBudget(budgetFile, onSpawn);
     if (loaded.error) return { status: 'invalid', errors: [loaded.error] };
     budget = loaded.budget;
   }

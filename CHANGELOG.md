@@ -6,6 +6,12 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6C: canonical `agent list|show|validate`, `agent profile
+  list|show|register|remove`, `workflow validate|show` and `mission
+  status|begin|admit|gate|close`, plus a fail-closed `mission override`. Budget
+  snapshot acquisition is a tracked child. `workflow run` and `mission freeze` stay
+  planned pending INT-09D coordination. Fixture-qualified.
+
 - INT-09C.6B: canonical `project status|validate|init|rollback`, `harness list`,
   `harness hook list|show|register|remove`, `rules list|show|validate|audit|backup|restore`,
   `config show|get|validate|set` (`set` applies `retention.keep`), `integration

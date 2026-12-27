@@ -8,8 +8,10 @@
 // and evidence references are passed through, never rewritten. The hidden `mission
 // hook` protocol stays a native argv entry point and is not wrapped.
 import { readFileSync } from 'node:fs';
+import { normalizeSnapshot } from '../budget-gate.mjs';
+import { runChild } from './child.mjs';
 import {
-  admit, begin, close, freeze, override, recordGate, status,
+  admit, begin, close, freeze, override, readMission, recordGate, status,
 } from '../../orchestration/native/mission.mjs';
 import { admissionMode, validateBudget } from './budget.mjs';
 import { sanitize } from './workflow.mjs';
@@ -26,6 +28,25 @@ function failure(error) {
   const code = /** @type {NodeJS.ErrnoException} */ (error)?.code;
   const refused = !(typeof code === 'string' && /^E[A-Z]+$/.test(code)) && !/\b(ENOENT|EACCES|EPERM|EIO|ENOSPC|EMFILE)\b/.test(message);
   return { status: refused ? 'refused' : 'failed', errors: [diag(refused ? 'mission-refused' : 'mission-failed', message)] };
+}
+
+/**
+ * INT-09C.6C: acquires one snapshot through the owner-selected command as a tracked,
+ * asynchronous child (no shell, existing 30 s bound), so the CLI supervisor can stop it.
+ * The native helper then receives the snapshot and spawns nothing itself.
+ * @param {string[]} command @param {{ onSpawn?: (child: any) => void, timeoutMs?: number, signal?: AbortSignal }} exec
+ */
+export async function acquireSnapshot(command, exec) {
+  try {
+    const { stdout } = await runChild(command[0], command.slice(1), { timeoutMs: exec.timeoutMs ?? 30000, signal: exec.signal, onSpawn: exec.onSpawn, maxBuffer: 1 << 20 });
+    const snapshot = JSON.parse(stdout);
+    normalizeSnapshot(snapshot);
+    return { snapshot, error: null };
+  } catch (error) {
+    const failure = /** @type {any} */ (error);
+    const line = String(failure.stderr || '').trim().split('\n')[0];
+    return { snapshot: null, error: failure.aborted ? 'acquisition interrupted' : failure.killed ? 'acquisition timed out' : sanitize(line || failure.message || 'acquisition failed') };
+  }
 }
 
 /** Optional advisory/enforcement view for a project. @param {string|undefined} directory */
@@ -46,14 +67,22 @@ export async function missionStatus({ dir, directory, now }) {
  * Begins a native mission from an owner budget file. Acquires the baseline through the
  * owner-selected snapshot command unless the budget supplies one (that command may
  * contact a provider, e.g. Codex). Refuses an already begun directory.
+ * With `exec`, a missing baseline is acquired as a tracked child before `begin`.
  * @param {{ dir: string, budgetFile: string, task?: string|null, gates?: string[],
- *   telemetry?: { status: string, reason?: string }, now?: number }} input
+ *   telemetry?: { status: string, reason?: string }, now?: number,
+ *   exec?: { onSpawn?: (child: any) => void, timeoutMs?: number, signal?: AbortSignal } }} input
  */
-export async function missionBegin({ dir, budgetFile, task = null, gates, telemetry, now }) {
+export async function missionBegin({ dir, budgetFile, task = null, gates, telemetry, now, exec }) {
   const validation = validateBudget({ file: budgetFile });
   if (validation.status !== 'valid') return { status: 'invalid', errors: validation.errors };
   try {
-    const record = await begin(dir, JSON.parse(readFileSync(budgetFile, 'utf8')), { task, ...(gates ? { gates } : {}), ...(telemetry ? { telemetry } : {}), ...(now ? { now } : {}) });
+    const budget = JSON.parse(readFileSync(budgetFile, 'utf8'));
+    if (exec && budget.baseline === undefined) {
+      const acquired = await acquireSnapshot(budget.snapshotCommand, exec);
+      if (!acquired.snapshot) return { status: 'refused', errors: [diag('baseline-unavailable', `blocked: baseline quota snapshot unavailable (${acquired.error}); nothing was recorded`)] };
+      budget.baseline = acquired.snapshot;
+    }
+    const record = await begin(dir, budget, { task, ...(gates ? { gates } : {}), ...(telemetry ? { telemetry } : {}), ...(now ? { now } : {}) });
     return { status: 'begun', kind: 'mission', task: record.task, startedAt: record.startedAt, gates: record.gates, prerequisites: record.prerequisites, errors: [] };
   } catch (error) { return failure(error); }
 }
@@ -61,14 +90,28 @@ export async function missionBegin({ dir, budgetFile, task = null, gates, teleme
 /**
  * Records one admission decision at a phase boundary. `refused` is mandatory for that
  * phase: no option, prompt or `--yes` turns it into an admission.
- * @param {{ dir: string, phase: string, snapshot?: unknown, directory?: string, now?: number }} input
+ * With `exec`, the current snapshot is acquired as a tracked child; an acquisition failure
+ * is recorded as a refusal (missing current snapshot), never as an admission.
+ * @param {{ dir: string, phase: string, snapshot?: unknown, directory?: string, now?: number,
+ *   exec?: { onSpawn?: (child: any) => void, timeoutMs?: number, signal?: AbortSignal } }} input
  */
-export async function missionAdmit({ dir, phase, snapshot, directory, now }) {
+export async function missionAdmit({ dir, phase, snapshot, directory, now, exec }) {
   try {
-    const decision = await admit(dir, phase, { ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}) });
+    let acquisition = null;
+    if (snapshot === undefined && exec) {
+      const mission = await readMission(dir);
+      const acquired = await acquireSnapshot(mission.snapshotCommand, exec);
+      if (acquired.error === 'acquisition interrupted') return { status: 'refused', errors: [diag('interrupted', 'Acquisition interrupted before any decision was recorded')] };
+      snapshot = acquired.snapshot;
+      acquisition = { status: acquired.snapshot ? 'acquired' : 'unavailable', error: acquired.error };
+    }
+    // The acquisition error is recorded in the decision row (native `observation` field); the
+    // gate itself refuses the missing snapshot, as with native acquisition.
+    const decision = await admit(dir, phase, { ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}),
+      ...(acquisition?.status === 'unavailable' ? { observation: { acquisition: 'unavailable', error: acquisition.error } } : {}) });
     return { status: decision.admit ? 'admitted' : 'refused', recorded: true, mandatory: !decision.admit, decision: { admit: decision.admit, phase: decision.phase,
       reasons: decision.reasons, next: decision.next ?? [], windows: decision.windows, deadline: decision.deadline, source: decision.source },
-    enforcement: enforcement(directory), errors: [] };
+    ...(acquisition ? { acquisition } : {}), enforcement: enforcement(directory), errors: [] };
   } catch (error) { return failure(error); }
 }
 
@@ -118,10 +161,27 @@ export async function missionOverride({ dir, policy, ownerAuthorized = false }) 
 
 /**
  * Closes a mission for a candidate (optionally recording the closure admission first).
- * @param {{ dir: string, candidate: string, snapshot?: unknown, measurement?: unknown, admitClosure?: boolean, now?: number }} input
+ * `noQuota` skips quota movement; with `exec`, the snapshot is acquired as a tracked child.
+ * @param {{ dir: string, candidate: string, snapshot?: unknown, measurement?: unknown, admitClosure?: boolean, now?: number,
+ *   noQuota?: boolean, exec?: { onSpawn?: (child: any) => void, timeoutMs?: number, signal?: AbortSignal } }} input
  */
-export async function missionClose({ dir, candidate, snapshot, measurement = null, admitClosure = false, now }) {
+export async function missionClose({ dir, candidate, snapshot, measurement = null, admitClosure = false, now, noQuota = false, exec }) {
   try {
+    if (exec && snapshot === undefined && (admitClosure || !noQuota)) {
+      // One tracked acquisition serves both the closure admission and the quota movement;
+      // the native helper is then given values that make it spawn nothing.
+      const acquired = await acquireSnapshot((await readMission(dir)).snapshotCommand, exec);
+      if (acquired.error === 'acquisition interrupted') return { status: 'refused', errors: [diag('interrupted', 'Acquisition interrupted before closure was recorded')] };
+      if (admitClosure) {
+        if (typeof candidate !== 'string' || !candidate.trim()) return { status: 'refused', errors: [diag('mission-refused', 'close requires the frozen candidate identifier')] };
+        await admit(dir, 'closure', { snapshot: acquired.snapshot, ...(now ? { now } : {}),
+          ...(acquired.snapshot ? {} : { observation: { acquisition: 'unavailable', error: acquired.error } }) });
+        admitClosure = false;
+      }
+      // `false` (not null) asks the native helper for quota movement without acquiring:
+      // quotaMovement(baseline, false) reports `unavailable`, never `not-requested`.
+      snapshot = noQuota ? null : (acquired.snapshot ?? false);
+    } else if (noQuota) snapshot = null;
     const closure = await close(dir, { candidate, measurement, admitClosure, ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}) });
     return { status: closure.status === 'closed' ? 'closed' : 'blocked', closure: { status: closure.status, candidate: closure.candidate ?? candidate,
       reasons: closure.reasons ?? [], fingerprint: closure.fingerprint ?? null }, errors: [] };
