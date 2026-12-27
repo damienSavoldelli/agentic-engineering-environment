@@ -28,10 +28,12 @@ Direct Claude Code missions use the [native lifecycle](../../../orchestration/na
 
 Claude Code blocks a tool call when a `PreToolUse` command hook exits 2. `mission.mjs
 hook` admits each subagent launch (`validation` only when the subagent type is exactly
-a registered AEE gate profile, `aee-validator` or `aee-reviewer`, whose role the mission
-declared in `--gates`; otherwise `execution`, the stricter threshold. Prompt and
-description text are never read. The type is model-selected, so the phase choice is
-advisory and not identity proof; a same-named non-AEE agent would also match), records the decision and exits 2 on refusal, unreadable
+`aee-validator` or `aee-reviewer`, registered in the project `.claude/agents/` with that
+name, its role declared in `--gates`, for a frozen candidate, once per role and
+candidate; otherwise `execution`, the stricter threshold; see
+[role classification](../../../orchestration/native/README.md#role-classification).
+Prompt and description text are never read. The type is model-selected, so the phase
+choice is advisory and not identity proof), records the decision and exits 2 on refusal, unreadable
 state, missing `--dir` or any helper error for an active mission (fail closed). It
 passes through only when the directory holds no `mission.json` or a `closed` closure.
 A missing Node.js executable or script path makes the command itself fail with a
@@ -49,3 +51,21 @@ after closure to start the next one). AEE registers nothing. The hook covers sub
 work in the main session, correction phase selection and in-flight interruption
 stay advisory. Its decision logic is tested with synthetic hook input; one live admission and
 one live refusal were recorded in INT-07G ([record](../../../qualification/int07g.md)).
+
+### Hook lifecycle and restart
+
+Configuration is read for the next session; a running session may keep its previous
+hooks (INT-07G: deleting the settings file did not stop the hook in the running
+session). After explicit owner authorization:
+
+1. Install: add the registration above to the project-local settings of the checkout or
+   worktree that will run the mission (worktrees do not share `settings.local.json`).
+2. Activate: start a new Claude Code session in that checkout; accept native trust
+   prompts yourself (AEE never approves them). `mission.mjs doctor --session <id>`
+   reports `restartRequired: true` if the configuration changed after the session started.
+3. Confirm: the next real subagent launch records an observation (`observed-active`).
+4. Remove: delete only the AEE entry, then restart Claude Code. Until restarted,
+   `doctor` reports `undetermined` or `stale-active`, never inactive.
+
+When state cannot be determined (unknown session, unreadable settings or mission
+state), `doctor` returns one owner action instead of retrying.

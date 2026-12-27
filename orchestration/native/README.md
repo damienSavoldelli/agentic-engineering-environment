@@ -52,8 +52,9 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Candidate | `freeze [--candidate ID] [--base main] [--no-admit]` | Runs the [applicable structural checks](../../scripts/check-applicable.py) (distribution inventory when paths are added or removed) and the circular-evidence check, records the result, then `admit --phase validation`; exit 0 only when ready and admitted. Default candidate: `HEAD` of a clean worktree |
 | Gates | `gate --role validator\|reviewer --verdict pass\|fail\|blocked --candidate ID` | Records each independent verdict |
 | Override | `override --policy P.json` | Owner overrides, appended only |
-| Status | `status` | Deadline remaining, last decision, recent gates |
-| Close | `close --candidate ID [--admit] [--measurement M.json] [--no-quota]` | `--admit` records the closure admission first; fingerprinted `closure.json`; exit 0 only when `closed` |
+| Status | `status` | Deadline remaining, last decision, recent gates, closure status and one `next` action |
+| Diagnose | `doctor [--project DIR] [--session ID]` (`--dir` optional) | Read-only: mission state, hook configuration versus observed session state, instruction/worktree scope, one `next` action ([lifecycle diagnostics](#lifecycle-diagnostics)) |
+| Close | `close --candidate ID [--admit] [--measurement M.json] [--no-quota]` | `--admit` records the closure admission first; fingerprinted `closure.json` plus an unfingerprinted `next`; exit 0 only when `closed` |
 
 `freeze` checks the working tree; a commit candidate must be the clean `HEAD`, so the
 checks see exactly that tree. `check-applicable.py` selects every affected mandatory
@@ -130,7 +131,7 @@ uses `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "codex"]`.
 
 | Control | Codex native | Claude Code native |
 | --- | --- | --- |
-| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); live admission and refusal qualified in INT-07G (subagent launches only); `validation` only for the exact registered profile `aee-validator`/`aee-reviewer` whose role the mission declared, never prompt text, otherwise the stricter `execution` (the type remains model-selected: advisory) |
+| Budget admission at subagent launch | Advisory: the session must call `admit` | Enforceable only after the owner registers the opt-in PreToolUse hook ([harness guide](../../integrations/harnesses/claude-code/README.md#optional-budget-admission-hook)); live admission and refusal qualified in INT-07G (subagent launches only); `validation` only under the [role classification](#role-classification) rules (exact profile name registered in the project, role declared, frozen candidate, once per role and candidate), never prompt text, otherwise the stricter `execution` (the type remains model-selected: advisory) |
 | Admission at other boundaries (checks, correction, closure, direct work) | Advisory (`admit`) | Advisory (`admit`) |
 | Stop on refusal | Advisory | Blocked subagent launch only; the main session can continue direct work |
 | Deadline / correction allowance | Decided by `admit`, advisory | Same; hook applies execution/validation thresholds |
@@ -144,6 +145,79 @@ quota attribution, coordination-cost separation, per-subagent usage in Claude Co
 mid-turn snapshot refresh in Claude Code, and any Codex hook enforcement (no
 supported hook interface was qualified). Concurrent `admit` calls each use their
 own snapshot without reserving in-flight consumption, as in the runner.
-A misclassified `aee-validator`/`aee-reviewer` launch can consume the correction
-reserve, never the closure reserve; the idle Codex slide rule is covered by synthetic
+A same-named `aee-validator`/`aee-reviewer` launch that satisfies every classification
+rule can still consume the correction reserve once per role and frozen candidate, never
+the closure reserve; the idle Codex slide rule is covered by synthetic
 regression tests only (no live idle-to-active capture recorded).
+
+## Lifecycle diagnostics
+
+[doctor.mjs](doctor.mjs) backs `mission.mjs doctor` (INT-08C). It is read-only: it reads
+the project `.claude/settings.local.json` and `.claude/settings.json`, the user
+`settings.json` under the Claude configuration directory, instruction files and the
+recorded mission state; it writes nothing, never changes configuration and never
+approves worktree trust. Exit 0 with a JSON report and one `next` action.
+
+| Question | Source | Values |
+| --- | --- | --- |
+| Configured (next session) | AEE `mission.mjs hook` PreToolUse entries now in settings | `nextSession`: `will-register`, `will-not-register`, `undetermined` (unreadable settings) |
+| Installed | Script path of each registration, `$CLAUDE_PROJECT_DIR` expanded | `installed`, `missing-script`, `unknown` |
+| Effective (running session) | Hook rows recorded for `--session` (the hook input `session_id`) versus configuration time | `observed-active`, `stale-active` (observed after its registration was removed), `not-observed`, `undetermined` |
+| Restart required | Session start (first transcript timestamp) versus the latest settings or `.claude/` change | `true`, `false`, `null` (unknown) |
+
+Configuration describes the next session only: INT-07G observed a running Claude Code
+session keep invoking the hook after its settings file was deleted. Absence of a
+registration is therefore never reported as inactive: without a later observation the
+running session is `undetermined` and the next action is to restart Claude Code. Issues
+reported with a fix first: several AEE registrations (each launch admitted once per
+registration, observations ambiguous), a user-scope registration (applies to every
+project and worktree), a script or `--dir` outside the project/worktree, a relative
+path, a missing `--dir` or script, an unexpected matcher. Managed, plugin and
+command-line hook sources are not inspected. Paths containing spaces are not parsed.
+An absent user `settings.json` or project `.claude/` directory (possibly deleted) leaves
+configuration time unknown, so the running session stays `undetermined`. Any change under the project `.claude/`
+(including native permission saves) conservatively sets `restartRequired: true`.
+
+Instruction preflight resolves the Git root, distinguishes a `linked` worktree from the
+`main` checkout, and requires `AGENTS.md` and a `CLAUDE.md` referencing it inside that
+root (a symbolic link resolving outside is `outside-scope`). Ancestor `CLAUDE.md` /
+`CLAUDE.local.md` files, which Claude Code may also load, are listed as warnings.
+`.claude/settings.local.json` is untracked and per checkout: a hook registered in the
+main checkout is not configured in a new worktree, and vice versa. Native worktree or
+folder trust is reported as `native-owner-confirmation`; it is neither read nor approved.
+Codex reports `hook: unsupported (admission advisory)`.
+
+`status`, `close` and `doctor` share one deterministic `next` action: admit execution,
+freeze, run the missing independent gates on the frozen candidate, single correction or
+close, stop and report on a refusal or passed deadline, and after closure move the state
+directory aside (removing the hook needs a restart). Hook fail-closed messages name
+`doctor` as the next step.
+
+### Role classification
+
+Hook launches record the declared role (`subagent_type`) and a classification in the
+private decision row; closure counts them in `budget.roleClassification`. `trust` is
+always `advisory`: the type is model-selected and not identity or authorization.
+`validation` is chosen only for `gate-profile`: an exact `aee-validator`/`aee-reviewer`
+name, registered as `.claude/agents/<name>.md` with the same `name:` in the project
+(`CLAUDE_PROJECT_DIR`), whose role the mission declared, when a frozen candidate exists
+and no earlier hook launch of that role was classified validation for it. The once-per-role
+rule is atomic: the hook takes a `validation-claim-<role>-<candidate hash>` file in the
+private state directory by exclusive creation, so of parallel launches exactly one gets
+`validation` and the others `repeat-gate`; a claim is kept even if the admission is then
+refused, and any other claim error fails closed. Otherwise
+`execution`: `missing`, `other` (for example `general-purpose`), `ambiguous` (case or
+separator look-alikes), `unregistered-gate`, `undeclared-gate`, `no-frozen-candidate`,
+`repeat-gate`. Uncertain metadata can only tighten the threshold. Recorded gate verdicts
+remain the mandatory independent gates; a classification never records or replaces one.
+
+### Integration boundaries
+
+- INT-08A (admission, quota freshness, statusline acquisition): `doctor` reuses the
+  existing `admit`/budget gate unchanged. Surfacing the updated snapshot freshness
+  contract in `next` is deferred to the INT-08A contract.
+- INT-08B (runner sessions, journals, reconciliation): untouched; runner session state
+  keeps its own `status` next action.
+- INT-08D (telemetry attribution/provenance): role classification, hook observations
+  and `next` are exposed only through existing private decision rows and closure fields;
+  no collector is added. Binding them to telemetry attribution is INT-08D's decision.
