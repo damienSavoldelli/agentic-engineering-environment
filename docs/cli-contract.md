@@ -831,4 +831,40 @@ execution, consent, recovery or orchestration mechanism is duplicated.
   - Exit codes: through the shared recovery adapter the refusal exits 3; through
     `config rollback` it exits 4 (conflict).
   - Residual: global sidecars created by the legacy form carry no marker and remain
-    indistinguishable from a project sidecar.
+    indistinguishable from a project sidecar. INT-09C.6E.2 restricts them operationally
+    (see below).
+
+### INT-09C.6E.2: legacy global sidecars (operational restriction)
+
+- **Finding: no reliable identification.** rc.1 persists no scope:
+  - a legacy global install writes the same `config.json` (only `harness` fixed to the
+    selected harness) and manifest as a project install;
+  - the scope appears only in the lifecycle's printed output (`scripts/aee.py`, `payload`,
+    `manifest`, `scope=` in the plan output);
+  - a project whose `harness` is `codex` or `claude-code` is byte-equivalent.
+
+  AEE therefore infers nothing from directory names, location, harness or the absence of
+  registrations, and creates no marker.
+- **Existing protection.** Canonical `harness update|rollback|remove`, and `harness
+  install` into an existing sidecar, refuse an unmarked sidecar (`scope-unverified`), so
+  they never adopt a legacy global sidecar. Project-side commands cannot tell one apart.
+  For example, `aee project rollback` run inside a legacy global root restores that
+  sidecar's previous snapshot.
+- **No conversion path.** After legacy `uninstall` the sidecar is `uninstalled`, not
+  `absent`, so canonical `harness install` still refuses it. Converting a legacy global
+  sidecar would need either deleting `ROOT/.aee` (destructive, not offered) or an explicit
+  adoption operation (a new ownership contract: owner decision, not implemented).
+- **Restriction**, the supported daily procedure:
+  1. A sidecar under a harness configuration root without `.aee/global-scope.json` is a
+     legacy global sidecar. Manage it only with the legacy form, `python3 scripts/aee.py
+     install|update|rollback|uninstall --global-harness H --global-root ROOT`, which checks
+     the stored harness.
+  2. Never run project-scope `aee` commands (`project`, `config`, `rules`, `integration`,
+     `harness hook`, `agent profile`, `workflow`) with the working directory or `-C` at a
+     harness configuration root. Run them from project directories only.
+  3. Create new global sidecars only with canonical `aee harness install H --root ROOT`,
+     which writes the marker. Project-side commands then refuse that root.
+  4. If a project command was run on a legacy global root by mistake, restore it with the
+     legacy `rollback --global-harness H --global-root ROOT`, after a `--dry-run`. C state
+     files left in it (for example `transactions/`) keep the canonical global commands
+     refused (`project-sidecar`).

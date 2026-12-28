@@ -6,6 +6,12 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6E.2: documents an operational restriction for legacy global sidecars. rc.1
+  persists no scope, so they cannot be identified reliably: manage them with the legacy
+  form only, and never run project commands from a harness configuration root. No code
+  change, migration or marker creation. An explicit adoption operation awaits an owner
+  decision.
+
 - INT-09C.6D3: C/D convergence.
   - Merges main `06ae9e7` (INT-09D2.1, D2.2, D3 and D4.1) into the C branch.
   - `workflow run` and `mission freeze` follow the D2.1 execution contract:
