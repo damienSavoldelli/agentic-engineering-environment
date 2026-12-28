@@ -233,7 +233,7 @@ environment, forwards signals and exit codes unchanged, and reports the kit path
   normalized permissions/owners, `SOURCE_DATE_EPOCH` timestamps; CI rebuilds and
   compares hashes.
 - CI matrix: macOS, Linux, Windows × Node 22 LTS and current LTS; Python 3.11+
-  for the lifecycle child process (a user prerequisite until ported, see the matrix
-  above), the optional shim and maintainer tooling. Existing `deterministic` check stays required.
+  for the optional legacy facade and maintainer tooling only (user paths need Node.js
+  alone since INT-09E.3.2, see the matrix above). Existing `deterministic` check stays required.
 - Publication jobs run only on a human-approved tag and protected environment;
   the [release checklist](release-checklist.md) and independent gates remain mandatory.

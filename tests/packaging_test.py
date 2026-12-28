@@ -523,23 +523,32 @@ class ReleaseArchive(unittest.TestCase):
                               '--root', str(linked), '--json', '--non-interactive'], cwd=project, env=env, capture_output=True, text=True)
         self.assertEqual((run.returncode, json.loads(run.stdout)['error']['code']), (3, 'refused'), run.stdout)
 
-    def test_user_profile_has_no_stale_python_runtime_claims(self):
-        # INT-09E.3.2-R1: targeted guard against re-introducing statements that contradict the Node-only runtime.
-        # Historical records (ADR, changelog) and explicitly dated passages are out of scope by construction.
+    def test_every_shipped_python_reference_is_classified(self):
+        # INT-09E.3.2-R2: exhaustive guard. Every line of a shipped document or help text that mentions Python, the
+        # legacy facade or an rc.1-only command form must be classified in tests/fixtures/python-doc-references.json
+        # (B qualified legacy facade, C maintainer tool, D dated history, E accurate description). Category A
+        # (canonical user path still on Python) is not allowed; unclassified and stale entries both fail, so any new
+        # or edited occurrence needs an explicit decision. Classification is per line, never per file.
+        import collections
         import re
-        stale = [r'[Nn]o Node port', r'need only Python', r'Python 3\.11\+ (?:is required|suffit)', r'legacy Python `claude-quota`',
-                 r'TTY-only Python', r'owned by `scripts/aee\.py`', r'single entry point: `python3', r'python3 is required for status line',
-                 r'uses `python3 aee` for all', r'Installed use is `python3', r'^Use `python3 aee` from', r'^`aee claude-quota status` diagnoses', r'\(aee claude-quota (?:status|preview)',
-                 r'selection with `python3 aee config']
-        historical = {'CHANGELOG.md', 'docs/adr/0005-cli-and-runtime-architecture.md'}
-        found = []
-        for name in build_archive.profile_names(ROOT, self.names, 'user'):
-            if name in historical or name.startswith('distribution/'):
-                continue
-            for number, text in enumerate((ROOT / name).read_text(errors='replace').splitlines(), 1):
-                if any(re.search(p, text) for p in stale):
-                    found.append(f'{name}:{number}: {text.strip()}')
-        self.assertEqual(found, [])
+        detect = re.compile(r'\bpython3?\b|scripts/aee\.py|claude-quota|\.aee/kit/aee\b|\baee (?:install|update|validate|uninstall|'
+                            r'rollback|config\b(?! (?:show|get|set|validate|diff|rollback|snapshots))|run [A-Z]|quota (?:manual|'
+                            r'prefer-manual|claude|codex)|doctor --node|help (?:mission|run|session|quota))', re.I)
+        shipped = build_archive.profile_names(ROOT, self.names, 'user')
+        documents = [n for n in shipped if n.endswith('.md')] + ['cli/help.mjs', 'cli/parse.mjs']
+        found = collections.Counter()
+        for name in documents:
+            for text in (ROOT / name).read_text(errors='replace').splitlines():
+                if detect.search(text):
+                    found[(name, text.strip())] += 1
+        entries = json.loads((ROOT / 'tests/fixtures/python-doc-references.json').read_text())
+        classified = collections.Counter({(e['file'], e['text']): e['count'] for e in entries})
+        self.assertTrue(all(e['category'] in {'B', 'C', 'D', 'E'} and e['reason'].strip() for e in entries))
+        self.assertTrue(all(e['file'] in shipped for e in entries))
+        unclassified = sorted(f'{f}: {t}' for (f, t), n in found.items() if classified[(f, t)] != n)
+        stale = sorted(f'{f}: {t}' for (f, t), n in classified.items() if found[(f, t)] != n)
+        self.assertEqual(unclassified, [], 'classify these lines (or convert them to Node)')
+        self.assertEqual(stale, [], 'remove or update these classifications')
 
     # ---- INT-09E.2: user distribution profile ----
 

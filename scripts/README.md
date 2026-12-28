@@ -1,8 +1,9 @@
 # Repository scripts
 
-`python3 aee help` is the unified entry point (installed: `python3 .aee/kit/aee`).
-`mission`, `run`, `session` and `quota` forward arguments to the existing native
-lifecycle, runner and quota scripts; `config` reads the validated installed selection.
+The canonical entry point is `node cli/aee.mjs` (installed: `node .aee/kit/cli/aee.mjs`; Node.js 22+
+only). The optional legacy facade `python3 aee help` (installed: `python3 .aee/kit/aee`; Python 3.11+ and
+Node.js 22+) keeps the rc.1 forms: `mission`, `run`, `session` and `quota` forward arguments to the
+existing native lifecycle, runner and quota scripts; `config` reads the validated installed selection.
 No business logic, native approval or retry policy is duplicated. See the
 [daily workflow](../docs/guides/daily-workflow.md). Legacy entry points remain supported.
 
@@ -14,12 +15,12 @@ the user archive ships the runtime scripts only
 - `node scripts/lifecycle.mjs install|update|validate|status|config|uninstall|rollback` (INT-09E.3,
   implementation `core/services/lifecycle.mjs`): the single lifecycle implementation; the facade
   form below keeps its option checks and runs it.
-- `python3 scripts/aee.py install|update|validate|status|version|uninstall|rollback`: offline
-  project lifecycle and explicitly selected global AEE sidecars; `--migrate-from`
+- `python3 scripts/aee.py install|update|validate|status|version|uninstall|rollback` (legacy facade,
+  optional; canonical: `aee project|harness …`): offline project lifecycle and explicitly selected global AEE sidecars; `--migrate-from`
   copies an intact AEE selection and `--dependencies` prepares exact optional pins.
   See the [configuration guide](../docs/guides/installation-configuration.md).
-- `python3 scripts/aee.py doctor [--node <executable>] [--sdk-root <directory>]`:
-  read-only runtime capability/package metadata report. Uses the dependency-free
+- `python3 scripts/aee.py doctor [--node <executable>] [--sdk-root <directory>]` (legacy facade,
+  optional; canonical diagnostics: `aee doctor`): read-only runtime capability/package metadata report. Uses the dependency-free
   `runtime-capabilities.mjs` probe; never installs or activates packages.
 - `python3 scripts/check-distribution.py`: exact public inventory and release metadata.
 - `python3 scripts/build-archive.py build --out DIR [--profile user|source] [--dev] | verify ARCHIVE`: reproducible local

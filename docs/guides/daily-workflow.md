@@ -2,7 +2,7 @@
 
 The canonical entry point is `node <kit>/cli/aee.mjs`, which needs only Node.js 22+
 (INT-09E.3.2); `node <kit>/cli/aee.mjs help` lists the canonical form of every example below.
-Later examples use the optional legacy facade abbreviation defined further down. The legacy `python3 aee help` facade and
+Later examples abbreviate it as `aee` (defined further down). The optional legacy `python3 aee help` facade and
 `python3 scripts/aee.py` remain supported for existing scripts. The facade routes
 argument arrays to existing implementations without a shell, implicit decisions,
 retries or cwd changes. Delegated routes replace the facade process so native signal
@@ -33,25 +33,24 @@ authentication, model, effort, permissions and worktree trust remain owner-contr
 See [native adoption](native-adoption.md) for deliberate registration and per-worktree
 configuration. Direct work needs no runner or quota activity generated for setup.
 
-For subsequent examples, `aee …` abbreviates the optional legacy facade `python3 .aee/kit/aee …`
-from the project root (canonical equivalent: `node .aee/kit/cli/aee.mjs …`, Node.js only). From elsewhere, invoke that entry point by its quoted path. Node 22+
-on the selected PATH is required by every route, including installation and configuration
-(the facade runs the Node lifecycle); Python is needed only for this legacy facade form, and the
-canonical `node .aee/kit/cli/aee.mjs …` commands need no Python. No PATH or global installation
-is modified. `aee help mission|run|session|quota` gives route synopses.
+For subsequent examples, `aee …` abbreviates the canonical `node .aee/kit/cli/aee.mjs …` from the
+project root (Node.js 22+ only; no launcher is installed on `PATH` before INT-09E.4). From elsewhere,
+invoke that entry point by its quoted path. The optional legacy facade `python3 .aee/kit/aee …`
+(Python 3.11+ and Node.js 22+) keeps the rc.1 first words. No PATH or global installation is
+modified. `aee help [domain]` lists the commands.
 
 ## Choose the existing workflow
 
 | Work | Command | Owner action / evidence |
 | --- | --- | --- |
-| Configure | `aee config`; `aee update --config requested.json --dry-run` | Read validated installed selection; review plan, then omit dry-run. [Reference](installation-configuration.md#configuration-reference) |
+| Configure | `aee config show`; `aee project update --config requested.json --dry-run`, then `--yes` | Read validated installed selection; review plan, then omit dry-run. [Reference](installation-configuration.md#configuration-reference) |
 | Runtime capabilities | `aee doctor` | Read-only Node/package probe; distinct from native configuration diagnostics |
-| Native configuration | `aee mission doctor --project . [--dir .aee/mission]` | Resolve configuration issues, restart requirements and native trust personally; no automatic repair |
+| Native configuration | `node .aee/kit/orchestration/native/mission.mjs doctor --project . [--dir .aee/mission]` (native helper) | Resolve configuration issues, restart requirements and native trust personally; no automatic repair |
 | Prepare budgeted native mission | `aee mission begin --dir .aee/mission --budget B.json --task TASK --gates validator,reviewer --telemetry unavailable --telemetry-reason TEXT` | Supply actual budget, telemetry status/reason and authorized snapshot command; baseline acquisition can refuse |
 | Admit execution / progress | `aee mission admit --dir .aee/mission --phase execution`; `aee mission status --dir .aee/mission` | Stop on refusal (exit 3); status has one lifecycle `next` action |
 | Renew a reset window | `aee mission renew --dir .aee/mission` (never-admitted missions only) | One tracked acquisition; renews only proven resets; never admits, so run `admit` next |
-| Execute a programmatic plan | `aee run PLAN.json --budget B.json --require-gates` | Real dispatch requires mission authorization and configured native CLIs; existing runner owns admission, execution and closure |
-| Inspect / wait | `aee session status`; `aee session wait --timeout-ms 30000` | Read journal state; timeout is not completion |
+| Execute a programmatic plan | `aee workflow run PLAN.json --budget B.json --require-gates` | Real dispatch requires mission authorization and configured native CLIs; existing runner owns admission, execution and closure |
+| Inspect / wait | `aee session status`; `aee session wait --timeout 30s` | Read journal state; timeout is not completion |
 | Recover | `aee session recover` | Only provably abandoned locks; never restarts work. Use `--stopped-confirmed` only after personally confirming runner and children stopped |
 | Reconcile | `aee session reconcile PLAN.json --mission ID --journaled` | Reuse recorded accepted evidence; use `--result RESULT.json` for a rejected result with matching provenance, or `--failed [--owner-attested]` for verified/attested failure. [Recovery rules](../../orchestration/programmatic/README.md) |
 | Freeze AEE development candidate | `aee mission freeze --dir .aee/mission --base main` | Use the candidate AEE checkout's own `aee`, clean committed HEAD; structural checks and validation admission run before independent gates |
@@ -68,8 +67,8 @@ cycle is allowed where the mission specifies it; never erase journals to reset b
 
 ## Quota observation: owner path
 
-`node .aee/kit/cli/aee.mjs quota statusline status` (canonical, Node.js only; legacy facade:
-`aee claude-quota status`) diagnoses Claude capture, Node/script availability,
+`aee quota statusline status --harness claude-code` (legacy facade:
+`python3 .aee/kit/aee claude-quota status`) diagnoses Claude capture, Node/script availability,
 installed-kit versus checkout resolution, overrides, and one prioritized `next`.
 Use `preview` before `enable --yes`; existing custom status lines require explicit
 `--replace-existing`. Enabling is a separate authorized native settings change.
@@ -78,26 +77,30 @@ absolute quoted statusline paths cannot follow a moved directory automatically.
 Project/managed overrides must be resolved at their source. No provider activity
 should be generated to make an unchanged reading fresh.
 
-For Codex, `aee quota codex` reads the native interface. For Claude,
-`aee quota claude --store "$STORE"` reads the private native capture. Admission
+For Codex, `aee quota read --harness codex --codex-bin "$CODEX_BIN"` reads the native interface.
+For Claude, `aee quota read --harness claude-code --store "$STORE"` reads the private native capture. Admission
 still checks freshness independently. When either is unavailable or stale, read
 the provider's official usage display (`/usage` in Claude), record the actual time,
 window reset and used percentage in a private owner file, then validate it:
 
 ```sh
-aee quota manual --file "$MANUAL"
-aee quota prefer-manual --file "$MANUAL" -- claude --store "$STORE"
+aee quota record --file "$MANUAL"
+node .aee/kit/scripts/quota-snapshot.mjs prefer-manual --file "$MANUAL" -- claude --store "$STORE"
 ```
+
+(`prefer-manual` has no canonical `aee quota` form in this version; the snapshot script above is
+Node-only. Legacy facade: `python3 .aee/kit/aee quota manual|prefer-manual …`.)
 
 Use the [manual schema and policy procedure](quota-admission.md#normal-admission-path).
 Codex display **remaining** percentage must be converted to **used** percentage.
 `prefer-manual` belongs in the budget's `snapshotCommand` before `begin`; it accepts
 only a newer owner reading (or failed native acquisition), never relabels provenance,
 and refuses invalid files. Configure the policy to accept `manual` explicitly, or
-append a dated, reasoned owner exception. For example, the command array can use
-an absolute selected Python executable, the absolute installed `aee` path, `quota`,
-`prefer-manual`, `--file`, the absolute owner file, `--`, `claude`, `--store`, and the
-absolute store. The existing absolute Node/script form also remains valid.
+append a dated, reasoned owner exception. For example, the command array can use the
+absolute Node executable, the absolute installed `scripts/quota-snapshot.mjs`, `prefer-manual`,
+`--file`, the absolute owner file, `--`, `claude`, `--store`, and the absolute store (Node only).
+A legacy array starting with an absolute Python executable and the installed `aee` facade also
+remains valid (optional).
 
 | Refusal | Next action |
 | --- | --- |
@@ -127,8 +130,8 @@ Status labels used below:
 - **experimental;**
 - **unverified.**
 
-`python3 aee` keeps its legacy meaning for `install`, `status`, `config`, `doctor`,
-`mission` and other first words. For the canonical forms below, call the Node CLI:
+The optional legacy facade `python3 aee` keeps its rc.1 meaning for `install`, `status`,
+`config`, `doctor`, `mission` and other first words. The canonical forms below use the Node CLI:
 `alias aee='node /reviewed/aee/cli/aee.mjs'`, or `node .aee/kit/cli/aee.mjs` inside an
 installed project. Run `--dry-run` before every write, then `--yes`. `--yes` never
 satisfies a business authorization.
@@ -149,8 +152,9 @@ satisfies a business authorization.
 Operational restrictions:
 
 - **Legacy global sidecars.** Sidecars created by `--global-harness` carry no marker and
-  cannot be identified. Manage them only with `python3 scripts/aee.py
-  install|update|rollback|uninstall --global-harness H --global-root R`. There is no
+  cannot be identified. Manage them only with the rc.1 lifecycle form, `node scripts/lifecycle.mjs
+  install|update|rollback|uninstall --global-harness H --global-root R` (Node only; legacy facade
+  equivalent `python3 scripts/aee.py …`). There is no
   automatic migration. Never run project commands, or point `-C`, at a harness
   configuration root.
 - **Claude mission-admission hook.**

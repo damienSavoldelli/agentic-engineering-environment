@@ -258,6 +258,7 @@
   "tests/execution-evidence.test.mjs",
   "tests/execution-transition.test.mjs",
   "tests/fixtures/claude-quota-store.json",
+  "tests/fixtures/python-doc-references.json",
   "tests/harness-rules-services.test.mjs",
   "tests/int08-integration.test.mjs",
   "tests/integration.test.mjs",

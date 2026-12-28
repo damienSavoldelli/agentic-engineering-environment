@@ -201,7 +201,8 @@ receipt time and stay conservative (`stale`). `aee doctor` reports the state
 **Recovery when native freshness cannot be established.** Never generate activity
 to refresh a reading.
 
-1. Diagnose with `aee doctor` (or `python3 aee claude-quota status`).
+1. Diagnose with `aee doctor` (or `aee quota statusline status --harness claude-code`; legacy facade:
+   `python3 aee claude-quota status`).
 2. If the mission was begun with
    `prefer-manual --file M -- claude --store S` and its policy accepts `manual`
    (`snapshotSources` contains `manual`, or there is an appended owner override

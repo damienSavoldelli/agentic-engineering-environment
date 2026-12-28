@@ -10,14 +10,18 @@ théorique. Voir la [matrice](../compatibility.md).
 Depuis une copie source relue, pour un projet nouveau ou existant :
 
 ```sh
-python3 scripts/aee.py install --project ../demo --dry-run
-python3 scripts/aee.py install --project ../demo --interactive
-python3 scripts/aee.py validate --project ../demo
-python3 scripts/aee.py status --project ../demo
+mkdir -p ../demo
+node cli/aee.mjs -C ../demo project init --dry-run
+node cli/aee.mjs -C ../demo project init --yes
+node cli/aee.mjs -C ../demo project validate
+node cli/aee.mjs -C ../demo project status
 ```
 
-Sans `--interactive`, les valeurs sont : mode `direct`, harness `both`, méthodologie
-`none`, options désactivées. `--config demande.json` exige les sept clés suivantes :
+Les valeurs par défaut sont : mode `direct`, harness `both`, méthodologie `none`, options
+désactivées. Pour une autre sélection : `project init`, puis
+`node cli/aee.mjs -C ../demo project update --config demande.json --yes` (forme historique
+facultative : `python3 scripts/aee.py install --project ../demo --config demande.json` ou
+`--interactive`). Le fichier exige les sept clés suivantes :
 
 ```json
 {

@@ -17,15 +17,23 @@ Python 3.11+ and Node.js 22+).
 
 ## Quick start: new or existing project
 
-Run from the AEE source directory; the project may be absent or already contain code:
+Run from the AEE directory (checkout or extracted archive) with Node.js 22+; the project
+may be new or already contain code:
 
 ```sh
-python3 scripts/aee.py version
-python3 scripts/aee.py install --project ../demo --dry-run
-python3 scripts/aee.py install --project ../demo
-python3 scripts/aee.py validate --project ../demo
-python3 scripts/aee.py status --project ../demo
+node cli/aee.mjs --version
+mkdir -p ../demo
+node cli/aee.mjs -C ../demo project init --dry-run
+node cli/aee.mjs -C ../demo project init --yes
+node cli/aee.mjs -C ../demo project validate
+node cli/aee.mjs -C ../demo project status
 ```
+
+Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+):
+`python3 scripts/aee.py install|validate|status --project ../demo`. A first installation with
+`--interactive` or `--config` exists only in that legacy form or in the Node lifecycle entry
+`node scripts/lifecycle.mjs install --project ../demo --config F`; canonically, run
+`project init`, then `project update --config F`.
 
 Omit `--interactive` for deterministic defaults: direct mode, both harness resource
 sets, no methodology and all optional integrations disabled. Every mutation prints
@@ -114,12 +122,12 @@ discovers or reads your actual home configuration automatically. Supply the actu
 root yourself only after reviewing a dry-run. For example, with disposable roots:
 
 ```sh
-python3 scripts/aee.py install --global-harness codex --global-root ../codex-config --dry-run
-python3 scripts/aee.py install --global-harness codex --global-root ../codex-config
-python3 scripts/aee.py install --global-harness claude-code --global-root ../claude-config --dry-run
-python3 scripts/aee.py install --global-harness claude-code --global-root ../claude-config
-python3 scripts/aee.py update --global-harness codex --global-root ../codex-config --dry-run
-python3 scripts/aee.py rollback --global-harness codex --global-root ../codex-config --dry-run
+node cli/aee.mjs harness install codex --root ../codex-config --dry-run
+node cli/aee.mjs harness install codex --root ../codex-config --yes
+node cli/aee.mjs harness install claude-code --root ../claude-config --dry-run
+node cli/aee.mjs harness install claude-code --root ../claude-config --yes
+node cli/aee.mjs harness update codex --root ../codex-config --dry-run
+node cli/aee.mjs harness rollback codex --root ../codex-config --dry-run
 ```
 
 The sidecar contains AEE configuration, the reviewed distribution (including OPT-01
@@ -132,9 +140,12 @@ their mission/profile paths explicitly or manually add a reviewed reference in t
 native instructions. This is dormant global configuration distribution, not automatic
 harness activation. Global choices are never silently inherited by a project.
 
-Global sidecars created with these legacy commands carry no scope marker and cannot be
-told apart from a project sidecar. Keep managing them with the legacy commands above,
-and never run project-scope `aee` commands from a harness configuration root. New
+Global sidecars created with the legacy `--global-harness H --global-root R` lifecycle form
+(`python3 scripts/aee.py install --global-harness …`, legacy facade) carry no scope marker and
+cannot be told apart from a project sidecar. Keep managing them with that rc.1 lifecycle form,
+now Node-only through `node scripts/lifecycle.mjs install|update|rollback|uninstall
+--global-harness H --global-root R` (the legacy facade form remains valid), and never run
+project-scope `aee` commands from a harness configuration root. New
 global sidecars created with `aee harness install HARNESS --root ROOT` carry
 `.aee/global-scope.json`, and project commands refuse them. See the
 [restriction](../cli-contract.md#int-09c6e2-legacy-global-sidecars-operational-restriction).
@@ -144,11 +155,13 @@ Migrate a reviewed AEE selection from a project or another global sidecar using 
 it leaves the source, native settings, private history and runtime data untouched:
 
 ```sh
-python3 scripts/aee.py install --global-harness codex --global-root ../codex-config --migrate-from ../demo/.aee --dry-run
-python3 scripts/aee.py install --project ../work-project --migrate-from ../codex-config/.aee --dry-run
+node cli/aee.mjs harness install codex --root ../codex-config --migrate-from ../demo/.aee --dry-run
+node scripts/lifecycle.mjs install --project ../work-project --migrate-from ../codex-config/.aee --dry-run
 ```
 
-Remove `--dry-run` to apply. Migration also works with `update`; it cannot be combined
+Project migration has no canonical `project init --migrate-from` in this version; the rc.1
+lifecycle entry above is Node-only (legacy facade equivalent: `python3 scripts/aee.py install
+--project … --migrate-from …`). Replace `--dry-run` with `--yes` (canonical) or drop it (lifecycle entry) to apply. Migration also works with `update`; it cannot be combined
 with `--config` or `--interactive`. Source hash conflicts block migration. The global
 target's explicit harness wins; other selections, including optional AIDD and dormant
 telemetry, are retained. For arbitrary existing native configurations, migration means
@@ -162,11 +175,13 @@ dependencies, explicitly select a manifest with install/update, or the configura
 key. Nothing is downloaded or started:
 
 ```sh
-python3 scripts/aee.py update --project ../demo --dependencies both --dry-run
-python3 scripts/aee.py update --project ../demo --dependencies both
-python3 scripts/aee.py doctor
-python3 scripts/aee.py doctor --node /path/to/selected/node --sdk-root ../demo/.aee/dependencies
+node cli/aee.mjs -C ../demo integration prepare both --dry-run
+node cli/aee.mjs -C ../demo integration prepare both --yes
+node cli/aee.mjs doctor
 ```
+
+The optional-SDK package probe (`--node`, `--sdk-root`) runs only in the legacy facade doctor
+(optional; Python 3.11+): `python3 scripts/aee.py doctor --node /path/to/selected/node --sdk-root ../demo/.aee/dependencies`.
 
 | Selection | Exact dependencies | Activation boundary |
 | --- | --- | --- |

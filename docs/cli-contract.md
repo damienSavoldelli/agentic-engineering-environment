@@ -876,8 +876,9 @@ execution, consent, recovery or orchestration mechanism is duplicated.
   adoption operation (a new ownership contract: owner decision, not implemented).
 - **Restriction**, the supported daily procedure:
   1. A sidecar under a harness configuration root without `.aee/global-scope.json` is a
-     legacy global sidecar. Manage it only with the legacy form, `python3 scripts/aee.py
-     install|update|rollback|uninstall --global-harness H --global-root ROOT`, which checks
+     legacy global sidecar. Manage it only with the legacy form: `python3 scripts/aee.py
+     install|update|rollback|uninstall --global-harness H --global-root ROOT` (optional facade) or,
+     since INT-09E.3 without Python, `node scripts/lifecycle.mjs` with the same arguments; both check
      the stored harness.
   2. Never run project-scope `aee` commands (`project`, `config`, `rules`, `integration`,
      `harness hook`, `agent profile`, `workflow`) with the working directory or `-C` at a

@@ -29,7 +29,7 @@ n'est **pas** une garantie de compatibilité universelle.
   (`claude auth status`, `codex login status`). Aucune clé API, aucun changement
   automatique de modèle ou d'effort de raisonnement.
 
-`python3 aee` conserve le sens historique des premiers mots `install`, `status`,
+La façade historique facultative `python3 aee` conserve le sens rc.1 des premiers mots `install`, `status`,
 `config`, `doctor`, `mission`, etc. Pour les formes canoniques de ce guide,
 utiliser explicitement le CLI Node :
 
@@ -61,8 +61,9 @@ commande projet dans cette racine.
 **Restriction : side-cars globaux historiques.** Un side-car créé par l'ancienne forme
 `python3 aee install --global-harness H --global-root R` n'a pas de marqueur et ne peut
 pas être distingué d'un projet.
-- Le gérer uniquement avec `python3 scripts/aee.py install|update|rollback|uninstall
-  --global-harness H --global-root R`.
+- Le gérer uniquement avec la forme rc.1 du cycle de vie, `node scripts/lifecycle.mjs
+  install|update|rollback|uninstall --global-harness H --global-root R` (Node seul ; équivalent
+  historique facultatif `python3 scripts/aee.py …`).
 - Aucune migration automatique n'existe.
 - Ne **jamais** lancer de commande projet (`project`, `config`, `rules`, `integration`,
   `harness hook`, `agent profile`, `workflow`) depuis une racine de configuration de

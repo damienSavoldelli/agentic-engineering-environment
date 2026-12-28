@@ -21,7 +21,8 @@ single-entry equivalent of `node scripts/quota-snapshot.mjs …`. See the
 | Manual | Explicit owner reading, always `source: "manual"` | evaluated only if the policy accepts `manual` |
 | Reset / discontinuity | Window reset time changed (other than an idle Codex slide), usage decreased, or the reset time passed | admission refused; eligible never-admitted missions may use native renewal below |
 
-`python3 scripts/aee.py claude-quota status` reports `capture.freshness`
+`aee quota statusline status --harness claude-code` (Node; legacy facade:
+`python3 scripts/aee.py claude-quota status`) reports `capture.freshness`
 (`fresh`/`stale`/`unavailable`), `changedAt` (last new reading, the only re-dating),
 `responseAt` (last provider response seen with an unchanged reading; diagnostic only),
 `lastObservation` and a `next` action. When usage is flat, the operational path is the
@@ -32,7 +33,7 @@ and never stored: the process still shows pre-reset state.
 ## Normal admission path
 
 1. Native: `snapshotCommand` `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"]`
-   or `[... "codex"]`. Claude captures require the AEE status line (`claude-quota enable --yes`).
+   or `[... "codex"]`. Claude captures require the AEE status line (`aee quota statusline enable --harness claude-code --yes`).
 2. To keep an owner fallback available without changing the lifecycle, use instead
    `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "prefer-manual", "--file", "$MANUAL", "--", "claude", "--store", "$STORE"]`.
    With no `$MANUAL` file it is exactly the native command.
@@ -88,7 +89,7 @@ deadline or strategy override is implied. See the [event and concurrency contrac
 
 ## Claude status line path
 
-`claude-quota enable` registers the capture from the installed global kit
+`aee quota statusline enable` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit
 (`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`) when it supports capture, and
 from the running checkout otherwise; `status` reports `scriptSource`
 (`installed-kit`/`checkout`). An existing activation pointing at a checkout shows

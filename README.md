@@ -80,15 +80,16 @@ explicit harness/root selection; native global settings are preserved.
 Install from a reviewed source checkout into a new or existing project:
 
 ```sh
-python3 scripts/aee.py install --project ../demo --dry-run
-python3 scripts/aee.py install --project ../demo
-python3 scripts/aee.py validate --project ../demo
+mkdir -p ../demo
+node cli/aee.mjs -C ../demo project init --dry-run
+node cli/aee.mjs -C ../demo project init --yes
+node cli/aee.mjs -C ../demo project validate
 ```
 
-The lifecycle runs in Node.js 22+ (`aee project init|update|validate|rollback|remove` needs no
-Python); this legacy `python3` form also needs Python 3.11+. Only `.aee/` is managed; existing project instructions
-and native settings remain intact. Add `--interactive` or supply `--config` for
-configuration. Defaults require no external framework and disable all optional
+These commands need only Node.js 22+. The legacy facade form `python3 scripts/aee.py install
+--project ../demo` (optional; Python 3.11+ and Node.js 22+) remains supported. Only `.aee/` is
+managed; existing project instructions and native settings remain intact. Use
+`project update --config F` (or `config set`) for configuration. Defaults require no external framework and disable all optional
 integrations. See [lifecycle operations](docs/guides/operations.md),
 [compatibility](docs/compatibility.md) and [release checklist](docs/release-checklist.md).
 Version `0.1.0-rc.1` prepares the initial v0.1.0 development release; unpublished.

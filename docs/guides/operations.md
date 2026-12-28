@@ -11,15 +11,18 @@ Explicit `--migrate-from` copies an intact AEE selection without moving native
 settings or runtime state; see [installation](installation-configuration.md).
 
 ```sh
-python3 scripts/aee.py status --project ../demo
-python3 scripts/aee.py validate --project ../demo
-python3 scripts/aee.py update --project ../demo --dry-run
-python3 scripts/aee.py update --project ../demo
-python3 scripts/aee.py rollback --project ../demo --dry-run
-python3 scripts/aee.py rollback --project ../demo
-python3 scripts/aee.py uninstall --project ../demo --dry-run
-python3 scripts/aee.py uninstall --project ../demo
+node cli/aee.mjs -C ../demo project status
+node cli/aee.mjs -C ../demo project validate
+node cli/aee.mjs -C ../demo project update --dry-run
+node cli/aee.mjs -C ../demo project update --yes
+node cli/aee.mjs -C ../demo project rollback --dry-run
+node cli/aee.mjs -C ../demo project rollback --yes
+node cli/aee.mjs -C ../demo project remove --dry-run
+node cli/aee.mjs -C ../demo project remove --yes
 ```
+
+Legacy facade equivalents (optional; Python 3.11+ and Node.js 22+):
+`python3 scripts/aee.py status|validate|update|rollback|uninstall --project ../demo [--dry-run]`.
 
 Update uses the invoking kit's VERSION and inventory, preserves installed configuration
 unless `--config` is supplied, checks hashes and retains the prior managed files. Obtain
