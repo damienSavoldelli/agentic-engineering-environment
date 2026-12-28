@@ -46,7 +46,7 @@ function strategyTrace(decisions, strategies) {
  */
 export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, from, measure }) {
   const evidence = await missionEvidence(dir);
-  const { mission, decisions, gates, candidates, strategies, closure } = evidence;
+  const { mission, decisions, gates, candidates, strategies, closure, events } = evidence;
   const closedAt = closure?.closedAt ?? null;
   const freezes = candidates.length;
   const verdicts = gates.map(g => ({ role: g.role, verdict: g.verdict, freeze: g.freeze ?? null, at: g.at }));
@@ -92,6 +92,17 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
     cost: { estimatedApiCost: 'not-computed', actualBilling: 'not-available', note: 'subscription quota is not billing; no estimate is produced' },
     acquisition: strategyTrace(decisions, strategies),
     evidence: { renewals: evidence.renewals, reuse: unavailable('reused versus newly acquired evidence is not recorded in mission state') },
+    lifecycle: {
+      coverage: 'explicit recorded events only; actor and preparation are declared, not independently authenticated',
+      nativeApprovalRequests: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'intervention' && e.data.kind === 'native-approval-request').length } : unavailable('no lifecycle instrumentation supplied'),
+      manualTerminalInterventions: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'intervention' && e.data.kind === 'manual-terminal-intervention').length } : unavailable('no lifecycle instrumentation supplied'),
+      recoveries: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'recovery').length } : unavailable('no lifecycle instrumentation supplied'),
+      preparation: events.some(e => e.data.preparationMs !== undefined)
+        ? { status: 'declared-partial', valueMs: events.reduce((n, e) => n + (e.data.preparationMs ?? 0), 0) }
+        : unavailable('preparation time not supplied'),
+      priorAccounting: mission.recovery ? { status: 'sealed-source', fingerprint: mission.recovery.fingerprint,
+        scope: 'earlier budget episode; excluded from current episode delta, never erased' } : unavailable('no recovery episode'),
+    },
     interventions: {
       permissionRequests: unavailable('not recorded by native mission state'),
       manualInterventions: unavailable('not recorded by native mission state'),
@@ -118,6 +129,7 @@ export function renderTelemetryReport(report) {
     `freezes ${d.overhead.freezes}, verdicts ${d.overhead.gateVerdicts.length}, corrections ${d.overhead.correctionsUsed}/${fmt(d.overhead.correctionAllowance)}`,
     `quota (account-level, not mission-attributed): ${q}`,
     `tokens: ${d.tokens.status}${d.tokens.reason ? ` (${d.tokens.reason})` : ''}`,
+    `friction (partial instrumentation): native approval requests ${fmt(d.lifecycle?.nativeApprovalRequests?.count)}; manual terminal interventions ${fmt(d.lifecycle?.manualTerminalInterventions?.count)}; preparation ${d.lifecycle?.preparation?.valueMs == null ? 'unknown' : `${d.lifecycle.preparation.valueMs}ms (declared)`}`,
     `acquisition strategies: ${Object.entries(d.acquisition.decisions).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}; changes ${d.acquisition.changes.length}`,
     '',
   ].join('\n');

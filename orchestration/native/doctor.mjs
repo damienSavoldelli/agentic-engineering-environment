@@ -215,6 +215,8 @@ export async function preflight(projectDir) {
 
 // Deterministic next action for a native mission from its recorded state.
 export function nextAction({ decisions = [], candidates = [], gates = [], declared = [], closure = null, remainingMs = null }) {
+  if (closure?.status === 'completed-analysis') return 'Analysis completed without implementation qualification; preserve the evidence.';
+  if (closure?.status === 'abandoned') return 'Mission abandoned without qualification; preserve historical evidence and refusals.';
   if (closure?.status === 'closed') return 'Mission closed. Move the state directory aside before the next begin; to remove the hook, delete its registration and restart Claude Code (a running session keeps it).';
   const last = decisions.at(-1)?.decision;
   // The budget gate's own owner action (INT-08A `next`) is reused verbatim; none weakens a control.

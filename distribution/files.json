@@ -261,6 +261,7 @@
   "tests/mission-policy.test.mjs",
   "tests/native-doctor.test.mjs",
   "tests/native-mission.test.mjs",
+  "tests/native-reliability.test.mjs",
   "tests/native-renewal.test.mjs",
   "tests/observability.test.mjs",
   "tests/paseo.test.mjs",

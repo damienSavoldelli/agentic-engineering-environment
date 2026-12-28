@@ -113,6 +113,7 @@ function readMissionState(dir) {
   const mission = readJson(join(dir, 'mission.json'), true);
   if (mission.error) return { error: mission.error };
   const value = mission.value;
+  if (value.recovery) return { error: diag('recovery-native-validation-required', 'Recovered episode requires native source-continuity validation; advisory admission unavailable') };
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.baseline === undefined) return { error: diag('mission-invalid', 'mission.json is not a valid mission record') };
   try { validateBudgetPolicy(value.policy); } catch { return { error: diag('mission-invalid', 'mission.json has no valid budget policy') }; }
   let decisions = [];

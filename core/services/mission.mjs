@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { splitSnapshot } from '../budget-gate.mjs';
 import { runChild } from './child.mjs';
 import {
-  acquisitionCategory, admit, begin, close, effectiveSnapshotCommand, strategyDescriptor, freeze, override, readMission, recordGate, renew, status,
+  abandon, advance, completeAnalysis, recover, recordIntervention, acquisitionCategory, admit, begin, close, effectiveSnapshotCommand, strategyDescriptor, freeze, override, readMission, recordGate, renew, status,
 } from '../../orchestration/native/mission.mjs';
 import { admissionMode, validateBudget } from './budget.mjs';
 import { sanitize } from './workflow.mjs';
@@ -226,3 +226,19 @@ export async function missionClose({ dir, candidate, snapshot, measurement = nul
       reasons: closure.reasons ?? [], fingerprint: closure.fingerprint ?? null }, errors: [] };
   } catch (error) { return failure(error); }
 }
+
+// Native reliability entry points. Native permission approval remains a host operation;
+// these wrappers neither widen access nor convert technical approval into authorization.
+async function reliabilityOperation(operation, input) {
+  try {
+    const result = await operation(input.dir, input);
+    const refused = result.admit === false || result.admission?.admit === false || result.ready === false;
+    return { status: refused ? 'refused' : result.status ?? 'recorded', result, errors: [] };
+  }
+  catch (error) { return failure(error); }
+}
+export const missionAdvance = input => reliabilityOperation(advance, input);
+export const missionCompleteAnalysis = input => reliabilityOperation(completeAnalysis, input);
+export const missionAbandon = input => reliabilityOperation(abandon, input);
+export const missionRecover = input => reliabilityOperation(recover, input);
+export const missionRecordIntervention = input => reliabilityOperation(recordIntervention, input);

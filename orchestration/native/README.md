@@ -517,3 +517,84 @@ remain the mandatory independent gates; a classification never records or replac
   pass with its binding intact, the claim is per freeze, and `next` ignores verdicts
   stamped with an earlier freeze. Unreadable settings or mission state keep the running
   hook state `undetermined`.
+
+## Native reliability operations (INT-09G.4.3)
+
+Implemented extensions to the existing native helper and application services. Qualification
+is scoped to targeted deterministic regressions and the recorded operational admission;
+no blanket sandbox, recovery or cross-platform qualification is implied.
+
+Use the harness's supported native execution approval proactively for an authorized operation
+blocked by a known sandbox restriction. Request the necessary approval rather than asking
+the owner to execute commands. Preserve security controls and business authorization. Fall
+back to an owner terminal only when no supported authorized execution mechanism is available.
+The recorded G.4.3 admission used this path successfully; sandbox SQLite access itself remains
+unresolved under Z-01. Bounded/redacted acquisition diagnostics and fail-closed admission remain
+the existing `scripts/quota-snapshot.mjs` mechanisms. Do not retry a known failing sandbox path.
+
+All commands below use `node orchestration/native/mission.mjs` and explicit `--dir DIR`.
+They extend the same lifecycle, lock and budget evaluator; there is no parallel engine.
+
+| Operation | Native arguments | Contract |
+| --- | --- | --- |
+| Assisted entry | `advance --phase execution --budget B.json --task TASK --criteria-hash SHA256 --actor agent` | Begin only when absent, then acquire and record execution admission. Existing missions retain their policy/history. |
+| Assisted validation | `advance --phase validation --candidate ID --base REF --actor agent` | Existing freeze checks and validation admission; independent gates still follow. |
+| Assisted correction | `advance --phase correction --actor agent` | Existing correction admission and cycle limit; no work is dispatched. |
+| Assisted closure | `advance --phase closure --candidate ID --actor agent` | Verify bound candidate and latest independent verdicts before spending acquisition capacity; then existing admitted closure. |
+| Analysis entry | `begin --budget B.json --mode analysis --criteria-hash SHA256` | Explicit analysis mode, empty implementation gates. Execution admission is still required. |
+| Analysis completion | `complete-analysis --evidence E.json` | Nonempty absolute path/SHA-256 references verified before and after fresh closure admission. Records `completed-analysis`, `qualified: false`; no artificial candidate. |
+| Administrative abandonment | `abandon --reason TEXT --authorized-by owner` | Explicit owner authorization required. Records `abandoned`, `qualified: false`; no quota acquisition, fabricated verdict or deletion of refusals. |
+| Budget recovery episode | `recover --into ABS_NEW_DIR --budget B.json --candidate ID --criteria-hash SHA256 --reason TEXT --authorized-by owner` | New authorized episode, fresh native acquisition, verified source continuity, then separate fresh phase admission. |
+| Friction observation | `intervention --kind native-approval-request --actor agent` | Explicit partial event; use `manual-terminal-intervention` for an owner terminal action. Optional `--preparation-ms N` is declared, never inferred. |
+
+`advance` never changes permissions, policy or strategy, launches work, auto-recovers a
+refusal, or manufactures gate verdicts. Native assistance does not grant authorization.
+An actor flag is attribution supplied by the caller, not authenticated owner identity.
+The source `begin` also remains available; implementation mode keeps its mandatory gates.
+Analysis completion and abandonment are terminal for hooks/admission but cannot become an
+implementation-qualified closure. Evidence remains available for reporting.
+
+### Clock and reserve protection
+
+Implicit closure admission uses the time after acquisition; explicit clocks retain strict
+future, stale and regressing checks. An admitted closure reuses its admission observation
+instead of issuing a second acquisition. `closedAt` reflects completion when no clock was
+explicitly supplied. The existing strict budget thresholds and phase/time reserves are unchanged.
+Assisted closure refuses missing qualification prerequisites before acquiring quota.
+These changes remove avoidable operations; they cannot control concurrent account consumption
+or guarantee that remaining provider capacity will suffice. No zero-reserve shortcut is supplied.
+
+### Recovery continuity and accounting
+
+Recovery requires a blocked implementation mission, matching recorded `criteriaHash`, a currently
+verified frozen candidate, unchanged project hook evidence, and passing applicable independent
+gates on the latest freeze. The original acquisition strategy is retained. Missing legacy
+criteria/binding evidence refuses gate reuse; it is never reconstructed from a summary.
+The source mission is unchanged. Its complete mission, budget decisions, refusals, quota
+observations, candidate/gate records and closure are referenced by a sealed fingerprint.
+The destination retains a source link and new explicitly authorized episode baseline. Prior
+consumption is neither subtracted nor claimed saved; it remains in the source episode.
+Reads fail closed if source evidence changes; candidate binding is checked again for closure.
+Interrupted recovery may leave a prepared directory: preserve it for owner inspection, do not
+delete it to retry. Recovery returns `admission: false`; it never grants execution or closure.
+The synchronous advisory budget service refuses recovered episodes when it cannot validate this
+continuity; use the native lifecycle. G.4.1 has not been recovered by this implementation.
+
+### Friction evidence and coordination
+
+Private `events.jsonl` is hash-linked under the existing transition lock. It records assisted
+transitions, explicit intervention categories, terminal outcomes and recovery links. Missing
+instrumentation remains unavailable. Counts are partial; declared preparation durations and
+actors are not provider measurements or authenticated identity. No consent or telemetry collection
+is activated, and supervision time remains unknown.
+
+The regression scenario measures six separate lifecycle transition calls versus three bundled
+calls with the same candidate and two gates. This demonstrates command automation, not a universal
+human-time reduction: shell grouping already reduces manual checkpoints. Operationally, G.4.3
+entry required zero owner terminal executions, versus one G.4.1 entry terminal block; native tool
+approval requests remain separate and may themselves require owner attention.
+
+Coordinate acquisition with Z-01, freshness with Z-02, recovery with Z-03 and gate continuity
+with Z-04/05. Native helper/API additions do not register new canonical CLI routes. Packaging
+changes are limited to the shipped test inventory and existing distributed instruction resources;
+coordinate those resources with E before integration. No other worktree is synchronized.

@@ -348,3 +348,12 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
 | *(no registry entry)* | `recovery.planRecovery` / `applyRecovery`, `setPin` (unpin) | — | not exposed | consent target model for unpin and recovery forms: owner decision (cli-contract §9) |
 | *(adoption)* | `harness.planHarnessChange` (`adopt`) | consent | implemented (C.6D1) | `register --adopt`; `project-apply.adoptRegistrations` stays the programmatic form |
+
+## Native reliability service additions (INT-09G.4.3)
+
+`missionAdvance`, `missionCompleteAnalysis`, `missionAbandon`, `missionRecover` and
+`missionRecordIntervention` are wrappers over the existing native lifecycle. Native helper
+commands are documented in the [native guide](../../orchestration/native/README.md#native-reliability-operations-int-09g43).
+No additional canonical CLI route is registered. Host execution approval remains a native host
+operation; no wrapper expands permissions or substitutes technical approval for authorization.
+Refused admission remains refused in the structured wrapper result.

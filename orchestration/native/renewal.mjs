@@ -15,7 +15,7 @@ export function checkHistory(mission, decisions, now) {
   validateBudgetPolicy(mission.policy);
   normalizeSnapshot(mission.baseline);
   let previous = Date.parse(mission.startedAt);
-  const fields = ['version', 'startedAt', 'task', 'gates', 'policy', 'snapshotCommand', 'baseline', 'prerequisites', 'requireFreeze', 'renewalVersion', 'observationVersion'];
+  const fields = ['version', 'startedAt', 'task', 'gates', 'policy', 'snapshotCommand', 'baseline', 'prerequisites', 'requireFreeze', 'renewalVersion', 'observationVersion', 'mode', 'criteriaHash', 'reliabilityVersion', 'recovery'];
   if (mission.version !== 1 || !Number.isFinite(previous) || previous > now || !Array.isArray(mission.gates) || !mission.gates.length ||
       new Set(mission.gates).size !== mission.gates.length || mission.gates.some(g => !['validator', 'reviewer'].includes(g)) ||
       mission.prerequisites?.budget !== 'ready' || mission.prerequisites?.snapshot !== 'ready' ||

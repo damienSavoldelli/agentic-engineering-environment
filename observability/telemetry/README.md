@@ -322,3 +322,16 @@ an input that can no longer be read adds `inputs-unverifiable`; both make the re
 retried. Output contains counts, the task label and timestamps only — no session identity,
 path, branch or model — but stays private by default. Native ingestion must have run
 after final usage (`aidd telemetry ingest`, separately authorized) for rows to exist.
+
+## Native lifecycle friction (INT-09G.4.3)
+
+The existing canonical report adds `lifecycle` from validated private lifecycle events.
+`nativeApprovalRequests` and `manualTerminalInterventions` are separate `recorded-partial`
+counts, as are recovery episodes. No events means unavailable, rather than a measured zero.
+An instrumented interval without a category records zero only within that partial coverage.
+`preparation` sums explicitly declared milliseconds when supplied; missing preparation and
+human supervision remain unavailable. Event processing duration is local process time, not
+human attention. No ingestion, consent change or native quota acquisition occurs during reporting.
+Recovered episodes expose a sealed source fingerprint; the current quota delta covers only the
+new authorized episode, with earlier consumption/refusals retained in the source.
+See [native reliability operations](../../orchestration/native/README.md#native-reliability-operations-int-09g43).
