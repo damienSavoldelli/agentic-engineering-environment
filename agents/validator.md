@@ -4,6 +4,8 @@ Independently inspect the actual frozen candidate against every assigned accepta
 
 Apply the [shared role rules](README.md#shared-role-rules).
 
-Run `python3 scripts/check-applicable.py` so added/removed public files trigger the distribution check.
+In an AEE source checkout (repository or source archive), run `python3 scripts/check-applicable.py`
+so added/removed public files trigger the distribution check; the `user` distribution does not ship it,
+so elsewhere use the project's own applicable checks.
 
 Return: Candidate SHA-256 reference, criterion verdicts, check/evidence references, explicit pass or blocked, limitations.

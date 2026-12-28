@@ -145,18 +145,31 @@ class Lifecycle(unittest.TestCase):
         self.run_cli('rollback', ok=False)
         self.assertEqual((self.home / '.gitignore').read_text(), '*\n')
 
+    def lifecycle_module(self, script):
+        # INT-09E.3: the lifecycle functions live in core/services/lifecycle.mjs (single implementation).
+        module = (ROOT / 'core/services/lifecycle.mjs').as_uri()
+        return subprocess.run(['node', '--input-type=module', '-e',
+                               f"import * as l from {json.dumps(module)}; const home = process.argv[1]; {script}",
+                               str(self.home)], capture_output=True, text=True)
+
     def test_version_change_and_unmanaged_destination(self):
         self.run_cli('install')
-        old = aee.state(self.home)
-        files = aee.payload(aee.DEFAULT.copy())
-        files['kit/VERSION'] = b'0.1.0-test\n'
-        aee.apply(self.home, old, files, '0.1.0-test')
+        changed = self.lifecycle_module(
+            "const files = l.payload({ ...l.DEFAULT }); files.set('kit/VERSION', Buffer.from('0.1.0-test\\n'));"
+            " l.apply(home, l.state(home), files, '0.1.0-test');")
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertEqual(json.loads((self.home / 'manifest.json').read_text())['version'], '0.1.0-test')
         self.run_cli('rollback')
-        self.assertEqual(aee.state(self.home)['version'], (ROOT / 'VERSION').read_text().strip())
+        self.assertEqual(json.loads((self.home / 'manifest.json').read_text())['version'],
+                         (ROOT / 'VERSION').read_text().strip())
         extra = self.home / 'kit/extra'
         extra.write_text('mine')
-        with self.assertRaises(ValueError):
-            aee.apply(self.home, aee.state(self.home), dict(files, **{'kit/extra': b'replace'}), 'test')
+        refused = self.lifecycle_module(
+            "const files = l.payload({ ...l.DEFAULT }); files.set('kit/extra', Buffer.from('replace'));"
+            " try { l.apply(home, l.state(home), files, 'test'); process.exit(0); }"
+            " catch (e) { console.error(e.message); process.exit(3); }")
+        self.assertEqual(refused.returncode, 3, refused.stdout + refused.stderr)
+        self.assertIn('Unmanaged destination conflict: kit/extra', refused.stderr)
         self.assertEqual(extra.read_text(), 'mine')
 
     def global_cli(self, command, root, harness, *args, ok=True):

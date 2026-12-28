@@ -116,6 +116,8 @@ function legacyQuota(context, args, inherit = false) {
     const child = execFile('python3', [LIFECYCLE, 'claude-quota', ...args], { cwd: context.cwd, timeout: boundedTimeout(context.deadline, 60000), encoding: 'utf8', shell: false, maxBuffer: 1 << 20 },
       (error, stdout, stderr) => {
         if (error) {
+          // Status line configuration is the remaining Python responsibility (INT-09E.3): say so explicitly.
+          if (/** @type {any} */ (error).code === 'ENOENT') return resolve({ error: fail('unavailable', 'python3 is required for status line configuration (status, preview, enable, disable, decline); other commands do not need it') });
           const line = String(stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || 'status line service failed';
           return resolve({ error: fail(/consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed', line) });
         }

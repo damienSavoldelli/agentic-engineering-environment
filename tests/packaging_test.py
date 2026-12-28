@@ -385,14 +385,106 @@ class ReleaseArchive(unittest.TestCase):
         # Maintainer/architecture documents and inventories describe the source repository by design;
         # runtime code may only name the D-owned freeze default and a descriptive evidence label.
         source_docs = {'CHANGELOG.md', 'docs/cli-contract.md',
-                       'docs/distribution-strategy.md', 'docs/release-checklist.md', 'orchestration/native/README.md',
+                       'docs/release-checklist.md', 'orchestration/native/README.md',
                        'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json'}
         runtime = {'orchestration/native/mission.mjs', 'services/evidence/index.mjs'}
-        pinned = {'agents/validator.md'}  # provenance-pinned; reserve assigned to INT-09E (E.3)
         # Markdown links citing tests as executable evidence; governed by the source-only link policy.
         evidence_links = {'cli/README.md', 'docs/guides/operations.md', 'orchestration/effect/README.md'}
-        self.assertEqual(citing - marked, source_docs | runtime | pinned | evidence_links)
-        self.assertEqual(marked, {'README.md', 'scripts/README.md'})
+        self.assertEqual(citing - marked, source_docs | runtime | evidence_links)
+        # agents/validator.md: reworded in INT-09E.3 with a provenance evolution record.
+        self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md'})
+
+    # ---- INT-09E.3 ----
+
+    def test_cleanup_covers_partial_directory_creation_and_mkdtemp_failure(self):
+        import pathlib
+        pre = self.base / 'e3 pre'
+        pre.mkdir()
+        (pre / 'keep').write_text('x')
+        original_mkdir = pathlib.Path.mkdir
+        def failing_mkdir(path, *args, **kwargs):
+            if path.name == 'b':
+                raise OSError('injected mkdir failure')
+            return original_mkdir(path, *args, **kwargs)
+        pathlib.Path.mkdir = failing_mkdir
+        try:
+            with self.assertRaisesRegex(OSError, 'injected mkdir failure'):
+                build_archive.build(pre / 'a' / 'b' / 'c', EPOCH, release=False)
+        finally:
+            pathlib.Path.mkdir = original_mkdir
+        self.assertEqual(sorted(p.name for p in pre.iterdir()), ['keep'])  # 'a' (created) removed
+        original_mkdtemp = build_archive.tempfile.mkdtemp
+        build_archive.tempfile.mkdtemp = lambda *a, **k: (_ for _ in ()).throw(OSError('injected mkdtemp failure'))
+        try:
+            with self.assertRaisesRegex(OSError, 'injected mkdtemp failure'):
+                build_archive.build(pre / 'x' / 'y', EPOCH, release=False)
+            existing = self.base / 'e3 existing empty'
+            existing.mkdir()
+            with self.assertRaisesRegex(OSError, 'injected mkdtemp failure'):
+                build_archive.build(existing, EPOCH, release=False)
+        finally:
+            build_archive.tempfile.mkdtemp = original_mkdtemp
+        self.assertEqual(sorted(p.name for p in pre.iterdir()), ['keep'])
+        self.assertTrue(existing.is_dir() and not any(existing.iterdir()))  # pre-existing kept
+        # Failure while writing the staged archive: nothing but pre-existing paths remain.
+        original_write = pathlib.Path.write_bytes
+        pathlib.Path.write_bytes = lambda path, data: (_ for _ in ()).throw(OSError('injected write failure'))
+        try:
+            with self.assertRaisesRegex(OSError, 'injected write failure'):
+                build_archive.build(pre / 'w', EPOCH, release=False)
+        finally:
+            pathlib.Path.write_bytes = original_write
+        self.assertEqual(sorted(p.name for p in pre.iterdir()), ['keep'])
+
+    def test_invisible_format_and_surrogate_policy(self):
+        refused = ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069',
+                   '\u200e', '\u200f', '\u061c', '\u200b', '\u2060', '\ufeff', '\ud800', '\udfff']
+        for c in refused:
+            self.assertFalse(build_archive.safe_name(f'docs/a{c}b.md'), repr(c))
+        # Linguistic joiners and other format characters stay allowed (Persian ZWNJ, emoji ZWJ, soft hyphen).
+        for name in ['docs/\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.md', 'docs/\U0001f469\u200d\U0001f4bb.md',
+                     'docs/co\u00adop.md', 'docs/\u0600x.md']:
+            self.assertTrue(build_archive.safe_name(name), repr(name))
+        data = json.dumps(sorted(self.names + ['docs/a\u202eb.md'])).encode()
+        self.refused(self.replaced('distribution/files.json', data), 'Refused package member', 'bidi override')
+
+    @unittest.skipUnless(NODE, 'node required')
+    def test_user_archive_lifecycles_without_python(self):
+        dest, project, home, root, bindir = (self.base / n for n in ('nopy kit', 'nopy project', 'nopy home',
+                                                                       'nopy harness root', 'nopy bin'))
+        for d in (dest, project, home, root, bindir):
+            d.mkdir()
+        (bindir / 'node').symlink_to(NODE)  # the only executable reachable: no python3
+        extract(self.user_archive, dest)
+        kit = dest / f'aee-{self.version}'
+        env = {'PATH': str(bindir), 'HOME': str(home)}
+        probe = subprocess.run(['/bin/sh', '-c', 'command -v python3 python || echo absent'], env=env,
+                               capture_output=True, text=True)
+        self.assertEqual(probe.stdout.strip(), 'absent')
+        steps = [(['project', 'init', '--yes'], 'registered'), (['project', 'status'], 'ok'),
+                 (['project', 'validate'], 'installed'), (['config', 'set', 'mode', 'native', '--yes'], 'applied'),
+                 (['project', 'update', '--yes'], 'unchanged'), (['project', 'rollback', '--yes'], 'rolled-back'),
+                 (['project', 'remove', '--yes'], 'removed'),
+                 (['harness', 'install', 'codex', '--root', str(root), '--yes'], 'applied'),
+                 (['harness', 'validate', 'codex', '--root', str(root)], 'installed'),
+                 (['harness', 'update', 'codex', '--root', str(root), '--yes'], 'unchanged'),
+                 (['harness', 'rollback', 'codex', '--root', str(root), '--yes'], 'applied'),
+                 (['harness', 'install', 'codex', '--root', str(root), '--yes'], 'applied'),
+                 (['harness', 'remove', 'codex', '--root', str(root), '--yes'], 'applied')]
+        for argv, status in steps:
+            run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), *argv, '--json', '--non-interactive'], cwd=project,
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, argv + [run.stdout, run.stderr])
+            self.assertEqual(json.loads(run.stdout)['data']['status'], status, argv)
+        manifest = json.loads((root / '.aee/manifest.json').read_text())
+        self.assertEqual(manifest['version'], 'absent')
+        self.assertFalse((home / '.claude').exists() or (home / '.codex').exists())
+        # The remaining Python responsibility refuses explicitly.
+        line = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), 'quota', 'statusline', 'status', '--harness', 'claude-code',
+                               '--root', str(home / 'claude'), '--json', '--non-interactive'], cwd=project, env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(line.returncode, 5, line.stdout + line.stderr)
+        self.assertIn('python3 is required for status line configuration', line.stdout)
 
     # ---- INT-09E.2: user distribution profile ----
 

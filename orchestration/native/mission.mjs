@@ -334,9 +334,13 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   await readMission(dir);
   // A kit without the repository checks (user distribution profile) cannot freeze: refuse explicitly
   // before any Git child, check or candidate record (INT-09E D/E convergence).
+  // The check script is executed, so it must be a regular file: a symbolic link is refused (the
+  // distribution inventory also refuses links), never followed (INT-09E.3).
   const defaultCheck = path.join(root, 'scripts/check-applicable.py');
-  if (check[1] === defaultCheck && !(await lstat(defaultCheck).then(s => s.isFile(), () => false))) {
-    throw new Error('freeze unavailable: this AEE kit does not ship the repository checks (user distribution profile); freeze from an AEE source checkout; nothing recorded');
+  if (check[1] === defaultCheck) {
+    const entry = await lstat(defaultCheck).catch(() => null);
+    if (!entry) throw new Error('freeze unavailable: this AEE kit does not ship the repository checks (user distribution profile); freeze from an AEE source checkout; nothing recorded');
+    if (!entry.isFile()) throw new Error('freeze unavailable: scripts/check-applicable.py is not a regular file (symbolic links are refused, never followed); nothing recorded');
   }
   // Optional direct-child tracking (INT-09C.6D3): each child is handed to the caller's supervisor
   // (`onSpawn`), bounded by its timeout and cancellable by its signal. Never process-group tracking.

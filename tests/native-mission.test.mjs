@@ -310,6 +310,13 @@ test('freeze from a kit without repository checks refuses before any candidate r
   await assert.rejects(freeze(mission, { root: r.root, now: T0 + 60000 }), /freeze unavailable: .*nothing recorded/);
   await assert.rejects(stat(path.join(mission, 'candidates.jsonl')), { code: 'ENOENT' });
   assert.equal((await readFile(path.join(mission, 'decisions.jsonl'), 'utf8')).trim(), '');
+  // A symbolic link in place of the check script is refused, never followed.
+  await mkdir(path.join(r.root, 'scripts'), { recursive: true });
+  await writeFile(path.join(r.root, 'real-check.py'), 'print("PASS")\n');
+  await symlink(path.join(r.root, 'real-check.py'), path.join(r.root, 'scripts', 'check-applicable.py'));
+  await assert.rejects(freeze(mission, { root: r.root, now: T0 + 60000 }), /not a regular file .*never followed.*nothing recorded/);
+  await assert.rejects(stat(path.join(mission, 'candidates.jsonl')), { code: 'ENOENT' });
+  await rm(path.join(r.root, 'scripts'), { recursive: true }); await rm(path.join(r.root, 'real-check.py'));
   // An explicit check command is unaffected by the guard.
   const pass = [process.execPath, '-e', 'console.log("PASS")'];
   assert.equal((await freeze(mission, { root: r.root, check: pass, admitValidation: false, now: T0 + 60000 })).ready, true);

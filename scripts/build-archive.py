@@ -37,8 +37,8 @@ INVENTORY = 'distribution/files.json'
 PROFILES = 'distribution/profiles.json'
 REQUIRED = {INVENTORY, 'VERSION', *EXECUTABLES}
 GZIP_OS_UNKNOWN = 255  # Python's gzip writer; part of the canonical header
-# Verification bounds, enforced while reading and inflating. 0.1.0-rc.1 source archive: 0.71 MB
-# compressed, 3.1 MB tar, about 340 members, largest file 66 KB. Each bound leaves a 10-100x margin.
+# Verification bounds, enforced while reading and inflating. 0.1.0-rc.1 source archive (INT-09E.3):
+# 0.75 MB compressed, 2.9 MB tar, 343 members, largest file 67 KB; margins about 12x to 120x.
 LIMITS = {'compressed': 16 << 20, 'uncompressed': 64 << 20, 'members': 4096, 'member': 8 << 20}
 INFLATE_CHUNK = 1 << 16
 
@@ -48,12 +48,20 @@ def private(name):
                for p in PurePosixPath(name).parts)
 
 
+# Format characters that reorder or hide text without a linguistic role in a path (INT-09E.3):
+# bidirectional embeddings, overrides, isolates and marks (visual spoofing of names, "Trojan Source"),
+# plus zero-width space, word joiner and BOM (invisible distinct names). Joiners ZWJ/ZWNJ, soft hyphen
+# and other Cf characters with a script role stay allowed.
+REFUSED_FORMAT = set('\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c'
+                     '\u200b\u2060\ufeff')
+
+
 def safe_name(name):
     """Relative POSIX path, NFC, without control characters (Unicode category Cc: C0, DEL, C1),
-    '.'/'..' segments or backslashes."""
+    lone surrogates (Cs), the REFUSED_FORMAT characters, '.'/'..' segments or backslashes."""
     p = PurePosixPath(name)
     return (bool(name) and not p.is_absolute() and '..' not in p.parts and '\\' not in name and str(p) == name
-            and not any(unicodedata.category(c) == 'Cc' for c in name)
+            and not any(unicodedata.category(c) in ('Cc', 'Cs') or c in REFUSED_FORMAT for c in name)
             and unicodedata.normalize('NFC', name) == name)
 
 
@@ -223,27 +231,39 @@ def build(out, epoch=None, release=True, root=None, profile='user'):
     name = archive_name(version, profile)
     # Verify in memory before anything is written: a non-conforming archive never reaches DIR.
     verify_bytes(data, selected)
-    # Create only the missing directories, one by one, and remember them for cleanup.
-    created = []
-    for directory in [*reversed(out.parents), out]:
-        if not directory.exists():
-            directory.mkdir()
-            created.append(directory)
-    staging = Path(tempfile.mkdtemp(prefix='.staging-', dir=out))
+    # Every filesystem step, from the first directory creation on, is inside the cleanup scope: only
+    # paths this build created are removed (named files, then created directories deepest first, never
+    # recursively); a cleanup error never hides the original failure.
+    created, staging, published = [], None, False
     try:
+        for directory in [*reversed(out.parents), out]:
+            if not directory.exists():
+                directory.mkdir()
+                created.append(directory)
+        staging = Path(tempfile.mkdtemp(prefix='.staging-', dir=out))
         (staging / name).write_bytes(data)
         (staging / 'SHA256SUMS').write_text(f'{digest}  {name}\n')
         verify(staging / name, selected)
         os.replace(staging / name, out / name)
         os.replace(staging / 'SHA256SUMS', out / 'SHA256SUMS')
+        published = True
     except BaseException:
-        for leftover in (staging / name, staging / 'SHA256SUMS', out / name, out / 'SHA256SUMS'):
-            leftover.unlink(missing_ok=True)
+        # DIR was new or empty, so these two names in DIR can only come from this build.
+        leftovers = [out / name, out / 'SHA256SUMS'] + ([staging / name, staging / 'SHA256SUMS'] if staging else [])
+        for leftover in leftovers:
+            try:
+                leftover.unlink(missing_ok=True)
+            except OSError:
+                pass
         raise
     finally:
-        staging.rmdir()  # only ever the staging directory created above, empty by now
-        if not (out / name).exists():
-            for directory in reversed(created):  # never recursive; non-empty directories stay
+        if staging is not None:
+            try:
+                staging.rmdir()  # only the staging directory created above
+            except OSError:
+                pass
+        if not published:
+            for directory in reversed(created):
                 try:
                     directory.rmdir()
                 except OSError:

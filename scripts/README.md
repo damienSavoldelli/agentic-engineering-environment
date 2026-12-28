@@ -11,6 +11,9 @@ Maintainer tools (`check-*.py`, `candidate.py`, `build-archive.py`,
 the user archive ships the runtime scripts only
 ([profiles](../distribution/profiles.json)).
 
+- `node scripts/lifecycle.mjs install|update|validate|status|config|uninstall|rollback` (INT-09E.3,
+  implementation `core/services/lifecycle.mjs`): the single lifecycle implementation; the facade
+  form below keeps its option checks and runs it.
 - `python3 scripts/aee.py install|update|validate|status|version|uninstall|rollback`: offline
   project lifecycle and explicitly selected global AEE sidecars; `--migrate-from`
   copies an intact AEE selection and `--dependencies` prepares exact optional pins.

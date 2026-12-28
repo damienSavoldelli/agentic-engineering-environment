@@ -85,10 +85,17 @@ class DailyCLI(unittest.TestCase):
         observation.write_text('{}')
         self.cli(entry, 'quota', 'manual', '--file', observation, code=1)
 
-    def test_missing_node_keeps_offline_workflow_available(self):
+    def test_missing_node_refuses_lifecycle_explicitly(self):
+        # INT-09E.3 (ADR 0005): the lifecycle runs only in Node; without Node the facade refuses
+        # explicitly and changes nothing, while routing help and version stay available.
         entry = self.install()
+        manifest = (self.project / '.aee/manifest.json').read_bytes()
         env = dict(os.environ, PATH=str(self.base / 'empty'))
-        self.cli(entry, 'config', cwd=self.project, env=env)
+        refused = self.cli(entry, 'config', cwd=self.project, env=env, code=1)
+        self.assertIn('Node.js 22+ on PATH is required for the lifecycle', refused.stderr)
+        self.cli(entry, 'uninstall', cwd=self.project, env=env, code=1)
+        self.assertEqual((self.project / '.aee/manifest.json').read_bytes(), manifest)
+        self.cli(entry, 'version', env=env)
         self.cli(entry, 'session', 'status', env=env, code=1)
         self.cli(entry, 'mission', '--help', env=env)
 

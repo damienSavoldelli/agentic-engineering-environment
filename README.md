@@ -85,7 +85,8 @@ python3 scripts/aee.py install --project ../demo
 python3 scripts/aee.py validate --project ../demo
 ```
 
-Python 3.11+ is required. Only `.aee/` is managed; existing project instructions
+The lifecycle runs in Node.js 22+ (`aee project init|update|validate|rollback|remove` needs no
+Python); this legacy `python3` form also needs Python 3.11+. Only `.aee/` is managed; existing project instructions
 and native settings remain intact. Add `--interactive` or supply `--config` for
 configuration. Defaults require no external framework and disable all optional
 integrations. See [lifecycle operations](docs/guides/operations.md),

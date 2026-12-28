@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectInstallation, safePath, sha256 } from './installation.mjs';
 import { acquireLock, interruptedTransactions } from './transaction.mjs';
-import { runChild } from './child.mjs';
+import { lifecycleChild } from './lifecycle.mjs';
 import { LEDGER, inspectRegistrations, planProjectRegistration, readLedger } from './project.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -25,18 +25,18 @@ const refused = (code, message) => ({ status: 'refused', errors: [{ code, messag
  * which keeps its own preflight, snapshot and manifest semantics.
  * Asynchronous (INT-09C.6B): the lifecycle child is exposed through `onSpawn` for
  * supervisor tracking; `timeoutMs` keeps the existing 60 s bound.
- * @param {{ directory: string, expected: string, confirmed?: boolean, python?: string,
+ * @param {{ directory: string, expected: string, confirmed?: boolean,
  *   timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
  *   expected: `precondition` from planProjectRegistration
  */
-export async function registerProject({ directory, expected, confirmed = false, python = 'python3', timeoutMs = 60000, signal, onSpawn }) {
+export async function registerProject({ directory, expected, confirmed = false, timeoutMs = 60000, signal, onSpawn }) {
   const plan = planProjectRegistration({ directory });
   if (plan.status === 'registered') return { status: 'unchanged', version: plan.installed, errors: [] };
   if (plan.status !== 'ready') return { status: 'refused', errors: plan.errors };
   if (expected !== plan.precondition) return refused('stale-plan', 'Installation state changed since the plan; re-plan');
   if (confirmed !== true) return refused('confirmation-required', 'Project registration requires confirmation');
   try {
-    await runChild(python, [join(ROOT, 'scripts/aee.py'), 'install', '--project', /** @type {string} */ (plan.directory)], { timeoutMs, signal, onSpawn });
+    await lifecycleChild(['install', '--project', /** @type {string} */ (plan.directory)], { signal });
   } catch (error) {
     const failure = /** @type {any} */ (error);
     if (failure.aborted) return refused('interrupted', 'Registration interrupted; inspect the project sidecar before retrying');

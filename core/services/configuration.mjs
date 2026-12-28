@@ -50,7 +50,7 @@ export function planConfigSet({ directory, changes }) {
 /**
  * Applies a planned configuration change through the shared rc.1 writer.
  * @param {{ directory: string, changes: Record<string, unknown>, expected: string, confirmed?: boolean,
- *   exec?: { python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void } }} input
+ *   exec?: { timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void } }} input
  */
 export async function applyConfigSet(input) {
   const plan = planConfigSet(input);

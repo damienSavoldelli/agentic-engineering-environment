@@ -6,8 +6,8 @@ exit codes belong to the INT-09D0 foundation ([CLI contract](../../docs/cli-cont
 
 All functions take explicit absolute paths and return structured results
 (`status`, data, `errors`/`diagnostics` with stable `code`s). The read-only modules
-never read the environment or the home directory. `registerProject` runs the rc.1
-lifecycle with an explicit or `PATH`-resolved `python3` and the inherited environment.
+never read the environment or the home directory. `registerProject` runs the lifecycle
+in process through `lifecycle.mjs` (INT-09E.3; no `python3`).
 
 | Module | Functions | Effects |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   project whose `config.json` is missing or unreadable is refused, not defaulted.
 - **rc.1 parity limits**: JSON numbers cannot distinguish `1` from `1.0`, so a
   `schemaVersion` of `1.0` (rejected by Python, never written by rc.1) is accepted.
-- **Registration**: `registerProject` delegates to `scripts/aee.py install --project`.
+- **Registration**: `registerProject` runs the lifecycle `install --project` (`lifecycle.mjs`).
   An unmanaged `.aee`, managed drift or invalid state refuses; a registered project is
   `unchanged`.
 - **Native registrations** (Claude Code, project scope): `aee-<role>` agent profiles in

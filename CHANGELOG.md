@@ -14,6 +14,11 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.3: project/harness lifecycle and configuration apply run in Node
+  (`core/services/lifecycle.mjs`, `scripts/lifecycle.mjs`); no Python needed for them. Python
+  remains required only for Claude status line configuration and legacy `python3 aee` forms.
+  Build cleanup covers partial creation and `mkdtemp` failures; bidi/invisible format
+  characters and lone surrogates refused in names; `freeze` refuses a symlinked check script.
 - INT-09E D/E convergence: INT-09D merged; D runtime in the `user` profile;
   `aee status` `qualified.recordScope`; `mission freeze` refuses as unavailable from a kit
   without repository checks, before any candidate record.
