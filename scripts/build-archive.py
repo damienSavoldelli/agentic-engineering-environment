@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Maintainer tool: reproducible local release archive from distribution/files.json; no network.
 
-build  --out DIR [--epoch N]  writes aee-<VERSION>.tar.gz and SHA256SUMS into a new or empty
-                              directory outside the source tree; never publishes anything.
-verify ARCHIVE                checks an archive against the distribution contract.
+build  --out DIR [--epoch N] [--dev]  writes aee-<VERSION>.tar.gz and SHA256SUMS into a new or
+                              empty directory outside the source tree; never publishes anything.
+                              A release build refuses a modified working tree; --dev allows it.
+verify ARCHIVE                structural conformance and integrity of an archive against its
+                              embedded inventory; not a proof of authenticity.
 """
 import argparse
 import gzip
@@ -22,6 +24,8 @@ EXECUTABLES = {'aee', 'cli/aee.mjs'}
 # Defence in depth on top of the inventory check: never ship private state or secrets.
 PRIVATE_SEGMENTS = {'.aee', '.git', 'node_modules', '.claude', '.codex'}
 PRIVATE_SUFFIXES = ('.pem', '.key', '.p12', '.sqlite', '.db', '.log')
+INVENTORY = 'distribution/files.json'
+REQUIRED = {INVENTORY, 'VERSION', *EXECUTABLES}
 
 
 def private(name):
@@ -36,14 +40,38 @@ def safe_name(name):
     return bool(name) and not p.is_absolute() and '..' not in p.parts and '\\' not in name and str(p) == name
 
 
-def inventory(root):
-    names = json.loads((root / 'distribution/files.json').read_text())
+def check_inventory(names):
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ValueError(INVENTORY + ' must be a JSON list of paths')
     if names != sorted(set(names)):
-        raise ValueError('distribution/files.json must be sorted and unique')
+        raise ValueError(INVENTORY + ' must be sorted and unique')
     for name in names:
         if not safe_name(name) or private(name):
             raise ValueError('Refused package member: ' + name)
+    if not REQUIRED <= set(names):
+        raise ValueError('Inventory lacks required members: ' + ', '.join(sorted(REQUIRED - set(names))))
     return names
+
+
+def inventory(root):
+    try:
+        return check_inventory(json.loads((root / INVENTORY).read_text()))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(INVENTORY + ' is not valid JSON') from error
+
+
+def directories(names):
+    return sorted({str(parent) for n in names for parent in PurePosixPath(n).parents if str(parent) != '.'})
+
+
+def layout(names):
+    """Exact member order of a conforming archive, relative to its root ('' is the root)."""
+    return ['', *directories(names), *names]
+
+
+def worktree_changes(root):
+    return subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=root,
+                                   text=True).splitlines()
 
 
 def prefix(version):
@@ -62,8 +90,7 @@ def source_epoch(root):
 def archive_bytes(root, names, version, epoch):
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode='w', format=tarfile.PAX_FORMAT) as tar:
-        dirs = sorted({str(parent) for n in names for parent in PurePosixPath(n).parents if str(parent) != '.'})
-        for name in [None, *dirs]:
+        for name in [None, *directories(names)]:
             info = tarfile.TarInfo(prefix(version) + ('/' + name if name else ''))
             info.type, info.mode = tarfile.DIRTYPE, 0o755
             normalize(info, epoch)
@@ -87,59 +114,82 @@ def normalize(info, epoch):
     info.mtime, info.uid, info.gid, info.uname, info.gname = epoch, 0, 0, '', ''
 
 
-def build(out, epoch=None):
+def build(out, epoch=None, release=True, root=None):
+    root = ROOT if root is None else Path(root).resolve()
     if Path(out).is_symlink():
         raise ValueError('Output directory must not be a symbolic link')
     out = Path(out).resolve()
-    if out.is_relative_to(ROOT):
+    if out.is_relative_to(root):
         raise ValueError('Output directory must be outside the source tree')
     if (out.exists() and (not out.is_dir() or any(out.iterdir()))):
         raise ValueError('Output directory must be new or empty')
+    names = inventory(root)
+    if release and worktree_changes(root):
+        raise ValueError('Release build refused: the working tree has changes (use --dev for a development archive)')
     # The archive is exactly the reviewed public inventory: refuse a drifted tree.
-    subprocess.run([sys.executable, str(ROOT / 'scripts/check-distribution.py')], cwd=ROOT, check=True,
+    subprocess.run([sys.executable, str(ROOT / 'scripts/check-distribution.py')], cwd=root, check=True,
                    stdout=subprocess.DEVNULL)
-    names = inventory(ROOT)
-    version = (ROOT / 'VERSION').read_text().strip()
-    data = archive_bytes(ROOT, names, version, source_epoch(ROOT) if epoch is None else epoch)
+    version = (root / 'VERSION').read_text().strip()
+    data = archive_bytes(root, names, version, source_epoch(root) if epoch is None else epoch)
     out.mkdir(parents=True, exist_ok=True)
     archive = out / (prefix(version) + '.tar.gz')
     archive.write_bytes(data)
     (out / 'SHA256SUMS').write_text(f'{hashlib.sha256(data).hexdigest()}  {archive.name}\n')
     verify(archive, names)
-    return dict(archive=archive.name, sha256=hashlib.sha256(data).hexdigest(), files=len(names), version=version)
+    return dict(archive=archive.name, sha256=hashlib.sha256(data).hexdigest(), files=len(names), version=version,
+                release=release)
 
 
 def verify(archive, expected=None):
-    archive = Path(archive)
-    with tarfile.open(archive, mode='r:gz') as tar:
+    """Structural conformance and integrity against the embedded inventory. Checksums and an embedded
+    inventory prove neither origin nor authenticity; the uniform timestamp is the archive's own and is
+    not compared with any external SOURCE_DATE_EPOCH."""
+    data = Path(archive).read_bytes()
+    # Reproducible gzip: deflate, no optional header fields (name, comment, extra), fixed mtime.
+    if len(data) < 18 or data[:4] != b'\x1f\x8b\x08\x00':
+        raise ValueError('Archive must be gzip without optional header fields')
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
         members = tar.getmembers()
         top = members[0].name if members else ''
         if not top.startswith('aee-') or '/' in top or not members[0].isdir():
             raise ValueError('Archive must have a single aee-<version>/ root')
-        files = {}
+        epoch, seen, order, files = members[0].mtime, set(), [], {}
         for m in members:
-            rel = m.name[len(top) + 1:] if m.name != top else ''
+            if m.name in seen:
+                raise ValueError('Duplicate archive member: ' + m.name)
+            seen.add(m.name)
             if m.name != top and not m.name.startswith(top + '/'):
                 raise ValueError('Member outside archive root: ' + m.name)
-            if (rel and (not safe_name(rel) or private(rel))) or m.uid or m.gid or m.uname or m.gname \
-                    or not (m.isdir() or m.isfile()):
-                raise ValueError('Refused archive member: ' + m.name)
+            rel = m.name[len(top) + 1:]
+            if rel and (not safe_name(rel) or private(rel)):
+                raise ValueError('Refused archive path: ' + m.name)
+            if not (m.isdir() or m.isfile()):
+                raise ValueError('Refused archive member type: ' + m.name)
+            if m.uid or m.gid or m.uname or m.gname or set(m.pax_headers) - {'path'}:
+                raise ValueError('Unnormalized member metadata: ' + m.name)
+            if m.mtime != epoch:
+                raise ValueError('Non-uniform member timestamp: ' + m.name)
             if m.mode != (0o755 if m.isdir() or rel in EXECUTABLES else 0o644):
                 raise ValueError('Unnormalized mode: ' + m.name)
-            if m.isdir():
-                continue
-            if rel in files:
-                raise ValueError('Duplicate archive member: ' + m.name)
-            files[rel] = tar.extractfile(m).read()
-    names = sorted(files)
-    if expected is not None and names != list(expected):
-        raise ValueError('Archive members differ from distribution/files.json')
-    version = files.get('VERSION', b'').decode().strip()
+            order.append(rel)
+            if m.isfile():
+                files[rel] = tar.extractfile(m).read()
+    if INVENTORY not in files:
+        raise ValueError('Archive lacks the mandatory inventory ' + INVENTORY)
+    if int.from_bytes(data[4:8], 'little') != epoch:
+        raise ValueError('gzip header timestamp differs from member timestamps')
+    try:
+        listed = check_inventory(json.loads(files[INVENTORY]))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(INVENTORY + ' is not valid JSON') from error
+    if expected is not None and listed != list(expected):
+        raise ValueError('Archive inventory differs from the source distribution/files.json')
+    if order != layout(listed):
+        raise ValueError('Archive members differ from the layout of its inventory')
+    version = files['VERSION'].decode('utf-8', 'replace').strip()
     if top != prefix(version):
         raise ValueError('Archive root does not match VERSION')
-    if 'distribution/files.json' in files and json.loads(files['distribution/files.json']) != names:
-        raise ValueError('Archive members differ from its own inventory')
-    return dict(version=version, files=len(names))
+    return dict(version=version, files=len(listed), epoch=epoch)
 
 
 def main():
@@ -148,11 +198,12 @@ def main():
     b = sub.add_parser('build')
     b.add_argument('--out', required=True)
     b.add_argument('--epoch', type=int)
+    b.add_argument('--dev', action='store_true', help='development archive from a modified working tree')
     v = sub.add_parser('verify')
     v.add_argument('archive')
     args = parser.parse_args()
     try:
-        result = build(args.out, args.epoch) if args.command == 'build' else verify(args.archive)
+        result = build(args.out, args.epoch, not args.dev) if args.command == 'build' else verify(args.archive)
     except (ValueError, OSError, subprocess.CalledProcessError, tarfile.TarError) as error:
         print(f'FAIL: {error}', file=sys.stderr)
         return 1

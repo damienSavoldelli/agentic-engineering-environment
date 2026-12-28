@@ -9,6 +9,8 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.1: reproducible local release archive (`scripts/build-archive.py`) and its
   [distribution contract](docs/distribution-strategy.md#release-archive-contract-int-09e1).
   Nothing is published.
+- INT-09E.1-R1: strict archive verification (mandatory embedded inventory, exact
+  layout, uniform metadata) and release builds refused from a modified working tree.
 - INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
   [qualification record](qualification/int09c6e.md).
   - Live-qualified: Claude Code profile and hook registration, discovery, invocation
