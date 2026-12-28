@@ -5,7 +5,8 @@ Normal operating path for subscription quota observations used by the
 a counter, and no observation is a provider quota guarantee: admission is a
 deterministic decision on the latest available reading.
 
-Use `python3 aee quota …` (installed: `python3 .aee/kit/aee quota …`) as the
+Use the canonical `aee quota read|record|status` (`node <kit>/cli/aee.mjs quota …`, Node.js only),
+or the optional legacy `python3 aee quota …` (installed: `python3 .aee/kit/aee quota …`), as the
 single-entry equivalent of `node scripts/quota-snapshot.mjs …`. See the
 [daily workflow](daily-workflow.md#quota-observation-owner-path) for refusal actions.
 

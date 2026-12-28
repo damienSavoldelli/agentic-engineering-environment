@@ -506,6 +506,38 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual(line('disable', '--yes')['data']['result']['action'], 'restore')
         self.assertEqual(json.loads((claude / 'settings.json').read_text()), original)
         self.assertEqual(line('decline', '--yes')['data']['result']['action'], 'declined')
+        # R4 (INT-09E.3.2-R1): an input AEE cannot preserve exactly is `failed` (exit 1, like invalid JSON in rc.1);
+        # a safety refusal (symbolic link) is `refused` (exit 3); neither writes anything.
+        bad = home / 'claude bad'
+        bad.mkdir()
+        (bad / 'settings.json').write_bytes(b'{"a": "\xe9"}')
+        run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), 'quota', 'statusline', 'enable', '--yes', '--harness', 'claude-code',
+                              '--root', str(bad), '--json', '--non-interactive'], cwd=project, env=env, capture_output=True, text=True)
+        self.assertEqual((run.returncode, json.loads(run.stdout)['error']['code']), (1, 'failed'), run.stdout)
+        self.assertIn('not valid UTF-8', run.stdout)
+        self.assertEqual((bad / 'settings.json').read_bytes(), b'{"a": "\xe9"}')
+        linked = home / 'claude linked'
+        linked.mkdir()
+        (linked / 'settings.json').symlink_to(claude / 'settings.json')
+        run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), 'quota', 'statusline', 'enable', '--yes', '--harness', 'claude-code',
+                              '--root', str(linked), '--json', '--non-interactive'], cwd=project, env=env, capture_output=True, text=True)
+        self.assertEqual((run.returncode, json.loads(run.stdout)['error']['code']), (3, 'refused'), run.stdout)
+
+    def test_user_profile_has_no_stale_python_runtime_claims(self):
+        # INT-09E.3.2-R1: targeted guard against re-introducing statements that contradict the Node-only runtime.
+        # Historical records (ADR, changelog) and explicitly dated passages are out of scope by construction.
+        import re
+        stale = [r'[Nn]o Node port', r'need only Python', r'Python 3\.11\+ (?:is required|suffit)', r'legacy Python `claude-quota`',
+                 r'TTY-only Python', r'owned by `scripts/aee\.py`', r'single entry point: `python3', r'python3 is required for status line']
+        historical = {'CHANGELOG.md', 'docs/adr/0005-cli-and-runtime-architecture.md'}
+        found = []
+        for name in build_archive.profile_names(ROOT, self.names, 'user'):
+            if name in historical or name.startswith('distribution/'):
+                continue
+            for number, text in enumerate((ROOT / name).read_text(errors='replace').splitlines(), 1):
+                if any(re.search(p, text) for p in stale):
+                    found.append(f'{name}:{number}: {text.strip()}')
+        self.assertEqual(found, [])
 
     # ---- INT-09E.2: user distribution profile ----
 

@@ -182,11 +182,15 @@ matched the rc.1 implementation. This is not a universal equivalence claim. Know
 - `schemaVersion` keeps the rc.1 contract: a configuration with `1.0` or `1e0` is refused (number
   lexeme from the standard JSON.parse source access); a manifest with `1.0` is accepted, as rc.1
   did. The read-only `installation.mjs` inspection still cannot see the lexeme and accepts `1.0`.
-- Claude `settings.json` reading is strict where rc.1 was lossy or lenient: invalid UTF-8 refuses (as
-  rc.1), and so does a number JSON cannot round-trip exactly (an integer beyond 2^53, an overflow such
-  as `1e400`, which rc.1 rewrote as `Infinity`), `NaN` (accepted by rc.1) and a UTF-8 BOM (rc.1 dropped
-  it); each refusal writes nothing. Accepted files are rewritten as before, except that JavaScript
-  orders integer-like keys first and writes a float `1.0` as `1`; Claude Code settings use neither.
+- Claude `settings.json` reading is strict where the JavaScript rewrite would alter a value: invalid
+  UTF-8 refuses (as rc.1), and so do an integer beyond 2^53, an overflow such as `1e400` (rc.1 wrote
+  `Infinity`), an underflow of a non-zero literal to 0 such as `1e-400` (rc.1 wrote `0.0`), a negative
+  float zero `-0.0` (rc.1 kept it), `NaN` (accepted by rc.1) and a UTF-8 BOM (rc.1 dropped it). Each
+  refusal is `failed` (exit 1, the class rc.1 used for invalid JSON) and writes nothing; safety refusals
+  (symbolic links, conflicts, missing consent) stay `refused` (exit 3). Other numbers keep the same
+  IEEE-754 double; the integer `-0` is written `0` as rc.1; JavaScript orders integer-like keys first and
+  writes a float `1.0` as `1`. Higher-precedence settings that are not valid UTF-8 report `unreadable`.
+  No universal textual preservation is claimed.
 - The status line `capturedAt` diagnostic is parsed with `Date.parse`, more lenient than Python
   `fromisoformat` for non-ISO strings (diagnostic only; admission uses the core quota reader).
 - `--claude-dir` is made absolute without normalization, as rc.1 (`a/../b` keeps its OS meaning).
@@ -194,7 +198,10 @@ matched the rc.1 implementation. This is not a universal equivalence claim. Know
   process (local I/O only, no network or wait), so they need no timeout or child tracking. A
   signal before start refuses as `interrupted` with nothing written; a signal during a run is
   handled after the transaction (snapshot, writes, manifest, pointer) completes, so no write is
-  cut in the middle. The interactive menu stays a tracked child process.
+  cut in the middle. The facade entries (`scripts/lifecycle.mjs`, `scripts/statusline.mjs`) defer
+  SIGINT/SIGTERM the same way and then exit 130/143 with the completed result printed; interactive
+  prompts (which write nothing) stay interruptible immediately, and only the final write is
+  deferred. The interactive menu stays a tracked child process of the canonical CLI.
 
 Without Node, the facade refuses lifecycle and status line forms explicitly and changes nothing.
 

@@ -187,7 +187,8 @@ Règles :
   jetons ni des économies.
 - Observation indisponible ou périmée : suivre le
   [parcours d'observation manuelle](../guides/daily-workflow.md#quota-observation-owner-path)
-  (`python3 aee quota manual --file …`, `python3 aee quota prefer-manual …`). Une
+  (`aee quota record --file …` en forme canonique Node ; formes historiques facultatives
+  `python3 aee quota manual --file …`, `python3 aee quota prefer-manual …`). Une
   observation manuelle n'établit jamais une consommation mesurée.
 
 ## 9. Préparer, valider et exécuter un workflow

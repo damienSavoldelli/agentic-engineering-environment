@@ -2,7 +2,7 @@
 // the canonical CLI. Synthetic projects and global roots in an isolated temporary root;
 // no real installation, provider or owner configuration is touched.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -206,4 +206,24 @@ test('INT-09E.3.2 R4: in-process lifecycle interruption points (before start ref
   assert.equal(run.ok, false);
   assert.equal(run.result.errors[0].code, 'interrupted');
   assert.deepEqual(readFileSync(join(project, '.aee', 'manifest.json')), manifest);
+});
+
+test('INT-09E.3.2-R1: facade entries defer SIGINT/SIGTERM until the synchronous transaction completes', () => {
+  const signals = new URL('../core/services/signals.mjs', import.meta.url).href;
+  for (const [name, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    const script = `import { deferSignals } from ${JSON.stringify(signals)}; const s = deferSignals();
+      const end = Date.now() + 300; process.kill(process.pid, '${name}'); while (Date.now() < end) {}
+      process.stdout.write('completed'); process.exitCode = await s.settle(0);`;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+    assert.equal(run.stdout, 'completed', run.stderr);
+    assert.equal(run.status, code, run.stderr);
+    assert.match(run.stderr, new RegExp(`${name} received; it was deferred until the operation completed`));
+  }
+  // Without a signal the result code is unchanged; an unarmed (interactive prompt) phase keeps default behaviour.
+  const quiet = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { deferSignals } from ${JSON.stringify(signals)}; const s = deferSignals(); process.exitCode = await s.settle(4);`], { encoding: 'utf8' });
+  assert.equal(quiet.status, 4);
+  const unarmed = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { deferSignals } from ${JSON.stringify(signals)}; deferSignals({ now: false }); process.kill(process.pid, 'SIGINT'); setTimeout(() => {}, 1000);`], { encoding: 'utf8' });
+  assert.equal(unarmed.signal, 'SIGINT');
 });

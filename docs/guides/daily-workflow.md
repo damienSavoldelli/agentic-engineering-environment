@@ -1,7 +1,9 @@
 # Daily workflow: Codex and Claude Code
 
-Use the reviewed distribution's single entry point: `python3 aee help`. The legacy
-`python3 scripts/aee.py` and every Node command remain supported. The facade routes
+The canonical entry point is `node <kit>/cli/aee.mjs`, which needs only Node.js 22+
+(INT-09E.3.2); `node <kit>/cli/aee.mjs help` lists the canonical form of every example below.
+Later examples use the optional legacy facade abbreviation defined further down. The legacy `python3 aee help` facade and
+`python3 scripts/aee.py` remain supported for existing scripts. The facade routes
 argument arrays to existing implementations without a shell, implicit decisions,
 retries or cwd changes. Delegated routes replace the facade process so native signal
 handling, process identity, JSON stdout and exit codes are retained. Run session
@@ -9,16 +11,19 @@ commands from the project whose private journal you intend to inspect.
 
 ## Quick Start
 
-From a reviewed AEE source distribution (Python 3.11+):
+From an extracted AEE archive or a reviewed checkout, with Node.js 22+ only (`<kit>` is its path):
 
 ```sh
-python3 aee install --project ../demo --dry-run
-python3 aee install --project ../demo
 cd ../demo
-python3 .aee/kit/aee config
-python3 .aee/kit/aee status
-python3 .aee/kit/aee help
+node <kit>/cli/aee.mjs project init --dry-run
+node <kit>/cli/aee.mjs project init --yes
+node .aee/kit/cli/aee.mjs config show
+node .aee/kit/cli/aee.mjs status
+node .aee/kit/cli/aee.mjs help
 ```
+
+The legacy equivalent `python3 aee install --project ../demo` (Python 3.11+ and Node.js 22+)
+remains supported for existing scripts.
 
 No menu is required. Defaults disable optional integrations. Installation does not
 activate native instructions, profiles, hooks, telemetry or trust. Supply the
@@ -28,8 +33,8 @@ authentication, model, effort, permissions and worktree trust remain owner-contr
 See [native adoption](native-adoption.md) for deliberate registration and per-worktree
 configuration. Direct work needs no runner or quota activity generated for setup.
 
-For subsequent examples, `aee …` abbreviates `python3 .aee/kit/aee …` from the
-project root. From elsewhere, invoke that entry point by its quoted path. Node 22+
+For subsequent examples, `aee …` abbreviates the optional legacy facade `python3 .aee/kit/aee …`
+from the project root (canonical equivalent: `node .aee/kit/cli/aee.mjs …`, Node.js only). From elsewhere, invoke that entry point by its quoted path. Node 22+
 on the selected PATH is required by every route, including installation and configuration
 (the facade runs the Node lifecycle); Python is needed only for this legacy facade form, and the
 canonical `node .aee/kit/cli/aee.mjs …` commands need no Python. No PATH or global installation

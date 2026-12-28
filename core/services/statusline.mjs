@@ -75,7 +75,8 @@ export function overridingSettings(projectDir = null, managed = null) {
   if (projectDir !== null) candidates.push(join(projectDir, '.claude', 'settings.json'), join(projectDir, '.claude', 'settings.local.json'));
   for (const path of candidates) {
     let value;
-    try { value = isFile(path) ? JSON.parse(readFileSync(path, 'utf8')) : null; } catch { found.push({ path, statusLine: 'unreadable' }); continue; }
+    // Strict UTF-8 (as rc.1 read_text): undecodable bytes are `unreadable`, never guessed after a lossy decode.
+    try { value = isFile(path) ? JSON.parse(UTF8.decode(readFileSync(path))) : null; } catch { found.push({ path, statusLine: 'unreadable' }); continue; }
     if (value && typeof value === 'object' && !Array.isArray(value) && 'statusLine' in value) found.push({ path, statusLine: 'defined' });
   }
   return found;
@@ -93,8 +94,12 @@ function regular(path, label) {
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 /**
  * Strict read of a native JSON file: invalid UTF-8 refuses (rc.1 refused it too, never a lossy U+FFFD rewrite),
- * and so does any number JSON cannot round-trip exactly (an integer beyond 2^53 or an overflow to Infinity), using
- * the standard JSON.parse source access, so a rewrite can never alter a value the owner wrote.
+ * and so do the number cases the JavaScript rewrite would alter, detected from the number lexeme (standard
+ * JSON.parse source access): an integer beyond 2^53, an overflow to Infinity, an underflow of a non-zero literal
+ * to 0 (e.g. `1e-400`) and a negative float zero (`-0.0`, `-0e0`, written `0` by JSON.stringify; rc.1 kept it).
+ * The integer literal `-0` is written `0`, as rc.1 (Python int has no negative zero). Other numbers are
+ * preserved as the same IEEE-754 double (`0.1` stays `0.1`), as with rc.1; a float written `1.0` is still written
+ * `1` (same value, documented). No universal textual preservation is claimed.
  */
 function parseJson(raw, label) {
   let text;
@@ -105,7 +110,8 @@ function parseJson(raw, label) {
     value = JSON.parse(text, (key, v, context) => {
       const source = context?.source;
       if (typeof v === 'number' && typeof source === 'string'
-          && (!Number.isFinite(v) || (!/[.eE]/.test(source) && !Number.isSafeInteger(v)))) unsafe ??= source;
+          && (!Number.isFinite(v) || (!/[.eE]/.test(source) && !Number.isSafeInteger(v))
+            || (Object.is(v, -0) && /[.eE]/.test(source)) || (v === 0 && /[1-9]/.test(source.split(/[eE]/)[0])))) unsafe ??= source;
       return v;
     });
   } catch { return conflict(label + ' is not valid JSON'); }
@@ -345,7 +351,8 @@ function readLine(fd) {
  * Never throws; returns the process-style outcome. The interactive menu writes prompts to `write`.
  * @param {string[]} argv @param {{ cwd?: string, env?: Record<string, string|undefined>, stdinFd?: number, write?: (s: string) => void }} [options]
  */
-export function runStatusline(argv, { cwd = process.cwd(), env = process.env, stdinFd = 0, write = s => process.stdout.write(s) } = {}) {
+export function runStatusline(argv, { cwd = process.cwd(), env = process.env, stdinFd = 0, write = s => process.stdout.write(s),
+  guard = () => {} } = {}) {
   let stdout = '';
   const print = text => { stdout += text + '\n'; };
   try {
@@ -371,7 +378,7 @@ export function runStatusline(argv, { cwd = process.cwd(), env = process.env, st
     if (!node || !isAbsolute(node)) throw new Error('Absolute Node executable required (--node)');
     const script = FALLBACK_SCRIPT;
     const action = args.action ?? (args.interactive ? 'configure' : 'status');
-    if (action === 'configure') return { code: 0, stdout: stdout + menu(p, node, script, args, cwd, stdinFd, write), stderr: '' };
+    if (action === 'configure') return { code: 0, stdout: stdout + menu(p, node, script, args, cwd, stdinFd, write, guard), stderr: '' };
     if (['enable', 'disable', 'decline'].includes(action) && !args.yes) throw new Error(`Consent required: rerun with --yes to ${action} (preview shows the change)`);
     const result = action === 'status' ? inspect(p, node, script, maxAge, cwd)
       : action === 'preview' ? planEnable(p, node, script, Boolean(args.replaceExisting))
@@ -384,7 +391,9 @@ export function runStatusline(argv, { cwd = process.cwd(), env = process.env, st
   }
 }
 
-function menu(p, node, script, args, cwd, fd, write) {
+/** `guard()` is called right before a writing step so the entry can defer signals for that transaction only:
+ * prompts stay interruptible by Ctrl-C (they write nothing). */
+function menu(p, node, script, args, cwd, fd, write, guard) {
   const info = inspect(p, node, script, Number(args.maxAgeSeconds), cwd);
   write(`Claude Code status line: ${info.statusLine}${info.upToDate ? ' (AEE, up to date)' : ''}${info.declined ? '; previously declined' : ''}\n`);
   if (info.hooksDisabled) write('Note: disableAllHooks is set; Claude Code will not run status line commands.\n');
@@ -401,9 +410,10 @@ function menu(p, node, script, args, cwd, fd, write) {
     if (choice === 'p') write(pyDumps({ ...plan, settings: p.settings, store: p.store }, { indent: 2 }) + '\n');
     else if (choice === 'e') {
       if (ask(`Modify statusLine in ${p.settings} (backup kept)? Type yes: `).trim() !== 'yes') { write('No change made.\n'); return ''; }
+      guard();
       write(pyDumps(enable(p, node, script, Boolean(args.replaceExisting)), { indent: 2 }) + '\n');
       return '';
-    } else if (choice === 'd') { write(pyDumps(decline(p), { indent: 2 }) + '\n'); return ''; }
+    } else if (choice === 'd') { guard(); write(pyDumps(decline(p), { indent: 2 }) + '\n'); return ''; }
     else if (choice === 's') { write('Skipped; nothing recorded.\n'); return ''; }
   }
 }

@@ -14,6 +14,9 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.3.2-R1: underflow and negative float zero refused in Claude settings; strict UTF-8 for
+  higher-precedence settings; facade entries defer signals until the write completes (exit 130/143);
+  Node-only documentation aligned, with a guard against stale Python claims.
 - INT-09E.3.2: Claude status line configuration runs in Node (`core/services/statusline.mjs`);
   Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths. The facade
   forwards normalized options; configuration `schemaVersion: 1.0` is refused again (rc.1 contract);

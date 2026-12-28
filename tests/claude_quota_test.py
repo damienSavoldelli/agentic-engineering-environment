@@ -185,17 +185,31 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
         # refused before any write, so a rewrite never alters a value the owner wrote.
         for raw, message in [(b'{"a": "\xe9"}', 'not valid UTF-8'),
                              (b'{"big": 12345678901234567890}', 'cannot be preserved exactly'),
-                             (b'{"huge": 1e400}', 'cannot be preserved exactly')]:
+                             (b'{"huge": 1e400}', 'cannot be preserved exactly'),
+                             (b'{"tiny": 1e-400}', 'cannot be preserved exactly'),
+                             (b'{"negzero": -0.0}', 'cannot be preserved exactly'),
+                             (b'{"negzero": -0e0}', 'cannot be preserved exactly')]:
             self.settings.write_bytes(raw)
             for action in (['status'], ['enable', '--yes']):
                 result = self.cli(*action, ok=False)
                 self.assertIn(message, result.stderr)
             self.assertEqual(self.settings.read_bytes(), raw)
             self.assertFalse((self.dir / 'aee-quota').exists())
-        self.settings.write_bytes(b'{"ratio": 1.5, "count": 9007199254740991, "name": "caf\xc3\xa9"}\n')
+        self.settings.write_bytes(b'{"ratio": 1.5, "count": 9007199254740991, "name": "caf\xc3\xa9", "z": 0.0, "e": 0e5,'
+                                  b' "i": -0, "small": 1e-300, "sub": 5e-324}\n')
         self.cli('enable', '--yes')
         self.cli('disable', '--yes')
-        self.assertEqual(self.value(), {'ratio': 1.5, 'count': 9007199254740991, 'name': 'caf\u00e9'})
+        self.assertEqual(self.value(), {'ratio': 1.5, 'count': 9007199254740991, 'name': 'caf\u00e9', 'z': 0, 'e': 0,
+                                        'i': 0, 'small': 1e-300, 'sub': 5e-324})
+
+    def test_overriding_settings_read_strictly(self):
+        # INT-09E.3.2-R1: undecodable higher-precedence settings are reported unreadable (rc.1 read_text), not guessed.
+        project = Path(self.temp.name) / 'project'
+        (project / '.claude').mkdir(parents=True)
+        (project / '.claude' / 'settings.local.json').write_bytes(b'{"statusLine": "\xe9"}')
+        (project / '.claude' / 'settings.json').write_bytes(b'{"theme": "caf\xc3\xa9"}')
+        found = self.service(f'return s.overridingSettings({json.dumps(str(project))}, []);')
+        self.assertEqual(found, [{'path': str(project / '.claude' / 'settings.local.json'), 'statusLine': 'unreadable'}])
 
     def test_created_settings_removed_and_menu_reports_conflicts(self):
         self.settings.unlink()

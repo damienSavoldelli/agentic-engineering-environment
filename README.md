@@ -8,10 +8,10 @@ evidence-driven, cost-aware and progressively adoptable.
 ## Daily use
 
 Start with the [Quick Start and daily workflow](docs/guides/daily-workflow.md) for
-Codex and Claude Code. `python3 aee help` discovers installation, configuration,
-mission admission, execution, recovery and evidence commands through one entry point.
-The installed `python3 .aee/kit/aee` resolves its own resources without a development
-checkout. Existing commands remain supported.
+Codex and Claude Code. The canonical entry point `node <kit>/cli/aee.mjs` (Node.js 22+ only)
+covers installation, configuration, mission admission, execution, recovery and evidence
+commands; `aee help` lists them. The installed kit resolves its own resources without a
+development checkout. The legacy `python3 aee` facade remains supported (optional).
 
 INT-08E targets operational use by January 4, 2027; [qualification and live gaps](qualification/int08e.md)
 remain explicit. INT-08A–D integration candidate `b9d211e` passed both independent gates

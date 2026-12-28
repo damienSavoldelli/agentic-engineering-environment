@@ -80,7 +80,9 @@ configuration changes, preserving existing project settings and private data.
 ## Reproduce an isolated lifecycle
 
 Use disposable directories, including disposable global roots; never substitute an
-actual global configuration during qualification. From a reviewed source distribution:
+actual global configuration during qualification. From a reviewed source distribution, with the
+legacy facade (Python 3.11+ and Node.js 22+; the canonical equivalents are `aee project init|validate|update|rollback`,
+which need Node.js only):
 
 ```sh
 scratch=$(mktemp -d)

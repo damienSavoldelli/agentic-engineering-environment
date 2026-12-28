@@ -228,10 +228,11 @@ function readLine(fd) {
 
 /**
  * Runs one lifecycle command. Never throws; returns the process-style outcome.
- * @param {string[]} argv @param {{ cwd?: string, root?: string, stdinFd?: number }} [options]
+ * `guard()` runs right before the write transaction (the facade entry defers signals from there on).
+ * @param {string[]} argv @param {{ cwd?: string, root?: string, stdinFd?: number, guard?: () => void }} [options]
  * @returns {{ code: number, stdout: string, stderr: string }}
  */
-export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd = 0 } = {}) {
+export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd = 0, guard = () => {} } = {}) {
   let stdout = '';
   const print = text => { stdout += text + '\n'; };
   try {
@@ -309,7 +310,7 @@ export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd =
     print(pyDumps({ command: args.command, dryRun: Boolean(args.dryRun), version: outVersion, scope: args.globalHarness ?? 'project',
       nativeActivation: false, write: Object.entries(desired.files).filter(([n, h]) => h !== before[n]).map(([n]) => n),
       remove: Object.keys(before).filter(n => !files.has(n)).sort() }, { indent: 2 }));
-    if (!sameManifest(old, desired) && !args.dryRun) apply(home, old, files, outVersion);
+    if (!sameManifest(old, desired) && !args.dryRun) { guard(); apply(home, old, files, outVersion); }
     return { code: 0, stdout, stderr: '' };
   } catch (error) {
     if (error instanceof Usage) return { code: 2, stdout, stderr: `${USAGE}\naee: error: ${error.message}\n` };

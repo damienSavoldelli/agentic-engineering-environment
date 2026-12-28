@@ -116,7 +116,7 @@ in process through `lifecycle.mjs` (INT-09E.3; no `python3`).
 | `integration.mjs` | `applyIntegrationChange`, `applyProjectRollback` | `confirmation`; delegated to rc.1 `update --config` / `rollback` |
 
 - **Snapshots** are the C.2 transaction journals. The rc.1 `.aee/history/` snapshots stay
-  owned by `scripts/aee.py` and are never pruned here; rules backups are explicit user
+  owned by the lifecycle (`core/services/lifecycle.mjs` since INT-09E.3) and are never pruned here; rules backups are explicit user
   backups and are never pruned automatically.
 - **Rollback** selects one committed transaction explicitly. Every target must still hold
   the bytes the transaction wrote, and every backup must match its recorded hash;
@@ -202,9 +202,10 @@ in process through `lifecycle.mjs` (INT-09E.3; no `python3`).
 - **Codex errors** relay only the acquisition script's own diagnostics; argv, paths and
   other output become a fixed message (`timed out`, `failed (exit N)`).
 - **`quota statusline configure` (owner decision, option A; wired in C.6B)**: the
-  explicit target and `--yes` satisfy the `consent` gate before the existing TTY-only
-  Python `claude-quota --interactive` menu opens. Native permissions are unchanged. It is
-  refused without a TTY and is a usage error under `--json`. No Node port exists.
+  explicit target and `--yes` satisfy the `consent` gate before the TTY-only status line
+  menu opens: `scripts/statusline.mjs`, a tracked child over the Node service
+  `statusline.mjs` (INT-09E.3.2; the former Python menu was removed). Native permissions are
+  unchanged. It is refused without a TTY and is a usage error under `--json`.
 - **Diagnostic correction (C.1–C.3)**: the C.1–C.3 reports stated the Claude quota as
   unavailable because the wrong path (`~/.claude/aee/claude.json`) was queried. The existing
   store (`<claude dir>/aee-quota/claude.json`) was available. Those earlier statements are
@@ -335,8 +336,8 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `integration prepare\|enable\|disable` | `integration.planIntegrationChange` / `applyIntegrationChange` | confirmation (`enable paseo`: refused) | implemented | `--experimental` required for Effect |
 | `quota read` | `quota.readClaudeQuota`, `quota.readCodexQuota` | read (Codex: provider contact) | implemented | `--store` or default Claude dir; Codex needs `--codex-bin`; `--prefer-manual` → 5 |
 | `quota record`, `quota status` | `quota.validateManualObservation`, `quota.quotaStatus` | read | implemented | — |
-| `quota statusline status\|preview\|enable\|disable\|decline` | legacy Python `claude-quota` (tracked async child) | read / consent | implemented | `--dry-run` never writes |
-| `quota statusline configure` | legacy `claude-quota --interactive` (option A) | consent, TTY only | implemented | refused without TTY; usage error under `--json` |
+| `quota statusline status\|preview\|enable\|disable\|decline` | `statusline.runStatusline` (Node, in process; INT-09E.3.2) | read / consent | implemented | `--dry-run` never writes; unpreservable settings → `failed` (1), safety refusals → `refused` (3) |
+| `quota statusline configure` | `scripts/statusline.mjs --interactive` (Node menu, tracked child; option A) | consent, TTY only | implemented | refused without TTY; usage error under `--json` |
 | `quota statusline-hook`, `quota capture` (hidden) | `scripts/quota-snapshot.mjs claude-statusline`, `claude-capture` | none | planned | registered argv paths unchanged |
 | `budget show\|validate\|check` | `budget.showBudget`, `validateBudget`, `checkBudget` | read | implemented | `check` refusal → 3 |
 | `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | implemented (C.6C) | profile `validator` or `aee-validator` |

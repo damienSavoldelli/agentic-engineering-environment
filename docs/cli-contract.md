@@ -622,11 +622,14 @@ Other reconciled rules:
     [workflow deadline and cancellation contract](../cli/README.md) until a corrected
     termination contract is accepted.
   - The C services spawn non-detached child processes asynchronously, each with its
-    existing timeout:
-    - the Python lifecycle (`scripts/aee.py` install, update and rollback);
+    existing timeout (as of INT-09E.3.2, the lifecycle and the non-interactive status line
+    actions run in process instead, see the
+    [distribution strategy](distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)):
+    - historically, the Python lifecycle (`scripts/aee.py` install, update and rollback), now in process;
     - the quota snapshot command `quota-snapshot.mjs codex`, which starts the Codex
       app-server;
-    - the legacy `claude-quota` status line service;
+    - historically, the Python `claude-quota` status line service; now only the interactive
+      menu (`scripts/statusline.mjs`) is a tracked child;
     - since C.6C, the owner's budget snapshot command for `mission begin|admit|close`
       (acquired by the C service, then passed to the native helper, which spawns nothing
       for it) and for the workflow runner budget.
@@ -661,8 +664,9 @@ Other reconciled rules:
 
 ### INT-09C.6D1 additions (multi-harness and project lifecycle)
 
-Wired through the rc.1 lifecycle (`scripts/aee.py`). Each plan is the lifecycle's own
-`--dry-run`, and each apply is the same command run as a tracked, asynchronous child:
+Wired through the rc.1 lifecycle (`scripts/aee.py` at the time; `core/services/lifecycle.mjs`
+in process since INT-09E.3). Each plan is the lifecycle's own `--dry-run`, and each apply is the
+same command (originally run as a tracked, asynchronous child):
 - `project update|remove`;
 - `harness install|update|rollback|remove|status|validate HARNESS --root ROOT`.
 
