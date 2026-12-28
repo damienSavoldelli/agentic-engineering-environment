@@ -559,6 +559,8 @@ export async function missionEvidence(dir) {
   const f = files(dir);
   for (const file of [f.decisions, f.gates, f.candidates, f.strategies, f.renewals, f.closure]) await privateRecord(file);
   const decisions = await lines(f.decisions);
+  // The strategy journal is reported only after the same hash-chain validation acquisition uses.
+  await effectiveSnapshotCommand(dir, mission);
   return { mission, decisions, gates: await lines(f.gates), candidates: await lines(f.candidates), strategies: await lines(f.strategies),
     renewals: (await lines(f.renewals)).length, closure: await readFile(f.closure, 'utf8').then(JSON.parse, () => null) };
 }

@@ -11,6 +11,7 @@
 // second event store or deduplication (the measurement interface owns identities and duplicates).
 import { createRequire } from 'node:module';
 import { missionEvidence } from '../../orchestration/native/mission.mjs';
+import { sanitize } from './workflow.mjs';
 
 const require = createRequire(import.meta.url);
 const KIND = 'aee.telemetry.report';
@@ -62,7 +63,7 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
         const m = await run({ task: mission.task, ledgerDir, nativeBindings, until: end, ...(from ? { from } : {}) });
         tokens = { status: m.status, gaps: m.gaps ?? [], scope: m.consumption?.scope ?? 'rows-attributed-to-task', measurement: m };
       } catch (error) {
-        tokens = { status: 'refused', reason: String(/** @type {any} */ (error)?.message ?? error).split('\n')[0].slice(0, 200), measurement: null };
+        tokens = { status: 'refused', reason: sanitize(error), measurement: null };
       }
     }
   }

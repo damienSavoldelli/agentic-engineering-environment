@@ -14,7 +14,7 @@ import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
-import { prepareWorkflow, runWorkflow, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { prepareWorkflow, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
@@ -180,7 +180,7 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
           const r = await telemetryReport({ dir, ledgerDir: abs(o['ledger-dir']), nativeBindings: abs(o['native-bindings']), until: o.until, from: o.from });
           return ok(envelopeData(r.kind, r.data));
         } catch (error) {
-          return fail('unavailable', `telemetry report unavailable: ${String(error?.message ?? error).split('\n')[0].slice(0, 200)}`, { code: 'mission-failed' });
+          return fail('unavailable', `telemetry report unavailable: ${sanitize(error)}`, { code: 'mission-failed' });
         }
       },
       render: data => renderTelemetryReport(data),

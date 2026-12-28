@@ -113,3 +113,27 @@ test('token usage comes only from the existing measurement interface: exact dupl
   assert.equal(report.data.agents.status, 'from-measurement');
   assert.equal(m.estimatedApiCost, 'not-computed');
 });
+
+test('correction: report errors carry no absolute path; tampered strategy journal fails closed (Validator/Reviewer findings)', async t => {
+  const { root, dir } = await nativeMission(t);
+  const missing = path.join(root, 'absent-ledger');
+  const refused = await telemetryReport({ dir, ledgerDir: missing, until: iso(now + 1000) });
+  assert.equal(refused.data.tokens.status, 'refused');
+  assert.ok(!refused.data.tokens.reason.includes(root), refused.data.tokens.reason);
+  const { runCli } = await import('../cli/run.mjs');
+  const { loadRegistry } = await import('../cli/registry.mjs');
+  const { createHandlers } = await import('../cli/handlers.mjs');
+  let text = '';
+  const absent = path.join(root, 'absent-mission');
+  const handlers = createHandlers();
+  const code = await runCli(['--json', 'telemetry', 'report', '--dir', absent], { registry: loadRegistry({ handlers }), handlers, env: {}, cwd: root,
+    io: { stdout: s => { text += s; }, stderr: s => { text += s; }, stdinIsTTY: false, stderrIsTTY: false } });
+  assert.equal(code, 5);
+  assert.match(text, /telemetry report unavailable/);
+  assert.ok(!text.includes(absent), text);
+  await changeStrategy(dir, { to: 'prefer-manual', manualFile: '/abs/m.json', reason: 'synthetic', authorizedBy: 'owner' });
+  const file = path.join(dir, 'strategies.jsonl');
+  const row = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(file, `${JSON.stringify({ ...row, to: 'native', authorizedBy: 'someone' })}\n`, { mode: 0o600 });
+  await assert.rejects(telemetryReport({ dir }), /invalid acquisition strategy record 1/);
+});
