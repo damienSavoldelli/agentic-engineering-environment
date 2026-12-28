@@ -11,6 +11,9 @@ User-facing changes are recorded here. No release has been published.
   Nothing is published.
 - INT-09E.1-R1: strict archive verification (mandatory embedded inventory, exact
   layout, uniform metadata) and release builds refused from a modified working tree.
+- INT-09E.2: `user` distribution profile (164 of 281 files) derived from the single
+  inventory, byte-stream conformance by canonical reconstruction, staged publication,
+  per-segment private exclusion and name policy. Python remains a user prerequisite.
 - INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
   [qualification record](qualification/int09c6e.md).
   - Live-qualified: Claude Code profile and hook registration, discovery, invocation

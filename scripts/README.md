@@ -14,7 +14,7 @@ No business logic, native approval or retry policy is duplicated. See the
   read-only runtime capability/package metadata report. Uses the dependency-free
   `runtime-capabilities.mjs` probe; never installs or activates packages.
 - `python3 scripts/check-distribution.py`: exact public inventory and release metadata.
-- `python3 scripts/build-archive.py build --out DIR [--dev] | verify ARCHIVE`: reproducible local
+- `python3 scripts/build-archive.py build --out DIR [--profile user|source] [--dev] | verify ARCHIVE`: reproducible local
   release archive and checksum ([contract](../docs/distribution-strategy.md#release-archive-contract-int-09e1)).
 - `node scripts/measure-contracts.mjs`: deterministic serialized byte/character sizes of
   representative runner envelopes (legacy, previous, current) and role-addressed

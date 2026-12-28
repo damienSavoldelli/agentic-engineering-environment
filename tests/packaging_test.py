@@ -58,7 +58,9 @@ class ReleaseArchive(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='aee pkg ')
         cls.base = Path(cls.temp.name).resolve()
         # Development build: the suite must also run from a modified tree; release refusal is tested below.
-        cls.result = build_archive.build(cls.base / 'out one', EPOCH, release=False)
+        cls.result = build_archive.build(cls.base / 'out one', EPOCH, release=False, profile='source')
+        cls.user = build_archive.build(cls.base / 'user out', EPOCH, release=False)
+        cls.user_archive = cls.base / 'user out' / cls.user['archive']
         cls.archive = cls.base / 'out one' / cls.result['archive']
         cls.version = (ROOT / 'VERSION').read_text().strip()
         cls.names = json.loads((ROOT / 'distribution/files.json').read_text())
@@ -68,13 +70,14 @@ class ReleaseArchive(unittest.TestCase):
         cls.temp.cleanup()
 
     def test_reproducible_with_checksums(self):
-        again = build_archive.build(self.base / 'out two', EPOCH, release=False)
+        again = build_archive.build(self.base / 'out two', EPOCH, release=False, profile='source')
         second = self.base / 'out two' / again['archive']
         self.assertEqual(self.archive.read_bytes(), second.read_bytes())
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
-        self.assertEqual((self.base / 'out one/SHA256SUMS').read_text(), f'{digest}  aee-{self.version}.tar.gz\n')
-        self.assertEqual(self.result, dict(archive=f'aee-{self.version}.tar.gz', sha256=digest,
-                                           files=len(self.names), version=self.version, release=False))
+        self.assertEqual((self.base / 'out one/SHA256SUMS').read_text(), f'{digest}  aee-{self.version}-source.tar.gz\n')
+        self.assertEqual(self.result, dict(archive=f'aee-{self.version}-source.tar.gz', sha256=digest,
+                                           files=len(self.names), bytes=len(self.archive.read_bytes()),
+                                           version=self.version, release=False, profile='source'))
 
     def test_members_are_exact_inventory_without_private_files(self):
         self.assertEqual(build_archive.verify(self.archive, self.names), dict(version=self.version, files=len(self.names), epoch=EPOCH))
@@ -223,12 +226,175 @@ class ReleaseArchive(unittest.TestCase):
         finally:
             build_archive.worktree_changes = original
 
+
+    # ---- INT-09E.2: R1 reservations ----
+
+    def test_private_policy_applies_to_every_segment(self):
+        for name in ['.envdir/readme.md', 'keys.pem/notes.txt', 'cache.db/README.md', 'a/.aee/b/ok.md',
+                     'logs.log/x.json', 'x/.claude/agents.md']:
+            self.assertTrue(build_archive.private(name), name)
+        for name in ['.gitignore', '.github/workflows/checks.yml', 'docs/environment.md', 'CHANGELOG.md']:
+            self.assertFalse(build_archive.private(name), name)
+        self.assertFalse([n for n in self.names if build_archive.private(n)])
+        root = self.fixture('nested private', {'.envdir/readme.md': 'x'})
+        out = self.base / 'nested out'
+        with self.assertRaisesRegex(ValueError, 'Refused package member: .envdir/readme.md'):
+            build_archive.build(out, EPOCH, release=False, root=root)
+        self.assertFalse(out.exists())
+
+    def fixture(self, label, extra):
+        root = self.base / label
+        files = {'VERSION': '1.0.0\n', 'aee': '#!/bin/sh\n', 'cli/aee.mjs': '//\n', **extra}
+        files['distribution/files.json'] = json.dumps(sorted([*files, 'distribution/files.json']))
+        files['distribution/profiles.json'] = json.dumps({'schemaVersion': 1, 'profiles': {'user': {'exclude': []}}})
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        return root
+
+    def test_failed_verification_leaves_no_final_artifact(self):
+        original = build_archive.verify
+        def broken(archive, expected=None):
+            raise ValueError('injected verification failure')
+        build_archive.verify = broken  # fails after staging, before publication
+        try:
+            new_out, empty_out = self.base / 'fail new', self.base / 'fail empty'
+            empty_out.mkdir()
+            for out in (new_out, empty_out):
+                with self.assertRaisesRegex(ValueError, 'injected'):
+                    build_archive.build(out, EPOCH, release=False)
+            self.assertFalse(new_out.exists())
+            self.assertEqual(list(empty_out.iterdir()), [])
+        finally:
+            build_archive.verify = original
+        original_bytes = build_archive.verify_bytes
+        build_archive.verify_bytes = lambda data, expected=None: (_ for _ in ()).throw(ValueError('in-memory'))
+        try:
+            out = self.base / 'fail memory'
+            with self.assertRaisesRegex(ValueError, 'in-memory'):
+                build_archive.build(out, EPOCH, release=False)
+            self.assertFalse(out.exists())
+        finally:
+            build_archive.verify_bytes = original_bytes
+
+    def test_noncanonical_byte_streams_are_refused(self):
+        blob = self.archive.read_bytes()
+        raw = gzip.decompress(blob)
+        self.refused(blob + b'garbage', 'Data after the gzip member')
+        self.refused(blob + gzip.compress(b'x', mtime=EPOCH), 'Data after the gzip member')
+        self.refused(blob[:9] + bytes([3]) + blob[10:], 'Non-canonical gzip header')
+        self.refused(build_archive.gzip_bytes(raw + b'\0' * 10240, EPOCH), 'canonical reconstruction')
+        self.refused(build_archive.gzip_bytes(raw[:-512] + b'payload'.ljust(512, b'\0'), EPOCH), '')
+        gnu = io.BytesIO()
+        with tarfile.open(fileobj=io.BytesIO(raw)) as src, tarfile.open(fileobj=gnu, mode='w', format=tarfile.GNU_FORMAT) as dst:
+            for m in src.getmembers():
+                dst.addfile(m, src.extractfile(m) if m.isfile() else None)
+        self.refused(build_archive.gzip_bytes(gnu.getvalue(), EPOCH), 'canonical reconstruction')
+        cont = self.entries()
+        cont[-1][0].type = tarfile.CONTTYPE
+        self.refused(pack(cont), 'member type')
+        # Different compression of the same canonical tar stream stays conforming (zlib-independent).
+        self.assertEqual(build_archive.verify_bytes(gzip.compress(raw, compresslevel=1, mtime=EPOCH))['files'],
+                         len(self.names))
+
+    def test_name_policy_controls_unicode_and_collisions(self):
+        names = list(self.names)
+        for extra, pattern in [('docs/a\nb.md', 'Refused package member'), ('docs/e\u0301.md', 'Refused package member'),
+                               ('readme.md', 'Path collision'), ('docs', 'both a file and a directory')]:
+            data = json.dumps(sorted(names + [extra])).encode()
+            with self.assertRaisesRegex(ValueError, pattern):
+                build_archive.check_inventory(json.loads(data))
+            self.refused(self.replaced('distribution/files.json', data), pattern, repr(extra))
+        self.assertTrue(build_archive.safe_name('docs/\u00e9.md'))  # NFC non-ASCII is allowed
+
+    def test_root_parameter_checks_the_fixture_not_the_checkout(self):
+        root = self.fixture('git fixture', {})
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        (root / 'untracked.txt').write_text('x')
+        out = self.base / 'fixture out'
+        with self.assertRaisesRegex(ValueError, 'Distribution inventory differs'):
+            build_archive.build(out, EPOCH, release=False, root=root)
+        self.assertFalse(out.exists())
+
+    # ---- INT-09E.2: user distribution profile ----
+
+    def test_user_profile_is_a_deterministic_selection(self):
+        selected = build_archive.profile_names(ROOT, self.names, 'user')
+        self.assertEqual(build_archive.verify(self.user_archive, selected)['files'], len(selected))
+        self.assertTrue(set(selected) < set(self.names))
+        excluded = set(self.names) - set(selected)
+        self.assertTrue(all(n.startswith(('tests/', 'qualification/', '.github/')) or n in {
+            'CONTRIBUTING.md', 'scripts/build-archive.py', 'scripts/candidate.py', 'scripts/measure-contracts.mjs'}
+            for n in excluded))
+        # Runtime references are kept even when they look like maintainer tooling.
+        for needed in ['scripts/aee.py', 'scripts/claude_quota.py', 'scripts/quota-snapshot.mjs',
+                       'scripts/check-applicable.py', 'distribution/profiles.json', 'LICENSE', 'THIRD_PARTY.md',
+                       'docs/fr/utilisation-quotidienne.md', 'templates/missions/native.md']:
+            self.assertIn(needed, selected)
+        with tarfile.open(self.user_archive, 'r:gz') as tar:
+            embedded = json.loads(tar.extractfile(f'aee-{self.version}/distribution/files.json').read())
+        self.assertEqual(embedded, selected)
+        for profile, pattern in [('nope', 'Unknown or invalid profile')]:
+            with self.assertRaisesRegex(ValueError, pattern):
+                build_archive.profile_names(ROOT, self.names, profile)
+        stale = self.fixture('stale profile', {})
+        (stale / 'distribution/profiles.json').write_text(json.dumps(
+            {'schemaVersion': 1, 'profiles': {'user': {'exclude': ['tests/']}}}))
+        with self.assertRaisesRegex(ValueError, 'matches no file'):
+            build_archive.profile_names(stale, build_archive.inventory(stale), 'user')
+        (stale / 'distribution/profiles.json').write_text(json.dumps(
+            {'schemaVersion': 1, 'profiles': {'user': {'exclude': ['aee']}}}))
+        with self.assertRaisesRegex(ValueError, 'required member'):
+            build_archive.profile_names(stale, build_archive.inventory(stale), 'user')
+
+    def test_user_profile_documentation_links_resolve_within_the_source_distribution(self):
+        import re
+        from urllib.parse import unquote, urlsplit
+        selected = set(build_archive.profile_names(ROOT, self.names, 'user'))
+        source_only, unresolved = set(), []
+        for name in sorted(n for n in selected if n.endswith('.md')):
+            for link in re.findall(r'\[[^\]\n]*\]\(([^)\s]+)\)', (ROOT / name).read_text()):
+                parsed = urlsplit(link.strip('<>'))
+                if parsed.scheme or parsed.netloc or not parsed.path:
+                    continue
+                target = (ROOT / name).parent.joinpath(unquote(parsed.path)).resolve()
+                rel = target.relative_to(ROOT).as_posix() if target.is_relative_to(ROOT) else None
+                if rel in selected or (rel is not None and target.is_dir()
+                                       and any(n.startswith(rel + '/') for n in selected)):
+                    continue
+                if rel in self.names or (rel is not None and target.is_dir()):
+                    source_only.add(rel)
+                else:
+                    unresolved.append(f'{name} -> {link}')
+        self.assertEqual(unresolved, [])
+        # Documented policy: user docs may cite source-only records (evidence, tests, contributing).
+        self.assertTrue(all(r.startswith(('qualification', 'tests', 'CONTRIBUTING.md')) for r in source_only), source_only)
+
+    @unittest.skipUnless(NODE, 'node required')
+    def test_user_archive_supports_project_lifecycle_without_checkout(self):
+        dest, project, home = self.base / 'life kit', self.base / 'life project', self.base / 'life home'
+        for d in (dest, project, home):
+            d.mkdir()
+        extract(self.user_archive, dest)
+        kit = dest / f'aee-{self.version}'
+        self.assertFalse((kit / 'tests').exists() or (kit / 'qualification').exists())
+        env = {'PATH': os.environ['PATH'], 'HOME': str(home)}
+        for argv, status in [(['project', 'init', '--yes'], 'registered'), (['project', 'status'], 'ok'),
+                             (['project', 'validate'], 'installed'), (['project', 'update', '--yes'], 'unchanged')]:
+            run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), *argv, '--json', '--non-interactive'], cwd=project,
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(json.loads(run.stdout)['data']['status'], status, argv)
+            self.assertNotIn(str(ROOT), run.stdout)
+        installed = json.loads((project / '.aee/kit/distribution/files.json').read_text())
+        self.assertEqual(installed, build_archive.profile_names(ROOT, self.names, 'user'))
+
     @unittest.skipUnless(NODE, 'node required')
     def test_extracted_copy_runs_from_other_cwd_with_spaces(self):
         dest, elsewhere = self.base / 'install dir', self.base / 'work dir'
         dest.mkdir()
         elsewhere.mkdir()
-        extract(self.archive, dest)
+        extract(self.user_archive, dest)
         kit = dest / f'aee-{self.version}'
         self.assertFalse((kit / 'node_modules').exists())
         env = {'PATH': os.environ['PATH'], 'HOME': str(self.base / 'home')}

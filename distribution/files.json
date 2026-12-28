@@ -61,6 +61,7 @@
   "core/session-lifecycle.md",
   "core/session-lifecycle.mjs",
   "distribution/files.json",
+  "distribution/profiles.json",
   "docs/README.md",
   "docs/adr/0001-component-boundaries.md",
   "docs/adr/0002-adoption-and-evidence.md",

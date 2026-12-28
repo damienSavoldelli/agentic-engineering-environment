@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "profiles": {
+    "source": {
+      "reason": "Complete reviewed public tree (distribution/files.json), for audit and maintainers.",
+      "exclude": []
+    },
+    "user": {
+      "reason": "Installable program: runtime, CLI, embedded resources, templates, integrations, user documentation, licences. Excludes only files with no runtime reference: tests, qualification records, CI and maintainer-only scripts. scripts/check-*.py stay: aee mission freeze invokes check-applicable.py from the kit.",
+      "exclude": [
+        ".github/",
+        "CONTRIBUTING.md",
+        "qualification/",
+        "scripts/build-archive.py",
+        "scripts/candidate.py",
+        "scripts/measure-contracts.mjs",
+        "tests/"
+      ]
+    }
+  }
+}
