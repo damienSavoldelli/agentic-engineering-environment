@@ -9,10 +9,11 @@ server or network calls.
 INT-06E adds explicitly selected global AEE sidecars and optional dependency manifests.
 See the [compatibility matrix](../compatibility.md) for measured platform scope.
 
-The [Quick Start and daily workflow](daily-workflow.md) uses `python3 aee` for all
-command families. Installed use is `python3 .aee/kit/aee`; resources resolve relative
-to that distribution, with no executable-bit or shell wrapper requirement. The legacy
-entry points below remain supported.
+The [Quick Start and daily workflow](daily-workflow.md) uses the canonical
+`node <kit>/cli/aee.mjs` (installed: `node .aee/kit/cli/aee.mjs`, Node.js only); resources
+resolve relative to that distribution, with no executable-bit or shell wrapper requirement.
+The legacy `python3 aee` entry points used in the references below remain supported (optional;
+Python 3.11+ and Node.js 22+).
 
 ## Quick start: new or existing project
 
@@ -40,7 +41,8 @@ public version control, for example in the runner's ignored `.orchestration/` di
 
 ## Configuration reference
 
-Inspect the validated installed selection with `python3 aee config --project ../demo`.
+Inspect the validated installed selection with `aee config show` from the project (canonical,
+Node.js only), or the legacy `python3 aee config --project ../demo`.
 Use `--config requested.json` with install or update. The original seven keys are
 required; only the optional `dependencies` key may be added. Invalid keys/types/values
 are rejected before writes. Existing schema-1 configurations need no conversion:

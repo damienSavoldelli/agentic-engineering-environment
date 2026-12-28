@@ -1,8 +1,10 @@
 # Troubleshooting, upgrades and maintenance
 
-Use `python3 aee` from a reviewed source distribution or its installed copy
-(`python3 ../demo/.aee/kit/aee ...`). No development checkout is needed for
-installed operations. Retain an external reviewed distribution through uninstall:
+Use the canonical `node <kit>/cli/aee.mjs` (Node.js only; installed copy:
+`node ../demo/.aee/kit/cli/aee.mjs ...`). The examples below use the optional legacy facade
+`python3 aee` from a reviewed source distribution or its installed copy
+(`python3 ../demo/.aee/kit/aee ...`; Python 3.11+ and Node.js 22+). No development checkout is
+needed for installed operations. Retain an external reviewed distribution through uninstall:
 the installed entry point is removed by uninstall. See the [daily workflow](daily-workflow.md).
 There is no self-download, remote version lookup or automatic migration.
 Explicit `--migrate-from` copies an intact AEE selection without moving native

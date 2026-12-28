@@ -68,7 +68,8 @@ cycle is allowed where the mission specifies it; never erase journals to reset b
 
 ## Quota observation: owner path
 
-`aee claude-quota status` diagnoses Claude capture, Node/script availability,
+`node .aee/kit/cli/aee.mjs quota statusline status` (canonical, Node.js only; legacy facade:
+`aee claude-quota status`) diagnoses Claude capture, Node/script availability,
 installed-kit versus checkout resolution, overrides, and one prioritized `next`.
 Use `preview` before `enable --yes`; existing custom status lines require explicit
 `--replace-existing`. Enabling is a separate authorized native settings change.

@@ -528,7 +528,9 @@ class ReleaseArchive(unittest.TestCase):
         # Historical records (ADR, changelog) and explicitly dated passages are out of scope by construction.
         import re
         stale = [r'[Nn]o Node port', r'need only Python', r'Python 3\.11\+ (?:is required|suffit)', r'legacy Python `claude-quota`',
-                 r'TTY-only Python', r'owned by `scripts/aee\.py`', r'single entry point: `python3', r'python3 is required for status line']
+                 r'TTY-only Python', r'owned by `scripts/aee\.py`', r'single entry point: `python3', r'python3 is required for status line',
+                 r'uses `python3 aee` for all', r'Installed use is `python3', r'^Use `python3 aee` from', r'^`aee claude-quota status` diagnoses', r'\(aee claude-quota (?:status|preview)',
+                 r'selection with `python3 aee config']
         historical = {'CHANGELOG.md', 'docs/adr/0005-cli-and-runtime-architecture.md'}
         found = []
         for name in build_archive.profile_names(ROOT, self.names, 'user'):

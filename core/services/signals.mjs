@@ -25,4 +25,3 @@ export function deferSignals({ now = true } = {}) {
   };
   return { arm, settle };
 }
-

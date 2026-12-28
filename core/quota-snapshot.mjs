@@ -170,9 +170,9 @@ export const FRESHNESS_NEXT = Object.freeze({
   fresh: null,
   'unchanged-fresh': null,
   'unchanged-unknown': 'the status line is receiving an unchanged reading and Claude exposes no measurement time: record an owner manual observation (mission begun with prefer-manual and a policy accepting manual), or wait for a changed reading; never generate activity to refresh it',
-  stale: 'no recent status line observation: open an interactive Claude Code session with the AEE status line (aee claude-quota status), or record an owner manual observation',
-  missing: 'no native capture yet: enable the AEE quota status line (aee claude-quota preview / enable --yes) and use a subscriber session, or record an owner manual observation',
-  invalid: 'the stored capture is invalid: inspect it with aee claude-quota status; no automatic repair',
+  stale: 'no recent status line observation: open an interactive Claude Code session with the AEE status line (aee quota statusline status), or record an owner manual observation',
+  missing: 'no native capture yet: enable the AEE quota status line (aee quota statusline preview / enable --yes) and use a subscriber session, or record an owner manual observation',
+  invalid: 'the stored capture is invalid: inspect it with aee quota statusline status; no automatic repair',
   'native-unavailable': 'recent native observations are not usable (older, regressed or expired state): record an owner manual observation or wait for a changed reading',
 });
 
