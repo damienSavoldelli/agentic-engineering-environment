@@ -339,6 +339,10 @@
     "mission-policy": {
       "summary": "Explicit mission-policy JSON file; no implicit global reads",
       "type": "path"
+    },
+    "verification-plan": {
+      "summary": "G.3 gate-view verification plan file (workspace-relative)",
+      "type": "path"
     }
   },
   "commands": [
@@ -1187,6 +1191,33 @@
         }
       ],
       "handler": "workflow.show"
+    },
+    {
+      "path": [
+        "workflow",
+        "plan"
+      ],
+      "summary": "Plan delegation from a spec: execution mode, role missions, gates and runner projection from recorded G.4 admission, G.3 evidence and G.1 handoffs (planning only)",
+      "owner": "INT-09G.2",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "workflow.plan",
+      "options": [
+        "verification-plan",
+        "dir",
+        "phase",
+        "harness"
+      ],
+      "arguments": [
+        {
+          "name": "spec",
+          "summary": "SPEC.json (delegation task spec)",
+          "required": true,
+          "type": "path"
+        }
+      ]
     },
     {
       "path": [

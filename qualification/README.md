@@ -190,3 +190,11 @@ is owner-reported; historical INT-08A missing Validator reservation is preserved
 F-C01 closure measurement interface and F-C02 measurement duplicate comparison
 corrected with regressions. Live results are owner-reported; historical Q3 and
 remaining reservations preserved; deferred findings recorded.
+
+[INT-09G.2](int09g2.md): proportionate delegation decisions, targeted role missions,
+runner projection and simulated/stub-runner measurements; integration requirements for
+G.1, G.3 and G.4 convergence.
+
+[INT-09G final convergence](int09g-final.md): G.2 integrated with G.1, G.3 and G.4,
+`workflow plan`, runner verification-plan delivery, consolidated regression and harness
+execution-policy loading findings.

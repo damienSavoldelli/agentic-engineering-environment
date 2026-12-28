@@ -1,0 +1,51 @@
+{
+  "kind": "aee.delegation.scenarios",
+  "version": 1,
+  "note": "Synthetic, deterministic G.2 scenarios. Paths are illustrative; no file is read.",
+  "scenarios": [
+    {
+      "id": "simple", "budget": { "admission": "admitted" }, "concurrency": 2,
+      "items": [
+        { "id": "fix-typo", "objective": "Correct a documentation typo", "kind": "reasoning", "size": "small", "dependsOn": [], "outputs": ["docs/guide.md"] },
+        { "id": "check-links", "objective": "Run the link check", "kind": "deterministic", "size": "small", "dependsOn": ["fix-typo"], "outputs": [".aee/simple/links.txt"] }
+      ]
+    },
+    {
+      "id": "dependent", "budget": { "admission": "admitted" }, "concurrency": 2, "mandatoryControls": ["validator", "reviewer"],
+      "items": [
+        { "id": "parser", "objective": "Implement the manifest parser", "kind": "reasoning", "size": "large", "dependsOn": [], "scope": ["core/parser/"], "outputs": ["core/parser/index.mjs"],
+          "question": "Which manifest fields does the CLI consume?", "evidence": "missing" },
+        { "id": "wire-cli", "objective": "Wire the parser into the CLI", "kind": "reasoning", "size": "medium", "dependsOn": ["parser"], "scope": ["cli/"], "outputs": ["cli/manifest.mjs"] }
+      ]
+    },
+    {
+      "id": "independent", "budget": { "admission": "admitted" }, "concurrency": 3,
+      "items": [
+        { "id": "docs", "objective": "Document the quota store", "kind": "reasoning", "size": "medium", "dependsOn": [], "scope": ["docs/quota/"], "outputs": ["docs/quota/store.md"],
+          "question": "Where is the quota store defined?", "evidence": "missing" },
+        { "id": "tests", "objective": "Add quota store tests", "kind": "reasoning", "size": "medium", "dependsOn": [], "scope": ["tests/quota/"], "outputs": ["tests/quota/store.test.mjs"],
+          "question": "Where is the  quota store defined? ", "evidence": "missing" },
+        { "id": "types", "objective": "Annotate quota types", "kind": "reasoning", "size": "medium", "dependsOn": [], "scope": ["core/types/"], "outputs": ["core/types/quota.d.ts"],
+          "question": "Which quota windows exist?", "evidence": "qualified" }
+      ]
+    },
+    {
+      "id": "higher-risk", "budget": { "admission": "admitted" }, "concurrency": 2,
+      "verificationPlan": { "path": ".aee/higher-risk/verification-plan.json", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      "items": [
+        { "id": "permission-check", "objective": "Harden the permission check", "kind": "reasoning", "size": "large", "risk": "high", "dependsOn": [], "scope": ["core/permissions/"], "outputs": ["core/permissions/check.mjs"] },
+        { "id": "permission-docs", "objective": "Document the hardened check", "kind": "reasoning", "size": "medium", "dependsOn": ["permission-check"], "scope": ["docs/permissions/"], "outputs": ["docs/permissions/check.md"] }
+      ]
+    },
+    {
+      "id": "hybrid", "budget": { "admission": "admitted" }, "concurrency": 2, "mandatoryControls": ["validator", "reviewer"],
+      "items": [
+        { "id": "engine", "objective": "Refactor the engine core", "kind": "reasoning", "size": "large", "dependsOn": [], "scope": ["core/engine/"], "outputs": ["core/engine/index.mjs"] },
+        { "id": "engine-io", "objective": "Adapt engine I/O", "kind": "reasoning", "size": "large", "dependsOn": [], "scope": ["core/engine/io/"], "outputs": ["core/engine/io/index.mjs"] },
+        { "id": "guide", "objective": "Rewrite the engine guide", "kind": "reasoning", "size": "large", "dependsOn": [], "scope": ["docs/engine/"], "outputs": ["docs/engine/guide.md"] },
+        { "id": "changelog", "objective": "Add a changelog line", "kind": "reasoning", "size": "small", "dependsOn": [], "outputs": ["CHANGELOG.md"] },
+        { "id": "inventory", "objective": "Regenerate the distribution inventory", "kind": "deterministic", "size": "small", "dependsOn": ["guide"], "outputs": ["distribution/files.json"] }
+      ]
+    }
+  ]
+}

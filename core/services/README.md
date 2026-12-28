@@ -171,7 +171,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 | --- | --- | --- |
 | `quota.mjs` | `readClaudeQuota`, `quotaStatus`, `validateManualObservation` | Read-only; no provider contact |
 | `quota.mjs` | `readCodexQuota` | Explicit provider contact: starts the native Codex app-server through `scripts/quota-snapshot.mjs codex` |
-| `budget.mjs` | `validateBudget`, `showBudget`, `checkBudget`, `admissionMode` | Read-only; `checkBudget` records nothing |
+| `budget.mjs` | `validateBudget`, `showBudget`, `checkBudget`, `admissionMode`, `delegationAdmission` | Read-only; `checkBudget` and `delegationAdmission` record nothing |
 
 - **Reuse**: conversion, store validation and Codex acquisition are the existing
   `core/quota-snapshot.mjs` and `scripts/quota-snapshot.mjs`; policy validation and
@@ -227,7 +227,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 | Module | Functions | Effects |
 | --- | --- | --- |
 | `agent.mjs` | `listAgents`, `showAgent`, `validateAgents` | Read-only over `agents/*.md` and the dormant harness templates |
-| `workflow.mjs` | `validateWorkflow`, `showWorkflow`, `prepareWorkflow` | Read-only; no provider contact |
+| `workflow.mjs` | `validateWorkflow`, `showWorkflow`, `prepareWorkflow`, `planDelegation` | Read-only; no provider contact |
 | `workflow.mjs` | `runWorkflow`, `resumeWorkflow` | Launch native harness sessions through the existing runner (provider contact) |
 | `mission.mjs` | `missionStatus` (read-only), `missionBegin`, `missionAdmit`, `missionFreeze`, `missionGate`, `missionOverride`, `missionClose` | Structured wrappers over `orchestration/native/mission.mjs` |
 

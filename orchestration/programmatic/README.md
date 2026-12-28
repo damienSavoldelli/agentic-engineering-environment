@@ -136,6 +136,11 @@ Each receives identical `candidateEvidence` paths/hashes, `inputEvidence` and it
 mission. Checks must inspect the actual candidate, never peer reports. Native
 fresh sessions and prompt boundaries do not enforce filesystem isolation.
 
+An optional plan-level `verificationPlan` `{path, sha256}` (INT-09G.6) references one
+G.3 gate-view verification plan. It requires `correction`, every check must list the path
+in `inputs` and no other mission may write it. Only check envelopes receive it; a changed
+file at check dispatch fails the run before any check starts. It never replaces a check.
+
 Only blocked check results allow bounded corrections after all named checks finish.
 Deliver gets all check feedback; it and its descendants are invalidated, then both
 checks run against the new candidate. Frame and unrelated valid work remain reusable.

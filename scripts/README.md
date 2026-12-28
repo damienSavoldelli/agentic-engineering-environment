@@ -17,6 +17,9 @@ No business logic, native approval or retry policy is duplicated. See the
 - `node scripts/measure-contracts.mjs`: deterministic serialized byte/character sizes of
   representative runner envelopes (legacy, previous, current) and role-addressed
   delegation policy bytes; no tokens or model calls.
+- `node scripts/measure-delegation.mjs`: INT-09G.2 proportionate versus delegate-all
+  delegation on synthetic scenarios: simulated counts/units and the real runner with stub
+  adapters; no model call, tokens, quota or cost.
 - `python3 scripts/check-applicable.py [base-ref]`: runs the distribution check whenever
   files are added/removed against the base (default `main`) or the inventory changed, and the
   integration check: full for provenance-pinned inputs, otherwise scoped to affected links and

@@ -309,3 +309,12 @@ tracked child, and preserved legitimate cases.
 transition invariant with a 360-case table-driven matrix (previous state ×
 incoming state × counts × boundary) against an independent oracle, plus coverage
 and end-to-end reconciliation cases. Runs in memory.
+
+`node --test tests/delegation-plan.test.mjs` checks INT-09G.2 execution-mode decisions on
+[synthetic scenarios](fixtures/delegation/scenarios.json) (simple, dependent, independent,
+higher-risk, hybrid), conservative fallback, gate preservation, owner-field rejection and
+real runner dispatch with in-process stub adapters. No model call.
+
+`node --test tests/final-convergence.test.mjs` checks INT-09G.6 delegation inputs: G.3 planner
+states, recorded G.4 decisions (real native begin/admit over a synthetic Claude store), verified
+G.1 handoffs, the runner `verificationPlan` contract and `workflow plan` scenarios. No model call.

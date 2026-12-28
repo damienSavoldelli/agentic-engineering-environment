@@ -21,6 +21,8 @@
 - Outcome and authorized scope:
 - Harness selected explicitly by owner; model/effort remain owner-controlled:
 - Role: direct / Explorer / Executor / Validator / Reviewer:
+- Execution mode (direct / sequential / parallel / hybrid) and reasons, per the
+  [execution-mode rules](../../core/policies/delegation.md#execution-mode--principal-int-09g2):
 - Essential inputs and current fingerprints:
 - Context: fresh or inherited, with reason and host limitations:
 - Acceptance criteria and mandatory independent controls:

@@ -13,6 +13,7 @@ import { validateBudgetFile, validateLifecycleEvents } from '../../orchestration
 import { digest, evaluateAccountingAdmission, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
 import { HOOK_ID, inspectRegistrations } from './project.mjs';
 import { readClaudeQuota } from './quota.mjs';
+import { admissionFromDecisions } from '../delegation-inputs.mjs';
 
 /** @param {string} code @param {string} message */
 const diag = (code, message) => ({ code, message });
@@ -154,6 +155,19 @@ function readMissionState(dir) {
     if (lstatSync(join(dir, 'transition.lock'), { throwIfNoEntry: false })) throw new Error('Native transition changed during advisory read');
     return { mission: value, decisions, accounting };
   } catch { return { error: diag('mission-invalid', 'Native accounting evidence missing, inconsistent or unavailable') }; }
+}
+
+/**
+ * Delegation budget state (INT-09G.6) from the recorded native admission decisions of one mission,
+ * read with the same validated journal reader as `budget check`. Records nothing and acquires nothing;
+ * unreadable or inconsistent mission evidence refuses, as native `mission admit` and the hook do.
+ * @param {{ missionDir: string, phase?: string, now?: number }} input
+ */
+export function delegationAdmission({ missionDir, phase = 'execution', now = Date.now() }) {
+  if (!PHASES.includes(phase)) return { admission: 'refused', reason: 'invalid phase', phase, basis: 'recorded G.4 admission decision' };
+  const state = readMissionState(missionDir);
+  if (state.error) return { admission: 'refused', reason: `mission evidence unavailable: ${state.error.message}`, phase, basis: 'recorded G.4 admission decision' };
+  return admissionFromDecisions(state.decisions, { phase, now, maxAgeMs: state.mission.policy.maxSnapshotAgeMs });
 }
 
 /**
