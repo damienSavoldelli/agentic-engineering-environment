@@ -300,6 +300,21 @@ async function repo() {
   return { root, git };
 }
 
+test('freeze from a kit without repository checks refuses before any candidate record (D/E convergence)', async () => {
+  const f = await fixture();
+  const r = await repo(); // no scripts/check-applicable.py, as in the user distribution profile
+  const mission = path.join(r.root, '.aee', 'm');
+  await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+  await begin(mission, f.budget, { gates: ['reviewer'], now: T0 });
+  await r.git('add', '.'); await r.git('commit', '-q', '-m', 'candidate');
+  await assert.rejects(freeze(mission, { root: r.root, now: T0 + 60000 }), /freeze unavailable: .*nothing recorded/);
+  await assert.rejects(stat(path.join(mission, 'candidates.jsonl')), { code: 'ENOENT' });
+  assert.equal((await readFile(path.join(mission, 'decisions.jsonl'), 'utf8')).trim(), '');
+  // An explicit check command is unaffected by the guard.
+  const pass = [process.execPath, '-e', 'console.log("PASS")'];
+  assert.equal((await freeze(mission, { root: r.root, check: pass, admitValidation: false, now: T0 + 60000 })).ready, true);
+});
+
 test('freeze runs structural and circular-evidence checks before the validation admission', async () => {
   const f = await fixture();
   const r = await repo();

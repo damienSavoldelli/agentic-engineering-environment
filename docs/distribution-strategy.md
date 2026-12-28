@@ -127,18 +127,16 @@ delivery metadata only, never logic.
   reports the CLI contract, registry and resource schema.
 - [T] Open: zip/Windows layout, archive install versus existing `.aee/kit` copies
   (existing installations are untouched), stable launcher (below).
-- **User-kit reserves and owners** (resolution criterion in brackets):
-  - D/E convergence: `aee status` capability `qualified.record` values name source
-    repository records absent from a user kit; they are references, never read [the output
-    contract states they are source-repository paths, or adds availability].
-  - D/E convergence: `aee mission freeze` from a user kit inside a host repository records a
-    structural failure because the repository checks are absent; it fails closed but should
-    refuse as unavailable before recording a candidate [explicit refusal, no candidate record].
-  - INT-09E (E.3): `agents/validator.md` names `scripts/check-applicable.py`; the file is
-    provenance-pinned, so rewording needs a new provenance record [source-checkout wording with
-    refreshed provenance].
-  - D/E convergence: `core/services/telemetry.mjs` (INT-09D4.4) joins the `user` profile;
-    INT-09D tests and qualification records stay source-only [inventory and profile updated].
+- **User-kit consistency** (D/E convergence, resolved): `aee status` capabilities report
+  `qualified.recordScope: "source-repository"` next to each `record`, which is resolved in the
+  source repository or source archive, never in a user kit (additive field). `aee mission freeze`
+  from a kit without the repository checks refuses as unavailable (exit 3, `freeze unavailable`)
+  before any Git child, check or candidate record. INT-09D runtime
+  (`core/services/telemetry.mjs`, `cli/completion.mjs`) is in the `user` profile; INT-09D
+  tests and qualification records stay source-only; a test keeps runtime imports closed.
+- **Remaining reserve** — INT-09E (E.3): `agents/validator.md` names
+  `scripts/check-applicable.py`; the file is provenance-pinned, so rewording needs a new
+  provenance record [source-checkout wording with refreshed provenance].
 
 ### Python responsibilities and Node consolidation (INT-09E.2)
 

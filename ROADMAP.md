@@ -413,6 +413,16 @@ and services for its domains. C services and their tests proceed in parallel wit
 D0; C canonical wiring and pair tests follow D0; the rest of C and D run in parallel. Each
 workstream uses its own worktree, branch and candidate.
 
+### INT-09E milestones — Packaging & release engineering
+
+| Milestone | Status | Scope |
+| --- | --- | --- |
+| E.1 / E.1-R1 | E.1 incomplete (history kept); R1 closed | Reproducible local release archive and strict verification ([contract](docs/distribution-strategy.md#release-archive-contract-int-09e1-e2)) |
+| E.2 / E.2-R1 | E.2 blocked (history kept); R1 closed | `user`/`source` profiles from one inventory, canonical byte-stream conformance, bounded verification |
+| **D/E convergence** | this milestone | INT-09D (D4.3, D4.4, D5) merged into E; D runtime (`core/services/telemetry.mjs`, `cli/completion.mjs`) in the `user` profile, D tests and qualification records source-only; `aee status` `qualified.recordScope`; `mission freeze` refuses as unavailable from a kit without repository checks, before any candidate record |
+| E.3 | planned | Project and harness lifecycle, configuration apply and Claude status line ported to Node, qualified by the Python suites as black-box tests; Python then optional for users |
+| E.4 | planned | Stable `aee` launcher on `PATH` ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2)) |
+
 ## Shared Runtime & Framework Integration
 
 Deferred research direction: explore a shared, versioned AEE installation serving

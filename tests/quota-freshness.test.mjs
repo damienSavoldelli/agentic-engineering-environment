@@ -58,7 +58,10 @@ test('freshness states: receipt vs measurement, unusable observations, legacy re
 
 test('explicit queries vs manual observations: source preserved, never upgraded', () => {
   const codex = { provider: 'codex', source: 'native', capturedAt: '2026-12-27T10:00:00.000Z', limitReached: false, windows: { fiveHour: { usedPercent: 3, resetsAt: '2026-12-27T14:00:00.000Z' } } };
-  assert.equal(snapshotFreshness({ snapshot: codex, now: T('2026-12-27T10:05:00Z'), maxAgeMs: MAX }).state, 'unchanged-fresh'); // read time = measurement time
+  const q = snapshotFreshness({ snapshot: codex, now: T('2026-12-27T10:05:00Z'), maxAgeMs: MAX }); // read time = measurement time
+  assert.deepEqual([q.state, q.basis], ['fresh', 'explicit-query']);
+  assert.equal(snapshotFreshness({ snapshot: codex, previous: { ...codex, capturedAt: '2026-12-27T09:55:00.000Z' }, now: T('2026-12-27T10:05:00Z'), maxAgeMs: MAX }).state, 'unchanged-fresh');
+  assert.equal(snapshotFreshness({ snapshot: codex, previous: { ...codex, windows: { fiveHour: { usedPercent: 2, resetsAt: '2026-12-27T14:00:00.000Z' } } }, now: T('2026-12-27T10:05:00Z'), maxAgeMs: MAX }).state, 'fresh');
   assert.equal(snapshotFreshness({ snapshot: codex, now: T('2026-12-27T11:00:00Z'), maxAgeMs: MAX }).state, 'stale');
   const manual = { ...snap('2026-12-27T10:00:00.000Z'), source: 'manual' };
   const m = snapshotFreshness({ snapshot: manual, now: T('2026-12-27T10:05:00Z'), maxAgeMs: MAX });

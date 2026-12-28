@@ -47,7 +47,7 @@ status lines; excluded from help and completion but versioned).
 | *(cross-domain)* | `status`, `doctor`, `help`, `version`, `completion` | S | `status`: one read-only summary across domains; `doctor`: checks with `pass/warn/fail/unknown` and one `next` each |
 | `project` | `init`, `status`, `validate`, `update`, `rollback`, `remove`, `recover` | S (`recover` E) | Project-local `.aee/` sidecar; `init` never installs a harness or activates integrations |
 | `harness` | `list`, `install`, `status`, `validate`, `update`, `rollback`, `remove`, `doctor`, `hook <list\|show\|register\|remove>` | S (`hook` E) | AEE resources for `codex`, `claude-code` (future harnesses by adapter). Never installs the external harness CLI. `doctor` = native configuration/trust diagnostics. `hook`: section 6.1 |
-| `mission` | `begin`, `admit`, `status`, `freeze`, `gate`, `override`, `close` | S | Native mission lifecycle (existing semantics) |
+| `mission` | `begin`, `admit`, `renew`, `status`, `freeze`, `gate`, `override`, `close` | S | Native mission lifecycle (existing semantics); `renew` (INT-09D4.3) never grants admission and exits 3 on refusal |
 | `workflow` | `run`, `validate`, `show` | S (`run`), E (rest) | Programmatic orchestration of `PLAN.json` |
 | `session` | `list`, `status`, `wait`, `recover`, `reconcile` | S (`list` E) | Execution journal, waiting and recovery |
 | `agent` | `list`, `show`, `validate`, `profile <list\|show\|register\|remove>` | E | AEE profile definitions and delegation; `profile` manages native registrations, opt-in per project (section 6.1) |
@@ -56,7 +56,7 @@ status lines; excluded from help and completion but versioned).
 | `quota` | `read`, `record`, `status`, `statusline <status\|preview\|enable\|disable\|decline\|configure>` | S (`configure` TTY only) | Observations only; never refreshes by generating activity. `read --harness codex` starts the native Codex interface: provider-contacting, never part of `status`/`doctor` |
 | `budget` | `show`, `validate`, `check` | S | `check` = dry admission; recorded admission remains `mission admit` |
 | `evidence` | `list`, `show`, `verify`, `provenance` | E | Curated evidence, fingerprints and provenance |
-| `telemetry` | `status`, `declare`, `report` | E | Optional; consent and ledgers unchanged |
+| `telemetry` | `status`, `declare`, `report` | E (`report` S, INT-09D4.4) | Optional; consent and ledgers unchanged. `report --dir D [--ledger-dir L --native-bindings B --until ISO [--from ISO]]` is read-only: no ingestion, declaration, acquisition or provider contact |
 | `integration` | `list`, `status`, `prepare`, `enable`, `disable` | S | `prepare paseo\|effect\|both\|none` writes pinned dependency selections only (legacy `--dependencies`), never loads or activates; `enable paseo` refuses (fail-closed); `enable effect` (not `prepare`) requires `--experimental`; `rtk`, `context-mode` optional |
 | `config` | `show`, `get`, `set`, `validate`, `diff`, `rollback`, `snapshots unpin` | S (`rollback`, `snapshots unpin` E) | AEE configuration; transaction rollback may touch native files and requires explicit native consent |
 | *(hidden)* | `mission hook`, `quota statusline-hook`, `quota capture` | H | Stable argv protocols for registered native hooks/status lines |
@@ -148,6 +148,15 @@ environment-variable equivalent.
   failure and usage errors; a human diagnostic still goes to stderr unless `-q`.
 - [T] Human output is stable in meaning but not in layout; scripts use `--json`.
   Non-TTY output contains no ANSI, spinners or cursor control.
+- [I] Output consumer closure (INT-09D5): if the stdout reader disappears (`EPIPE`, e.g.
+  `aee help | head -1`), further stdout writes are dropped, without an unhandled error or stack
+  trace. The result was not delivered: a would-be success exits 1 (`failed`) with one stderr line
+  `aee: output not delivered: stdout was closed by its consumer (EPIPE)`; a non-zero result keeps
+  its exit code (usage, refusal, interruption 130/143). A closed stderr is ignored. While stdout is
+  open, exactly one `aee.cli/v1` envelope is still written with `--json`.
+- [I] Unknown, unavailable, not applicable and zero stay distinct in both modes: JSON uses
+  `null` plus a status/reason, and human text uses `unknown`/`unavailable (…)`, never
+  `undefined` or `0`.
 
 ### 4.2 Versioned machine output
 
@@ -166,6 +175,9 @@ environment-variable equivalent.
   NDJSON events (`schema: "aee.cli.event/v1"`) and finish with one envelope.
 - [T] Legacy command forms keep their current raw JSON shapes unchanged; their
   deprecation notices go to stderr only.
+- [I] `aee status` capability `qualified.record` paths are relative to the AEE source
+  repository; `qualified.recordScope` (`source-repository` or `null`) states it, since a
+  `user` distribution kit does not ship qualification records (additive, INT-09E D/E convergence).
 
 ### 4.3 Exit codes
 
@@ -200,6 +212,10 @@ until removed (section 7).
 - [T] `aee completion bash|zsh|fish|powershell` prints a script to stdout,
   generated from the command registry (ADR 0005). AEE never edits shell startup
   files; help shows the user's installation line.
+- [I] INT-09D5: `bash` (3.2+, macOS default) and `zsh` (via its own `bashcompinit`, the same
+  generated tables) are implemented; install with `source <(aee completion zsh)`. Only implemented,
+  non-hidden commands are offered (help still lists planned ones). `fish` and `powershell` return
+  `unavailable` (exit 5) with a next action until implemented.
 - [T] Completion values are static (registry enumerations, file paths). No
   completion path executes Node services, reads provider state or contacts the network.
 - [T] Command reference, help text, completion scripts and the exit-code table are

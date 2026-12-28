@@ -303,6 +303,22 @@
     "adopt": {
       "summary": "Record ownership of a compatible manual registration (no native change; never implied by --yes)",
       "type": "boolean"
+    },
+    "ledger-dir": {
+      "summary": "Native telemetry ledger directory (read-only)",
+      "type": "path"
+    },
+    "native-bindings": {
+      "summary": "Native session bindings directory (read-only)",
+      "type": "path"
+    },
+    "until": {
+      "summary": "Explicit measurement end (ISO 8601)",
+      "type": "string"
+    },
+    "from": {
+      "summary": "Explicit measurement start (ISO 8601)",
+      "type": "string"
     }
   },
   "commands": [
@@ -389,9 +405,9 @@
       "path": [
         "completion"
       ],
-      "summary": "Print a shell completion script generated from the registry",
+      "summary": "Print a shell completion script generated from the registry (bash, zsh; never edits shell files)",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "read",
       "provider": false,
@@ -409,7 +425,8 @@
         }
       ],
       "examples": [
-        "aee completion zsh"
+        "aee completion zsh",
+        "aee completion bash"
       ],
       "handler": "completion"
     },
@@ -940,6 +957,25 @@
         "phase"
       ],
       "handler": "mission.admit",
+      "providerContact": "conditional"
+    },
+    {
+      "path": [
+        "mission",
+        "renew"
+      ],
+      "summary": "Renew proven reset quota windows of a never-admitted mission (no admission)",
+      "owner": "INT-09D",
+      "availability": "implemented",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "dir"
+      ],
+      "handler": "mission.renew",
       "providerContact": "conditional"
     },
     {
@@ -2246,13 +2282,20 @@
         "telemetry",
         "report"
       ],
-      "summary": "Mission-scoped telemetry report (unknown is never zero)",
+      "summary": "Mission-scoped observability report, read-only (unknown is never zero)",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
-      "handler": "telemetry.report"
+      "handler": "telemetry.report",
+      "options": [
+        "dir",
+        "ledger-dir",
+        "native-bindings",
+        "until",
+        "from"
+      ]
     },
     {
       "path": [
@@ -2864,22 +2907,26 @@
     ],
     "mission": [
       "--admit",
+      "--authorized-by",
       "--base",
       "--budget",
       "--candidate",
       "--dir",
       "--gates",
+      "--manual-file",
       "--measurement",
       "--no-admit",
       "--no-quota",
       "--phase",
       "--policy",
       "--project",
+      "--reason",
       "--role",
       "--session",
       "--task",
       "--telemetry",
       "--telemetry-reason",
+      "--to",
       "--verdict"
     ],
     "runner": [

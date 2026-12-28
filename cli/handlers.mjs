@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { helpModel, renderHelp } from './help.mjs';
+import { COMPLETION_DEFERRED, completionScript } from './completion.mjs';
 import { fail, ok } from './result.mjs';
 import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS } from '../services/diagnostics/inspect.mjs';
 import * as session from '../services/session/index.mjs';
@@ -230,6 +231,15 @@ const BUILTIN = Object.freeze({
       return ok(helpModel(r, r.index.get(path.join('.'))?.path ?? path));
     },
     render: renderHelp,
+  },
+  completion: {
+    run: (request, context) => {
+      const shell = request.arguments.shell;
+      if (COMPLETION_DEFERRED.includes(shell)) return fail('unavailable', `completion for ${shell} is not available yet; supported shells: bash, zsh`, { code: 'shell-deferred' }, [{ command: 'aee completion zsh', reason: 'zsh (macOS default) and bash are supported' }]);
+      return ok({ kind: 'aee.completion', version: 1, shell, script: completionScript(context.registry, shell),
+        install: `source <(aee completion ${shell})`, modifiesShellConfiguration: false });
+    },
+    render: data => data.script,
   },
   version: {
     run: () => ok({

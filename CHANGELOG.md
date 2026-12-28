@@ -7,13 +7,16 @@ User-facing changes are recorded here. No release has been published.
 ### Added
 
 - INT-09E.1: reproducible local release archive (`scripts/build-archive.py`) and its
-  [distribution contract](docs/distribution-strategy.md#release-archive-contract-int-09e1).
+  [distribution contract](docs/distribution-strategy.md#release-archive-contract-int-09e1-e2).
   Nothing is published.
 - INT-09E.1-R1: strict archive verification (mandatory embedded inventory, exact
   layout, uniform metadata) and release builds refused from a modified working tree.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E D/E convergence: INT-09D merged; D runtime in the `user` profile;
+  `aee status` `qualified.recordScope`; `mission freeze` refuses as unavailable from a kit
+  without repository checks, before any candidate record.
 - INT-09E.2-R1: Unicode `Cc` names refused, bounded verification inflate, cleanup limited
   to directories the build created, shipped maintainer references classified.
 - INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and

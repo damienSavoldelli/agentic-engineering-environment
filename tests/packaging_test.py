@@ -479,6 +479,52 @@ class ReleaseArchive(unittest.TestCase):
             self.assertEqual(json.loads(run.stdout)['data']['status'], status, argv)
         self.assertFalse((home / '.claude').exists() or (home / '.codex').exists())  # no global writes
 
+    def test_user_profile_runtime_imports_are_closed(self):
+        import re
+        selected = set(build_archive.profile_names(ROOT, self.names, 'user'))
+        for needed in ['core/services/telemetry.mjs', 'cli/completion.mjs']:  # INT-09D4.4 / D5 runtime
+            self.assertIn(needed, selected)
+        spec = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['"](\.{1,2}/[^'"]+)['"]""", re.M)
+        missing = []
+        for name in sorted(n for n in selected if n.endswith(('.mjs', '.js', '.cjs'))):
+            for ref in spec.findall((ROOT / name).read_text()):
+                target = (ROOT / name).parent.joinpath(ref).resolve()
+                rel = target.relative_to(ROOT).as_posix() if target.is_relative_to(ROOT) else ref
+                if rel not in selected:
+                    missing.append(f'{name} -> {ref}')
+        self.assertEqual(missing, [])
+
+    @unittest.skipUnless(NODE, 'node required')
+    def test_user_kit_freeze_refuses_before_any_candidate_record(self):
+        import datetime
+        dest, work = self.base / 'freeze kit', self.base / 'freeze work'
+        dest.mkdir()
+        work.mkdir()
+        extract(self.user_archive, dest)
+        kit = dest / f'aee-{self.version}'
+        now = datetime.datetime.now(datetime.timezone.utc)
+        iso = lambda d: (now + d).isoformat().replace('+00:00', 'Z')
+        snap, reader = work / 'snapshot.json', work / 'reader.mjs'
+        snap.write_text(json.dumps({'provider': 'claude', 'source': 'native', 'capturedAt': iso(datetime.timedelta()),
+            'windows': {'fiveHour': {'usedPercent': 10, 'resetsAt': iso(datetime.timedelta(hours=5))}}}))
+        reader.write_text("import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync(process.argv[2], 'utf8'));\n")
+        zero = {'correction': 0, 'validation': 0, 'closure': 0}
+        budget = work / 'budget.json'
+        budget.write_text(json.dumps({'policy': {'deadline': iso(datetime.timedelta(hours=1)), 'timeReserveMs': zero,
+            'maxSnapshotAgeMs': 600000, 'correction': {'maxCycles': 1}, 'windows': {'fiveHour': {'ceiling': 10,
+            'reserve': {'correction': 1, 'validation': 1, 'closure': 1}}}}, 'snapshotCommand': [NODE, str(reader), str(snap)]}))
+        env = {'PATH': os.environ['PATH'], 'HOME': str(self.base / 'freeze home')}
+        cli = lambda *argv: subprocess.run([NODE, str(kit / 'cli/aee.mjs'), 'mission', *argv, '--dir', str(work / 'm'),
+                                            '--json', '--non-interactive'], cwd=work, env=env, capture_output=True, text=True)
+        begun = cli('begin', '--budget', str(budget), '--task', 'freeze probe')
+        self.assertEqual(begun.returncode, 0, begun.stdout + begun.stderr)
+        frozen = cli('freeze')
+        self.assertEqual(frozen.returncode, 3, frozen.stdout + frozen.stderr)
+        result = json.loads(frozen.stdout)
+        self.assertEqual(result['data']['status'], 'refused')
+        self.assertIn('freeze unavailable', json.dumps(result))
+        self.assertFalse((work / 'm' / 'candidates.jsonl').exists())
+
     @unittest.skipUnless(NODE, 'node required')
     def test_extracted_copy_runs_from_other_cwd_with_spaces(self):
         dest, elsewhere = self.base / 'install dir', self.base / 'work dir'

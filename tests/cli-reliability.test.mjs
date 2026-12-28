@@ -1,0 +1,138 @@
+// INT-09D5 targeted regressions: output-consumer closure (EPIPE), JSON integrity, redaction of
+// harmless metric labels versus credentials, explicit unavailable rendering, registry-generated
+// completion (static, read-only, bash 3.2/zsh) and help/registry consistency. Synthetic only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { redactText } from '../cli/result.mjs';
+import { loadRegistry } from '../cli/registry.mjs';
+import { HANDLERS } from '../cli/handlers.mjs';
+import { completionScript, completionTables } from '../cli/completion.mjs';
+import { renderTelemetryReport } from '../core/services/telemetry.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = path.join(ROOT, 'cli/aee.mjs');
+const registry = loadRegistry({ handlers: HANDLERS });
+
+// Runs the real CLI with its stdout read end closed before any output is written.
+const closedConsumer = args => new Promise(resolve => {
+  const child = spawn(process.execPath, [CLI, ...args], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.destroy();
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += d; });
+  child.on('close', code => resolve({ code, stderr }));
+});
+
+test('closed output consumer: no stack trace, one diagnostic, no claimed success (human and JSON)', async () => {
+  for (const args of [['help'], ['--json', 'help'], ['--json', 'version'], ['-q', 'help'], ['completion', 'zsh']]) {
+    const { code, stderr } = await closedConsumer(args);
+    assert.equal(code, 1, args.join(' '));
+    assert.doesNotMatch(stderr, /Unhandled|node:events|at .*\(node:/, args.join(' '));
+    assert.equal(stderr.match(/output not delivered/g)?.length, 1, stderr);
+  }
+  // A non-zero result keeps its own exit code when the consumer is gone.
+  const usage = await closedConsumer(['--json', 'no-such-domain']);
+  assert.equal(usage.code, 2);
+});
+
+test('open output channel: exactly one valid aee.cli/v1 envelope, exit codes unchanged', () => {
+  for (const [args, exit] of [[['--json', 'help'], 0], [['--json', 'completion', 'bash'], 0], [['--json', 'completion', 'fish'], 5], [['--json', 'nope'], 2]]) {
+    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(r.status, exit, args.join(' '));
+    const lines = r.stdout.trim().split('\n');
+    assert.equal(lines.length, 1);
+    const env = JSON.parse(lines[0]);
+    assert.equal(env.schema, 'aee.cli/v1');
+    assert.equal(env.exitCode, exit);
+  }
+});
+
+test('redaction: harmless "Token counters" label survives; credentials stay masked', () => {
+  assert.equal(redactText('Token counters come only from the native ledger'), 'Token counters come only from the native ledger');
+  for (const [input, expected] of [
+    ['Authorization: Token abc123def456', 'Authorization: Token [redacted]'],
+    ['Token ghp_abcdefghijklmnopqrstuv1234', 'Token [redacted]'],
+    ['Token abcdefghijklmnopqrstuvwxyz', 'Token [redacted]'],
+    ['Bearer abcdefgh', 'Bearer [redacted]'],
+    ['Basic dXNlcjpwYXNz', 'Basic [redacted]'],
+    ['token=secret123', 'token=[redacted]'],
+    ['curl -H "Authorization: Token deadbeefcafe"', 'curl -H "Authorization: Token [redacted]"'], // correction B1
+    ['Authorization: Token AbCdEfGhIjKlMnOpQr', 'Authorization: Token [redacted]'],
+    ['authorization=Token QwErTyUiOpAsDf', 'authorization=Token [redacted]'],
+    ['"authorization": "Token abcdefg"', '"authorization": "Token [redacted]"'],
+    ['sk-ant-abcdefghijklmnopqrstuv', '[redacted]'],
+  ]) assert.equal(redactText(input), expected, input);
+});
+
+test('telemetry summary: closure without quota renders an explicit unavailable state, never undefined', () => {
+  const base = { task: 'T', status: 'closed', duration: { execution: { valueMs: 1000 } }, phases: {}, overhead: { freezes: 0, gateVerdicts: [], correctionsUsed: 0, correctionAllowance: 1 },
+    tokens: { status: 'not-supplied' }, acquisition: { decisions: {}, changes: [] } };
+  for (const quota of [{ scope: 'account-level', missionAttribution: 'not-inferred', status: 'not-requested' }, { scope: 'account-level', status: 'unavailable', value: null, reason: 'mission not closed' }, { scope: 'account-level' }]) {
+    const text = renderTelemetryReport({ ...base, quota });
+    assert.doesNotMatch(text, /undefined/);
+    assert.match(text, /quota \(account-level, not mission-attributed\): unavailable \(/);
+  }
+  const measured = renderTelemetryReport({ ...base, quota: { windows: { fiveHour: { status: 'measured', delta: 0 }, weekly: { status: 'observed', delta: null } } } });
+  assert.match(measured, /fiveHour 0, weekly unknown \(observed\)/); // zero stays zero, unknown stays unknown
+});
+
+test('completion: generated from the registry, static, offers only runnable commands, survives redaction', () => {
+  const t = completionTables(registry);
+  const top = t.children.get('');
+  for (const c of registry.commands) {
+    const offered = (t.children.get(c.path.slice(0, -1).join(' ')) ?? []).includes(c.path.at(-1));
+    if (c.stability === 'hidden') assert.ok(!top.includes(c.path[0]) || registry.commands.some(o => o.path[0] === c.path[0] && o.stability !== 'hidden'), c.id);
+    if (c.availability === 'implemented' && c.stability !== 'hidden') assert.ok(offered, `${c.id} offered`);
+  }
+  assert.ok(!(t.children.get('telemetry') ?? []).includes('status'), 'planned telemetry status not offered');
+  assert.deepEqual(t.argValues.get('completion'), ['bash', 'zsh']);
+  for (const shell of ['bash', 'zsh']) {
+    const script = completionScript(registry, shell);
+    assert.equal(completionScript(registry, shell), script, 'deterministic');
+    assert.equal(redactText(script), script, 'human output redaction leaves the script intact');
+    // Only the script's own table functions and compgen are invoked; no external program or aee call.
+    assert.deepEqual([...new Set([...script.matchAll(/\$\(([a-z_]+)/g)].map(m => m[1]))].sort(), ['_aee_argvalues', '_aee_children', '_aee_options', '_aee_values', 'compgen'], 'executes nothing');
+    assert.doesNotMatch(script, /\b(curl|wget|eval|source \$)/);
+    assert.match(script, /never|yourself/);
+  }
+  assert.throws(() => completionScript(registry, 'fish'), /not available yet/);
+});
+
+test('completion scripts run under the system bash and zsh without touching shell configuration', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'aee-completion-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bashFile = path.join(home, 'aee.bash');
+  await writeFile(bashFile, completionScript(registry, 'bash'));
+  const run = (shell, script) => spawnSync(shell, ['-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, ZDOTDIR: home } });
+  const bash = run('/bin/bash', `source '${bashFile}'; COMP_WORDS=(aee mission ''); COMP_CWORD=2; _aee; echo "\${COMPREPLY[*]}"; COMP_WORDS=(aee quota read --harness ''); COMP_CWORD=4; _aee; echo "\${COMPREPLY[*]}"`);
+  assert.equal(bash.status, 0, bash.stderr);
+  const [missionWords, harnesses] = bash.stdout.trim().split('\n');
+  assert.ok(missionWords.split(' ').includes('renew') && !missionWords.split(' ').includes('hook'), missionWords);
+  assert.equal(harnesses, 'codex claude-code');
+  const zshPath = spawnSync('/bin/sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).stdout.trim();
+  if (zshPath) {
+    const zshFile = path.join(home, '_aee');
+    await writeFile(zshFile, completionScript(registry, 'zsh'));
+    const zsh = spawnSync(zshPath, ['-f', '-c', `autoload -U compinit; compinit -u -d '${home}/dump'; source '${zshFile}'; COMP_WORDS=(aee completion ''); COMP_CWORD=3; _aee; echo "\${COMPREPLY[*]}"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, ZDOTDIR: home } });
+    assert.equal(zsh.status, 0, zsh.stderr);
+    assert.equal(zsh.stdout.trim(), 'bash zsh');
+  }
+  assert.deepEqual((await readdir(home)).filter(n => /rc$|profile/.test(n)), [], 'no shell startup file created');
+});
+
+test('help reflects registry availability, experimental status and consent/authorization gates', () => {
+  const r = spawnSync(process.execPath, [CLI, 'help', 'telemetry'], { cwd: ROOT, encoding: 'utf8' });
+  assert.match(r.stdout, /status .*\[unavailable: planned, experimental\]/);
+  assert.match(r.stdout, /report /);
+  const mission = spawnSync(process.execPath, [CLI, 'help', 'mission'], { cwd: ROOT, encoding: 'utf8' }).stdout;
+  assert.match(mission, /override .*\[owner authorization\]/);
+  const root = spawnSync(process.execPath, [CLI, 'help'], { cwd: ROOT, encoding: 'utf8' }).stdout;
+  assert.match(root, /aee completion zsh/);
+  const planned = spawnSync(process.execPath, [CLI, 'telemetry', 'status'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(planned.status, 5);
+  assert.match(planned.stderr, /unavailable/);
+});

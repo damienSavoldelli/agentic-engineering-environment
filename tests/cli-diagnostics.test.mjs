@@ -195,6 +195,9 @@ test('D1.3 status separates installed, configured, registered, enabled and quali
     assert.equal(cap.paseo.enabled.value, 'no');
     assert.equal(cap.paseo.qualified.status, 'unqualified');
     assert.equal(cap.effect.qualified.status, 'experimental');
+    // Qualification records live in the source repository, not in a user-profile kit (D/E convergence).
+    assert.equal(cap.effect.qualified.recordScope, 'source-repository');
+    assert.equal(cap.aidd.qualified.record, null); assert.equal(cap.aidd.qualified.recordScope, null);
     assert.equal(cap.telemetry.registered.value, 'unknown');
     noSecrets(r.stdout + r.stderr, 'status');
     const human = await run(['-C', w.project, 'status'], w);

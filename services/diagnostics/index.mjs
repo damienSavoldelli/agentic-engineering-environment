@@ -44,7 +44,13 @@ export function status(ev, cli) {
   const sel = ev.project.config.selection;
   const project = ev.project.sidecar;
   const reg = claudeRegistration(ev);
-  const cap = (name, category, fields) => ({ name, category, ...fields, qualified: QUALIFICATION[name] ?? { status: 'not-recorded', record: null } });
+  // `record` paths are relative to the AEE source repository (source archive); a user-profile kit does not
+  // ship them, so `recordScope` says where to resolve them (additive field, INT-09E D/E convergence).
+  const qualified = name => {
+    const q = QUALIFICATION[name] ?? { status: 'not-recorded', record: null };
+    return { ...q, recordScope: q.record ? 'source-repository' : null };
+  };
+  const cap = (name, category, fields) => ({ name, category, ...fields, qualified: qualified(name) });
   const capabilities = [
     cap('cli', 'runtime', { installed: yn(true, `${cli.implemented} of ${cli.total} canonical commands implemented; others report unavailable`), configured: yn('n/a'), registered: yn('n/a'), enabled: yn(true, 'canonical entry') }),
     cap('project-sidecar', 'project', { installed: yn(project.state === 'installed' ? true : ['not-installed', 'uninstalled'].includes(project.state) ? false : null, project.state), configured: yn(ev.project.config.valid ? true : project.state === 'installed' ? false : null, ev.project.config.valid ? 'valid selection' : ev.project.config.problems.join('; ') || 'no installation'), registered: yn('n/a'), enabled: yn('n/a') }),
