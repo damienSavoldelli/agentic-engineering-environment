@@ -1,6 +1,6 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { accountingSnapshot, admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -122,7 +122,8 @@ export function retainedAccounting(mission, decisions, events, readings = []) {
     for (;;) {
       while (readings[reading]?.decisions.count === i && readings[reading].renewals.count === index) {
         const row = readings[reading++];
-        const result = accountingObservation(state, normalizeSnapshot(row.snapshot), [], row.accepted);
+        const sample = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at));
+        const result = accountingObservation(state, sample, [], row.accepted);
         if (result.conflicts.length) refuse('inconsistent observation accounting');
         state = result.state;
       }
@@ -133,7 +134,7 @@ export function retainedAccounting(mission, decisions, events, readings = []) {
       state = result.state;
     }
     const d = decisions[i]?.decision;
-    if (!d || d.reasons.some(r => /source|provider changed|clock|stale|invalid.*snapshot|missing.*snapshot/.test(r))) continue;
+    if (!d || d.reasons.some(r => /source|provider changed|clock|stale|invalid.*snapshot/.test(r))) continue;
     // Existing budget windows retain normalized raw used/reset readings, even
     // for budget refusals. Invalid/ambiguous readings cannot lower effective state.
     const result = accountingObservation(state, { windows: d.windows });

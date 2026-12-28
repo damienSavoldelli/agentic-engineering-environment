@@ -379,3 +379,38 @@ test('R2 observation continuity spans authorized window renewal and rejects a UI
   assert.equal((await events(dir)).length, 1);
   assert.equal((await admit(dir, 'execution', { snapshot: snap(64, 360, 120, 4, 23), now: T + 64 * 60000 })).admit, true);
 });
+
+test('R3 complete/partial/invalid windows retain independently while admission remains strict', async t => {
+  const policy = { ...p, windows: { fiveHour: { ...p.windows.fiveHour, ceiling: 80 }, weekly: { ...p.windows.weekly, ceiling: 80 } } };
+  for (const good of ['fiveHour', 'weekly']) for (const missing of [true, false]) await t.test(`${good}/${missing ? 'missing' : 'invalid'} peer`, async t => {
+    const dir = await fixture(t, snap(0, 300, 10080, 0, 0), policy);
+    const bad = good === 'fiveHour' ? 'weekly' : 'fiveHour';
+    const partial = snap(1, 300, 10080, 20, 20);
+    if (missing) delete partial.windows[bad];
+    else partial.windows[bad] = { usedPercent: 'unknown', resetsAt: 'invalid' };
+    await close(dir, { candidate: 'unfrozen', snapshot: partial, now: T + 60000 });
+    const low = snap(2, 300, 10080, 0, 0); low.windows[good].usedPercent = 15;
+    const refused = await admit(dir, 'execution', { snapshot: low, now: T + 120000 });
+    assert.equal(refused.admit, false);
+    assert.match(refused.reasons.join('; '), new RegExp(`${good}: accounting observation`));
+    const high = snap(3, 300, 10080, 0, 0); high.windows[good].usedPercent = 21;
+    assert.equal((await admit(dir, 'execution', { snapshot: high, now: T + 180000 })).admit, true);
+    const rows = (await readFile(path.join(dir, 'observations.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(rows[0].accepted, [good]);
+    assert.equal(rows[0].snapshot.windows[good].usedPercent, 20);
+  });
+});
+
+test('R3 globally invalid provenance/provider/time never contributes evidence', async t => {
+  for (const [label, change, now] of [
+    ['provider', s => ({ ...s, provider: 'claude' }), 1],
+    ['future', s => ({ ...s, capturedAt: at(20) }), 1],
+    ['stale', s => s, 20],
+    ['source', s => ({ ...s, source: 'manual', windows: { fiveHour: { remainingPercent: 80, resetsAt: at(300) }, weekly: { remainingPercent: 80, resetsAt: at(10080) } } }), 1],
+    ['header', s => ({ ...s, capturedAt: 'invalid' }), 1],
+  ]) await t.test(label, async t => {
+    const dir = await fixture(t, snap(0, 300, 10080, 0, 0));
+    await close(dir, { candidate: 'unfrozen', snapshot: change(snap(1, 300, 10080, 20, 20)), now: T + now * 60000 });
+    assert.equal((await admit(dir, 'execution', { snapshot: snap(now + 1, 300, 10080, 1, 1), now: T + (now + 1) * 60000 })).admit, true);
+  });
+});

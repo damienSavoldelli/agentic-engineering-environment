@@ -308,6 +308,17 @@ quota reads without a mission identity are outside this mission accounting scope
 The original combined-close admission clock limitation remains deferred to D4.3;
 the new observation receipt clock is evaluated after acquisition.
 
+R3 separates global trust from individual-window validation. `splitSnapshot`
+validates the envelope and normalizes each window independently;
+`accountingSnapshot` checks provider, authorized source and capture freshness
+before exposing any trustworthy windows. Missing, malformed or expired peer
+windows do not suppress a valid window. Global failures expose no accounting
+windows. Strict `normalizeSnapshot` and required-window checks still determine
+admission, independently of retention. Acquisition delivers globally valid raw
+partial data to this common path; initial baselines remain strictly validated.
+Journal replay uses the same split validation. A refused operation can retain
+valid per-window evidence without granting admission or changing an anchor.
+
 The budget gate accepts optional `windowBaselines` containing complete original
 observations keyed by configured window. Omitting it retains legacy behavior.
 Renewed window output adds `baselineSource` and `baselineCapturedAt`. Closure and

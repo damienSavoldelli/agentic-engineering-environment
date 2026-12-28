@@ -121,6 +121,29 @@ function acceptedSources(policy, now) {
   return last ? last.snapshotSources : policy.snapshotSources;
 }
 
+// Header/provenance and individual windows are separate validation domains.
+// Admission keeps normalizeSnapshot's strict all-required-information contract.
+export function splitSnapshot(snapshot) {
+  if (!object(snapshot?.windows)) throw new Error('invalid quota snapshot windows');
+  const header = normalizeSnapshot({ ...snapshot, windows: {} });
+  const windows = {}, invalid = [];
+  for (const [name, value] of Object.entries(snapshot.windows)) {
+    try { Object.assign(windows, normalizeSnapshot({ ...snapshot, windows: { [name]: value } }).windows); }
+    catch { invalid.push(name); }
+  }
+  return { ...header, windows, invalid };
+}
+
+export function accountingSnapshot(snapshot, baseline, policy, now) {
+  const current = splitSnapshot(snapshot), start = normalizeSnapshot(baseline);
+  const accepted = acceptedSources(policy, now), taken = time(current.capturedAt);
+  const credible = current.provider === start.provider && taken >= time(start.capturedAt) && taken <= now &&
+    now - taken <= policy.maxSnapshotAgeMs && (!accepted || (accepted.includes(current.source) && accepted.includes(start.source)));
+  const windows = Object.fromEntries(Object.entries(current.windows).filter(([name, w]) =>
+    Object.hasOwn(policy.windows, name) && time(w.resetsAt) > now));
+  return { ...current, credible, windows: credible ? windows : {} };
+}
+
 // Admit iff every configured window, the deadline and the correction allowance permit `phase`.
 export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {} }) {
   validateBudgetPolicy(policy);

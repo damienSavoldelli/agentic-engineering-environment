@@ -10,7 +10,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { accountingSnapshot, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { accountingObservation, checkHistory, digest, planRenewal, retainedAccounting, renewalConflicts, renewalEvent, resolveRenewals } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
@@ -86,7 +86,8 @@ async function readRenewals(dir, mission, decisions) {
         row.decisions.hash !== digest(decisions.slice(0, row.decisions.count)) || row.renewals.hash !== digest(events.slice(0, row.renewals.count)) ||
         !['admit', 'renew', 'close'].includes(row.transition) || !Array.isArray(row.accepted) || new Set(row.accepted).size !== row.accepted.length ||
         row.accepted.some(n => !Object.hasOwn(mission.policy.windows, n)) || !Number.isFinite(Date.parse(row.at))) throw new Error('invalid observation chain');
-    normalizeSnapshot(row.snapshot);
+    const available = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at));
+    if (row.accepted.some(name => !available.windows[name])) throw new Error('invalid accepted observation window');
     previous = fingerprint; decisionCount = row.decisions.count; renewalCount = row.renewals.count;
   }
   const resolved = resolveRenewals(mission, decisions, events, readings);
@@ -103,12 +104,9 @@ async function readRenewals(dir, mission, decisions) {
 // existing transition lock. Raw readings are retained even when continuity refuses.
 async function retainObservation(dir, mission, decisions, prior, snapshot, now, transitionName) {
   let current;
-  try { current = normalizeSnapshot(snapshot); } catch { return; }
-  const check = admitDispatch({ policy: mission.policy, phase: 'closure', baseline: mission.baseline,
-    current: snapshot, windowBaselines: prior.windowBaselines, now });
-  const credible = !check.reasons.some(r => /source|provider changed|clock|stale|invalid.*snapshot|missing.*snapshot/.test(r));
+  try { current = accountingSnapshot(snapshot, mission.baseline, mission.policy, now); } catch { return; }
   const result = accountingObservation(retainedAccounting(mission, decisions, prior.events, prior.readings), current);
-  const accepted = credible ? Object.keys(mission.policy.windows).filter(n => !result.conflicts.some(r => r.startsWith(`${n}:`))) : [];
+  const accepted = Object.keys(current.windows).filter(n => !result.conflicts.some(r => r.startsWith(`${n}:`)));
   const body = { type: 'quota-observation', version: 1, sequence: prior.readings.length + 1, previous: prior.readings.at(-1)?.hash ?? null,
     mission: digest({ baseline: mission.baseline, startedAt: mission.startedAt }),
     decisions: { count: decisions.length, hash: digest(decisions) }, renewals: { count: prior.events.length, hash: digest(prior.events) },
@@ -202,7 +200,7 @@ export async function acquire(command, { timeout = 30000 } = {}) {
   try {
     const { stdout } = await promisify(execFile)(command[0], command.slice(1), { timeout, maxBuffer: 1 << 20 });
     const snapshot = JSON.parse(stdout);
-    normalizeSnapshot(snapshot);
+    splitSnapshot(snapshot);
     return { snapshot, error: null };
   } catch (error) {
     return { snapshot: undefined, error: String(error.message ?? error).split('\n')[0].slice(0, 300) };
@@ -228,7 +226,8 @@ export async function begin(dir, budget, { task = null, gates = ROLES, telemetry
     const { snapshot, error } = await acquire(budget.snapshotCommand);
     if (!snapshot) throw new Error(`blocked: baseline quota snapshot unavailable (${error}); fix acquisition or supply an owner baseline`);
     baseline = snapshot;
-  } else normalizeSnapshot(baseline);
+  }
+  normalizeSnapshot(baseline);
   const record = { version: VERSION, startedAt: new Date(now).toISOString(), task, gates, policy: budget.policy,
     snapshotCommand: budget.snapshotCommand, baseline, prerequisites,
     // Missions begun with this version accept a candidate only with passing freeze evidence.
