@@ -79,8 +79,9 @@ delivery metadata only, never logic.
 - [I] **Build**: `python3 scripts/build-archive.py build --out DIR [--profile user|source]`
   (DIR new or empty, outside the source tree) writes the archive plus `SHA256SUMS`. The
   archive is verified in memory, then staged and re-verified inside DIR, and only then moved
-  into place: on any failure neither archive nor `SHA256SUMS` remains, and a directory the
-  build created is removed only when empty. A release build refuses a working tree with
+  into place: on any failure neither archive nor `SHA256SUMS` remains. The build creates
+  missing directories one at a time and, on failure, removes only those it created, deepest
+  first, never recursively and never when not empty; pre-existing directories are untouched. A release build refuses a working tree with
   tracked or untracked changes; `--dev` explicitly allows one (`release: false`). The
   inventory check runs against the tree being packaged. No network, publication or tag.
 - [I] **Reproducible**: one canonical tar writer (PAX, sorted directories then inventory
@@ -88,7 +89,8 @@ delivery metadata only, never logic.
   without names) and `SOURCE_DATE_EPOCH` (default: last commit time) for entries and the
   gzip header. Byte-identical archives were observed with CPython 3.12.12, 3.13.12 and
   3.14.0 (zlib 1.2.12, macOS); other runtimes and platforms are not qualified.
-- [I] **Names**: relative POSIX, NFC-normalized, no control characters, `.`/`..` segments
+- [I] **Names**: relative POSIX, NFC-normalized, no control characters (Unicode category
+  `Cc`: C0, DEL and C1 U+0080–U+009F; other non-ASCII NFC characters are allowed), `.`/`..` segments
   or backslashes; no two paths equal under case folding; no path both file and directory.
 - [I] **Private exclusion**: inventory plus a refusal list applied to **every path
   segment** (`.aee`, `.git`, `.claude`, `.codex`, `node_modules`, `.env*`, `*.pem`,
@@ -104,6 +106,10 @@ delivery metadata only, never logic.
     Compressed bytes are deliberately not compared, so a different deflate implementation
     or level of the same canonical tar remains conforming. Reconstruction relies on the
     stdlib `tarfile` writer, observed stable on the versions above only.
+  - *Resource bounds*, enforced while reading and inflating (never after a full
+    decompression): compressed 16 MiB, uncompressed tar 64 MiB, 4096 members, 8 MiB per
+    member. At 0.1.0-rc.1 the source archive is 0.71 MB compressed, 3.1 MB as tar, about 340
+    members, largest file 66 KB, so each bound keeps a 10–100× margin for growth.
   - *Reproducibility metadata*: one timestamp, owners, modes, no extra PAX fields. The
     timestamp is the archive's own, never compared with an external `SOURCE_DATE_EPOCH`.
   - *Integrity*: `SHA256SUMS` detects accidental corruption of a download.
@@ -121,6 +127,18 @@ delivery metadata only, never logic.
   reports the CLI contract, registry and resource schema.
 - [T] Open: zip/Windows layout, archive install versus existing `.aee/kit` copies
   (existing installations are untouched), stable launcher (below).
+- **User-kit reserves and owners** (resolution criterion in brackets):
+  - D/E convergence: `aee status` capability `qualified.record` values name source
+    repository records absent from a user kit; they are references, never read [the output
+    contract states they are source-repository paths, or adds availability].
+  - D/E convergence: `aee mission freeze` from a user kit inside a host repository records a
+    structural failure because the repository checks are absent; it fails closed but should
+    refuse as unavailable before recording a candidate [explicit refusal, no candidate record].
+  - INT-09E (E.3): `agents/validator.md` names `scripts/check-applicable.py`; the file is
+    provenance-pinned, so rewording needs a new provenance record [source-checkout wording with
+    refreshed provenance].
+  - D/E convergence: `core/services/telemetry.mjs` (INT-09D4.4) joins the `user` profile;
+    INT-09D tests and qualification records stay source-only [inventory and profile updated].
 
 ### Python responsibilities and Node consolidation (INT-09E.2)
 

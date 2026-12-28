@@ -316,6 +316,84 @@ class ReleaseArchive(unittest.TestCase):
             build_archive.build(out, EPOCH, release=False, root=root)
         self.assertFalse(out.exists())
 
+    # ---- INT-09E.2-R1 ----
+
+    def test_control_characters_are_refused_by_unicode_category(self):
+        refused = ['\x00', '\x01', '\t', '\n', '\x1f', '\x7f', '\x80', '\x85', '\x9b', '\x9f']
+        for c in refused:
+            self.assertFalse(build_archive.safe_name(f'docs/a{c}b.md'), repr(c))
+        for name in ['docs/\u00e9.md', 'docs/a\u00a0b.md', 'docs/\u6587.md', 'docs/\u00a1.md', 'docs/x~y.md']:
+            self.assertTrue(build_archive.safe_name(name), repr(name))
+        self.assertFalse(build_archive.safe_name('docs/e\u0301.md'))  # NFD stays refused
+        for c in ['\x85', '\x9b']:
+            data = json.dumps(sorted(self.names + [f'docs/a{c}b.md'])).encode()
+            self.refused(self.replaced('distribution/files.json', data), 'Refused package member', repr(c))
+
+    def test_decompression_is_bounded_while_inflating(self):
+        blob = self.archive.read_bytes()
+        raw = gzip.decompress(blob)
+        with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+            members = tar.getmembers()
+        exact = {'compressed': len(blob), 'uncompressed': len(raw), 'members': len(members),
+                 'member': max(m.size for m in members)}
+        self.assertEqual(build_archive.verify_bytes(blob, None, exact)['files'], len(self.names))
+        for key, pattern in [('compressed', 'compressed size limit'), ('uncompressed', 'uncompressed size limit'),
+                             ('members', 'member count limit'), ('member', 'member exceeds the size limit')]:
+            with self.assertRaisesRegex(ValueError, pattern):
+                build_archive.verify_bytes(blob, None, {**exact, key: exact[key] - 1})
+        # The file reader never reads past the compressed bound.
+        with self.assertRaisesRegex(ValueError, 'compressed size limit'):
+            build_archive.verify(self.archive, None, {**exact, 'compressed': 1024})
+        # A highly compressible stream (20 MiB of zeros in about 20 KB) stops at the bound.
+        zeros = gzip.compress(b'\0' * (20 << 20), mtime=EPOCH)
+        self.assertLess(len(zeros), 1 << 20)
+        with self.assertRaisesRegex(ValueError, 'uncompressed size limit'):
+            build_archive.gunzip_single_member(zeros, {**build_archive.LIMITS, 'uncompressed': 1 << 20})
+        self.assertGreaterEqual(build_archive.LIMITS['uncompressed'], 10 * len(raw))
+        self.assertGreaterEqual(build_archive.LIMITS['compressed'], 10 * len(blob))
+        # Trailing data beyond the first inflate chunk and truncation are refused.
+        self.refused(blob + b'x' * (3 * build_archive.INFLATE_CHUNK), 'Data after the gzip member')
+        self.refused(blob[:-20], 'Truncated gzip stream|Invalid gzip stream')
+
+    def test_cleanup_removes_only_directories_created_by_the_build(self):
+        pre = self.base / 'pre existing'
+        pre.mkdir()
+        (pre / 'keep').write_text('x')
+        empty = self.base / 'pre empty'
+        empty.mkdir()
+        original = build_archive.verify
+        build_archive.verify = lambda archive, expected=None, limits=None: (_ for _ in ()).throw(ValueError('injected'))
+        try:
+            for out in (pre / 'a' / 'b' / 'c', empty):
+                with self.assertRaisesRegex(ValueError, 'injected'):
+                    build_archive.build(out, EPOCH, release=False)
+        finally:
+            build_archive.verify = original
+        self.assertEqual(sorted(p.name for p in pre.iterdir()), ['keep'])
+        self.assertTrue(empty.is_dir() and not any(empty.iterdir()))
+        ok = build_archive.build(pre / 'a' / 'b', EPOCH, release=False)
+        self.assertEqual(sorted(p.name for p in (pre / 'a' / 'b').iterdir()), sorted([ok['archive'], 'SHA256SUMS']))
+
+    def test_shipped_references_to_maintainer_files_are_classified(self):
+        import re
+        selected = build_archive.profile_names(ROOT, self.names, 'user')
+        excluded = set(self.names) - set(selected)
+        pattern = re.compile('|'.join(re.escape(n) for n in sorted(excluded) if n.startswith('scripts/'))
+                             + r'|\btests/[\w.-]+\.(?:py|mjs|cjs)')
+        citing = {n for n in selected if pattern.search((ROOT / n).read_text(errors='replace'))}
+        marked = {n for n in citing if n.endswith('.md') and 'source checkout' in (ROOT / n).read_text()}
+        # Maintainer/architecture documents and inventories describe the source repository by design;
+        # runtime code may only name the D-owned freeze default and a descriptive evidence label.
+        source_docs = {'CHANGELOG.md', 'docs/cli-contract.md',
+                       'docs/distribution-strategy.md', 'docs/release-checklist.md', 'orchestration/native/README.md',
+                       'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json'}
+        runtime = {'orchestration/native/mission.mjs', 'services/evidence/index.mjs'}
+        pinned = {'agents/validator.md'}  # provenance-pinned; reserve assigned to INT-09E (E.3)
+        # Markdown links citing tests as executable evidence; governed by the source-only link policy.
+        evidence_links = {'cli/README.md', 'docs/guides/operations.md', 'orchestration/effect/README.md'}
+        self.assertEqual(citing - marked, source_docs | runtime | pinned | evidence_links)
+        self.assertEqual(marked, {'README.md', 'scripts/README.md'})
+
     # ---- INT-09E.2: user distribution profile ----
 
     def test_user_profile_is_a_deterministic_selection(self):
@@ -392,6 +470,13 @@ class ReleaseArchive(unittest.TestCase):
             if argv[:2] == ['project', 'update']:
                 installed = json.loads((project / '.aee/kit/distribution/files.json').read_text())
                 self.assertEqual(installed, build_archive.profile_names(ROOT, self.names, 'user'))
+        second = self.base / 'life project two'
+        second.mkdir()
+        for argv, status in [(['project', 'init', '--yes'], 'registered'), (['project', 'remove', '--yes'], 'removed')]:
+            run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), *argv, '--json', '--non-interactive'], cwd=second,
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(json.loads(run.stdout)['data']['status'], status, argv)
         self.assertFalse((home / '.claude').exists() or (home / '.codex').exists())  # no global writes
 
     @unittest.skipUnless(NODE, 'node required')

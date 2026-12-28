@@ -37,6 +37,10 @@ INVENTORY = 'distribution/files.json'
 PROFILES = 'distribution/profiles.json'
 REQUIRED = {INVENTORY, 'VERSION', *EXECUTABLES}
 GZIP_OS_UNKNOWN = 255  # Python's gzip writer; part of the canonical header
+# Verification bounds, enforced while reading and inflating. 0.1.0-rc.1 source archive: 0.71 MB
+# compressed, 3.1 MB tar, about 340 members, largest file 66 KB. Each bound leaves a 10-100x margin.
+LIMITS = {'compressed': 16 << 20, 'uncompressed': 64 << 20, 'members': 4096, 'member': 8 << 20}
+INFLATE_CHUNK = 1 << 16
 
 
 def private(name):
@@ -45,10 +49,12 @@ def private(name):
 
 
 def safe_name(name):
-    """Relative POSIX path, NFC, without control characters, '.'/'..' segments or backslashes."""
+    """Relative POSIX path, NFC, without control characters (Unicode category Cc: C0, DEL, C1),
+    '.'/'..' segments or backslashes."""
     p = PurePosixPath(name)
     return (bool(name) and not p.is_absolute() and '..' not in p.parts and '\\' not in name and str(p) == name
-            and not any(ord(c) < 32 or ord(c) == 127 for c in name) and unicodedata.normalize('NFC', name) == name)
+            and not any(unicodedata.category(c) == 'Cc' for c in name)
+            and unicodedata.normalize('NFC', name) == name)
 
 
 def check_inventory(names):
@@ -217,8 +223,12 @@ def build(out, epoch=None, release=True, root=None, profile='user'):
     name = archive_name(version, profile)
     # Verify in memory before anything is written: a non-conforming archive never reaches DIR.
     verify_bytes(data, selected)
-    created = not out.exists()
-    out.mkdir(parents=True, exist_ok=True)
+    # Create only the missing directories, one by one, and remember them for cleanup.
+    created = []
+    for directory in [*reversed(out.parents), out]:
+        if not directory.exists():
+            directory.mkdir()
+            created.append(directory)
     staging = Path(tempfile.mkdtemp(prefix='.staging-', dir=out))
     try:
         (staging / name).write_bytes(data)
@@ -232,36 +242,57 @@ def build(out, epoch=None, release=True, root=None, profile='user'):
         raise
     finally:
         staging.rmdir()  # only ever the staging directory created above, empty by now
-        if created and not any(out.iterdir()):
-            out.rmdir()
+        if not (out / name).exists():
+            for directory in reversed(created):  # never recursive; non-empty directories stay
+                try:
+                    directory.rmdir()
+                except OSError:
+                    break
     return dict(archive=name, sha256=digest, files=len(selected), bytes=len(data), version=version,
                 release=release, profile=profile)
 
 
-def gunzip_single_member(data):
-    """Exactly one gzip member with the canonical header and nothing after it."""
+def gunzip_single_member(data, limits=LIMITS):
+    """Exactly one gzip member with the canonical header and nothing after it, inflated
+    incrementally so the uncompressed bound holds before any larger allocation."""
+    if len(data) > limits['compressed']:
+        raise ValueError('Archive exceeds the compressed size limit')
     if len(data) < 18 or data[:4] != b'\x1f\x8b\x08\x00':
         raise ValueError('Archive must be gzip without optional header fields')
     if data[9] != GZIP_OS_UNKNOWN:
         raise ValueError('Non-canonical gzip header')
     inflater = zlib.decompressobj(wbits=31)
+    raw, pending = bytearray(), memoryview(data)
     try:
-        raw = inflater.decompress(data) + inflater.flush()
+        while pending and not inflater.eof:
+            raw += inflater.decompress(pending[:INFLATE_CHUNK], limits['uncompressed'] + 1 - len(raw))
+            if len(raw) > limits['uncompressed']:
+                raise ValueError('Archive exceeds the uncompressed size limit')
+            consumed = min(len(pending), INFLATE_CHUNK) - len(inflater.unconsumed_tail)
+            pending = pending[consumed:]
+            if consumed == 0 and not inflater.eof:
+                raise ValueError('Invalid gzip stream')
     except zlib.error as error:
         raise ValueError('Invalid gzip stream') from error
-    if not inflater.eof or inflater.unused_data:
+    if not inflater.eof:
+        raise ValueError('Truncated gzip stream')
+    if inflater.unused_data or pending:
         raise ValueError('Data after the gzip member (trailing bytes or concatenated members)')
-    return raw, int.from_bytes(data[4:8], 'little')
+    return bytes(raw), int.from_bytes(data[4:8], 'little')
 
 
-def verify_bytes(data, expected=None):
+def verify_bytes(data, expected=None, limits=LIMITS):
     """Structural conformance, then byte equality of the tar stream with its canonical
     reconstruction by the builder's own writer. Compressed bytes are not compared (they depend on
     the zlib implementation); checksums and the embedded inventory prove neither origin nor
     authenticity, and the uniform timestamp is not compared with any external SOURCE_DATE_EPOCH."""
-    raw, gz_mtime = gunzip_single_member(data)
+    raw, gz_mtime = gunzip_single_member(data, limits)
     with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as tar:
-        members = tar.getmembers()
+        members = []
+        while (member := tar.next()) is not None:
+            members.append(member)
+            if len(members) > limits['members']:
+                raise ValueError('Archive exceeds the member count limit')
         top = members[0].name if members else ''
         if not top.startswith('aee-') or '/' in top or not members[0].isdir():
             raise ValueError('Archive must have a single aee-<version>/ root')
@@ -284,6 +315,8 @@ def verify_bytes(data, expected=None):
             if m.mode != (0o755 if m.isdir() or rel in EXECUTABLES else 0o644):
                 raise ValueError('Unnormalized mode: ' + m.name)
             order.append(rel)
+            if m.size > limits['member']:
+                raise ValueError('Archive member exceeds the size limit: ' + m.name)
             if m.isfile():
                 files[rel] = tar.extractfile(m).read()
     if INVENTORY not in files:
@@ -306,8 +339,10 @@ def verify_bytes(data, expected=None):
     return dict(version=version, files=len(listed), epoch=epoch)
 
 
-def verify(archive, expected=None):
-    return verify_bytes(Path(archive).read_bytes(), expected)
+def verify(archive, expected=None, limits=LIMITS):
+    with open(archive, 'rb') as handle:
+        data = handle.read(limits['compressed'] + 1)  # never reads more than the bound
+    return verify_bytes(data, expected, limits)
 
 
 def main():

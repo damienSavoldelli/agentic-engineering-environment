@@ -6,6 +6,11 @@ lifecycle, runner and quota scripts; `config` reads the validated installed sele
 No business logic, native approval or retry policy is duplicated. See the
 [daily workflow](../docs/guides/daily-workflow.md). Legacy entry points remain supported.
 
+Maintainer tools (`check-*.py`, `candidate.py`, `build-archive.py`,
+`measure-contracts.mjs`) exist only in a source checkout (repository or source archive);
+the user archive ships the runtime scripts only
+([profiles](../distribution/profiles.json)).
+
 - `python3 scripts/aee.py install|update|validate|status|version|uninstall|rollback`: offline
   project lifecycle and explicitly selected global AEE sidecars; `--migrate-from`
   copies an intact AEE selection and `--dependencies` prepares exact optional pins.

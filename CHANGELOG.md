@@ -14,6 +14,8 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.2-R1: Unicode `Cc` names refused, bounded verification inflate, cleanup limited
+  to directories the build created, shipped maintainer references classified.
 - INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
   [qualification record](qualification/int09c6e.md).
   - Live-qualified: Claude Code profile and hook registration, discovery, invocation

@@ -92,7 +92,8 @@ integrations. See [lifecycle operations](docs/guides/operations.md),
 [compatibility](docs/compatibility.md) and [release checklist](docs/release-checklist.md).
 Version `0.1.0-rc.1` prepares the initial v0.1.0 development release; unpublished.
 
-For deterministic local integration checks without model calls:
+From a source checkout (repository or source archive; the user archive omits these
+maintainer checks and tests), deterministic local integration checks without model calls:
 
 ```sh
 python3 scripts/check-foundation.py
