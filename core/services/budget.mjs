@@ -10,6 +10,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { admitDispatch, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
 import { validateBudgetFile } from '../../orchestration/native/mission.mjs';
+import { evaluateAccountingAdmission, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
 import { HOOK_ID, inspectRegistrations } from './project.mjs';
 import { readClaudeQuota } from './quota.mjs';
 
@@ -105,19 +106,24 @@ export function admissionMode({ directory }) {
 /** @param {string} dir */
 function readMissionState(dir) {
   if (typeof dir !== 'string' || !isAbsolute(dir)) return { error: diag('path-invalid', 'An explicit absolute mission directory is required') };
-  let stat, dstat;
+  let stat, dstat, renewalPresent;
   try { stat = lstatSync(dir, { throwIfNoEntry: false }); } catch { return { error: diag('mission-unsafe', 'Mission directory not accessible') }; }
   if (!stat || stat.isSymbolicLink() || !stat.isDirectory() || stat.mode & 0o077) return { error: diag('mission-unsafe', 'Mission directory must be a private, real directory') };
+  if (lstatSync(join(dir, 'transition.lock'), { throwIfNoEntry: false })) return { error: diag('mission-unsafe', 'Native transition active or interrupted; advisory check unavailable') };
   const mission = readJson(join(dir, 'mission.json'), true);
   if (mission.error) return { error: mission.error };
   const value = mission.value;
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.baseline === undefined) return { error: diag('mission-invalid', 'mission.json is not a valid mission record') };
   try { validateBudgetPolicy(value.policy); } catch { return { error: diag('mission-invalid', 'mission.json has no valid budget policy') }; }
   let decisions = [];
+  try { renewalPresent = Boolean(lstatSync(join(dir, 'renewals.jsonl'), { throwIfNoEntry: false })); }
+  catch { return { error: diag('mission-unsafe', 'Renewal journal not accessible') }; }
+  const requiredHistory = requiresDecisionHistory(value, renewalPresent);
   const file = join(dir, 'decisions.jsonl');
   try { dstat = lstatSync(file, { throwIfNoEntry: false }); } catch { return { error: diag('mission-unsafe', 'decisions.jsonl not accessible') }; }
+  if (!dstat && requiredHistory) return { error: diag('decisions-invalid', 'Required decisions.jsonl is missing; nothing initialized') };
   if (dstat) {
-    if (dstat.isSymbolicLink() || !dstat.isFile()) return { error: diag('mission-unsafe', 'decisions.jsonl is not a regular file') };
+    if (dstat.isSymbolicLink() || !dstat.isFile() || (requiredHistory && dstat.mode & 0o077)) return { error: diag('mission-unsafe', 'decisions.jsonl is not a private regular file') };
     // Same read-side checks as `mission admit` (orchestration/native/mission.mjs lines()):
     // trailing newline, JSON per line and a boolean `decision.admit`; nothing is skipped.
     let text;
@@ -132,7 +138,19 @@ function readMissionState(dir) {
       decisions.push(row);
     }
   }
-  return { mission: value, decisions };
+  try {
+    const journal = (name, required) => {
+      const file = join(dir, name), info = lstatSync(file, { throwIfNoEntry: false });
+      if (!info) { if (required) throw new Error('Required accounting journal missing'); return []; }
+      if (!info.isFile() || info.isSymbolicLink() || info.mode & 0o077) throw new Error('Unsafe accounting journal');
+      const text = readFileSync(file, 'utf8');
+      if (text && !text.endsWith('\n')) throw new Error('Truncated accounting journal');
+      return text.split('\n').filter(Boolean).map(JSON.parse);
+    };
+    const accounting = resolveAccounting(value, decisions, journal('renewals.jsonl', value.renewalVersion === 1), journal('observations.jsonl', value.observationVersion === 1));
+    if (lstatSync(join(dir, 'transition.lock'), { throwIfNoEntry: false })) throw new Error('Native transition changed during advisory read');
+    return { mission: value, decisions, accounting };
+  } catch { return { error: diag('mission-invalid', 'Native accounting evidence missing, inconsistent or unavailable') }; }
 }
 
 /**
@@ -147,10 +165,11 @@ function readMissionState(dir) {
 export function checkBudget({ phase, budgetFile, missionDir, current, claudeDir, directory, now = Date.now() }) {
   if (!PHASES.includes(phase)) return { status: 'invalid', errors: [diag('phase-invalid', 'phase must be one of ' + PHASES.join(', '))] };
   if ((budgetFile === undefined) === (missionDir === undefined)) return { status: 'invalid', errors: [diag('source-ambiguous', 'Supply exactly one of budgetFile or missionDir')] };
-  let policy, baseline, correctionsUsed = 0, baselineOrigin;
+  let policy, baseline, correctionsUsed = 0, baselineOrigin, nativeState;
   if (missionDir !== undefined) {
     const state = readMissionState(missionDir);
     if (state.error) return { status: 'invalid', errors: [state.error] };
+    nativeState = state;
     ({ policy, baseline } = state.mission);
     correctionsUsed = state.decisions.filter(d => d?.decision?.phase === 'correction' && d.decision.admit === true).length;
     baselineOrigin = 'mission';
@@ -172,7 +191,8 @@ export function checkBudget({ phase, budgetFile, missionDir, current, claudeDir,
   }
   if (baseline === undefined) baseline = observation;
   let decision;
-  try { decision = admitDispatch({ policy, phase, baseline, current: observation, now, correctionsUsed }); } catch (error) {
+  try { decision = nativeState ? evaluateAccountingAdmission(nativeState.mission, nativeState.decisions, nativeState.accounting, observation, phase, now)
+    : admitDispatch({ policy, phase, baseline, current: observation, now, correctionsUsed }); } catch (error) {
     return { status: 'invalid', errors: [diag('policy-invalid', String(/** @type {Error} */ (error).message).split('\n')[0])] };
   }
   return {

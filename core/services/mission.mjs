@@ -8,7 +8,7 @@
 // and evidence references are passed through, never rewritten. The hidden `mission
 // hook` protocol stays a native argv entry point and is not wrapped.
 import { readFileSync } from 'node:fs';
-import { normalizeSnapshot } from '../budget-gate.mjs';
+import { splitSnapshot } from '../budget-gate.mjs';
 import { runChild } from './child.mjs';
 import {
   admit, begin, close, freeze, override, readMission, recordGate, status,
@@ -40,7 +40,7 @@ export async function acquireSnapshot(command, exec) {
   try {
     const { stdout } = await runChild(command[0], command.slice(1), { timeoutMs: exec.timeoutMs ?? 30000, signal: exec.signal, onSpawn: exec.onSpawn, maxBuffer: 1 << 20 });
     const snapshot = JSON.parse(stdout);
-    normalizeSnapshot(snapshot);
+    splitSnapshot(snapshot);
     return { snapshot, error: null };
   } catch (error) {
     const failure = /** @type {any} */ (error);
