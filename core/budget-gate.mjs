@@ -108,6 +108,18 @@ function effective(policy, name, now) {
 // a window started after an earlier one ended has resetsAt >= min(baseline resetsAt, baseline
 // capture + length) + length, so no consumption since the baseline can be hidden. Usage is then
 // counted from 0, the full current window. Anything else stays an unexpected reset.
+// Accounting window identity (INT-09D4.3). Reset times are compared as instants, never as strings.
+// A manual (owner) reading is approximate: within APPROXIMATE_RESET_MS of the other reading it is the
+// same window. `different` is never itself proof of a new window: admission still refuses it as an
+// unexpected reset (except the native Codex idle slide) and renewal still requires the established
+// reset to have elapsed. Unparseable instants are `different` (fail closed).
+export const APPROXIMATE_RESET_MS = 5 * 60 * 1000;
+export function resetIdentity(a, b, { approximate = false } = {}) {
+  const delta = Math.abs(time(a) - time(b));
+  return delta === 0 || (approximate && delta <= APPROXIMATE_RESET_MS) ? 'same' : 'different';
+}
+export const approximateSources = (...snapshots) => snapshots.some(s => s && s.source === 'manual');
+
 export function idleSlide(start, name, before, after) {
   const length = WINDOW_MS[name];
   if (start.provider !== 'codex' || before.used !== 0 || !length) return false;
@@ -171,7 +183,8 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       }
       const before = anchor.windows[name], after = snapshot.windows[name];
       if (!before || !after) { reasons.push(`${name}: window missing from snapshot`); continue; }
-      const slid = before.resetsAt !== after.resetsAt;
+      const identity = resetIdentity(before.resetsAt, after.resetsAt, { approximate: approximateSources(anchor, snapshot) });
+      const slid = identity !== 'same';
       if (after.used < before.used || (slid && !idleSlide(anchor, name, before, after))) { reasons.push(`${name}: unexpected reset`); continue; }
       if (!(time(after.resetsAt) > now)) { reasons.push(`${name}: reset time passed`); continue; }
       const limit = effective(policy, name, now);
@@ -223,7 +236,8 @@ export function quotaMovement(baseline, current, { windowBaselines = {} } = {}) 
   for (const [name, w] of Object.entries(after.windows)) {
     const anchor = Object.hasOwn(windowBaselines, name) ? normalizeSnapshot(windowBaselines[name]) : before;
     const b = anchor.windows[name];
-    const slid = b && b.resetsAt !== w.resetsAt;
+    const identity = b ? resetIdentity(b.resetsAt, w.resetsAt, { approximate: approximateSources(anchor, after) }) : null;
+    const slid = b && identity !== 'same';
     windows[name] = !b ? { status: 'missing-baseline' } : slid && !idleSlide(anchor, name, b, w) ? { status: 'reset', used: w.used }
       : { status: measured ? 'measured' : 'observed', baselineUsed: b.used, used: w.used, delta: measured ? w.used - b.used : null, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
     if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });

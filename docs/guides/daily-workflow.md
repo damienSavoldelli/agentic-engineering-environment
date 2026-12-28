@@ -43,6 +43,7 @@ is modified. `aee help mission|run|session|quota` gives route synopses.
 | Native configuration | `aee mission doctor --project . [--dir .aee/mission]` | Resolve configuration issues, restart requirements and native trust personally; no automatic repair |
 | Prepare budgeted native mission | `aee mission begin --dir .aee/mission --budget B.json --task TASK --gates validator,reviewer --telemetry unavailable --telemetry-reason TEXT` | Supply actual budget, telemetry status/reason and authorized snapshot command; baseline acquisition can refuse |
 | Admit execution / progress | `aee mission admit --dir .aee/mission --phase execution`; `aee mission status --dir .aee/mission` | Stop on refusal (exit 3); status has one lifecycle `next` action |
+| Renew a reset window | `aee mission renew --dir .aee/mission` (never-admitted missions only) | One tracked acquisition; renews only proven resets; never admits, so run `admit` next |
 | Execute a programmatic plan | `aee run PLAN.json --budget B.json --require-gates` | Real dispatch requires mission authorization and configured native CLIs; existing runner owns admission, execution and closure |
 | Inspect / wait | `aee session status`; `aee session wait --timeout-ms 30000` | Read journal state; timeout is not completion |
 | Recover | `aee session recover` | Only provably abandoned locks; never restarts work. Use `--stopped-confirmed` only after personally confirming runner and children stopped |

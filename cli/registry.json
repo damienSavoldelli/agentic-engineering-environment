@@ -945,6 +945,25 @@
     {
       "path": [
         "mission",
+        "renew"
+      ],
+      "summary": "Renew proven reset quota windows of a never-admitted mission (no admission)",
+      "owner": "INT-09D",
+      "availability": "implemented",
+      "stability": "stable",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "dir"
+      ],
+      "handler": "mission.renew",
+      "providerContact": "conditional"
+    },
+    {
+      "path": [
+        "mission",
         "status"
       ],
       "summary": "Mission progress and one next action",
@@ -2864,22 +2883,26 @@
     ],
     "mission": [
       "--admit",
+      "--authorized-by",
       "--base",
       "--budget",
       "--candidate",
       "--dir",
       "--gates",
+      "--manual-file",
       "--measurement",
       "--no-admit",
       "--no-quota",
       "--phase",
       "--policy",
       "--project",
+      "--reason",
       "--role",
       "--session",
       "--task",
       "--telemetry",
       "--telemetry-reason",
+      "--to",
       "--verdict"
     ],
     "runner": [

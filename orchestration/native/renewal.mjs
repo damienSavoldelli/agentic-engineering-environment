@@ -1,6 +1,6 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { accountingSnapshot, admitDispatch, assertPolicyContinuation, idleSlide, normalizeSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { accountingSnapshot, admitDispatch, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -53,7 +53,8 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
       if (observed && (Date.parse(observed.resetsAt) > Date.parse(after.resetsAt) ||
           (Date.parse(observed.resetsAt) === Date.parse(after.resetsAt) && observed.used > after.used))) refuse(`${name}: window or usage regressed against recorded evidence`);
     }
-    if (before.resetsAt === after.resetsAt) {
+    const identity = resetIdentity(before.resetsAt, after.resetsAt, { approximate: approximateSources(anchor, current) });
+    if (identity === 'same') {
       if (after.used < before.used || Date.parse(after.resetsAt) <= now) refuse(`${name}: regressing usage or expired unchanged window`);
       continue;
     }
@@ -99,14 +100,17 @@ export function accountingObservation(state, current, renewed = [], selected = O
       continue;
     }
     const anchor = before.anchor.windows[name];
-    const incompatible = before.reset !== null ? after.resetsAt !== before.reset :
-      Date.parse(after.resetsAt) < Date.parse(before.projection) || (after.resetsAt !== anchor.resetsAt && !idleSlide(before.anchor, name, anchor, after));
+    const approximate = before.approximate === true || approximateSources(before.anchor, current);
+    const incompatible = before.reset !== null ? resetIdentity(after.resetsAt, before.reset, { approximate }) !== 'same' :
+      Date.parse(after.resetsAt) < Date.parse(before.projection) - (approximate ? APPROXIMATE_RESET_MS : 0) ||
+      (resetIdentity(after.resetsAt, anchor.resetsAt, { approximate }) !== 'same' && !idleSlide(before.anchor, name, anchor, after));
     if (incompatible || after.used < before.high) {
       conflicts.push(`${name}: accounting observation regressed or identity ambiguous`);
       continue;
     }
-    next[name] = { ...before, high: Math.max(before.high, after.used),
-      reset: before.reset ?? (after.used > 0 ? after.resetsAt : null), projection: after.resetsAt };
+    const established = before.reset ?? (after.used > 0 ? after.resetsAt : null);
+    next[name] = { ...before, high: Math.max(before.high, after.used), reset: established, projection: after.resetsAt,
+      ...(before.reset === null && established !== null && current.source === 'manual' ? { approximate: true } : {}) };
   }
   return { state: next, conflicts };
 }
@@ -158,7 +162,7 @@ export function renewalConflicts(events, snapshot, mission, decisions = [], read
     for (const name of Object.keys(event.policy.windows)) {
       const before = observed.windows[name], after = current.windows[name];
       if (!after || Date.parse(after.resetsAt) < Date.parse(before.resetsAt) ||
-          (after.resetsAt === before.resetsAt && after.used < before.used)) reasons.add(`${name}: observation regressed after renewal`);
+          (resetIdentity(after.resetsAt, before.resetsAt, { approximate: approximateSources(observed, current) }) === 'same' && after.used < before.used)) reasons.add(`${name}: observation regressed after renewal`);
     }
   }
   for (const reason of accountingObservation(retainedAccounting(mission, decisions, events, readings), current).conflicts) reasons.add(reason);

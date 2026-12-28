@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process';
 import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeObservation, claudeActivity, advanceActivity, preferManual, storedClaudeSnapshot, claudeFreshness } from '../core/quota-snapshot.mjs';
 
 const TIMEOUT_MS = 20000;
@@ -12,13 +13,51 @@ const WRITTEN = ['new', 'changed', 'reset'];
 const LOCK_STALE_MS = 10000;
 let active;
 // The runner's timeout or interruption terminates this process: never leave the app-server behind.
-for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { active?.kill('SIGKILL'); process.exit(1); });
+
+// Bounded, redacted stderr diagnostics (INT-09D4.3): only the last STDERR_TAIL bytes are kept, home
+// paths, emails, bearer/API tokens and long opaque identifiers are masked, and the result is one line.
+// The cause is classified from evidence, never assumed: a state-database message is reported as such,
+// anything else keeps its own class. Diagnostics never change the outcome: failure still exits non-zero.
+const STDERR_TAIL = 2048, DIAGNOSTIC_MAX = 240;
+export function redactDiagnostic(text, home = process.env.HOME) {
+  let out = String(text ?? '').slice(-STDERR_TAIL);
+  if (home && home.length > 1) out = out.split(home).join('~');
+  out = out.replace(/\/(Users|home)\/[^/\s]+/g, '/$1/~')
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
+    .replace(/\b(bearer|token|authorization|api[_-]?key|secret)\b([\s:="']+)\S+/gi, '$1$2[redacted]')
+    .replace(/\b(sk|rt|ey)[A-Za-z0-9_-]{16,}/g, '[redacted]')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[id]')
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[redacted]')
+    .replace(/\s+/g, ' ').trim();
+  return out.length > DIAGNOSTIC_MAX ? `…${out.slice(-DIAGNOSTIC_MAX)}` : out;
+}
+export function classifyCodexFailure(stderr) {
+  if (/sqlite|state (db|database)|database (is locked|disk image)|unable to open database/i.test(stderr)) return 'state-database';
+  if (/operation not permitted|permission denied|sandbox|EACCES|EPERM/i.test(stderr)) return 'permission';
+  if (/not logged in|login required|unauthori[sz]ed|authenticat/i.test(stderr)) return 'authentication';
+  if (/network|connect|dns|timed? ?out|ENOTFOUND|ECONNREFUSED/i.test(stderr)) return 'network';
+  return stderr ? 'other' : 'no-diagnostic';
+}
+const CODEX_NEXT = {
+  'state-database': 'the app-server could not use its local state database (observed inside restrictive sandboxes): run the snapshot from an ordinary terminal, or switch the mission to prefer-manual with an owner observation (mission strategy); sandbox permissions are not widened',
+  permission: 'a sandbox or file permission refused the app-server: run from an ordinary terminal or use an owner manual observation; permissions are not widened',
+  authentication: 'sign in with the Codex CLI in an ordinary terminal, then retry',
+  network: 'the app-server could not reach the provider: retry when connectivity is restored',
+  other: 'inspect the diagnostic; retry from an ordinary terminal or use an owner manual observation',
+  'no-diagnostic': 'retry from an ordinary terminal or use an owner manual observation',
+};
+export function codexFailure(reason, stderr) {
+  const diagnostic = redactDiagnostic(stderr);
+  const cause = classifyCodexFailure(diagnostic);
+  return new Error(`acquisition failed: codex app-server ${reason} (cause: ${cause}${diagnostic ? `; stderr: ${diagnostic}` : ''}). Next: ${CODEX_NEXT[cause]}`);
+}
 
 // Codex app-server JSON-RPC over stdio: initialize, then the documented `account/rateLimits/read`.
 function readCodex(bin) {
   return new Promise((resolve, reject) => {
-    const child = active = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
-    let buffer = '', done = false;
+    const child = active = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let buffer = '', stderr = '', done = false;
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-STDERR_TAIL); });
     const finish = (error, value) => {
       if (done) return;
       done = true;
@@ -28,10 +67,10 @@ function readCodex(bin) {
       setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1000).unref();
       error ? reject(error) : resolve(value);
     };
-    const timer = setTimeout(() => finish(new Error('codex app-server did not answer in time')), TIMEOUT_MS);
+    const timer = setTimeout(() => finish(codexFailure('did not answer in time', stderr)), TIMEOUT_MS);
     const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
-    child.on('error', error => finish(new Error(`codex app-server unavailable: ${error.code ?? error.message}`)));
-    child.on('exit', code => finish(new Error(`codex app-server exited (${code}) before answering`)));
+    child.on('error', error => finish(codexFailure(`unavailable (${error.code ?? 'spawn error'})`, stderr)));
+    child.on('exit', code => setImmediate(() => finish(codexFailure(`exited (${code}) before answering`, stderr))));
     child.stdin.on('error', () => {});
     child.stdout.on('data', chunk => {
       buffer += chunk;
@@ -39,14 +78,14 @@ function readCodex(bin) {
         const line = buffer.slice(0, i);
         buffer = buffer.slice(i + 1);
         let message;
-        try { message = JSON.parse(line); } catch { return finish(new Error('codex app-server emitted invalid JSON')); }
+        try { message = JSON.parse(line); } catch { return finish(codexFailure('emitted invalid JSON', stderr)); }
         if ('method' in message) continue; // server notifications and requests are not our responses
         if (message.id === 1) {
-          if (message.error) return finish(new Error('codex app-server initialization refused'));
+          if (message.error) return finish(codexFailure('initialization refused', stderr));
           send({ method: 'initialized' });
           send({ id: 2, method: 'account/rateLimits/read' });
         } else if (message.id === 2) {
-          if (message.error) return finish(new Error(`codex rate limits unavailable: ${message.error.message ?? 'error'}`));
+          if (message.error) return finish(new Error(`native evidence unavailable: codex rate limits not provided (${redactDiagnostic(message.error.message ?? 'error')})`));
           finish(null, { result: message.result, capturedAt: Date.now() });
         }
       }
@@ -168,7 +207,8 @@ async function main(args) {
   throw new Error(USAGE);
 }
 
-try {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) try {
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { active?.kill('SIGKILL'); process.exit(1); });
   const result = await main(process.argv.slice(2));
   process.stdout.write(`${typeof result === 'string' ? result : JSON.stringify(result)}\n`);
 } catch (error) {

@@ -1,7 +1,7 @@
 // Pure conversion of supported native quota interfaces into budget-gate snapshots.
 // No acquisition, authentication or network access happens here; identities are dropped.
 import { createHash } from 'node:crypto';
-import { normalizeSnapshot } from './budget-gate.mjs';
+import { normalizeSnapshot, resetIdentity } from './budget-gate.mjs';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const iso = ms => new Date(ms).toISOString();
@@ -79,7 +79,7 @@ export function preferManual({ native, manual, now }) {
   // Conservative: a newer owner reading below the native reading of the same window is not used.
   const under = Object.entries(normalizeSnapshot(manual).windows).some(([name, w]) => {
     const n = normalizeSnapshot(native).windows[name];
-    return n && n.resetsAt === w.resetsAt && w.used < n.used;
+    return n && resetIdentity(n.resetsAt, w.resetsAt, { approximate: true }) === 'same' && w.used < n.used;
   });
   return under ? native : manual;
 }
@@ -201,13 +201,25 @@ export function claudeFreshness({ snapshot, activity = null, now, maxAgeMs }) {
   return result('stale');
 }
 
-/** Freshness of an explicitly queried native snapshot (Codex read) or a manual observation: by its own time only. */
-export function snapshotFreshness({ snapshot, now, maxAgeMs }) {
+/**
+ * Freshness of any acquired snapshot by its own evidence (INT-09D4.3 resolves the earlier ambiguity):
+ *   basis `explicit-query` (native Codex): the read time is the measurement time, so a recent read is
+ *     `fresh`; `unchanged-fresh` only when a supplied `previous` explicit query carried identical windows.
+ *   basis `value-change` (native Claude): delegated to claudeFreshness (the single authority), so an
+ *     unchanged status line reading is never re-dated or upgraded.
+ *   basis `owner-observation` (manual): fresh/stale by its own time; never converted into native.
+ */
+export function snapshotFreshness({ snapshot, now, maxAgeMs, previous = null, activity = null }) {
   let s;
   try { s = normalizeSnapshot(snapshot); } catch { return { state: 'invalid', measuredAt: null, providerMeasuredAt: null }; }
-  const age = now - Date.parse(snapshot.capturedAt);
   const source = snapshot.source ?? 'native';
-  const state = !(age >= 0) ? 'invalid' : age <= maxAgeMs ? (snapshot.provider === 'codex' && source === 'native' ? 'unchanged-fresh' : 'fresh') : 'stale';
-  return { provider: snapshot.provider, source, state, measuredAt: snapshot.capturedAt, providerMeasuredAt: null, ageMs: age, maxAgeMs, windows: s.windows,
-    note: source === 'manual' ? 'owner observation: accepted only where the policy allows manual; never converted into native' : snapshot.provider === 'codex' ? 'explicit query: the read time is the measurement time' : null };
+  if (snapshot.provider === 'claude' && source === 'native') return { ...claudeFreshness({ snapshot, activity, now, maxAgeMs }), basis: 'value-change' };
+  const age = now - Date.parse(snapshot.capturedAt);
+  const query = snapshot.provider === 'codex' && source === 'native';
+  let same = false;
+  if (query && previous) { try { same = JSON.stringify(normalizeSnapshot(previous).windows) === JSON.stringify(s.windows); } catch { same = false; } }
+  const state = !(age >= 0) ? 'invalid' : age <= maxAgeMs ? (same ? 'unchanged-fresh' : 'fresh') : 'stale';
+  return { provider: snapshot.provider, source, state, basis: query ? 'explicit-query' : source === 'manual' ? 'owner-observation' : 'unspecified',
+    measuredAt: snapshot.capturedAt, providerMeasuredAt: null, ageMs: age, maxAgeMs, windows: s.windows,
+    note: source === 'manual' ? 'owner observation: accepted only where the policy allows manual; never converted into native' : query ? 'explicit query: the read time is the measurement time' : null };
 }
