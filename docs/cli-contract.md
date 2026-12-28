@@ -56,7 +56,7 @@ status lines; excluded from help and completion but versioned).
 | `quota` | `read`, `record`, `status`, `statusline <status\|preview\|enable\|disable\|decline\|configure>` | S (`configure` TTY only) | Observations only; never refreshes by generating activity. `read --harness codex` starts the native Codex interface: provider-contacting, never part of `status`/`doctor` |
 | `budget` | `show`, `validate`, `check` | S | `check` = dry admission; recorded admission remains `mission admit` |
 | `evidence` | `list`, `show`, `verify`, `provenance` | E | Curated evidence, fingerprints and provenance |
-| `telemetry` | `status`, `declare`, `report` | E | Optional; consent and ledgers unchanged |
+| `telemetry` | `status`, `declare`, `report` | E (`report` S, INT-09D4.4) | Optional; consent and ledgers unchanged. `report --dir D [--ledger-dir L --native-bindings B --until ISO [--from ISO]]` is read-only: no ingestion, declaration, acquisition or provider contact |
 | `integration` | `list`, `status`, `prepare`, `enable`, `disable` | S | `prepare paseo\|effect\|both\|none` writes pinned dependency selections only (legacy `--dependencies`), never loads or activates; `enable paseo` refuses (fail-closed); `enable effect` (not `prepare`) requires `--experimental`; `rtk`, `context-mode` optional |
 | `config` | `show`, `get`, `set`, `validate`, `diff`, `rollback`, `snapshots unpin` | S (`rollback`, `snapshots unpin` E) | AEE configuration; transaction rollback may touch native files and requires explicit native consent |
 | *(hidden)* | `mission hook`, `quota statusline-hook`, `quota capture` | H | Stable argv protocols for registered native hooks/status lines |

@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { splitSnapshot } from '../budget-gate.mjs';
 import { runChild } from './child.mjs';
 import {
-  acquisitionCategory, admit, begin, close, effectiveSnapshotCommand, freeze, override, readMission, recordGate, renew, status,
+  acquisitionCategory, admit, begin, close, effectiveSnapshotCommand, strategyDescriptor, freeze, override, readMission, recordGate, renew, status,
 } from '../../orchestration/native/mission.mjs';
 import { admissionMode, validateBudget } from './budget.mjs';
 import { sanitize } from './workflow.mjs';
@@ -98,9 +98,10 @@ export async function missionBegin({ dir, budgetFile, task = null, gates, teleme
  */
 export async function missionAdmit({ dir, phase, snapshot, directory, now, exec }) {
   try {
-    let acquisition = null;
+    let acquisition = null, acquisitionStrategy;
     if (snapshot === undefined && exec) {
       const mission = await readMission(dir);
+      acquisitionStrategy = await strategyDescriptor(dir, mission);
       const acquired = await acquireSnapshot(await effectiveSnapshotCommand(dir, mission), exec);
       if (acquired.error === 'acquisition interrupted') return { status: 'refused', errors: [diag('interrupted', 'Acquisition interrupted before any decision was recorded')] };
       snapshot = acquired.snapshot;
@@ -108,7 +109,7 @@ export async function missionAdmit({ dir, phase, snapshot, directory, now, exec 
     }
     // The acquisition error is recorded in the decision row (native `observation` field); the
     // gate itself refuses the missing snapshot, as with native acquisition.
-    const decision = await admit(dir, phase, { ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}),
+    const decision = await admit(dir, phase, { ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}), ...(acquisitionStrategy ? { acquisitionStrategy } : {}),
       ...(acquisition?.status === 'unavailable' ? { observation: { acquisition: 'unavailable', error: acquisition.error } } : {}) });
     return { status: decision.admit ? 'admitted' : 'refused', recorded: true, mandatory: !decision.admit, decision: { admit: decision.admit, phase: decision.phase,
       reasons: decision.reasons, next: decision.next ?? [], windows: decision.windows, deadline: decision.deadline, source: decision.source },
@@ -153,9 +154,10 @@ export async function missionFreeze({ dir, candidate, base, root, admitValidatio
     // the candidate record without a validation decision; a failed one is a recorded refusal.
     const acquireValidation = exec ? async () => {
       const mission = await readMission(dir);
+      const acquisitionStrategy = await strategyDescriptor(dir, mission);
       const acquired = await acquireSnapshot(await effectiveSnapshotCommand(dir, mission), exec);
       if (acquired.error === 'acquisition interrupted') throw new Error('validation acquisition interrupted after the candidate record; no admission recorded');
-      return acquired.snapshot ? { snapshot: acquired.snapshot } : { snapshot: null, observation: { acquisition: 'unavailable', error: acquired.error } };
+      return acquired.snapshot ? { snapshot: acquired.snapshot, acquisitionStrategy } : { snapshot: null, acquisitionStrategy, observation: { acquisition: 'unavailable', error: acquired.error } };
     } : undefined;
     const result = await freeze(dir, { ...(candidate ? { candidate } : {}), ...(base ? { base } : {}), ...(root ? { root } : {}),
       ...(admitValidation !== undefined ? { admitValidation } : {}), ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}),
@@ -205,11 +207,13 @@ export async function missionClose({ dir, candidate, snapshot, measurement = nul
     if (exec && snapshot === undefined && (admitClosure || !noQuota)) {
       // One tracked acquisition serves both the closure admission and the quota movement;
       // the native helper is then given values that make it spawn nothing.
-      const acquired = await acquireSnapshot(await effectiveSnapshotCommand(dir, await readMission(dir)), exec);
+      const closing = await readMission(dir);
+      const acquisitionStrategy = await strategyDescriptor(dir, closing);
+      const acquired = await acquireSnapshot(await effectiveSnapshotCommand(dir, closing), exec);
       if (acquired.error === 'acquisition interrupted') return { status: 'refused', errors: [diag('interrupted', 'Acquisition interrupted before closure was recorded')] };
       if (admitClosure) {
         if (typeof candidate !== 'string' || !candidate.trim()) return { status: 'refused', errors: [diag('mission-refused', 'close requires the frozen candidate identifier')] };
-        await admit(dir, 'closure', { snapshot: acquired.snapshot, ...(now ? { now } : {}),
+        await admit(dir, 'closure', { snapshot: acquired.snapshot, acquisitionStrategy, ...(now ? { now } : {}),
           ...(acquired.snapshot ? {} : { observation: { acquisition: 'unavailable', error: acquired.error } }) });
         admitClosure = false;
       }

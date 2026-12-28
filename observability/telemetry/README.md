@@ -243,6 +243,29 @@ and `estimatedApiCost` is `not-computed`: ledger tokens are neither. Native `fol
 and ledger-key deduplication prevent double counting; conflicting duplicates fail.
 See the [INT-07 Claude Code qualification](../../qualification/int07-claude.md).
 
+## Canonical mission report (INT-09D4.4)
+
+`aee telemetry report --dir MISSION_DIR [--ledger-dir L --native-bindings B --until ISO [--from ISO]]`
+([service](../../core/services/telemetry.mjs)) composes one read-only view (`aee.telemetry.report`,
+inside the `aee.cli/v1` envelope; human summary without `--json`). It reads only the native mission
+journals (validated, lock-free) and, when a ledger is explicitly supplied, calls the measurement
+interface below. It never ingests, declares, changes consent, acquires quota, contacts a provider or
+writes; without a ledger nothing beyond the mission directory is read.
+
+| Field | Source and scope |
+| --- | --- |
+| `duration.execution` | Mission begin to recorded closure (wall clock); `unavailable` while open |
+| `duration.humanSupervision` | Always `unavailable`: no supervision-time instrument exists |
+| `phases`, `overhead` | Decision, candidate and gate journals: admissions per phase, freezes, verdicts, corrections used/allowed |
+| `quota` | Recorded closure `quotaMovement`: `account-level`, `missionAttribution: not-inferred`, concurrent sessions included |
+| `tokens`, `agents` | Only the mission measurement (input/output/cache/reasoning per tool and native `agent` role); `not-supplied`/`refused` otherwise. Identities and duplicates are owned by the measurement interface |
+| `cost` | `estimatedApiCost: not-computed`, `actualBilling: not-available`; subscription quota is not billing |
+| `acquisition` | Strategy per decision (`unknown` for decisions recorded before INT-09D4.4, never reconstructed) and the strategy change journal (sequence, time, authorization, hash) |
+| `evidence.reuse`, `interventions` | `unavailable`: not recorded in mission state |
+
+Unavailable values are `null` with a status and reason, never zero. An open mission with a ledger
+requires an explicit `--until` (no clock read). `telemetry status` and `declare` remain planned.
+
 ## Mission measurement interface
 
 [telemetry-measure.cjs](../../scripts/telemetry-measure.cjs) turns the same native

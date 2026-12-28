@@ -140,6 +140,16 @@ function nativeArgs(command) {
   if (!['codex', 'claude'].includes(native[0])) throw new Error('strategy refused: unsupported native acquisition');
   return { exe, script, native, strategy: args[0] === 'prefer-manual' ? 'prefer-manual' : 'native', manualFile: args[0] === 'prefer-manual' ? args[2] : null };
 }
+// Effective acquisition strategy descriptor (INT-09D4.4), recorded with each new decision. Only
+// identifiers are kept (no command, path or argument). `custom` names a begun command that is not
+// the delivered snapshot script; decisions recorded before D4.4 carry none and stay unknown.
+export async function strategyDescriptor(dir, mission) {
+  const command = await effectiveSnapshotCommand(dir, mission);
+  const head = (await lines(files(dir).strategies)).at(-1) ?? null;
+  let strategy = 'custom';
+  try { strategy = nativeArgs(command).strategy; } catch { /* custom begun command */ }
+  return { strategy, origin: head ? 'strategy-journal' : 'begun', sequence: head?.sequence ?? null, hash: head?.hash ?? null };
+}
 export async function effectiveSnapshotCommand(dir, mission) {
   await privateRecord(files(dir).strategies);
   const events = await lines(files(dir).strategies);
@@ -290,18 +300,27 @@ async function overrideLocked(dir, policy) {
 }
 
 // One admission decision at a native boundary; every decision is recorded, including refusals.
-async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation } = {}) {
+async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy } = {}) {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
   const mission = await readMission(dir);
   const prior = await lines(files(dir).decisions);
-  let current = snapshot, acquisitionError = null;
-  if (current === undefined) ({ snapshot: current, error: acquisitionError } = await acquire(await effectiveSnapshotCommand(dir, mission)));
+  let current = snapshot, acquisitionError = null, category = null;
+  // Strategy provenance: resolved under this lock. A caller that acquired the snapshot itself passes the
+  // descriptor it used; a later journal head marks it `superseded`. Without one it is `unknown`, never guessed.
+  const effective = await strategyDescriptor(dir, mission);
+  let acquisition;
+  if (current === undefined) {
+    ({ snapshot: current, error: acquisitionError, category } = await acquire(await effectiveSnapshotCommand(dir, mission)));
+    acquisition = { ...effective, acquiredBy: 'native-helper', ...(category ? { category } : {}) };
+  } else if (acquisitionStrategy) {
+    acquisition = { ...acquisitionStrategy, acquiredBy: 'caller', ...(acquisitionStrategy.hash !== effective.hash ? { superseded: true } : {}) };
+  } else acquisition = { strategy: 'unknown', acquiredBy: 'caller', reason: 'snapshot supplied without strategy provenance' };
   const renewal = await readRenewals(dir, mission, prior);
   const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, now ?? Date.now());
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
   await retainObservation(dir, mission, prior, renewal, current, now ?? Date.now(), 'admit');
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
-  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision,
+  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition,
     ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}), ...(observation ? { observation } : {}) });
   return decision;
 }
@@ -310,7 +329,7 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
 // check-applicable selector), a circular-evidence check, then the validation admission.
 // A candidate must not reference this mission's own state (gates, closure): those records only
 // exist after the candidate is judged, so such a candidate would depend on its own closure.
-async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot, observation, exec, acquireValidation,
+async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot, observation, acquisitionStrategy, exec, acquireValidation,
   check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
   await readMission(dir);
   // Optional direct-child tracking (INT-09C.6D3): each child is handed to the caller's supervisor
@@ -382,8 +401,8 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   const ready = structural.status === 'pass' && !circular.length;
   // Tracked mode: the validation snapshot is acquired by the caller only now, after a ready
   // candidate record, as in the legacy order (never before preconditions or checks).
-  if (ready && admitValidation && snapshot === undefined && acquireValidation) ({ snapshot, observation } = await acquireValidation());
-  const admission = ready && admitValidation ? await admitLocked(dir, 'validation', { now, snapshot, ...(observation ? { observation } : {}) }) : null;
+  if (ready && admitValidation && snapshot === undefined && acquireValidation) ({ snapshot, observation, acquisitionStrategy } = await acquireValidation());
+  const admission = ready && admitValidation ? await admitLocked(dir, 'validation', { now, snapshot, ...(observation ? { observation } : {}), ...(acquisitionStrategy ? { acquisitionStrategy } : {}) }) : null;
   return { ...record, structural: { ...structural, summary }, ready, admission };
 }
 
@@ -461,12 +480,12 @@ export async function hookObservations(decisions, { env = process.env, windowMs 
 
 // Deterministic native closure: gates on the frozen candidate, recorded budget decisions,
 // optional quota movement and an optional telemetry-measure result (status/gaps/fingerprint only).
-async function closeLocked(dir, { candidate, snapshot, measurement = null, admitClosure = false, env, now } = {}) {
+async function closeLocked(dir, { candidate, snapshot, measurement = null, admitClosure = false, env, now, acquisitionStrategy } = {}) {
   const explicitNow = now, observationClock = () => explicitNow ?? Date.now();
   now = observationClock();
   const mission = await readMission(dir);
   if (typeof candidate !== 'string' || !candidate.trim()) throw new Error('close requires the frozen candidate identifier');
-  if (admitClosure) await admitLocked(dir, 'closure', { now, snapshot: snapshot ?? undefined });
+  if (admitClosure) await admitLocked(dir, 'closure', { now, snapshot: snapshot ?? undefined, ...(acquisitionStrategy ? { acquisitionStrategy } : {}) });
   const decisions = await lines(files(dir).decisions);
   const gateRows = await lines(files(dir).gates);
   const reasons = new Set();
@@ -531,6 +550,19 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
   closure.next = nextAction({ decisions, candidates: await lines(files(dir).candidates), gates: gateRows, declared: mission.gates, closure, remainingMs: Date.parse(mission.policy.deadline) - now });
   await writeAtomic(files(dir).closure, `${JSON.stringify(closure, null, 2)}\n`);
   return closure;
+}
+
+// Read-only evidence view for reporting (INT-09D4.4): the same validated readers as status, no lock,
+// no acquisition, no write, no repair. Malformed or unsafe records fail closed.
+export async function missionEvidence(dir) {
+  const mission = await readMission(dir);
+  const f = files(dir);
+  for (const file of [f.decisions, f.gates, f.candidates, f.strategies, f.renewals, f.closure]) await privateRecord(file);
+  const decisions = await lines(f.decisions);
+  // The strategy journal is reported only after the same hash-chain validation acquisition uses.
+  await effectiveSnapshotCommand(dir, mission);
+  return { mission, decisions, gates: await lines(f.gates), candidates: await lines(f.candidates), strategies: await lines(f.strategies),
+    renewals: (await lines(f.renewals)).length, closure: await readFile(f.closure, 'utf8').then(JSON.parse, () => null) };
 }
 
 export async function status(dir, { now = Date.now() } = {}) {

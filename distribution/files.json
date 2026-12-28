@@ -56,6 +56,7 @@
   "core/services/recovery.mjs",
   "core/services/rules.mjs",
   "core/services/sidecar.mjs",
+  "core/services/telemetry.mjs",
   "core/services/transaction.mjs",
   "core/services/workflow.mjs",
   "core/session-lifecycle.md",
@@ -186,6 +187,7 @@
   "qualification/int09d2-2.md",
   "qualification/int09d4-2.md",
   "qualification/int09d4-3.md",
+  "qualification/int09d4-4.md",
   "qualification/kit-01a.md",
   "qualification/kit-01b-candidate.json",
   "qualification/kit-01b-review.md",
@@ -277,6 +279,7 @@
   "tests/telemetry-measure.test.cjs",
   "tests/telemetry-multiday.test.cjs",
   "tests/telemetry-reliability.test.cjs",
+  "tests/telemetry-report.test.mjs",
   "tests/temp-root.mjs",
   "tests/workflow-mission-services.test.mjs"
 ]

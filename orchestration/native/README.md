@@ -261,6 +261,13 @@ next snapshot is acquired; admission and lifecycle transitions stay fail closed.
   Codex: a recent read is `fresh`; `unchanged-fresh` only against a supplied previous
   query with identical windows), `value-change` (native Claude: delegated to
   `claudeFreshness`, so an unchanged reading is never re-dated) or `owner-observation`.
+- **Strategy provenance (INT-09D4.4).** Each new decision row carries `acquisition`: the effective
+  `strategy` (`native`, `prefer-manual`, `custom`), its `origin` (`begun` or `strategy-journal`
+  with `sequence`/`hash`) and `acquiredBy` (`native-helper`, or `caller` for a tracked canonical
+  acquisition that resolved the strategy before acquiring; `superseded: true` if the journal head
+  moved meanwhile). A snapshot supplied without provenance records `strategy: unknown`. No command,
+  path or argument is stored. Earlier rows are not rewritten and report as unknown. Accounting,
+  thresholds, renewal and reserves are unchanged.
 - **Canonical renew.** `aee mission renew --dir DIR` acquires once as a tracked child
   through the effective strategy, then calls the native renewal contract. Unavailable
   or interrupted acquisition records nothing; refusal exits 3; admission is never granted.

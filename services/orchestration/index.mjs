@@ -14,10 +14,11 @@ import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
-import { prepareWorkflow, runWorkflow, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { prepareWorkflow, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
+import { renderTelemetryReport, telemetryReport } from '../../core/services/telemetry.mjs';
 
 const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
 const USAGE = new Set(['role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
@@ -169,6 +170,20 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
         return respond('aee.mission.admit', r, ['admitted']);
       },
       render: renderJson,
+    },
+    'telemetry.report': {
+      run: async (request, context) => {
+        const dir = missionDir(request, context);
+        if (!dir) return fail('usage', 'telemetry report requires --dir (mission state directory)');
+        const o = request.options, abs = v => (v ? path.resolve(context.cwd, v) : undefined);
+        try {
+          const r = await telemetryReport({ dir, ledgerDir: abs(o['ledger-dir']), nativeBindings: abs(o['native-bindings']), until: o.until, from: o.from });
+          return ok(envelopeData(r.kind, r.data));
+        } catch (error) {
+          return fail('unavailable', `telemetry report unavailable: ${sanitize(error)}`, { code: 'mission-failed' });
+        }
+      },
+      render: data => renderTelemetryReport(data),
     },
     'mission.renew': {
       run: async (request, context) => {
