@@ -11,6 +11,7 @@ export const OBSERVABLE_ENVIRONMENT = Object.freeze(['node', 'platform', 'arch']
 export const FINDING_CLASSES = Object.freeze(['blocking', 'observation', 'accepted-limitation', 'improvement']);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const SHA = /^[0-9a-f]{64}$/;
+const COMMIT = /^[0-9a-f]{40,64}$/;
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 // Canonical Git form only (one optional trailing '/' for a directory scope). Anything else ('.', './x',
 // 'x//', backslashes, globs) could never match Git's paths, so it is malformed → unknown, never reusable.
@@ -28,7 +29,7 @@ function itemProblems(e) {
   if (!strings(e.covers ?? [], c => ID.test(c))) p.push('invalid covers');
   if (!['pass', 'fail', 'blocked'].includes(e.result)) p.push('invalid result');
   if (e.inputs !== undefined && !strings(e.inputs, i => isObject(i) && safePath(i.path) && SHA.test(i.sha256 ?? ''))) p.push('invalid inputs');
-  if (e.watch !== undefined && !(isObject(e.watch) && /^[0-9a-f]{40,64}$/.test(e.watch.since ?? '') && strings(e.watch.paths, safePath) && e.watch.paths.length)) p.push('invalid watch');
+  if (e.watch !== undefined && !(isObject(e.watch) && COMMIT.test(e.watch.since ?? '') && strings(e.watch.paths, safePath) && e.watch.paths.length)) p.push('invalid watch');
   if (e.environment !== undefined && !(isObject(e.environment) && Object.values(e.environment).every(v => typeof v === 'string'))) p.push('invalid environment');
   if (e.scope !== undefined && !['content', 'candidate'].includes(e.scope)) p.push('invalid scope');
   if (e.scope === 'candidate' && typeof e.candidate !== 'string') p.push('candidate scope requires candidate');
@@ -64,7 +65,8 @@ export function requiredObservations(m) {
   const paths = new Set(), since = new Set();
   for (const e of m.evidence) {
     if (Array.isArray(e.inputs)) for (const i of e.inputs) if (isObject(i) && safePath(i.path)) paths.add(i.path);
-    if (isObject(e.watch) && typeof e.watch.since === 'string') since.add(e.watch.since);
+    // Only a full commit id ever reaches Git; anything else leaves the item unknown (no observation).
+    if (isObject(e.watch) && COMMIT.test(e.watch.since ?? '')) since.add(e.watch.since);
   }
   return { paths: [...paths].sort(), since: [...since].sort() };
 }
@@ -96,11 +98,19 @@ export function classifyEvidence(e, ctx) {
     else if (cur !== i.sha256) affected.push(`input changed: ${i.path}`);
   }
   if (e.watch) {
-    const changed = ctx.changes.get(e.watch.since) ?? 'unknown';
-    if (changed === 'unknown') unknown.push(`change set since ${e.watch.since.slice(0, 12)} unavailable`);
+    // { changed, present, concealed }: changed paths since the commit, paths existing then or now, and paths
+    // whose index flags (assume-unchanged, skip-worktree) can hide working-tree changes. Anything else → unknown.
+    const obs = ctx.changes.get(e.watch.since);
+    const valid = isObject(obs) && ['changed', 'present', 'concealed'].every(k => Array.isArray(obs[k]));
+    if (!valid) unknown.push(`change set since ${e.watch.since.slice(0, 12)} unavailable`);
     else {
-      const hits = changed.filter(f => e.watch.paths.some(s => underScope(f, s)));
-      if (hits.length) affected.push(`dependency changed: ${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ` (+${hits.length - 5})` : ''}`);
+      const list = (files, head) => `${head}: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` (+${files.length - 5})` : ''}`;
+      const missing = e.watch.paths.filter(s => !obs.present.some(f => underScope(f, s)));
+      if (missing.length) unknown.push(list(missing, 'watch scope matches no path'));
+      const concealed = obs.concealed.filter(f => e.watch.paths.some(s => underScope(f, s)));
+      if (concealed.length) unknown.push(list(concealed, 'index flags may conceal changes'));
+      const hits = obs.changed.filter(f => e.watch.paths.some(s => underScope(f, s)));
+      if (hits.length) affected.push(list(hits, 'dependency changed'));
     }
   }
   for (const [key, value] of Object.entries(e.environment ?? {}).sort()) {
@@ -113,8 +123,10 @@ export function classifyEvidence(e, ctx) {
   for (const r of ctx.risks) {
     if (r.evidence?.includes(e.id) || r.criteria?.some(c => e.covers?.includes(c)) || r.paths?.some(p => watched.some(w => underScope(p, w) || underScope(w, p)))) affected.push(`identified risk ${r.id}: ${r.reason}`);
   }
-  const status = affected.length ? 'affected' : unknown.length ? 'unknown' : 'reusable';
-  return { id: e.id, kind: e.kind, activity: e.activity ?? e.id, covers: e.covers ?? [], status, mandatory, affected, unknown,
+  const applicability = affected.length ? 'affected' : unknown.length ? 'unknown' : 'reusable';
+  // A mandatory control is never presented as reusable or avoidable; its applicability stays informative.
+  const status = mandatory ? 'mandatory' : applicability;
+  return { id: e.id, kind: e.kind, activity: e.activity ?? e.id, covers: e.covers ?? [], status, ...(mandatory ? { applicability } : {}), mandatory, affected, unknown,
     ...(e.durationMs !== undefined ? { recordedDurationMs: e.durationMs } : {}) };
 }
 

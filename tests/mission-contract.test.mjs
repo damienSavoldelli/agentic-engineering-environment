@@ -47,7 +47,7 @@ test('INT-09G.3: a check mission may carry one gate-view verification plan refer
   const e = buildMissionEnvelope({ mission: check, inputEvidence, dependencies: [frame, deliver], candidateId: 'deliver', verificationPlan: plan });
   assert.deepEqual(e.verificationPlan, plan);
   assert(!('verificationPlan' in buildMissionEnvelope({ mission: check, inputEvidence, dependencies: [frame, deliver], candidateId: 'deliver' })));
-  for (const bad of [{ path: 'p.json' }, { path: 'p.json', sha256: 'x' }, { ...plan, verdict: 'pass' }])
+  for (const bad of [{ path: 'p.json' }, { path: 'p.json', sha256: 'x' }, { ...plan, verdict: 'pass' }, { ...plan, path: '' }, { ...plan, path: '  ' }])
     assert.throws(() => buildMissionEnvelope({ mission: check, inputEvidence, dependencies: [frame, deliver], candidateId: 'deliver', verificationPlan: bad }), /verificationPlan/);
   assert.throws(() => buildMissionEnvelope({ mission: { ...check, id: 'deliver', dependsOn: [] }, inputEvidence, verificationPlan: plan }), /check mission/);
 });

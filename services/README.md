@@ -177,7 +177,8 @@ dependency changes), `environment` (`node`, `platform`, `arch`), `expiresAt` and
 | --- | --- |
 | `reusable` | every declared condition holds and the recorded result passed |
 | `affected` | changed or missing input, dependency change in a watched scope (committed, unstaged or untracked), environment differs, expired, bound to another candidate, recorded failure, or an identified risk |
-| `unknown` | no applicability declared, unreadable input, unresolvable baseline, unobservable environment key, malformed item or undeclared criterion; always verified, never reusable |
+| `unknown` | no applicability declared, unreadable input, unresolvable baseline, a watch scope matching no path at `since` or now, assume-unchanged/skip-worktree index flags under a watched scope, unobservable environment key, malformed item (including a `since` that is not a full commit id) or undeclared criterion; always verified, never reusable |
+| `mandatory` | `structural`, `security` and `gate` kinds: always required, never reusable or avoidable; `applicability` keeps the underlying classification (INT-09G.3.6) |
 
 A criterion is `reusable` only when all covering evidence is reusable, `missing` when no
 evidence covers it (an `establish:` activity). Activities are `required` (affected,

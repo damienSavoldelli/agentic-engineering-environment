@@ -307,15 +307,24 @@ export async function plan(root, manifest, { gateView = false, now = Date.now() 
   const files = new Map();
   for (const p of need.paths) files.set(p, await targetState(root, { path: p }, cache));
   const changes = new Map();
-  let untracked = null;
+  const split = text => text.split('\0').filter(Boolean);
+  let current = null;
   for (const since of need.since) {
     try {
+      // `since` is a validated full commit id (requiredObservations), never an option or revision expression.
       await git(root, ['rev-parse', '--verify', '--quiet', `${since}^{commit}`]);
-      // NUL-separated and untrimmed: names are never quoted or altered. `--relative` keeps diff paths relative
-      // to root like ls-files, inputs and watch scopes (a subdirectory root sees only its own subtree).
-      untracked ??= (await gitRaw(root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
-      const tracked = (await gitRaw(root, ['diff', '--name-only', '--no-renames', '--relative', '-z', since, '--'])).split('\0').filter(Boolean);
-      changes.set(since, [...new Set([...tracked, ...untracked])].sort());
+      // NUL-separated and untrimmed: names are never quoted or altered. All paths are relative to root, like
+      // inputs and watch scopes (`--relative` for diff; ls-files and ls-tree are cwd-relative already).
+      current ??= {
+        untracked: split(await gitRaw(root, ['ls-files', '--others', '--exclude-standard', '-z'])),
+        tracked: split(await gitRaw(root, ['ls-files', '--cached', '-z'])),
+        // `ls-files -v`: lowercase tag = assume-unchanged, `S` = skip-worktree; both can hide worktree changes.
+        concealed: split(await gitRaw(root, ['ls-files', '-v', '-z'])).filter(r => /^([a-z]|S) /.test(r)).map(r => r.slice(2)),
+      };
+      const changed = split(await gitRaw(root, ['diff', '--name-only', '--no-renames', '--relative', '-z', since, '--']));
+      const then = split(await gitRaw(root, ['ls-tree', '-r', '--name-only', '-z', since]));
+      changes.set(since, { changed: [...new Set([...changed, ...current.untracked])].sort(),
+        present: [...new Set([...then, ...current.tracked, ...current.untracked])].sort(), concealed: [...current.concealed].sort() });
     } catch { changes.set(since, 'unknown'); }
   }
   const environment = { node: process.versions.node, platform: process.platform, arch: process.arch };

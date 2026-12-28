@@ -11,7 +11,7 @@ import path from 'node:path';
 import { loadRegistry } from '../cli/registry.mjs';
 import { runCli } from '../cli/run.mjs';
 import { HANDLERS } from '../cli/handlers.mjs';
-import { acceptanceDecision, classifyEvidence, planVerification, validateManifest } from '../core/verification-plan.mjs';
+import { acceptanceDecision, classifyEvidence, planVerification, requiredObservations, validateManifest } from '../core/verification-plan.mjs';
 import { plan } from '../services/evidence/index.mjs';
 
 const sha = text => createHash('sha256').update(text).digest('hex');
@@ -68,7 +68,7 @@ test('reuse, selective invalidation and missing criteria are deterministic (serv
   const a = await plan(r.dir, m, { now: NOW });
   assert.deepEqual(a, await plan(r.dir, structuredClone(m), { now: NOW }), 'identical inputs give identical plans');
   const status = Object.fromEntries(a.evidence.map(e => [e.id, e.status]));
-  assert.deepEqual(status, { 'unit-a': 'reusable', 'unit-b': 'affected', docs: 'reusable', 'lib-scope': 'reusable', structural: 'reusable', 'validator-prev': 'reusable' });
+  assert.deepEqual(status, { 'unit-a': 'reusable', 'unit-b': 'affected', docs: 'reusable', 'lib-scope': 'reusable', structural: 'mandatory', 'validator-prev': 'mandatory' });
   assert.match(a.evidence.find(e => e.id === 'unit-b').affected.join(), /input changed: lib\/b\.js/);
   assert.deepEqual(Object.fromEntries(a.criteria.map(c => [c.id, c.state])), { 'AC-A': 'reusable', 'AC-B': 'requires-verification', 'AC-DOC': 'reusable', 'AC-NEW': 'missing' });
   // Mandatory controls stay required even when their own inputs are unchanged.
@@ -248,7 +248,7 @@ test('correction regression: the gate view carries no recorded verdict or result
 });
 
 test('successor regression: non-canonical scopes are malformed (unknown), never silently reusable', () => {
-  const ctx = { files: new Map([['src/a.js', sha('a')]]), changes: new Map([['a'.repeat(40), ['src/a.js', 'lib/b.js']]]), environment: ENV, now: NOW, risks: [] };
+  const ctx = { files: new Map([['src/a.js', sha('a')]]), changes: new Map([['a'.repeat(40), { changed: ['src/a.js', 'lib/b.js'], present: ['src/a.js', 'lib/b.js', 'docs/x.md'], concealed: [] }]]), environment: ENV, now: NOW, risks: [] };
   const item = paths => ({ id: 'w', kind: 'test', covers: [], result: 'pass', watch: { since: 'a'.repeat(40), paths } });
   for (const bad of ['.', './src', 'src//', 'src\\', 'src/*', 'src/a?.js', '[s]rc', '/src', 'src/./a.js', 'src/../lib'])
     assert.equal(classifyEvidence(item([bad]), ctx).status, 'unknown', bad);
@@ -265,4 +265,62 @@ test('successor regression: a later pass never replaces a refusal; unassessed cr
   assert.equal(d({}).decision, 'awaiting-gates', 'no gate yet: not a correction');
   assert.equal(d({ verdicts: { 'AC-1': 'fail' } }).decision, 'correct', 'an explicit failure is a defect at once');
   assert.equal(d({ gates: [pass('validator'), pass('reviewer')] }).decision, 'correct', 'gates done, criterion still unassessed: unmet');
+});
+
+// INT-09G.3.6 hardening regressions.
+test('G.3.6: a watched path that exists neither at since nor now is unknown, never reusable', async t => {
+  const r = repo(t);
+  const watch = (id, paths) => ({ id, kind: 'test', covers: [], result: 'pass', watch: { since: r.c0, paths } });
+  const m = { kind: 'aee.verification.manifest', version: 1, criteria: [], evidence: [
+    watch('typo', ['Lib/']), watch('file-as-dir', ['lib/a.js/']), watch('gone', ['nowhere/x.js']), watch('ok', ['docs/']), watch('new-file', ['lib/new.js'])] };
+  const a = await plan(r.dir, m, { now: NOW });
+  const by = Object.fromEntries(a.evidence.map(e => [e.id, e]));
+  for (const id of ['typo', 'file-as-dir', 'gone']) {
+    assert.equal(by[id].status, 'unknown', id);
+    assert.match(by[id].unknown.join(), /watch scope matches no path/);
+  }
+  assert.equal(by.ok.status, 'reusable', 'existing unchanged scope stays reusable');
+  assert.equal(by['new-file'].status, 'affected', 'a path created after since exists now');
+  rmSync(path.join(r.dir, 'docs', 'guide.md'));
+  assert.equal((await plan(r.dir, m, { now: NOW })).evidence.find(e => e.id === 'ok').status, 'affected', 'a deleted path existed at since: changed, not missing');
+});
+
+test('G.3.6: skip-worktree and assume-unchanged flags under a watched scope give unknown', async t => {
+  const r = repo(t);
+  const m = { kind: 'aee.verification.manifest', version: 1, criteria: [], evidence: [
+    { id: 'a', kind: 'test', covers: [], result: 'pass', watch: { since: r.c0, paths: ['lib/a.js'] } },
+    { id: 'docs', kind: 'test', covers: [], result: 'pass', watch: { since: r.c0, paths: ['docs/'] } }] };
+  for (const flag of ['--assume-unchanged', '--skip-worktree']) {
+    git(r.dir, 'update-index', flag, 'lib/a.js');
+    writeFileSync(path.join(r.dir, 'lib/a.js'), `export const a = '${flag}';\n`);
+    const a = await plan(r.dir, m, { now: NOW });
+    assert.equal(a.evidence[0].status, 'unknown', flag);
+    assert.match(a.evidence[0].unknown.join(), /index flags may conceal changes: lib\/a\.js/);
+    assert.equal(a.evidence[1].status, 'reusable', 'unrelated scopes are not affected by the flag');
+    git(r.dir, 'update-index', flag.replace('--', '--no-'), 'lib/a.js');
+    assert.equal((await plan(r.dir, m, { now: NOW })).evidence[0].status, 'affected', 'flag cleared: the change is visible');
+    writeFileSync(path.join(r.dir, 'lib/a.js'), r.files['lib/a.js']);
+  }
+});
+
+test('G.3.6: only a validated full commit id reaches Git as since', () => {
+  const base = { kind: 'aee.verification.manifest', version: 1, criteria: [], evidence: [] };
+  const item = since => ({ id: `w${since.length}`, kind: 'test', covers: [], result: 'pass', watch: { since, paths: ['src'] } });
+  const bad = ['HEAD~1', '--output=/tmp/x', '-p', 'main', 'a'.repeat(39), `${'a'.repeat(40)} --all`, 'A'.repeat(40)];
+  const obs = requiredObservations({ ...base, evidence: [...bad.map(item), item('b'.repeat(40))] });
+  assert.deepEqual(obs.since, ['b'.repeat(40)]);
+  const ctx = { files: new Map(), changes: new Map(), environment: ENV, now: NOW, risks: [] };
+  for (const since of bad) assert.match(classifyEvidence(item(since), ctx).unknown.join(), /malformed: invalid watch/, since);
+});
+
+test('G.3.6: mandatory activities never appear reusable or avoidable', () => {
+  const ctx = { files: new Map([['x', sha('x')]]), changes: new Map(), environment: ENV, now: NOW, risks: [] };
+  const pin = [{ path: 'x', sha256: sha('x') }];
+  const p = planVerification({ kind: 'aee.verification.manifest', version: 1, criteria: [], evidence: ['structural', 'security', 'gate'].map(kind =>
+    ({ id: kind, kind, activity: kind, covers: [], result: 'pass', inputs: pin })) }, ctx);
+  assert.deepEqual(p.evidence.map(e => [e.status, e.applicability]), [['mandatory', 'reusable'], ['mandatory', 'reusable'], ['mandatory', 'reusable']]);
+  assert.deepEqual(p.activities.avoided, []);
+  assert.deepEqual(p.activities.required.map(a => a.activity), ['gate', 'security', 'structural']);
+  assert.equal(p.measurement.reused, 0);
+  assert.equal(p.measurement.mandatory, 3);
 });

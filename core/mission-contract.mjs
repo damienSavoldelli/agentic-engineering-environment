@@ -21,7 +21,7 @@ export function buildMissionEnvelope({ mission, inputEvidence, dependencies = []
   const candidate = candidateId === undefined ? undefined : dependencies.find(d => d.id === candidateId);
   if (candidateId !== undefined && !candidate) throw new Error('check mission must depend on its candidate');
   if (verificationPlan !== undefined && (candidateId === undefined || !verificationPlan || Object.keys(verificationPlan).length !== 2 ||
-      typeof verificationPlan.path !== 'string' || !/^[a-f0-9]{64}$/.test(verificationPlan.sha256 ?? ''))) throw new Error('verificationPlan must be { path, sha256 } on a check mission');
+      typeof verificationPlan.path !== 'string' || !verificationPlan.path.trim() || !/^[a-f0-9]{64}$/.test(verificationPlan.sha256 ?? ''))) throw new Error('verificationPlan must be { path, sha256 } on a check mission');
   // inputs/dependsOn are carried by inputEvidence/dependencyResults; harness fields stay out of the prompt.
   return {
     contract: CONTRACT_VERSION,
