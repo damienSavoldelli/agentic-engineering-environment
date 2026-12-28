@@ -69,7 +69,7 @@ the native helper, retaining trustworthy partial observations while admission st
 strict. The synchronous, read-only canonical `checkBudget` reads the journals and
 uses the native pure resolver/evaluator; it acquires nothing, writes nothing and
 confers no admission. An active transition or inconsistent journal refuses that
-advisory view. `renew` remains a native helper command; canonical wiring is deferred.
+advisory view. `renew` is also wired canonically as `aee mission renew` (INT-09D4.3).
 
 Both readers share `requiresDecisionHistory`: a declared renewal schema or an
 existing renewal journal requires a private regular decision ledger. Missing or
@@ -225,6 +225,45 @@ to refresh a reading.
    - wait for a changed reading during normal use;
    - with owner authorization, begin a new mission whose snapshot command uses
      `prefer-manual`.
+
+## Acquisition reliability, strategy and window identity (INT-09D4.3)
+
+Shared invariants: an acquisition result is either a snapshot with its own provenance
+(`native` or `manual`, never converted) or a refusal; freshness comes only from the
+provider's own evidence; window identity is an instant comparison; retained
+consumption is the per-window high-water mark; a strategy change alters only how the
+next snapshot is acquired; admission and lifecycle transitions stay fail closed.
+
+- **Diagnostics.** The Codex app-server's stderr is kept (last 2 KiB), redacted (home
+  paths, emails, bearer/API tokens, long opaque identifiers), bounded to one line and
+  classified from evidence (`state-database`, `permission`, `authentication`,
+  `network`, `other`, `no-diagnostic`) with one next action. The historical SQLite
+  failure is reported only when stderr says so. Acquirers return a `category`:
+  `acquisition-failed`, `native-unavailable`, `stale` or `invalid`. Categories are
+  diagnostic only: every one is still a refusal, and nothing falls back silently.
+- **Strategy.** `strategy --to native|prefer-manual [--manual-file ABS] --reason TEXT
+  --authorized-by owner` appends a hash-linked `acquisition-strategy` event to private
+  `strategies.jsonl`; `mission.json` (policy, baseline, begun command) is never
+  rewritten. Only the delivered `quota-snapshot.mjs` command is re-targeted, between
+  its native mode and its `prefer-manual` wrapper for the same provider: no arbitrary
+  command, source, ceiling, reserve or deadline change. A manual reading is admitted
+  only where the policy already accepts `manual`. Every acquiring reader (native and
+  canonical admit, freeze, renew, close) uses the latest valid event; a tampered or
+  unlinked record fails closed. The command stays native-helper only (owner authorization,
+  like `override`).
+- **Window identity.** `resetIdentity` compares instants. When either reading is
+  manual (an approximate owner reading) a difference of at most five minutes is the
+  same window, so consumption keeps accumulating against the retained high water;
+  any larger difference remains `different`, which admission refuses as an unexpected
+  reset and renewal accepts only with its existing elapsed-reset proof. Two exact
+  readings get no tolerance. An approximate timestamp therefore never proves a new window.
+- **Freshness.** `snapshotFreshness` reports a `basis`: `explicit-query` (native
+  Codex: a recent read is `fresh`; `unchanged-fresh` only against a supplied previous
+  query with identical windows), `value-change` (native Claude: delegated to
+  `claudeFreshness`, so an unchanged reading is never re-dated) or `owner-observation`.
+- **Canonical renew.** `aee mission renew --dir DIR` acquires once as a tracked child
+  through the effective strategy, then calls the native renewal contract. Unavailable
+  or interrupted acquisition records nothing; refusal exits 3; admission is never granted.
 
 ## Safe quota-window renewal (INT-09D4.2)
 

@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
-import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionStatus } from '../../core/services/mission.mjs';
+import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
 import { prepareWorkflow, runWorkflow, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
@@ -167,6 +167,18 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
         // A recorded refusal is mandatory for this phase (exit 3); the decision is in data.
         if (r.status === 'refused' && r.recorded) return fail('refused', `Admission refused for ${request.options.phase}; recorded and mandatory`, { code: 'admission-refused', reasons: r.decision.reasons }, [], [], envelopeData('aee.mission.admit', r));
         return respond('aee.mission.admit', r, ['admitted']);
+      },
+      render: renderJson,
+    },
+    'mission.renew': {
+      run: async (request, context) => {
+        const dir = missionDir(request, context);
+        if (!dir) return fail('usage', 'mission renew requires --dir');
+        if (context.dryRun) return respond('aee.mission.renew', { status: 'planned', dryRun: true, recorded: false, admission: false }, ['planned']);
+        const r = await missionRenew({ dir, exec: exec(context) });
+        // A refusal records nothing new and never grants admission (exit 3).
+        if (r.status === 'refused') return fail('refused', 'Renewal refused; no admission granted', { code: 'renewal-refused', reasons: r.errors.map(e => e.message) }, [], [], envelopeData('aee.mission.renew', r));
+        return respond('aee.mission.renew', r, ['renewed', 'unchanged']);
       },
       render: renderJson,
     },
