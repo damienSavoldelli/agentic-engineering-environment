@@ -57,6 +57,10 @@
     "config": {
       "summary": "AEE configuration only",
       "stability": "stable"
+    },
+    "governance": {
+      "summary": "Owner budget, time and maintenance control",
+      "stability": "experimental"
     }
   },
   "options": {
@@ -319,6 +323,18 @@
     "from": {
       "summary": "Explicit measurement start (ISO 8601)",
       "type": "string"
+    },
+    "user-policy": {
+      "summary": "Explicit user-policy JSON file; no implicit global reads",
+      "type": "path"
+    },
+    "project-policy": {
+      "summary": "Explicit project-policy JSON file; no implicit global reads",
+      "type": "path"
+    },
+    "mission-policy": {
+      "summary": "Explicit mission-policy JSON file; no implicit global reads",
+      "type": "path"
     }
   },
   "commands": [
@@ -2792,6 +2808,83 @@
         }
       },
       "handler": "config.snapshots.unpin"
+    },
+    {
+      "path": [
+        "governance",
+        "policy"
+      ],
+      "summary": "Resolve versioned policy and provenance",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "user-policy",
+        "project-policy",
+        "mission-policy"
+      ],
+      "handler": "governance.policy"
+    },
+    {
+      "path": [
+        "governance",
+        "plan"
+      ],
+      "summary": "Prepare an auditable owner adjustment without mutation",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "dir",
+        "file"
+      ],
+      "handler": "governance.plan"
+    },
+    {
+      "path": [
+        "governance",
+        "apply"
+      ],
+      "summary": "Apply an exact owner-authorized or preauthorized adaptive adjustment",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "options": [
+        "dir",
+        "file",
+        "owner-attested",
+        "dry-run"
+      ],
+      "handler": "governance.apply",
+      "gate": "none"
+    },
+    {
+      "path": [
+        "governance",
+        "config"
+      ],
+      "summary": "Persist an explicit policy using the existing sidecar transaction",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "options": [
+        "dir",
+        "file",
+        "config",
+        "expected",
+        "owner-attested",
+        "dry-run"
+      ],
+      "handler": "governance.config",
+      "gate": "none"
     }
   ],
   "legacy": [
@@ -2906,19 +2999,26 @@
       "-h"
     ],
     "mission": [
+      "--actor",
       "--admit",
       "--authorized-by",
       "--base",
       "--budget",
       "--candidate",
+      "--criteria-hash",
       "--dir",
+      "--evidence",
       "--gates",
+      "--into",
+      "--kind",
       "--manual-file",
       "--measurement",
+      "--mode",
       "--no-admit",
       "--no-quota",
       "--phase",
       "--policy",
+      "--preparation-ms",
       "--project",
       "--reason",
       "--role",

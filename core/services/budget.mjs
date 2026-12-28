@@ -8,7 +8,7 @@
 // never inferred from configuration.
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { admitDispatch, phaseCapacity, strictHeadroom, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
+import { admitDispatch, governanceAt, phaseCapacity, strictHeadroom, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
 import { validateBudgetFile } from '../../orchestration/native/mission.mjs';
 import { digest, evaluateAccountingAdmission, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
 import { HOOK_ID, inspectRegistrations } from './project.mjs';
@@ -63,7 +63,7 @@ export function showBudget({ file, now = Date.now() }) {
   const validation = validateBudget({ file });
   if (validation.status !== 'valid') return validation;
   const budget = /** @type {any} */ (readJson(file)).value;
-  const { policy } = budget;
+  const { policy } = validateBudgetFile(budget);
   const overrides = (policy.overrides ?? []).filter(o => Date.parse(o.at) <= now);
   const windows = Object.fromEntries(Object.entries(policy.windows).map(([name, w]) => {
     const applied = overrides.filter(o => o.window === name);
@@ -72,7 +72,7 @@ export function showBudget({ file, now = Date.now() }) {
       reserve: applied.reduce((r, o) => o.reserve ?? r, /** @type {any} */ (w).reserve), overrides: applied.length }];
   }));
   const sources = overrides.filter(o => o.snapshotSources).at(-1)?.snapshotSources ?? policy.snapshotSources ?? 'any';
-  return { status: 'valid', kind: 'budget', deadline: policy.deadline, maxSnapshotAgeMs: policy.maxSnapshotAgeMs, timeReserveMs: policy.timeReserveMs,
+  return { status: 'valid', kind: 'budget', deadline: governanceAt(policy, now).deadline, ...(governanceAt(policy, now).schemaVersion === 2 ? { governance: governanceAt(policy, now) } : {}), maxSnapshotAgeMs: policy.maxSnapshotAgeMs, timeReserveMs: policy.timeReserveMs,
     phases: Object.fromEntries(PHASES.map(phase => [phase, capacityView(phaseCapacity(policy, phase, now))])),
     correction: policy.correction, acceptedSources: sources, windows, snapshotCommand: commandKind(budget.snapshotCommand),
     baseline: budget.baseline === undefined ? 'acquired at mission begin' : 'supplied', errors: [] };
@@ -179,7 +179,7 @@ export function checkBudget({ phase, budgetFile, missionDir, current, claudeDir,
     const validation = validateBudget({ file: /** @type {string} */ (budgetFile) });
     if (validation.status !== 'valid') return validation;
     const budget = /** @type {any} */ (readJson(budgetFile)).value;
-    policy = budget.policy;
+    policy = validateBudgetFile(budget).policy;
     baseline = budget.baseline;
     baselineOrigin = baseline === undefined ? 'current (no mission: consumption since baseline is zero)' : 'budget file';
   }
@@ -199,7 +199,7 @@ export function checkBudget({ phase, budgetFile, missionDir, current, claudeDir,
   }
   return {
     status: decision.admit ? 'admissible' : 'refused', kind: 'budget-check', recorded: false, phase, baselineOrigin,
-    decision: { admit: decision.admit, reasons: decision.reasons, next: decision.next ?? [], windows: decision.windows, deadline: decision.deadline, source: decision.source },
+    decision: { admit: decision.admit, reasons: decision.reasons, next: decision.next ?? [], windows: decision.windows, deadline: decision.deadline, source: decision.source, ...(decision.governance ? { governance: decision.governance, warnings: decision.warnings } : {}) },
     preflight: budgetPreflight({ policy, decision, now }),
     quota: quota ? { status: quota.status, ageSeconds: quota.ageSeconds ?? null } : null,
     enforcement: directory !== undefined ? admissionMode({ directory }) : { mode: 'unknown', activation: 'unknown' },
@@ -225,10 +225,11 @@ export function budgetPreflight({ policy, decision, now = Date.now() }) {
       const capacity = capacityView(phaseCapacity(policy, phase, now));
       return [phase, { ...capacity, windows: Object.fromEntries(Object.entries(capacity.windows).map(([name, w]) => {
         const recorded = decision?.windows?.[name];
-        return [name, { ...w, headroom: strictHeadroom(w.threshold, recorded?.consumed),
+        return [name, { ...w, headroom: strictHeadroom(w.hardThreshold === undefined ? w.threshold : w.hardThreshold, recorded?.consumed),
+          ...(w.thresholdMode ? { estimateHeadroom: { margin: Number.isSafeInteger(recorded?.consumed) ? w.threshold - recorded.consumed : null, grantsAdmission: false } } : {}),
           accountRemainingAtObservation: Number.isSafeInteger(recorded?.used) ? 100 - recorded.used : null,
           resetsAt: recorded?.resetsAt ?? null,
-          deadlineCrossesReset: recorded?.resetsAt ? Date.parse(policy.deadline) >= Date.parse(recorded.resetsAt) : null }];
+          deadlineCrossesReset: recorded?.resetsAt ? capacity.deadline === null ? null : Date.parse(capacity.deadline) >= Date.parse(recorded.resetsAt) : null }];
       })) }];
     })),
     warning: 'Validation admission does not guarantee a subsequent correction. Correction protects validation and closure again; fresh admission, correction allowance, freshness, resets and account capacity still apply.',
@@ -266,7 +267,7 @@ export function recommendBudget({ complexity, risk, mandatoryGates, remainingWor
 /** Pure, policy-bound proposal. Original declared reserves are immutable minimum floors. */
 export function planAllocationAdjustment({ policy, window, reserve, reason, now = Date.now() }) {
   validateBudgetPolicy(policy);
-  if (!Object.hasOwn(policy.windows, window) || !Number.isFinite(now) || now >= Date.parse(policy.deadline) || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('invalid allocation proposal');
+  if (!Object.hasOwn(policy.windows, window) || !Number.isFinite(now) || (governanceAt(policy, now).deadline !== null && now >= Date.parse(governanceAt(policy, now).deadline)) || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('invalid allocation proposal');
   const current = phaseCapacity(policy, 'closure', now).windows[window].limit;
   const floors = policy.windows[window].reserve;
   if (!reserve || Object.keys(reserve).sort().join() !== 'closure,correction,validation' || Object.entries(floors).some(([p, floor]) => !Number.isSafeInteger(reserve[p]) || reserve[p] < floor)) throw new Error('mandatory reserve floor cannot be reduced');
@@ -281,7 +282,7 @@ export function planAllocationAdjustment({ policy, window, reserve, reason, now 
     note: 'Reserve-only owner proposal; effective ceiling and original reserve floors unchanged. No unused mission consumption is inferred; phase transition release may already suffice.' };
 }
 export function verifyAllocationPlan({ policy, plan, now = Date.now() }) {
-  if (!plan || plan.status !== 'ready' || plan.precondition !== digest(policy) || Date.parse(plan.at) > now || now >= Date.parse(policy.deadline)) throw new Error('stale allocation proposal');
+  if (!plan || plan.status !== 'ready' || plan.precondition !== digest(policy) || Date.parse(plan.at) > now || (governanceAt(policy, now).deadline !== null && now >= Date.parse(governanceAt(policy, now).deadline))) throw new Error('stale allocation proposal');
   const expected = planAllocationAdjustment({ policy, window: plan.window, reserve: plan.reserve, reason: plan.reason, now: Date.parse(plan.at) });
   if (digest(expected) !== digest(plan)) throw new Error('allocation proposal changed');
   return { at: new Date(now).toISOString(), window: plan.window, ceiling: plan.ceiling, reserve: plan.reserve, reason: plan.reason };

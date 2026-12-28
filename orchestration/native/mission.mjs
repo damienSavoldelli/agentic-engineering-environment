@@ -10,7 +10,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { accountingSnapshot, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { accountingObservation, checkHistory, digest, evaluateAccountingAdmission, planRenewal, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
@@ -63,10 +63,11 @@ export async function lifecycleEvents(dir, mission) {
   for (const [i, row] of rows.entries()) {
     const { hash: fingerprint, ...body } = row;
     if (row.type !== 'lifecycle-event' || row.version !== 1 || row.sequence !== i + 1 || row.previous !== previous ||
-        fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention'].includes(row.kind) ||
+        fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention', 'governance'].includes(row.kind) ||
         !Number.isFinite(Date.parse(row.at)) || (row.actor !== null && !['owner', 'agent'].includes(row.actor)) ||
         !row.data || typeof row.data !== 'object' || Array.isArray(row.data) ||
         (row.data.preparationMs !== undefined && (!Number.isSafeInteger(row.data.preparationMs) || row.data.preparationMs < 0)) ||
+        (row.kind === 'governance' && (!['plan','before','after'].every(k => /^[a-f0-9]{64}$/.test(row.data[k] ?? '')) || !['owner','preauthorized-adaptive'].includes(row.data.authority) || typeof row.data.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || row.data.admission !== false || row.data.status !== 'authorized-intent')) ||
         (row.kind === 'intervention' && !['native-approval-request', 'manual-terminal-intervention', 'recovery'].includes(row.data.kind))) throw new Error('invalid lifecycle event chain');
     previous = fingerprint;
   }
@@ -387,12 +388,12 @@ async function lines(file) {
 
 // Same budget file as the runner: { policy, snapshotCommand: [absolute executable, ...args], baseline? }.
 export function validateBudgetFile(budget) {
-  const { policy, snapshotCommand } = budget ?? {};
+  const { policy = defaultBudgetPolicy(), snapshotCommand } = budget ?? {};
   validateBudgetPolicy(policy);
   if (!Array.isArray(snapshotCommand) || !snapshotCommand.length || !snapshotCommand.every(a => typeof a === 'string') || !path.isAbsolute(snapshotCommand[0])) {
     throw new Error('budget snapshotCommand must be an argument array with an absolute executable');
   }
-  return budget;
+  return { ...budget, policy };
 }
 
 // Acquisition failure is not an error for admission: the gate refuses a missing snapshot.
@@ -446,7 +447,7 @@ export async function readMission(dir) {
 
 // Entry gate: validates the budget, acquires the baseline and records prerequisites. Refuses to restart.
 export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
-  validateBudgetFile(budget);
+  budget = validateBudgetFile(budget);
   if (!['implementation', 'analysis'].includes(mode)) throw new Error('invalid mission mode');
   if (criteriaHash !== null && !/^[a-f0-9]{64}$/.test(criteriaHash)) throw new Error('invalid criteria hash');
   gates ??= mode === 'analysis' ? [] : ROLES;
@@ -482,6 +483,28 @@ async function overrideLocked(dir, policy, { expectedPolicy, activeOnly = false 
   await writeAtomic(files(dir).mission, `${JSON.stringify({ ...mission, policy }, null, 2)}\n`);
   return policy;
 }
+
+// Owner control is a policy mutation, never an admission or an accounting reset.
+// It remains available for blocked/expired missions; successful terminal missions stay sealed.
+export const applyGovernanceOverride = (dir, { plan, ownerAuthorized = false, now = Date.now() } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  await assertActive(dir);
+  if (!Number.isFinite(now) || !plan || plan.precondition !== digest(mission.policy) || !Number.isFinite(Date.parse(plan.at)) || Date.parse(plan.at) > now) throw new Error('stale governance plan');
+  // Fixed trusted module, not a caller-supplied verifier or executable policy.
+  const { planGovernanceChange } = await import('../../core/services/governance.mjs');
+  const expected = planGovernanceChange({ policy: mission.policy, changes: plan.changes, reason: plan.reason, now: Date.parse(plan.at) });
+  if (digest(expected) !== digest(plan)) throw new Error('governance plan changed');
+  if (ownerAuthorized !== true && expected.authorization !== 'preauthorized-adaptive') throw new Error('explicit owner authorization required');
+  const overrides = expected.overrides.map(o => ({ ...o, at: new Date(now).toISOString() }));
+  const policy = { ...mission.policy, overrides: [...(mission.policy.overrides ?? []), ...overrides] };
+  // Write-ahead authorization: an audit failure cannot leave a changed policy.
+  // An intent never claims application or admission; the atomic policy fingerprint proves application.
+  const audit = await event(dir, 'governance', { plan: digest(plan), before: plan.precondition, after: digest(policy),
+    authority: expected.authorization === 'preauthorized-adaptive' && !ownerAuthorized ? 'preauthorized-adaptive' : 'owner', reason: plan.reason, admission: false, status: 'authorized-intent' }, ownerAuthorized ? 'owner' : 'agent');
+  await overrideLocked(dir, policy, { expectedPolicy: plan.precondition, activeOnly: true });
+  return { status: 'adjusted', policyFingerprint: digest(policy), event: audit.hash, admission: false,
+    next: 'Fresh admission remains mandatory; no source, freshness, accounting, security or qualification refusal is waived.' };
+});
 
 // One admission decision at a native boundary; every decision is recorded, including refusals.
 async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy, capture } = {}) {
@@ -771,11 +794,13 @@ export async function status(dir, { now = Date.now() } = {}) {
   const gateRows = await lines(files(dir).gates);
   const candidates = await lines(files(dir).candidates);
   const closure = await readFile(files(dir).closure, 'utf8').then(JSON.parse, () => null);
-  const remainingMs = Date.parse(mission.policy.deadline) - now;
-  return { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), task: mission.task, startedAt: mission.startedAt, deadline: mission.policy.deadline,
+  const governance = governanceAt(mission.policy, now);
+  const remainingMs = governance.deadline === null ? null : Date.parse(governance.deadline) - now;
+  return { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), task: mission.task, startedAt: mission.startedAt, deadline: governance.deadline,
+    ...(governance.schemaVersion === 2 ? { governance, elapsedMs: Math.max(0, now - Date.parse(mission.startedAt)), timeTargets: Object.fromEntries(Object.entries(governance.timeTargetsMs).map(([phase, targetMs]) => [phase, { targetMs, elapsedMs: phase === 'mission' ? Math.max(0, now - Date.parse(mission.startedAt)) : null, basis: phase === 'mission' ? 'mission wall clock' : 'phase elapsed measurement unavailable' }])) } : {}),
     remainingMs, admissions: decisions.length,
     lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites,
-    closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs }) };
+    closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs: remainingMs ?? Infinity }) };
 }
 
 // Synchronous name-only view kept for callers: validation only for an exact gate profile name whose

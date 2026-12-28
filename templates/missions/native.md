@@ -43,3 +43,7 @@ instead of duplicating them or starting a second orchestration/telemetry mechani
 ## Autonomous execution within native controls
 
 Prefer authorized execution within existing permissions. When a known sandbox restriction blocks an authorized operation, proactively use the supported native approval mechanism when available; request only the necessary approval rather than asking the owner to run the command. Use owner terminal execution only when no supported authorized execution mechanism is available. Apply this across the full mission lifecycle. Never bypass security restrictions, automatically expand permissions, treat technical approval as business authorization, or repeat a known failing execution path. Distinguish native approval requests from manual terminal interventions.
+
+## Budget and time decisions
+
+Use the [existing governance plan/apply path](../../docs/budget-owner-control.md) for owner-authorized budget, reserve and deadline changes. Report estimates separately from explicit hard limits and account availability. Never infer authorization from a technical approval or apply candidate governance to its own mission. Reuse an exact approved plan; obtain fresh admission afterward. Keep historical refusals and protected reserves.

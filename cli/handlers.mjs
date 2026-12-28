@@ -17,6 +17,7 @@ import { doctor, permissionChecks, permissionsDiff, permissionsExplain, permissi
 // INT-09C.6B: daily-adoption adapters (project, harness, config, rules, integration, quota, budget).
 import { createDailyHandlers } from '../services/adoption/index.mjs';
 // INT-09C.6C: agent, workflow and mission adapters.
+import { createGovernanceHandlers } from '../services/governance/index.mjs';
 import { createOrchestrationHandlers } from '../services/orchestration/index.mjs';
 
 const VERSION_FILE = fileURLToPath(new URL('../VERSION', import.meta.url));
@@ -69,6 +70,7 @@ export function createHandlers(deps = {}) {
     ...BUILTIN,
     ...createDailyHandlers({ home, env: { CLAUDE_CONFIG_DIR: source.CLAUDE_CONFIG_DIR } }),
     ...createOrchestrationHandlers(),
+    ...createGovernanceHandlers(),
     status: {
       run: async (_request, context) => {
         const total = context.registry.commands.filter(c => c.stability !== 'hidden').length;

@@ -881,3 +881,7 @@ execution, consent, recovery or orchestration mechanism is duplicated.
      legacy `rollback --global-harness H --global-root ROOT`, after a `--dry-run`. C state
      files left in it (for example `transactions/`) keep the canonical global commands
      refused (`project-sidecar`).
+
+## G.4.5 exact-plan owner control
+
+The experimental `governance policy|plan|apply|config` routes share the existing budget gate, native mission lock and configuration transaction. `governance apply` requires either explicit owner attestation of the exact bound plan or prior bounded adaptive authority; `--yes` and technical execution approval do not supply it. This reviewed service-level owner path does not change the generic authorization gate or other commands. See [policy, time and maintenance semantics](budget-owner-control.md).

@@ -10,6 +10,7 @@
 // never mission attribution; provider-reported, estimated and not-computed metrics are labelled; no
 // second event store or deduplication (the measurement interface owns identities and duplicates).
 import { createRequire } from 'node:module';
+import { digest } from '../../orchestration/native/renewal.mjs';
 import { missionEvidence } from '../../orchestration/native/mission.mjs';
 import { sanitize } from './workflow.mjs';
 import { strictHeadroom, phaseWindowCapacity } from '../budget-gate.mjs';
@@ -42,6 +43,7 @@ function recordedBudget(decisions, policy) {
     recordedAt: decision.at ?? null, source: decision.source ?? null,
     observationCapturedAt: unavailable('measurement capture time is not retained in the decision record'),
     deadline: decision.deadline ?? null,
+    ...(decision.governance ? { governance: decision.governance, warnings: decision.warnings ?? [] } : {}),
     windows: Object.fromEntries([...names].map(name => {
       const w = decision.windows?.[name];
       return [name, w ? {
@@ -50,7 +52,8 @@ function recordedBudget(decisions, policy) {
         consumed: w.consumed ?? null, threshold: w.threshold ?? null,
         stopAtUsed: w.stopAtUsed ?? null, ceiling: w.ceiling ?? null,
         reserve: Object.fromEntries(['correction', 'validation', 'closure'].map(p => [p, w.reserve?.[p] ?? null])),
-        headroom: strictHeadroom(w.threshold, w.consumed),
+        headroom: strictHeadroom(w.hardThreshold === undefined ? w.threshold : w.hardThreshold, w.consumed),
+        ...(w.thresholdMode ? { thresholdMode: w.thresholdMode, hardThreshold: w.hardThreshold, estimateMargin: Number.isSafeInteger(w.consumed) ? w.threshold - w.consumed : null } : {}),
         correctionAfterValidation: decision.phase === 'validation' ? (() => {
           const correction = phaseWindowCapacity({ ceiling: w.ceiling, reserve: w.reserve }, 'correction');
           return correction ? { status: 'illustration', threshold: correction.threshold,
@@ -102,6 +105,9 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
     }
   }
 
+  const { overrides: policyOverrides = [], ...policyBase } = mission.policy;
+  const policyHistory = new Set([digest(policyBase), ...policyOverrides.map((_, i) => digest({ ...policyBase, overrides: policyOverrides.slice(0, i + 1) }))]);
+  const appliedAdjustments = new Set(events.filter(e => e.kind === 'governance' && policyHistory.has(e.data.after)).map(e => e.data.after));
   const correctionsUsed = decisions.filter(r => r.decision.phase === 'correction' && r.decision.admit).length;
   const data = {
     task: mission.task,
@@ -131,6 +137,8 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
       coverage: 'explicit recorded events only; actor and preparation are declared, not independently authenticated',
       nativeApprovalRequests: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'intervention' && e.data.kind === 'native-approval-request').length } : unavailable('no lifecycle instrumentation supplied'),
       manualTerminalInterventions: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'intervention' && e.data.kind === 'manual-terminal-intervention').length } : unavailable('no lifecycle instrumentation supplied'),
+      governanceAuthorizations: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'governance').length, scope: 'authorization intents only; not completed changes or admission' } : unavailable('no lifecycle instrumentation supplied'),
+      ownerAdjustments: events.length ? { status: 'recorded-partial', count: appliedAdjustments.size, scope: 'distinct authorized policy fingerprints present in retained policy history' } : unavailable('no lifecycle instrumentation supplied'),
       recoveries: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'recovery').length } : unavailable('no lifecycle instrumentation supplied'),
       preparation: events.some(e => e.data.preparationMs !== undefined)
         ? { status: 'declared-partial', valueMs: events.reduce((n, e) => n + (e.data.preparationMs ?? 0), 0) }
@@ -161,7 +169,7 @@ export function renderTelemetryReport(report) {
   const budgetLines = b?.status === 'recorded' ? [
     `budget decision (historical, account-level, not mission-attributed; grants no admission): ${fmt(b.phase)} ${b.admitted === true ? 'admitted' : b.admitted === false ? 'refused' : 'unknown'}; recorded ${fmt(b.recordedAt)}; source ${fmt(b.source)}; measurement capture time unknown`,
     ...Object.entries(b.windows).map(([name, w]) => w.status === 'recorded'
-      ? `  ${name}: consumed ${fmt(w.consumed)} / phase threshold ${fmt(w.threshold)} pp; ceiling ${fmt(w.ceiling)} pp; reserves correction/validation/closure ${fmt(w.reserve.correction)}/${fmt(w.reserve.validation)}/${fmt(w.reserve.closure)} pp; basis ${fmt(w.basis)}; distance to refusal ${fmt(w.headroom?.distanceToRefusal)} pp; additional whole points before refusal ${fmt(w.headroom?.additionalWholePointsBeforeRefusal)}`
+      ? `  ${name}: consumed ${fmt(w.consumed)} / phase ${w.thresholdMode === 'estimate' ? 'estimate' : 'threshold'} ${fmt(w.threshold)} pp${w.thresholdMode ? `; hard threshold ${fmt(w.hardThreshold)} pp` : ''}; ceiling ${fmt(w.ceiling)} pp; reserves correction/validation/closure ${fmt(w.reserve.correction)}/${fmt(w.reserve.validation)}/${fmt(w.reserve.closure)} pp; basis ${fmt(w.basis)}; distance to refusal ${fmt(w.headroom?.distanceToRefusal)} pp; additional whole points before refusal ${fmt(w.headroom?.additionalWholePointsBeforeRefusal)}`
       : `  ${name}: unavailable (${w.reason})`),
   ] : [`budget decision: unavailable (${b?.reason ?? 'not recorded in this report'})`];
   return [
@@ -173,7 +181,7 @@ export function renderTelemetryReport(report) {
     `freezes ${d.overhead.freezes}, verdicts ${d.overhead.gateVerdicts.length}, corrections ${d.overhead.correctionsUsed}/${fmt(d.overhead.correctionAllowance)}`,
     `quota (account-level, not mission-attributed): ${q}`,
     `tokens: ${d.tokens.status}${d.tokens.reason ? ` (${d.tokens.reason})` : ''}`,
-    `friction (partial instrumentation): native approval requests ${fmt(d.lifecycle?.nativeApprovalRequests?.count)}; manual terminal interventions ${fmt(d.lifecycle?.manualTerminalInterventions?.count)}; preparation ${d.lifecycle?.preparation?.valueMs == null ? 'unknown' : `${d.lifecycle.preparation.valueMs}ms (declared)`}`,
+    `friction (partial instrumentation): native approval requests ${fmt(d.lifecycle?.nativeApprovalRequests?.count)}; manual terminal interventions ${fmt(d.lifecycle?.manualTerminalInterventions?.count)}; preparation ${d.lifecycle?.preparation?.valueMs == null ? 'unknown' : `${d.lifecycle.preparation.valueMs}ms (declared)`}; owner adjustments ${fmt(d.lifecycle?.ownerAdjustments?.count)}`,
     `acquisition strategies: ${Object.entries(d.acquisition.decisions).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}; changes ${d.acquisition.changes.length}`,
     '',
   ].join('\n');

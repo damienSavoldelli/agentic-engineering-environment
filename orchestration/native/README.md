@@ -598,3 +598,7 @@ Coordinate acquisition with Z-01, freshness with Z-02, recovery with Z-03 and ga
 with Z-04/05. Native helper/API additions do not register new canonical CLI routes. Packaging
 changes are limited to the shipped test inventory and existing distributed instruction resources;
 coordinate those resources with E before integration. No other worktree is synchronized.
+
+## Versioned owner control
+
+See [budget, time and owner control](../../docs/budget-owner-control.md) for new advisory defaults, explicit hard limits, independent time constraints, persistent policy files and auditable maintenance. Legacy policies remain strict; owner adjustment never grants admission or waives evidence requirements.
