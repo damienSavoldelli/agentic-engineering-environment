@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { begin, admit, renew, close, status } from '../orchestration/native/mission.mjs';
 import { admitDispatch, quotaMovement } from '../core/budget-gate.mjs';
-import { resolveRenewals } from '../orchestration/native/renewal.mjs';
+import { accountingObservation, retainedAccounting, resolveRenewals } from '../orchestration/native/renewal.mjs';
 
 const T = Date.parse('2026-12-01T00:00:00Z');
 const at = n => new Date(T + n * 60000).toISOString();
@@ -286,4 +286,61 @@ test('expired idle Codex projections never become renewal resets: preserve consu
     assert.equal(admitted.windows[name].consumed, 10);
     assert.equal(admitted.windows[name].baselineWindow, 'idle-slid');
   });
+});
+
+test('R1 accounting transition matrix: raw readings never lower retained usage or advance an established identity', () => {
+  const baseline = snap(0, 300, 10080, 0, 0);
+  const mission = { baseline, policy: p };
+  const sequences = [
+    [[10, 100, false], [10, 100, false], [5, 100, true], [12, 100, false]],
+    [[10, 100, false], [5, 110, true], [15, 110, true], [10, 100, false], [11, 100, false]],
+    [[10, 100, false], [5, 110, true], [6, 120, true], [9, 100, true], [10, 100, false]],
+    [[0, 50, false], [0, 100, false], [10, 100, false], [5, 110, true]],
+  ];
+  for (const name of ['fiveHour', 'weekly']) for (const sequence of sequences) {
+    let state = retainedAccounting(mission, [], []), high = 0;
+    const anchor = state[name].anchor;
+    const initialReset = name === 'fiveHour' ? 300 : 10080;
+    const other = name === 'fiveHour' ? 'weekly' : 'fiveHour';
+    for (const [used, shift, blocked] of sequence) {
+      const current = structuredClone(state[name].anchor);
+      current.windows[name] = { used, resetsAt: at(initialReset + shift) };
+      const result = accountingObservation(state, current);
+      assert.equal(result.conflicts.length > 0, blocked, JSON.stringify({ name, used, shift }));
+      if (!blocked) high = Math.max(high, used);
+      assert.equal(result.state[name].high, high);
+      assert.equal(result.state[name].anchor, anchor);
+      assert.equal(result.state[other].high, 0);
+      state = result.state;
+    }
+  }
+});
+
+test('R1 retained observation replay rejects shifted drops and permits only legitimate explicit renewal to advance the anchor', async t => {
+  const policy = { ...p, deadline: at(30000) };
+  const dir = await fixture(t, snap(0, 300, 180, 0, 80), policy);
+  await renew(dir, { snapshot: snap(301, 400, 10260, 10, 2), now: T + 301 * 60000 });
+  const original = await readFile(path.join(dir, 'mission.json'), 'utf8');
+  for (const [minute, used, reset] of [[302, 5, 410], [303, 6, 420], [304, 9, 400]]) {
+    const r = await admit(dir, 'execution', { snapshot: snap(minute, reset, 10260, used, 3), now: T + minute * 60000 });
+    assert.equal(r.admit, false);
+    assert.match(r.reasons.join('; '), /accounting observation/);
+  }
+  await assert.rejects(renew(dir, { snapshot: snap(350, 650, 10260, 2, 4), now: T + 350 * 60000 }), /ambiguous|premature/);
+  const r = await renew(dir, { snapshot: snap(401, 700, 10260, 2, 4), now: T + 401 * 60000 });
+  assert.deepEqual(r.renewed, ['fiveHour']);
+  const admitted = await admit(dir, 'execution', { snapshot: snap(402, 700, 10260, 3, 5), now: T + 402 * 60000 });
+  assert.equal(admitted.admit, true);
+  assert.equal(admitted.windows.fiveHour.consumed, 1);
+  assert.equal(admitted.windows.weekly.consumed, 3);
+  assert.equal(await readFile(path.join(dir, 'mission.json'), 'utf8'), original);
+});
+
+test('R1 later admission observations also establish a monotonic high-water mark without renewal events', async t => {
+  const dir = await fixture(t, snap(0, 300, 10080, 0, 0));
+  for (const [minute, used, reset, expected] of [[1, 10, 400, true], [2, 12, 400, true], [3, 11, 400, false], [4, 5, 410, false], [5, 12, 400, true]]) {
+    const r = await admit(dir, 'execution', { snapshot: snap(minute, reset, 10080, used, 0), now: T + minute * 60000 });
+    assert.equal(r.admit, expected);
+  }
+  await assert.rejects(renew(dir, { snapshot: snap(401, 700, 10080, 2, 0), now: T + 401 * 60000 }), /permanently forbidden/);
 });

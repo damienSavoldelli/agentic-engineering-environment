@@ -104,7 +104,7 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
     snapshot = acquired.snapshot;
   }
   const now = options.now ?? Date.now();
-  const plan = planRenewal(mission, decisions, prior.windowBaselines, snapshot, now, prior.events.map(e => e.snapshot));
+  const plan = planRenewal(mission, decisions, prior.windowBaselines, snapshot, now, prior.events.map(e => e.snapshot), prior.events);
   if (!plan.renewed.length) return { status: 'unchanged', renewed: [], admission: false };
   const event = renewalEvent(mission, decisions, prior.events, snapshot, plan.renewed, now);
   await append(f.renewals, event);
@@ -219,7 +219,7 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   if (current === undefined) ({ snapshot: current, error: acquisitionError } = await acquire(mission.snapshotCommand));
   const renewal = await readRenewals(dir, mission, prior);
   const decision = admitDispatch({ policy: mission.policy, phase, baseline: mission.baseline, current, now: now ?? Date.now(), correctionsUsed, windowBaselines: renewal.windowBaselines });
-  const conflicts = renewalConflicts(renewal.events, current);
+  const conflicts = renewalConflicts(renewal.events, current, mission, prior);
   if (conflicts.length) { decision.admit = false; decision.reasons.push(...conflicts); }
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
@@ -404,8 +404,12 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
     if (current === undefined) current = (await acquire(mission.snapshotCommand)).snapshot;
     try {
       const renewal = await readRenewals(dir, mission, decisions);
-      const conflicts = renewalConflicts(renewal.events, current);
-      quota = conflicts.length ? { status: 'invalid', reasons: conflicts } : quotaMovement(mission.baseline, current, renewal);
+      const conflicts = renewalConflicts(renewal.events, current, mission, decisions);
+      quota = quotaMovement(mission.baseline, current, renewal);
+      // A reported reset is unknown cross-window consumption, not a lower
+      // effective total or an anchor advance. Preserve that legacy evidence.
+      const unresolved = conflicts.filter(reason => quota.windows?.[reason.split(':')[0]]?.status !== 'reset');
+      if (unresolved.length) quota = { status: 'invalid', reasons: unresolved };
     } catch { quota = { status: 'invalid' }; }
   }
   const measured = measurement ? { schema: measurement.interface ?? null, status: measurement.status ?? null, gaps: measurement.gaps ?? [],

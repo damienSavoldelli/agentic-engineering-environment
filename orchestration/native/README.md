@@ -263,6 +263,20 @@ Later admissions carry `{sequence, hash}` renewal references; missing referenced
 events refuse. Admission and closure reject regressions against retained renewal
 observations, including higher readings for an unchanged window.
 
+Accounting continuity (D4.2-R1) is derived separately from raw readings. For each
+window it retains its immutable accounting anchor, a high-water used value, and
+the reset identity established by positive evidence. Replay orders renewal events
+by their bound decision-prefix count and folds existing admission window evidence,
+including trustworthy budget refusals. Lower or ambiguous readings do not replace
+this effective state. Positive established identities cannot shift merely because
+a provider projection changes; such observations refuse even if usage increases.
+Only a validated renewal can advance the selected anchor after the latest
+established reset elapsed. Zero-only projections retain the existing bounded idle
+rule. Invalid/unauthorized/stale admission evidence establishes no new accounting
+state; contradictory historical successful admissions fail closed. No record is
+migrated, repaired or rewritten. Closure may still report cross-window usage as
+`reset` (unknown), which neither establishes a new anchor nor reports zero usage.
+
 The budget gate accepts optional `windowBaselines` containing complete original
 observations keyed by configured window. Omitting it retains legacy behavior.
 Renewed window output adds `baselineSource` and `baselineCapturedAt`. Closure and
