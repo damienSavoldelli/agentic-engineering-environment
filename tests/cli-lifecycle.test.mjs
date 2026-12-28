@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,8 @@ import { loadRegistry } from '../cli/registry.mjs';
 import { runCli } from '../cli/run.mjs';
 import { createTempRoot } from './temp-root.mjs';
 import { lifecycleChild, runLifecycle } from '../core/services/lifecycle.mjs';
-import { activeCaptureScripts, registeredScript } from '../core/services/statusline-command.mjs';
+import { activeCaptureScripts, captureDependency, registeredNode, registeredScript } from '../core/services/statusline-command.mjs';
+import { inspectInstallation, parseConfigText, validateConfig } from '../core/services/installation.mjs';
 import { lifecycle as lockedLifecycle } from '../core/services/integration.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -247,4 +248,50 @@ test('INT-09E.5: status line command parsing and the shared harness-kit removal 
   writeFileSync(join(root, 'settings.json'), '{}');
   assert.equal(runLifecycle(['uninstall', '--global-harness', 'claude-code', '--global-root', root]).code, 0);
   assert.equal(existsSync(capture), false);
+});
+
+test('INT-09E.6.1 E-08/E-09: conservative guard on uncertain settings, global Claude Code roots only', () => {
+  assert.equal(registeredNode("/opt/homebrew/bin/node '/k/scripts/quota-snapshot.mjs' claude-capture --store s"), '/opt/homebrew/bin/node');
+  const root = join(BASE, 'e61 claude root');
+  mkdirSync(root);
+  assert.equal(runLifecycle(['install', '--global-harness', 'claude-code', '--global-root', root]).code, 0);
+  const capture = join(root, '.aee', 'kit', 'scripts', 'quota-snapshot.mjs');
+  // E-08: a symbolic-link settings.json is never followed; the dependency is uncertain, so removal is refused.
+  const elsewhere = join(BASE, 'e61 linked settings.json');
+  writeFileSync(elsewhere, JSON.stringify({ statusLine: { type: 'command', command: `${process.execPath} '${capture}' claude-capture --store x` } }));
+  symlinkSync(elsewhere, join(root, 'settings.json'));
+  assert.match(captureDependency(root).uncertain, /settings\.json is a symbolic link/);
+  const refused = runLifecycle(['uninstall', '--global-harness', 'claude-code', '--global-root', root, '--dry-run']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /statusline-unknown/);
+  rmSync(join(root, 'settings.json'));
+  mkdirSync(join(root, 'settings.json'));  // not a regular file: uncertain as well
+  assert.match(runLifecycle(['uninstall', '--global-harness', 'claude-code', '--global-root', root, '--dry-run']).stderr, /statusline-unknown/);
+  rmSync(join(root, 'settings.json'), { recursive: true });
+  writeFileSync(join(root, 'settings.json'), '{not json');  // a regular non-JSON file carries no status line
+  assert.equal(captureDependency(root).uncertain, null);
+  writeFileSync(join(root, 'settings.json'), JSON.stringify({ theme: 'dark' }));
+  assert.equal(captureDependency(root).uncertain, null);
+  assert.equal(runLifecycle(['uninstall', '--global-harness', 'claude-code', '--global-root', root]).code, 0);
+  // E-09: a project lifecycle is never blocked by a settings.json that names its kit (only global kits are registered).
+  const project = join(BASE, 'e61 project');
+  mkdirSync(project);
+  assert.equal(runLifecycle(['install', '--project', project]).code, 0);
+  writeFileSync(join(project, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: `${process.execPath} '${join(project, '.aee', 'kit', 'scripts', 'quota-snapshot.mjs')}' claude-capture --store x` } }));
+  assert.equal(runLifecycle(['uninstall', '--project', project]).code, 0);
+});
+
+test('INT-09E.6.1 E-15: configuration schemaVersion contract shared by read and write sides', () => {
+  assert.deepEqual(validateConfig(parseConfigText('{"schemaVersion":1.0,"mode":"direct","harness":"both","methodology":"none","telemetry":false,"rtk":false,"contextMode":false}')).map(e => e.code), ['config-schema']);
+  assert.deepEqual(validateConfig(parseConfigText('{"schemaVersion":1,"mode":"direct","harness":"both","methodology":"none","telemetry":false,"rtk":false,"contextMode":false}')), []);
+  const project = join(BASE, 'e61 schema project');
+  mkdirSync(project);
+  assert.equal(runLifecycle(['install', '--project', project]).code, 0);
+  const config = join(project, '.aee', 'config.json');
+  const original = readFileSync(config, 'utf8');
+  writeFileSync(config, original.replace('"schemaVersion": 1', '"schemaVersion": 1.0'));
+  const read = inspectInstallation(join(project, '.aee'));
+  assert.equal(read.status, 'invalid');
+  assert.ok(read.errors.some(e => e.code === 'config-schema'), JSON.stringify(read.errors)); // read side refuses 1.0 too
+  assert.equal(runLifecycle(['validate', '--project', project]).code, 1); // write side refuses as before
 });

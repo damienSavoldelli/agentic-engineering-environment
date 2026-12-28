@@ -33,6 +33,20 @@ export const sha256 = data => createHash('sha256').update(data).digest('hex');
  * @param {unknown} value
  * @returns {Diagnostic[]} empty when valid
  */
+/**
+ * Configuration JSON with the rc.1 integer contract for `schemaVersion` (INT-09E.3.2, shared read/write since
+ * INT-09E.6.1, E-15): Python refused `1.0`/`1e0` (`type(x) is not int`). The standard JSON.parse source-text
+ * reviver exposes the number lexeme; a fraction or exponent keeps the lexeme string, so validation refuses it.
+ * Manifests are not parsed here: rc.1 accepted `1.0` and `true` there (`!= 1`), which is preserved.
+ * @param {string} text
+ */
+export function parseConfigText(text) {
+  return JSON.parse(text, (key, value, context) => {
+    const source = context?.source;
+    return key === 'schemaVersion' && typeof value === 'number' && typeof source === 'string' && /[.eE]/.test(source) ? source : value;
+  });
+}
+
 export function validateConfig(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [{ code: 'config-shape', message: 'Configuration must be an object' }];
   const record = /** @type {Record<string, unknown>} */ (value);
@@ -153,7 +167,7 @@ export function inspectInstallation(home) {
       if (!lstat(safePath(home, 'config.json'))?.isFile()) return result;
     }
     let value;
-    try { value = JSON.parse(readFileSync(safePath(home, 'config.json'), 'utf8')); } catch { return invalid('config-json', 'Configuration is not valid JSON'); }
+    try { value = parseConfigText(readFileSync(safePath(home, 'config.json'), 'utf8')); } catch { return invalid('config-json', 'Configuration is not valid JSON'); }
     const errors = validateConfig(value);
     if (errors.length) { result.status = 'invalid'; result.errors.push(...errors); return result; }
     result.config = value;

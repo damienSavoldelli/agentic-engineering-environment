@@ -120,7 +120,11 @@ function legacyQuota(context, args, inherit = false) {
     const run = runStatusline(args, { cwd: context.cwd, stdinFd: -1 });
     if (run.code !== 0) {
       const line = run.stderr.trim().split('\n').pop()?.replace(/^ERROR: /, '') || 'status line service failed';
-      return resolve({ error: fail(/consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed', line) });
+      // INT-09E.6.1 (E-14): a concurrent or owner change of the native settings is a conflict (exit 4, cli-contract
+      // §4.3 "conflict or integrity failure"); consent, custom entries and symbolic links stay refusals (exit 3).
+      const code = /changed during configuration|changed since AEE enabled it/i.test(line) ? 'conflict'
+        : /consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed';
+      return resolve({ error: fail(code, line) });
     }
     try { resolve({ output: JSON.parse(run.stdout) }); } catch { resolve({ error: fail('failed', 'unexpected status line service output') }); }
   });

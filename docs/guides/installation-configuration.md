@@ -71,8 +71,11 @@ signals and exit codes unchanged. It works from any directory, including paths w
   those harness resources is refused (nothing changed). Removing or rolling back the harness resources
   while the status line uses them is refused on every path (canonical `aee harness remove|rollback`, the
   rc.1 lifecycle entry `node scripts/lifecycle.mjs … --global-harness`, and the legacy facade that runs it):
-  run `aee quota statusline disable --harness claude-code --root "$CLAUDE_DIR" --yes` first. `aee quota statusline status` reports a registered script that no
-  longer exists (for example from a historical activation) and the consented re-enable step.
+  run `aee quota statusline disable --harness claude-code --root "$CLAUDE_DIR" --yes` first. `aee quota statusline status` reports a registered script or Node
+  executable that no longer exists (for example after a Node upgrade through a version manager, or a
+  historical activation) and the consented re-enable step (`enable --yes`, with `--node ABS` to choose Node).
+  When the root's `settings.json` is a symbolic link, AEE cannot inspect it safely and refuses to remove the
+  harness resources (`statusline-unknown`) until it is a regular file.
 - `SHA256SUMS` detects accidental corruption only; it does not authenticate the archive.
 
 Without the launcher, every `aee …` command below is also `node <kit>/cli/aee.mjs …`.

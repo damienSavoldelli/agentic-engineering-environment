@@ -8,8 +8,8 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
   statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_CONFIG, safePath, validateConfig } from './installation.mjs';
-import { activeCaptureScripts, realOrResolved } from './statusline-command.mjs';
+import { DEFAULT_CONFIG, parseConfigText, safePath, validateConfig } from './installation.mjs';
+import { captureDependency, realOrResolved } from './statusline-command.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const DEFAULT = DEFAULT_CONFIG; // single source of the default selection (installation.mjs)
@@ -57,12 +57,7 @@ const readJson = path => {
  */
 const readConfigJson = path => {
   const text = readFileSync(path, 'utf8');
-  try {
-    return JSON.parse(text, (key, value, context) => {
-      const source = context?.source;
-      return key === 'schemaVersion' && typeof value === 'number' && typeof source === 'string' && /[.eE]/.test(source) ? source : value;
-    });
-  } catch (error) { throw new Refusal(`Invalid JSON: ${path}`); }
+  try { return parseConfigText(text); } catch (error) { throw new Refusal(`Invalid JSON: ${path}`); }
 };
 
 /** Configuration validation: the shared rc.1 rules of installation.mjs, first error refuses. */
@@ -305,12 +300,18 @@ export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd =
       if (!files.has('.gitignore')) files.set('.gitignore', Buffer.from('*\n'));
       outVersion = prior.version;
     }
-    // INT-09E.5: whatever the entry point (canonical service, rc.1 lifecycle entry or legacy facade), never
-    // remove the capture script an active Claude status line of this root runs; disable it first.
+    // INT-09E.5/6.1: whatever the entry point (canonical service, rc.1 lifecycle entry or legacy facade), never
+    // remove the capture script an active Claude status line of this global Claude Code root runs (only such a
+    // root's kit is ever registered); when that cannot be determined safely, refuse conservatively.
     const capture = join(home, 'kit', 'scripts', 'quota-snapshot.mjs');
-    if (old?.files?.['kit/scripts/quota-snapshot.mjs'] && !files.has('kit/scripts/quota-snapshot.mjs')
-        && activeCaptureScripts(dirname(home)).includes(realOrResolved(capture))) {
-      refuse(`statusline-active: the Claude status line runs ${capture}; disable it first (aee quota statusline disable --harness claude-code --root ${dirname(home)} --yes); nothing changed`);
+    if (args.globalHarness === 'claude-code' && old?.files?.['kit/scripts/quota-snapshot.mjs'] && !files.has('kit/scripts/quota-snapshot.mjs')) {
+      const dependency = captureDependency(dirname(home));
+      if (dependency.scripts.includes(realOrResolved(capture))) {
+        refuse(`statusline-active: the Claude status line runs ${capture}; disable it first (aee quota statusline disable --harness claude-code --root ${dirname(home)} --yes); nothing changed`);
+      }
+      if (dependency.uncertain) {
+        refuse(`statusline-unknown: cannot determine whether the Claude status line uses ${capture} (${dependency.uncertain}); make settings.json a regular file without an AEE statusLine, or disable the status line, then retry; nothing changed`);
+      }
     }
     preflight(home, old, files);
     const desired = manifest(files, outVersion);

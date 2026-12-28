@@ -10,19 +10,24 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:pa
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { pyDumps } from './lifecycle.mjs';
-import { registeredScript } from './statusline-command.mjs';
+import { registeredNode, registeredScript } from './statusline-command.mjs';
 
 export { registeredScript };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const FALLBACK_SCRIPT = join(ROOT, 'scripts/quota-snapshot.mjs');
 /**
- * INT-09E.5: a kit without `.git` at its root is a versioned program installation (extracted archive). Its
- * directory disappears when that program version is removed, so it is never registered as the status line
- * capture: the version-independent harness kit (`<claude-dir>/.aee/kit`, harness resources lifecycle) is.
- * A development checkout keeps the historical fallback (documented restriction).
+ * INT-09E.5/6.1 (E-11): a program installation is a kit built with the `user` distribution profile, identified from
+ * its own embedded inventory, which never lists the maintainer archive builder (`distribution/profiles.json`). Its
+ * directory disappears when that program version is removed, so it is never registered as the status line capture:
+ * the version-independent harness kit (`<claude-dir>/.aee/kit`) is. A development checkout or a full source
+ * distribution lists the builder and keeps the historical checkout fallback. An unreadable inventory counts as a
+ * program installation (the conservative choice: it only requires the harness kit).
  */
-export const PROGRAM_INSTALLATION = !existsSync(join(ROOT, '.git'));
+export const PROGRAM_INSTALLATION = (() => {
+  try { return !JSON.parse(readFileSync(join(ROOT, 'distribution/files.json'), 'utf8')).includes('scripts/build-archive.py'); }
+  catch { return true; }
+})();
 const SCHEMA = 1;
 const CAPTURE_MODE = 'claude-capture';
 // Capability markers of the INT-08A capture; an older kit lacks them and is not selected.
@@ -242,10 +247,16 @@ export function inspect(p, node, script, maxAgeSeconds = 300, projectDir = null,
   const scriptAvailable = isFile(selected);
   const capture = storeStatus(p, maxAgeSeconds);
   const currentScript = kind === 'aee' ? registeredScript(current?.command) : null;
+  // INT-09E.6.1 (E-10): the registered Node is an absolute PATH entry (kept: a manager-stable link such as
+  // /opt/homebrew/bin/node survives upgrades, a realpath would not); a removed or moved Node is reported.
+  const currentNode = kind === 'aee' ? registeredNode(current?.command) : null;
+  let currentNodeAvailable = null;
+  if (currentNode !== null) { try { accessSync(currentNode, constants.X_OK); currentNodeAvailable = isFile(currentNode); } catch { currentNodeAvailable = false; } }
   const currentScriptAvailable = currentScript === null ? null : isFile(currentScript);
   const scriptStable = scriptKind === 'installed-kit' || !PROGRAM_INSTALLATION;
   let next;
-  if (currentScriptAvailable === false) next = 'Owner: the registered capture script no longer exists (removed program version or harness kit); install the Claude Code harness resources if needed, preview, then enable --yes to re-register';
+  if (currentNodeAvailable === false) next = `Owner: the Node executable registered for the status line no longer exists (${currentNode}; Node removed, moved or switched by a version manager); preview, then enable --yes with the Node to use (--node ABS, default: node on PATH) to re-register`;
+  else if (currentScriptAvailable === false) next = 'Owner: the registered capture script no longer exists (removed program version or harness kit); install the Claude Code harness resources if needed, preview, then enable --yes to re-register';
   else if (overrides.length) next = 'Owner: inspect overriddenBy settings before changing the user statusLine; use a manual observation meanwhile';
   else if (!nodeAvailable) next = 'Owner: select an existing executable with --node, preview, then enable --yes to register its path';
   else if (!scriptAvailable) next = 'Owner: restore a reviewed kit, preview, then enable --yes; use a manual observation meanwhile';
@@ -257,7 +268,7 @@ export function inspect(p, node, script, maxAgeSeconds = 300, projectDir = null,
   return { settings: p.settings, statusLine: kind, current: current ?? null, desired, enabled: kind === 'aee',
     upToDate: kind === 'aee' && deepEqual(current, desired), declined: Boolean(state.declinedAt),
     staleOwnership: installed !== undefined && installed !== null && kind !== 'aee', hooksDisabled: settings.disableAllHooks === true,
-    script: selected, scriptSource: scriptKind, scriptStable, currentScript, currentScriptAvailable, overriddenBy: overrides, nodeAvailable, scriptAvailable, next, store: p.store, capture };
+    script: selected, scriptSource: scriptKind, scriptStable, currentScript, currentScriptAvailable, currentNode, currentNodeAvailable, overriddenBy: overrides, nodeAvailable, scriptAvailable, next, store: p.store, capture };
 }
 
 /** Deterministic enable plan; throws Conflict for anything not explicitly resolved. */

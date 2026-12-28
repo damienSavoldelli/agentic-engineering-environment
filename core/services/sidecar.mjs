@@ -68,6 +68,7 @@ async function dryRun(args, exec) {
     const line = String(failure.stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || (failure.killed ? 'Lifecycle timed out' : 'Lifecycle refused');
     // INT-09E.5: the shared lifecycle guard keeps its own code (a refusal, not a conflict).
     if (line.startsWith('statusline-active:')) return { error: diag('statusline-active', line) };
+    if (line.startsWith('statusline-unknown:')) return { error: diag('statusline-unknown', line) };
     return { error: diag(/drift|changed|conflict|unmanaged|mismatch|symlink/i.test(line) ? 'lifecycle-conflict' : 'lifecycle-refused', line) };
   }
 }

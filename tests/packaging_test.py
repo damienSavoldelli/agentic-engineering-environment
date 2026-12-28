@@ -387,7 +387,8 @@ class ReleaseArchive(unittest.TestCase):
         source_docs = {'CHANGELOG.md', 'docs/cli-contract.md',
                        'docs/release-checklist.md', 'orchestration/native/README.md',
                        'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json'}
-        runtime = {'orchestration/native/mission.mjs', 'services/evidence/index.mjs'}
+        # statusline.mjs names scripts/build-archive.py only as an inventory key for program identity (E-11).
+        runtime = {'orchestration/native/mission.mjs', 'services/evidence/index.mjs', 'core/services/statusline.mjs'}
         # Markdown links citing tests as executable evidence; governed by the source-only link policy.
         evidence_links = {'cli/README.md', 'docs/guides/operations.md', 'orchestration/effect/README.md'}
         self.assertEqual(citing - marked, source_docs | runtime | evidence_links)
@@ -703,6 +704,57 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual((result['statusLine'], result['currentScript'], result['currentScriptAvailable']), ('aee', stale, False))
         self.assertIn('no longer exists', result['next'])
         self.assertEqual(json.loads((claude / 'settings.json').read_text())['statusLine'], entry)  # diagnosis never writes
+
+    @unittest.skipUnless(NODE, 'node required')
+    def test_e61_program_identity_node_path_and_conflicts(self):
+        # INT-09E.6.1: E-11 explicit program identity from the embedded inventory; E-10 missing Node diagnosis;
+        # E-14 owner/concurrent changes reported as conflicts (exit 4).
+        dest, home = self.base / 'e61 kit', self.base / 'e61 home'
+        for d in (dest, home):
+            d.mkdir()
+        extract(self.user_archive, dest)
+        user_kit = dest / f'aee-{self.version}'
+        source_dest = self.base / 'e61 source'
+        source_dest.mkdir()
+        extract(self.archive, source_dest)
+        identity = lambda kit: subprocess.run([NODE, '--input-type=module', '-e',
+            f"import {{ PROGRAM_INSTALLATION }} from {json.dumps((kit / 'core/services/statusline.mjs').as_uri())}; process.stdout.write(String(PROGRAM_INSTALLATION));"],
+            capture_output=True, text=True).stdout
+        self.assertEqual(identity(user_kit), 'true')                               # user profile: program installation
+        self.assertEqual(identity(source_dest / f'aee-{self.version}'), 'false')    # full source distribution
+        self.assertEqual(identity(ROOT), 'false')                                   # development checkout
+        nodebin = self.base / 'e61 node'
+        nodebin.mkdir()
+        (nodebin / 'node').symlink_to(NODE)
+        env = {'PATH': str(nodebin), 'HOME': str(home)}
+        claude = home / 'claude'
+        claude.mkdir()
+        (claude / 'settings.json').write_text('{"theme": "dark"}\n')
+        def aee(*argv):
+            run = subprocess.run([NODE, str(user_kit / 'cli/aee.mjs'), *argv, '--json', '--non-interactive'], cwd=home, env=env,
+                                 capture_output=True, text=True)
+            return run.returncode, json.loads(run.stdout)
+        sl = lambda *a: aee('quota', 'statusline', *a, '--harness', 'claude-code', '--root', str(claude))
+        self.assertEqual(aee('harness', 'install', 'claude-code', '--root', str(claude), '--yes')[0], 0)
+        moving = self.base / 'e61 moving node'
+        moving.mkdir()
+        (moving / 'node').symlink_to(NODE)
+        self.assertEqual(sl('enable', '--yes', '--node', str(moving / 'node'))[0], 0)
+        (moving / 'node').unlink()  # Node removed or switched by a version manager
+        settings = (claude / 'settings.json').read_bytes()
+        result = sl('status')[1]['data']['result']
+        self.assertEqual((result['currentNode'], result['currentNodeAvailable']), (str(moving / 'node'), False))
+        self.assertIn('Node executable registered for the status line no longer exists', result['next'])
+        self.assertEqual((claude / 'settings.json').read_bytes(), settings)  # diagnosis never writes
+        self.assertEqual(sl('enable', '--yes', '--node', NODE)[1]['data']['result']['action'], 'update')  # explicit recovery
+        self.assertTrue(sl('status')[1]['data']['result']['currentNodeAvailable'])
+        # E-14: an owner change after activation is a conflict (exit 4), nothing restored.
+        value = json.loads((claude / 'settings.json').read_text())
+        value['statusLine']['command'] = 'owner-command'
+        (claude / 'settings.json').write_text(json.dumps(value))
+        code, conflict = sl('disable', '--yes')
+        self.assertEqual((code, conflict['error']['code']), (4, 'conflict'), conflict)
+        self.assertEqual(json.loads((claude / 'settings.json').read_text())['statusLine']['command'], 'owner-command')
 
     # ---- INT-09E.2: user distribution profile ----
 

@@ -118,11 +118,12 @@ class IntegratedQualification(unittest.TestCase):
         work.mkdir()
         snap, reader = work / 'snapshot.json', work / 'reader.mjs'
         reader.write_text("import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync(process.argv[2], 'utf8'));\n")
+        iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
+        window_reset = iso(time.time() + 3 * 3600)  # one window identity for the whole mission
+
         def observe(used):
-            now = time.time()
-            iso = lambda s: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(s))
-            snap.write_text(json.dumps({'provider': 'claude', 'source': 'native', 'capturedAt': iso(now),
-                                        'windows': {'fiveHour': {'usedPercent': used, 'resetsAt': iso(now + 3 * 3600)}}}))
+            snap.write_text(json.dumps({'provider': 'claude', 'source': 'native', 'capturedAt': iso(time.time()),
+                                        'windows': {'fiveHour': {'usedPercent': used, 'resetsAt': window_reset}}}))
         observe(10)
         zero = {'correction': 0, 'validation': 0, 'closure': 0}
         budget = work / 'budget.json'
@@ -136,10 +137,17 @@ class IntegratedQualification(unittest.TestCase):
         observe(19)  # 9 points consumed of a ceiling of 10 with reserves: the next phase is refused
         refused = self.js('mission', 'admit', '--dir', str(mission), '--phase', 'validation', code=3)
         self.assertEqual(refused['error']['code'], 'refused')
-        self.assertIn('next', json.dumps(self.js('mission', 'status', '--dir', str(mission))['data']))
+        progress = self.js('mission', 'status', '--dir', str(mission))['data']['mission']
+        self.assertEqual((progress['lastDecision']['phase'], progress['lastDecision']['admit']), ('validation', False))
+        self.assertIn('budget exhausted', json.dumps(progress['lastDecision']['reasons']))
+        self.assertTrue(isinstance(progress['next'], str) and progress['next'].strip(), progress)
         frozen = self.js('mission', 'freeze', '--dir', str(mission), code=3)  # user kit: freeze is for AEE checkouts
         self.assertIn('freeze unavailable', json.dumps(frozen))
         self.assertEqual(self.js('-C', str(project), 'evidence', 'list')['data']['kind'], 'aee.evidence.list')
+        plan = self.prefix / f'aee-{version}' / 'examples/component-integration/aidd.json'
+        self.assertEqual(self.js('workflow', 'validate', str(plan))['data']['status'], 'valid')
+        dry = self.js('workflow', 'run', str(plan), '--dry-run')['data']  # deterministic plan; no harness launched
+        self.assertEqual((dry['status'], dry['plan']['missions']), ('ready', 3))
         report = self.js('telemetry', 'report', '--dir', str(mission))['data']  # experimental, read-only
         self.assertEqual(report['kind'], 'aee.telemetry.report', report)
 
@@ -176,14 +184,31 @@ class IntegratedQualification(unittest.TestCase):
         self.assertNotIn('version-skew', self.aee('-C', str(project), 'project', 'init', '--dry-run', '--json').stdout)
         self.assertEqual(self.js('-C', str(project), 'config', 'get', 'methodology')['data']['value'], 'aidd')  # data kept
         self.js('harness', 'update', 'codex', '--root', str(codex), '--yes')
-        self.sh(f'rm -r "{kit}"')  # remove the old program version
-        captured = subprocess.run(['/bin/sh', '-c', command], env={}, input=payload, capture_output=True, text=True)
-        self.assertEqual(captured.returncode, 0, captured.stderr)  # the status line survives the removed version
+        # Program rollback by link: the project now holds newer resources, which is reported and protected.
+        self.sh(f'ln -sfn "{kit}/bin/aee" "{self.bindir}/aee"')
+        self.assertEqual(self.js('--version')['data']['program']['version'], version)
+        self.assertIn('version-skew', self.aee('-C', str(project), 'project', 'init', '--dry-run', '--json').stdout)
+        self.assertEqual(self.js('-C', str(project), 'config', 'set', 'mode', 'native', '--dry-run', code=4)['error']['code'], 'conflict')
+        self.assertEqual(self.js('-C', str(project), 'project', 'validate')['data']['status'], 'installed')
+        self.sh(f'ln -sfn "{newer}/bin/aee" "{self.bindir}/aee"')  # forward again, then remove the old version
+        self.sh(f'rm -r "{kit}"')
+        later = json.dumps({'session_id': 'e6-after-removal', 'cost': {'total_api_duration_ms': 2400},
+                            'rate_limits': {'five_hour': {'used_percentage': 55, 'resets_at': now + 7200},
+                                            'seven_day': {'used_percentage': 31, 'resets_at': now + 400000}}})
+        captured = subprocess.run(['/bin/sh', '-c', command], env={}, input=later, capture_output=True, text=True)
+        self.assertEqual(captured.returncode, 0, captured.stderr)
+        reading = self.js('quota', 'read', '--harness', 'claude-code', '--store', str(store))['data']
+        self.assertEqual(reading['windows']['fiveHour']['usedPercent'], 55, reading)  # store really updated
         self.assertEqual(self.js('-C', str(project), 'project', 'validate')['data']['status'], 'installed')
         # Removing the harness kit the status line uses is refused; disabling restores the owner settings.
         self.aee('harness', 'remove', 'claude-code', '--root', str(claude), '--yes', '--json', '--non-interactive', code=3)
         self.js('quota', 'statusline', 'disable', '--harness', 'claude-code', '--root', str(claude), '--yes')
-        self.assertEqual(json.loads((claude / 'settings.json').read_text()), json.loads(settings_before))
+        restored = (claude / 'settings.json').read_bytes()
+        # Contract: the owner's settings are restored semantically (same keys and values); bytes are preserved
+        # only while AEE does not write (consent refusal, harness install). An enable/disable cycle rewrites the
+        # file as 2-space JSON, exactly as rc.1 did.
+        self.assertEqual(json.loads(restored), json.loads(settings_before))
+        self.assertEqual(restored, (json.dumps(json.loads(settings_before), indent=2, ensure_ascii=False) + '\n').encode())
         # Clean removal of every lifecycle, owner files intact.
         self.js('-C', str(project), 'project', 'remove', '--yes')
         for harness, root in (('codex', codex), ('claude-code', claude)):
@@ -194,6 +219,38 @@ class IntegratedQualification(unittest.TestCase):
         self.assertTrue((project / '.aee/history').is_dir())  # private history retained by design
         self.sh(f'rm "{self.bindir}/aee" && rm -r "{newer}"')
         self.assertFalse(any((self.home / n).exists() for n in ('.zshrc', '.bashrc', '.profile', '.claude', '.codex')))
+
+    def test_legacy_facade_from_the_user_archive(self):
+        # INT-09E.6.1 (E-17): the optional facade, run from the extracted archive with a compatible Python, delegates
+        # to the same Node implementations (parity was qualified in E.3/E.3.2; this checks the distributed copy).
+        python = shutil.which('python3')
+        if not python:
+            self.skipTest('python3 required')
+        version = subprocess.run([python, '-c', 'import sys; print(sys.version_info >= (3, 11))'], capture_output=True, text=True).stdout.strip()
+        if version != 'True':
+            self.skipTest('Python 3.11+ required')
+        prefix = self.base / 'facade prefix'
+        prefix.mkdir()
+        with tarfile.open(self.archive, 'r:gz') as tar:
+            tar.extractall(prefix, filter='data') if hasattr(tarfile, 'data_filter') else tar.extractall(prefix)
+        kit = prefix / f'aee-{self.version}'
+        pybin = self.base / 'facade bin'
+        pybin.mkdir()
+        (pybin / 'python3').symlink_to(python)
+        (pybin / 'node').symlink_to(NODE)
+        env = {'HOME': str(self.base / 'facade home'), 'PATH': str(pybin)}
+        run = lambda *argv: subprocess.run(['python3', str(kit / 'aee'), *argv], cwd=self.base, env=env, capture_output=True, text=True)
+        self.assertEqual(run('version').stdout.strip(), self.version)
+        target = self.base / 'facade project'
+        plan = run('install', '--project', str(target), '--dry-run')
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertEqual(json.loads(plan.stdout)['dryRun'], True)
+        self.assertFalse(target.exists())
+        claude = self.base / 'facade claude'
+        claude.mkdir()
+        status = run('claude-quota', 'status', '--claude-dir', str(claude), '--node', NODE)
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(json.loads(status.stdout)['statusLine'], 'absent')
 
 
 if __name__ == '__main__':

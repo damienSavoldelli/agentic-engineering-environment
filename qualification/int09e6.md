@@ -14,7 +14,7 @@ touched. This record is not the global GO for INT-09E.7 or daily adoption.
 | --- | --- | --- | --- | --- |
 | A. Installation and first use | Verify, install, use `aee` anywhere | E.4 launcher (signals, spaces, parity), E.5 provenance | `shasum -c`, extraction, link, `--version` (kit root), `help`, `status`, `doctor` (python3 optional), `completion zsh`, from another directory | pass |
 | B. Harness adoption | Codex and Claude Code resources, then a project | E.3 lifecycle parity and black-box suites | Both harnesses installed (dry-run, then consent) and validated; project init; `config show/set`; project at a harness root and harness mismatch refused; owner files (`config.toml`, `settings.json`, `CLAUDE.md`, `AGENTS.md`) byte-identical; no optional integration prepared | pass |
-| C. Operations | Budgeted mission, decisions, diagnostics | INT-09C/D mission lifecycle, runner, telemetry qualifications | From the user kit: `mission begin`, execution admitted, later phase refused by the budget (exit 3), `mission status` next action, `mission freeze` refused as unavailable (documented: AEE checkouts only), `evidence list`, `telemetry report` (experimental) | pass, with the freeze restriction |
+| C. Operations | Budgeted mission, decisions, diagnostics | INT-09C/D mission lifecycle, runner, telemetry qualifications | From the user kit: `mission begin`, execution admitted, later phase refused (exit 3; in E.6 the refusal came from a changing window identity, not the budget — corrected and asserted as a budget refusal in E.6.1, see below), `mission status` next action, `mission freeze` refused as unavailable (documented: AEE checkouts only), `evidence list`, `telemetry report` (experimental) | pass, with the freeze restriction |
 | D. Maintenance | Update, roll back, remove | E.4 link operations, E.5 lifecycle separation | Program update by link (project tree unchanged), `version-skew` detected, `project update` (data kept), `harness update`, old version removed, project still valid, clean removal of project and harnesses (owner files intact, private history retained) | pass |
 | E. Claude status line | Consent, stable capture, protection, restoration | E.5 stability and guards | Consent refusal (settings unchanged), activation from the harness kit, the registered command run through `/bin/sh` with an empty environment and a status line payload, reading by `quota read` and `statusline status` (fresh), capture still working after the old program version is removed, harness removal refused, `disable` restores the owner settings | pass (simulated invocation) |
 
@@ -27,7 +27,7 @@ store update (destination: E.6.1, owner step).
 Not qualified here: programmatic execution with real harness CLIs (`aee workflow run`), Linux, Windows,
 and features of branches not converged into this candidate.
 
-## Consolidated register of INT-09E reserves
+## Consolidated register of INT-09E reserves (as of INT-09E.6)
 
 Status `resolved` means a correction was demonstrated by tests or probes on an accepted candidate; a
 reserve that is only documented stays open.
@@ -57,3 +57,66 @@ reserve that is only documented stays open.
 Transverse dependencies: candidate evidence for host projects (E-18) depends on the native mission
 contract owned with INT-09D/G; real harness execution (E-19) and the real status line session (E-12)
 need owner-run sessions.
+
+## INT-09E.6.1 — Remediation and stabilization (update of the register)
+
+Executable evidence: `tests/integrated_test.py` (reinforced), `tests/packaging_test.py`
+(`test_e61_program_identity_node_path_and_conflicts`), `tests/cli-lifecycle.test.mjs` (E-08/E-09, E-15), and
+the facade probe with the system Python 3.9 (E-16). E-01 to E-07 keep their E.6 evidence (no relevant change).
+
+| ID | Status after INT-09E.6.1 | Resolution and evidence |
+| --- | --- | --- |
+| E-08 | resolved | The removal guard never follows a symbolic link: a root whose `settings.json` or AEE state is a link or not a regular file makes the dependency uncertain and every removal path refuses (`statusline-unknown`); a regular non-JSON file carries no status line. Node test (symlink, directory, non-JSON). |
+| E-09 | resolved | The shared guard applies to global Claude Code roots only; project lifecycles are not blocked. Node test. |
+| E-10 | resolved (detection and explicit recovery) | `statusline status` reports `currentNode`/`currentNodeAvailable` and the consented `enable --yes [--node ABS]` step; the absolute `PATH` entry is kept by decision (manager-stable links survive upgrades; no fragile indirection). Archive test (Node removed, diagnosis without write, recovery). |
+| E-11 | resolved | Program identity is explicit: the embedded inventory of a `user`-profile kit omits the maintainer archive builder; checkouts and full source distributions keep the fallback; an unreadable inventory is treated conservatively as a program installation. Archive test (user, source, checkout). |
+| E-12 | open — owner step | Owner procedure below; simulation (journey E) stays distinct from a real invocation. |
+| E-13 | open — restriction | Multiplatform lots; corrections use only portable Node/Python APIs. |
+| E-14 | resolved | Concurrent or owner changes of the native settings are `conflict` (exit 4, contract §4.3); consent, custom entries and links stay `refused` (3); unpreservable input stays `failed` (1). Archive test. |
+| E-15 | resolved | The read side now shares `parseConfigText` and refuses a configuration `schemaVersion` of `1.0`, as rc.1 did in `status`/`validate`; manifests keep accepting `1.0`/`true` (rc.1 `!= 1`). Node test. |
+| E-16 | resolved | The facade (`aee` and `scripts/aee.py`) refuses Python < 3.11 with a pointer to the Node CLI (probe with the system Python 3.9: exit 1, clear message); Python stays optional. |
+| E-17 | resolved | `tests/integrated_test.py` runs the distributed facade with a compatible Python (`version`, `install --dry-run`, `claude-quota status`). |
+| E-18 | open — transverse, blocking for daily adoption on host projects | See analysis below; owners INT-09D/G (native mission contract). |
+| E-19 | partially resolved | Deterministic part qualified from the distributed program (`workflow validate`, `workflow run --dry-run`); live runs reuse the INT-09C.6E Claude Code workflow evidence; the remaining live run from the distributed launcher is optional in the owner procedure. Codex runner execution stays unqualified (INT-09C reserve). |
+| E-20 | resolved (new) | E.6 journey C asserted only "refused"; the refusal came from a changing window identity. The test now keeps one window identity and asserts the budget reason and the `next` action. |
+
+Integrated test remarks from the E.6 Validator: (1) a real program rollback by link is now executed after a
+resource update (skew reported, changes refused with exit 4, project valid); (2) after the old version is
+removed, a new identifiable payload (55%) is captured and read back; (3) the contract is semantic restoration
+of the owner's `settings.json`, while byte identity holds only when AEE does not write (an enable/disable cycle
+rewrites deterministic 2-space JSON, asserted exactly); (4) the mission status assertion checks the refused
+phase, the budget reason and a non-empty `next` action.
+
+### E-18 analysis and hand-off (INT-09D/G)
+
+- Why: `mission freeze` checks the AEE helper's own worktree (`root` defaults to the kit; the CLI never sets it)
+  and runs the kit's `scripts/check-applicable.py`, the AEE repository checks. From a user kit it now refuses as
+  unavailable before any record (E.3/D-E convergence). `gate pass` requires freeze evidence (`requireFreeze`),
+  so `close` cannot reach `closed` for a host-project mission.
+- What a host-project mission needs: a candidate root equal to the host project's Git worktree (for example
+  `-C DIR` or an explicit `--root`), a structural check chosen by the project (an explicit command recorded with
+  the freeze, or an explicit "none" with a recorded reason), unchanged content binding, independent gates and
+  closure. AEE maintainer tools (`check-applicable.py`, `candidate.py`) stay AEE-specific.
+- Owner and change: the native mission contract (`orchestration/native/mission.mjs`, `services/orchestration`,
+  registry option for `mission freeze`), owned with INT-09D/G. No E change is safe without that contract; E keeps
+  the explicit refusal. Not deferred to INT-09Z.
+
+### Single owner procedure (E-12, optional E-19 live run)
+
+Run once, in a shell where AEE is installed with its launcher and Claude Code is available; it uses a
+disposable Claude configuration directory and leaves the real one untouched (Claude Code may ask to log in for
+that directory):
+
+```sh
+E=$(mktemp -d); export CLAUDE_CONFIG_DIR="$E/claude"; mkdir -p "$CLAUDE_CONFIG_DIR"
+aee harness install claude-code --root "$CLAUDE_CONFIG_DIR" --yes
+aee quota statusline enable --harness claude-code --root "$CLAUDE_CONFIG_DIR" --yes
+claude            # send one short message, wait for the answer, then /exit
+aee quota statusline status --harness claude-code --root "$CLAUDE_CONFIG_DIR" --json > "$E/e12-status.json"
+echo "$E"         # send this directory's e12-status.json, then: rm -rf "$E"
+```
+
+Expected: `capture.freshness` is `fresh` with `capturedAt` after the session start and `source` `native`, which
+proves a real Claude Code invocation of the harness-kit capture. Evidence to transmit: `e12-status.json` only
+(no credentials are written to it). Any login performed for the disposable directory stays with Claude Code's
+own credential storage.

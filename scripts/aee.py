@@ -7,6 +7,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+# INT-09E.6.1 (E-16): the optional legacy facade needs Python 3.11+; the canonical CLI needs Node.js 22+ only.
+if sys.version_info < (3, 11):
+    sys.stderr.write('ERROR: the optional legacy facade needs Python 3.11+ (found %d.%d); use the canonical CLI '
+                     'instead: node <kit>/cli/aee.mjs (Node.js 22+ only)\n' % tuple(sys.version_info[:2]))
+    sys.exit(1)
 
 ROOT = Path(__file__).resolve().parents[1]
 

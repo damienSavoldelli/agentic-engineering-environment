@@ -8,6 +8,13 @@
  },
  {
   "file": "CHANGELOG.md",
+  "text": "facade checks Python 3.11+; integrated test reinforced (rollback, identifiable capture, semantic settings",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
   "text": "Node-only documentation aligned, with a guard against stale Python claims.",
   "category": "D",
   "reason": "dated history (changelog/ADR)",
@@ -539,6 +546,13 @@
   "text": "| Build | Python 3.11+ standard library (tarfile, gzip), git (epoch, clean-tree check) | `scripts/build-archive.py` | the maintainer |",
   "category": "C",
   "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "re-registers it with consent. The legacy facade checks its Python 3.11+ minimum and points to the Node CLI.",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
   "count": 1
  },
  {

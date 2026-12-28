@@ -180,14 +180,17 @@ matched the rc.1 implementation. This is not a universal equivalence claim. Know
 - A usage error *inside* the Node entries prints a Node usage line (exit 2); through the facade,
   argparse still validates first, so facade usage errors are unchanged.
 - `schemaVersion` keeps the rc.1 contract: a configuration with `1.0` or `1e0` is refused (number
-  lexeme from the standard JSON.parse source access); a manifest with `1.0` is accepted, as rc.1
-  did. The read-only `installation.mjs` inspection still cannot see the lexeme and accepts `1.0`.
+  lexeme from the standard JSON.parse source access) on both the write side (lifecycle) and, since
+  INT-09E.6.1, the read side (`installation.mjs`, shared `parseConfigText`), exactly as rc.1 refused it in
+  `status`/`validate`; a manifest with `1.0` or `true` is accepted, as rc.1 did (`!= 1`).
 - Claude `settings.json` reading is strict where the JavaScript rewrite would alter a value: invalid
   UTF-8 refuses (as rc.1), and so do an integer beyond 2^53, an overflow such as `1e400` (rc.1 wrote
   `Infinity`), an underflow of a non-zero literal to 0 such as `1e-400` (rc.1 wrote `0.0`), a negative
   float zero `-0.0` (rc.1 kept it), `NaN` (accepted by rc.1) and a UTF-8 BOM (rc.1 dropped it). Each
   refusal is `failed` (exit 1, the class rc.1 used for invalid JSON) and writes nothing; safety refusals
-  (symbolic links, conflicts, missing consent) stay `refused` (exit 3). Other numbers keep the same
+  (symbolic links, custom entries, missing consent) stay `refused` (exit 3); a concurrent or owner change of
+  the native settings ("changed during configuration", "changed since AEE enabled it") is a `conflict`
+  (exit 4, contract §4.3) since INT-09E.6.1. Other numbers keep the same
   IEEE-754 double; the integer `-0` is written `0` as rc.1; JavaScript orders integer-like keys first and
   writes a float `1.0` as `1`. Higher-precedence settings that are not valid UTF-8 report `unreadable`.
   No universal textual preservation is claimed.
@@ -234,9 +237,15 @@ The status line capture belongs to the harness resources lifecycle: it runs from
 directory, so program updates, rollbacks and removals do not break it; removing or rolling back the
 harness resources it uses is refused until it is disabled, by the shared lifecycle, hence on every entry
 point (canonical, rc.1 lifecycle entry, legacy facade), checking both the recorded and the live
-`settings.json` registration (INT-09E.5). A kit without `.git` at its root (extracted archive) counts as a
-program installation and never registers its own script; a development checkout (`.git` directory or
-worktree file) keeps the historical checkout fallback.
+`settings.json` registration (INT-09E.5). Since INT-09E.6.1 the guard applies to global Claude Code roots only
+(project kits are never registered), and it refuses conservatively (`statusline-unknown`) when the root's
+`settings.json` or AEE state is a symbolic link or not a regular file, which AEE never follows. Program
+identity is explicit: a kit whose embedded inventory omits the maintainer archive builder (`user` profile) is a
+program installation and never registers its own script; a development checkout or a full source distribution
+keeps the historical checkout fallback. The registered Node is the absolute `PATH` entry at activation (a
+manager-stable link such as `/opt/homebrew/bin/node` survives upgrades, a resolved path would not); a removed or
+moved Node is reported by `aee quota statusline status` (`currentNodeAvailable`), and `enable --yes [--node ABS]`
+re-registers it with consent. The legacy facade checks its Python 3.11+ minimum and points to the Node CLI.
 
 ## Versions and channels
 

@@ -14,6 +14,11 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.6.1: status line removal guard limited to global Claude Code roots and conservative on symbolic-link
+  settings; missing or moved Node reported with an explicit re-enable step; program identity from the embedded
+  inventory; native-settings conflicts exit 4; configuration `schemaVersion: 1.0` refused on the read side too;
+  facade checks Python 3.11+; integrated test reinforced (rollback, identifiable capture, semantic settings
+  restoration, budget refusal) and covers the distributed facade.
 - INT-09E.6: integrated qualification of the distributed user archive on macOS (installation, harness
   adoption, operations, maintenance, Claude status line) in `tests/integrated_test.py`; consolidated register
   of INT-09E reserves in [qualification/int09e6.md](qualification/int09e6.md).
