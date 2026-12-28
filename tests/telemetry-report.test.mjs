@@ -1,0 +1,115 @@
+// INT-09D4.4 targeted regressions: acquisition strategy provenance on new decisions, historical
+// compatibility, and the read-only canonical `telemetry report` (consent, unavailable versus zero,
+// deduplication through the existing measurement interface, attribution scope). Synthetic only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { admit, begin, changeStrategy, close } from '../orchestration/native/mission.mjs';
+import { missionAdmit } from '../core/services/mission.mjs';
+import { telemetryReport, renderTelemetryReport } from '../core/services/telemetry.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = path.join(ROOT, 'scripts/quota-snapshot.mjs');
+const now = Date.now();
+const iso = ms => new Date(ms).toISOString();
+const snapshot = (used, at = now) => ({ provider: 'claude', source: 'native', capturedAt: iso(at), windows: { fiveHour: { usedPercent: used, resetsAt: iso(now + 4 * 3600000) } } });
+const policy = { deadline: iso(now + 3600000), maxSnapshotAgeMs: 900000, timeReserveMs: { correction: 0, validation: 0, closure: 0 }, correction: { maxCycles: 1 },
+  snapshotSources: ['native'], windows: { fiveHour: { ceiling: 30, reserve: { correction: 2, validation: 2, closure: 1 } } } };
+const tmp = async t => { const d = await mkdtemp(path.join(os.tmpdir(), 'aee-d44-')); t.after(() => rm(d, { recursive: true, force: true })); return d; };
+const rows = async dir => (await readFile(path.join(dir, 'decisions.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+const tree = async dir => Promise.all((await readdir(dir)).sort().map(async n => [n, await readFile(path.join(dir, n), 'utf8').catch(() => 'dir')]));
+
+async function nativeMission(t, task = 'SYNTHETIC-TASK') {
+  const root = await tmp(t);
+  const store = path.join(root, 'claude.json');
+  await writeFile(store, JSON.stringify(snapshot(12)), { mode: 0o600 });
+  await chmod(store, 0o600);
+  const dir = path.join(root, 'mission');
+  await begin(dir, { policy, baseline: snapshot(10, now - 60000), snapshotCommand: [process.execPath, SCRIPT, 'claude', '--store', store] }, { task });
+  return { root, dir, store };
+}
+
+test('new decisions record the effective strategy; changes are traced by sequence and hash, no command or path', async t => {
+  const { dir } = await nativeMission(t);
+  assert.equal((await admit(dir, 'execution')).admit, true);
+  const changed = await changeStrategy(dir, { to: 'prefer-manual', manualFile: '/abs/absent-manual.json', reason: 'synthetic', authorizedBy: 'owner' });
+  await admit(dir, 'execution');
+  const [first, second] = await rows(dir);
+  assert.deepEqual(first.acquisition, { strategy: 'native', origin: 'begun', sequence: null, hash: null, acquiredBy: 'native-helper' });
+  assert.deepEqual(second.acquisition, { strategy: 'prefer-manual', origin: 'strategy-journal', sequence: 1, hash: changed.hash, acquiredBy: 'native-helper' });
+  assert.doesNotMatch(JSON.stringify(second.acquisition), /\//);
+});
+
+test('caller-acquired snapshots carry the caller strategy; superseded and missing provenance stay explicit', async t => {
+  const { dir } = await nativeMission(t);
+  const r = await missionAdmit({ dir, phase: 'execution', exec: { timeoutMs: 10000, onSpawn: () => {} } });
+  assert.equal(r.status, 'admitted');
+  await admit(dir, 'execution', { snapshot: snapshot(13), acquisitionStrategy: { strategy: 'native', origin: 'begun', sequence: null, hash: 'stale-head' } });
+  await admit(dir, 'execution', { snapshot: snapshot(13) });
+  const [canonical, superseded, bare] = await rows(dir);
+  assert.deepEqual(canonical.acquisition, { strategy: 'native', origin: 'begun', sequence: null, hash: null, acquiredBy: 'caller' });
+  assert.equal(superseded.acquisition.superseded, true);
+  assert.deepEqual(bare.acquisition, { strategy: 'unknown', acquiredBy: 'caller', reason: 'snapshot supplied without strategy provenance' });
+});
+
+test('historical decisions without strategy stay unknown; nothing is reconstructed', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'execution');
+  const file = path.join(dir, 'decisions.jsonl');
+  const legacy = (await rows(dir)).map(({ acquisition, ...row }) => row); // a pre-D4.4 row shape
+  await writeFile(file, `${legacy.map(r => JSON.stringify(r)).join('\n')}\n`, { mode: 0o600 });
+  const report = await telemetryReport({ dir });
+  assert.deepEqual(report.data.acquisition.decisions, { unknown: 1 });
+  assert.equal(report.data.acquisition.unrecorded, 1);
+  assert.equal(await readFile(file, 'utf8'), `${JSON.stringify(legacy[0])}\n`);
+});
+
+test('report is read-only; unavailable is null with a reason, never zero; quota is account-level only', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'execution');
+  const before = await tree(dir);
+  let called = false;
+  const open = await telemetryReport({ dir, measure: () => { called = true; } });
+  assert.equal(called, false, 'no measurement without an explicitly supplied ledger');
+  assert.deepEqual(await tree(dir), before, 'no file created or changed');
+  const d = open.data;
+  assert.equal(d.status, 'open');
+  assert.deepEqual([d.duration.execution.value, d.duration.humanSupervision.value, d.quota.value], [null, null, null]);
+  assert.equal(d.tokens.status, 'not-supplied');
+  assert.equal(d.quota.missionAttribution, 'not-inferred');
+  assert.equal(d.interventions.permissionRequests.status, 'unavailable');
+  assert.deepEqual([d.cost.estimatedApiCost, d.cost.actualBilling], ['not-computed', 'not-available']);
+  assert.match(renderTelemetryReport(open), /supervision: unknown/);
+  // An open mission with a ledger still needs an explicit end: no clock read.
+  assert.equal((await telemetryReport({ dir, ledgerDir: dir })).data.tokens.status, 'refused');
+  const closed = await close(dir, { candidate: 'unfrozen', snapshot: snapshot(14) });
+  const report = (await telemetryReport({ dir })).data;
+  assert.equal(report.status, closed.status);
+  assert.equal(report.duration.execution.status, 'measured');
+  assert.equal(report.quota.scope, 'account-level');
+  assert.equal(report.quota.missionAttribution, 'not-inferred');
+  assert.equal(report.quota.windows.fiveHour.delta, 4);
+});
+
+test('token usage comes only from the existing measurement interface: exact duplicates counted once, roles kept', async t => {
+  const { root, dir } = await nativeMission(t);
+  const ledgerDir = path.join(root, 'ledger'), nativeBindings = path.join(root, 'bindings');
+  await mkdir(ledgerDir); await mkdir(nativeBindings);
+  const day = iso(now).slice(0, 10);
+  const at = iso(now - 30000);
+  const row = (key, extra = {}) => ({ tool: 'claude-code', key, session_id: 'synthetic-session', at, agent: 'main', input: 10, output: 5, cache_read: 100, cache_write: 20, cache_write_1h: null, reasoning: null, ...extra });
+  const encode = list => list.map(v => `${JSON.stringify(v)}\n`).join('');
+  await writeFile(path.join(ledgerDir, `${day}.jsonl`), encode([row('main-1'), row('main-1'), row('sub-1', { agent: 'subagent', input: 3 })]));
+  await writeFile(path.join(nativeBindings, 'sessions.jsonl'), encode([{ session_id: 'synthetic-session', task: 'SYNTHETIC-TASK', ticket: null, none: false, declared_at: iso(now - 120000), by: 'command' }]));
+  const report = await telemetryReport({ dir, ledgerDir, nativeBindings, until: iso(now + 1000), from: iso(now - 90000) });
+  const m = report.data.tokens.measurement;
+  assert.ok(m, JSON.stringify(report.data.tokens));
+  assert.equal(m.integrity.exactDuplicates, 1);
+  assert.equal(m.integrity.uniqueRowsInWindow, 2);
+  assert.equal(report.data.tokens.scope, 'rows-attributed-to-task');
+  assert.equal(report.data.agents.status, 'from-measurement');
+  assert.equal(m.estimatedApiCost, 'not-computed');
+});

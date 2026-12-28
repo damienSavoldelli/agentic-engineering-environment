@@ -303,6 +303,22 @@
     "adopt": {
       "summary": "Record ownership of a compatible manual registration (no native change; never implied by --yes)",
       "type": "boolean"
+    },
+    "ledger-dir": {
+      "summary": "Native telemetry ledger directory (read-only)",
+      "type": "path"
+    },
+    "native-bindings": {
+      "summary": "Native session bindings directory (read-only)",
+      "type": "path"
+    },
+    "until": {
+      "summary": "Explicit measurement end (ISO 8601)",
+      "type": "string"
+    },
+    "from": {
+      "summary": "Explicit measurement start (ISO 8601)",
+      "type": "string"
     }
   },
   "commands": [
@@ -2265,13 +2281,20 @@
         "telemetry",
         "report"
       ],
-      "summary": "Mission-scoped telemetry report (unknown is never zero)",
+      "summary": "Mission-scoped observability report, read-only (unknown is never zero)",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
-      "handler": "telemetry.report"
+      "handler": "telemetry.report",
+      "options": [
+        "dir",
+        "ledger-dir",
+        "native-bindings",
+        "until",
+        "from"
+      ]
     },
     {
       "path": [
