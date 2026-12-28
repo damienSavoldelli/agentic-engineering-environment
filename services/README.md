@@ -82,6 +82,48 @@ How results are reported:
 
 It never dispatches, retries or infers success.
 
+## Daily adoption adapters (INT-09C.6B)
+
+[`adoption/index.mjs`](adoption/index.mjs) holds the CLI handlers for the project, harness,
+config, rules, integration, quota and budget commands. Each handler calls one INT-09C
+application service in [`core/services/`](../core/services/README.md) and maps its
+result to `ok`/`fail`. Gates stay with the dispatcher. Children are registered with
+`context.track(child)` only, never in process-group mode.
+
+## Agent, workflow and mission adapters (INT-09C.6C)
+
+[`orchestration/index.mjs`](orchestration/index.mjs) wires `agent`, `workflow validate|show`
+and `mission status|begin|admit|gate|close|override` to the INT-09C services. Budget
+snapshot acquisition runs as a child tracked with `context.track(child)` (never in
+process-group mode). `workflow run` and `mission freeze` stay `planned`; see
+[cli-contract §9](../docs/cli-contract.md#9-int-09c-reconciliation-c6a-c6b-c6c).
+
+## Lifecycle adapters (INT-09C.6D1)
+
+`adoption/index.mjs` also wires `project update|remove` and the global `harness
+install|update|rollback|remove|status|validate` commands to
+[`core/services/sidecar.mjs`](../core/services/sidecar.mjs), which reuses the rc.1
+lifecycle as tracked asynchronous children. It also maps `--adopt` and
+`--replace-existing` for hook and agent profile registration.
+
+## Configuration, snapshots and rules adapters (INT-09C.6D2)
+
+`adoption/index.mjs` also wires `config set|diff|rollback`, `config snapshots
+list|pin|prune`, `rules diff` and `rules propose` to
+[`core/services/configuration.mjs`](../core/services/configuration.mjs) and the existing
+recovery and rules services. All configuration writes share one rc.1 writer.
+
+## Convergence adapters (INT-09C.6D3)
+
+- [`orchestration/index.mjs`](orchestration/index.mjs) wires `workflow run`
+  (programmatic engine, `context.signal`, handler-reported runner boundary) and
+  `mission freeze` (tracked mode of the native helper, commit candidates only) on the
+  INT-09D2.1 execution contract.
+- [`adoption/index.mjs`](adoption/index.mjs) wires `project recover`,
+  `config snapshots unpin` and native transaction rollback through the shared
+  [`cli/resource-contracts.mjs`](../cli/resource-contracts.mjs) (INT-09D2.2), bound to the
+  existing C recovery service.
+
 ## Evidence (INT-09D3)
 
 [evidence](evidence/index.mjs) is a thin adapter over the existing records:

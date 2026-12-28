@@ -128,6 +128,13 @@ their mission/profile paths explicitly or manually add a reviewed reference in t
 native instructions. This is dormant global configuration distribution, not automatic
 harness activation. Global choices are never silently inherited by a project.
 
+Global sidecars created with these legacy commands carry no scope marker and cannot be
+told apart from a project sidecar. Keep managing them with the legacy commands above,
+and never run project-scope `aee` commands from a harness configuration root. New
+global sidecars created with `aee harness install HARNESS --root ROOT` carry
+`.aee/global-scope.json`, and project commands refuse them. See the
+[restriction](../cli-contract.md#int-09c6e2-legacy-global-sidecars-operational-restriction).
+
 Migrate a reviewed AEE selection from a project or another global sidecar using its
 `.aee` directory. This imports configuration only, into the current distribution;
 it leaves the source, native settings, private history and runtime data untouched:

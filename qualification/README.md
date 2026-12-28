@@ -166,6 +166,17 @@ artifacts, 149 local file links), targeted checks of all six changed Markdown fi
 version), and a personal-path/private-key/token/session-marker scan plus manual
 content review. Confidentiality checking is targeted, not exhaustive secret detection.
 
+## INT-09C.6E — Live harnesses, AIDD and daily adoption
+
+[Scoped record](int09c6e.md):
+- **Claude Code, live-qualified:** profile and hook registration, discovery, invocation
+  and use.
+- **Codex:** one admitted native read-only check, with AIDD review-skill consumption
+  observed.
+- **Not qualified:** Codex runner execution and a full AIDD workflow.
+
+Status: qualified with documented restrictions.
+
 ## INT-08E — CLI, usability and distribution
 
 [Scoped record](int08e.md): deterministic CLI routing, isolated installed resource

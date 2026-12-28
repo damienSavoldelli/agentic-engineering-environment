@@ -287,8 +287,13 @@ share write paths, and neither changes model, effort or native approvals.
 - `backup` writes private snapshots (project scope under `.aee/`; global scope in
   the AEE sidecar of the explicit `--root`). `restore SNAPSHOT` restores only a
   snapshot AEE took, is a `confirmation` gate (global scope: `consent`, explicit
-  `--root` required), is recorded as one rollback transaction, and refuses (exit 4)
-  if the target changed since the snapshot.
+  `--root` required), and is recorded as one rollback transaction. A difference
+  between the current file and the snapshot does not prevent restoring (owner decision,
+  INT-09C.3): the plan names each target with its current and snapshot fingerprints
+  and intended change, confirmation covers exactly that plan, and the current bytes are
+  backed up before writing. It refuses (exit 4) when a target or the snapshot changes
+  after planning, when integrity checks fail or a path becomes unsafe; it never deletes
+  a file created after the snapshot.
 - `propose` writes a patch file for owner review. Apart from an explicit `restore`,
   AEE never writes user rule files.
 
@@ -500,3 +505,366 @@ Confirmation, technical consent and business authorization remain separate.
   `deadline`. The owner authorized the change to the provenance-pinned
   orchestrator; see
   [INT-09D2.1 record](../qualification/int09d2-1.md).
+
+## 9. INT-09C reconciliation (C.6A, C.6B, C.6C)
+
+INT-09C.1–C.5 application services are in [`core/services/`](../core/services/README.md)
+and are qualified on fixtures only. INT-09C.6B wires the project, harness, config,
+rules, integration, quota and budget commands through
+[`services/adoption/`](../services/README.md) into the trusted handler table. The
+[command-to-service mapping](../core/services/README.md#command-to-service-mapping-c6)
+lists each INT-09C registry command, its wiring status and the gaps that remain.
+INT-09C.6C wires these commands through
+[`services/orchestration/`](../services/README.md):
+- `agent list|show|validate` and `agent profile list|show|register|remove`;
+- `workflow validate|show`;
+- `mission status|begin|admit|gate|close`;
+- `mission override`, which exits 3 at the `authorization` gate.
+
+`workflow run`, `mission freeze` and `mission hook` stay `planned` for the reasons below.
+
+Owner decisions:
+
+1. **`quota statusline configure`** (option A): the explicit target (`--root` or
+   `--claude-dir`) and `--yes` satisfy the registry `consent` gate before the existing
+   TTY-only Python `claude-quota --interactive` menu opens. The menu's own prompts only
+   confirm further, and §8 is unchanged. Without a TTY the command is refused (exit 3).
+   Under `--json` the parser rejects it as a usage error (exit 2).
+2. **Prune preconditions** are enforced in the service, not only by CLI handlers.
+   `applyPrune` refuses unless the newest journal is a committed apply (a committed
+   rollback journal counts; a recovery record does not), refuses while a lock is held or a transaction is interrupted, and
+   keeps pinned, incomplete and evidence snapshots.
+3. **Retention** is read and set through `aee config` (`config get|set retention.keep`).
+   Its storage stays `.aee/retention.json`; the default is five and the range 1–100.
+   Setting it uses the `confirmation` gate of `config set`.
+4. **Canonical forms for snapshots, rollback, recovery, pin, unpin and prune** must stay
+   consistent with ADR 0005 and the existing registry. No registry entries exist for
+   them, so they remain unwired. `project rollback` maps to the rc.1 whole-sidecar
+   rollback. The services require:
+   - rollback and recovery: `consent` when a target is under `.claude/`, otherwise
+     `confirmation`; recovery `accept`, or a revert with nothing to restore, is always
+     `confirmation`;
+   - pin: `confirmation`;
+   - unpin: `consent`.
+5. **Single-key configuration rollback** remains outstanding [T].
+6. **Rules restore** keeps the §6 contract: a confirmed exact plan bound to current and
+   snapshot fingerprints, a recoverable backup of current content, and refusal if
+   either changes after planning.
+7. **Business authorization.** No CLI input satisfies an `authorization` gate.
+   `mission override` always exits 3 (§8); owners use
+   `orchestration/native/mission.mjs override`.
+
+Other reconciled rules:
+
+- **Engines.** The workflow service requires the `programmatic` engine explicitly.
+  Effect is experimental and not reachable through the CLI. Paseo is disabled and
+  fail-closed (`integration enable paseo` is `refused`).
+- **Admission vocabulary.** Six distinct kinds:
+  - *advisory admission*: `budget check` and `mission admit --dry-run`, never recorded;
+  - *recorded native admission*: `mission admit` appends a decision, and a refusal exits
+    3 and is mandatory for its phase;
+  - *enforcement*: `admissionMode` reports `advisory`, `hook-configured` (Claude Code
+    subagent launches only, activation unknown) or `unknown`;
+  - *business authorization*: `mission override`, never satisfiable through the CLI;
+  - *technical consent*: `agent profile` and `harness hook` writes;
+  - *owner confirmation*: AEE-local project writes.
+
+  A failed snapshot acquisition is recorded as a refusal (missing current snapshot), with
+  the acquisition error in the decision row's `observation`, and never as an admission.
+  `mission close --admit` records its closure admission with the same tracked
+  acquisition. A failed acquisition at close reports quota `unavailable`, never
+  `not-requested`.
+- **Restricted until coordinated with INT-09D.**
+  - `workflow run` stays `planned`; the legacy `run PLAN.json` stays available.
+    - The runner terminates its native harness process groups itself and observes only
+      each leader's exit.
+    - On a stop, the D2 dispatcher replaces the handler result, so it cannot disclose
+      unobserved group descendants. An interrupted run could therefore report
+      `termination: confirmed` with nothing to qualify it.
+    - Required D change: a way for the handler to contribute descendant or termination
+      evidence to the interrupt envelope, or a `termination` value for "in-process
+      stopped, runner-managed descendants unobserved".
+  - `mission freeze` stays `planned`; the legacy `mission freeze` stays available.
+    `orchestration/native/mission.mjs` spawns `git` and `check-applicable.py` internally
+    without exposing the children for tracking.
+  - `mission hook` stays the registered native argv entry point.
+- **Trusted in-process inputs.** `adapters`, `activity`, `sdkRoot` and
+  `ownerAuthorized` are never populated from CLI input. `confirmed` and `consent` are
+  derived only from the dispatcher's gate result.
+- **`config set`.** Only `retention.keep` is applied. Other keys return their validated
+  plan with `--dry-run`; without it they exit 5, because the apply step is outstanding.
+- **Quota.** Observations that are `missing` or `unavailable` exit 5. They stay
+  distinct from invalid input (2), execution failure (1) and admission refusal
+  (`budget check`, 3). Percentages are never converted into tokens or money.
+- **INT-09D2 restrictions for C wiring.**
+  - Forward `context.signal` to services.
+  - Bound child timeouts by `context.deadline`, which the dispatcher resolves with
+    `resolveDeadline` (earliest wins, never extended).
+  - Track processes only within qualified ownership boundaries. C never uses
+    process-group tracking: the residual ownership race is unresolved (owner
+    restriction). This supersedes, for INT-09C, step 3 of the
+    [workflow deadline and cancellation contract](../cli/README.md) until a corrected
+    termination contract is accepted.
+  - The C services spawn non-detached child processes asynchronously, each with its
+    existing timeout:
+    - the Python lifecycle (`scripts/aee.py` install, update and rollback);
+    - the quota snapshot command `quota-snapshot.mjs codex`, which starts the Codex
+      app-server;
+    - the legacy `claude-quota` status line service;
+    - since C.6C, the owner's budget snapshot command for `mission begin|admit|close`
+      (acquired by the C service, then passed to the native helper, which spawns nothing
+      for it) and for the workflow runner budget.
+
+    The handlers register each such child with `context.track(child)`. `budget check`
+    spawns nothing. The native adapters' detached harness processes stay under the
+    runner's own termination.
+  - On an interrupted `quota read --harness codex`, the envelope's `termination` covers
+    the tracked acquisition child only (INT-09D2-R1 definition). The Codex app-server it
+    started is stopped by `quota-snapshot.mjs` itself and is not independently observed
+    by the CLI; disclosing that in the interrupt envelope needs D support.
+  - Termination of any descendant, including the Codex app-server, stays `unresolved`
+    unless effective termination is established, and is never claimed as cleaned up.
+    An orphan-group warning is not evidence of successful cleanup.
+  - Uncertain execution is reconciled before any resume; `resumeWorkflow` refuses
+    unreconciled plan executions.
+  - **Deadline journal mapping (coordinated C/D change, not made here).**
+    - Required change: in `orchestration/programmatic/src/orchestrator.js`, the closure's
+      `run.stopReason` maps only the runner's own `AEE_TIMEOUT` to `timeout`. Any external
+      abort becomes `cancel-requested`. The change maps the D2 dispatcher's deadline abort
+      reason (`signal.reason.reason === 'deadline'`) to `deadline`.
+    - Affected provenance: the orchestrator's provenance hashes. A new evolution record is
+      needed in `qualification/` and in the record list of `scripts/check-integration.py`.
+    - Affected evidence: closure records and fingerprints.
+    - Targeted verification: `budget-gate`, `runner-recovery`, `integration`,
+      `session-*` and `cli-session` tests, plus a deadline-run regression.
+    - Dependent capability: `workflow run` (with `--timeout` and deadline-classified
+      interruption).
+  - **Registry classification.** `mission begin|admit|close` are `provider: false`, but
+    the owner's snapshot command may contact a provider (for example Codex). The
+    classification needs review (D0 registry).
+
+### INT-09C.6D1 additions (multi-harness and project lifecycle)
+
+Wired through the rc.1 lifecycle (`scripts/aee.py`). Each plan is the lifecycle's own
+`--dry-run`, and each apply is the same command run as a tracked, asynchronous child:
+- `project update|remove`;
+- `harness install|update|rollback|remove|status|validate HARNESS --root ROOT`.
+
+| Capability | Claude Code | Codex |
+| --- | --- | --- |
+| Global AEE sidecar (`harness install\|update\|rollback\|remove\|status\|validate`, explicit `--root`) | supported | supported |
+| Project registration and lifecycle (`project init\|update\|rollback\|remove`) | supported | supported (harness-neutral sidecar) |
+| Native profile and hook registration, project scope | supported (`.claude/agents/aee-<role>.md`, `.claude/settings.local.json`) | unsupported: placement depends on the installed Codex version and is not qualified (`harness-unsupported`) |
+| Native registration, global scope | unsupported: the documented contract is project scope; no global hooks (`scope-unsupported`) | unsupported |
+| Effective activation | `unknown` | `unknown` |
+
+- **Project update** refreshes only manifest-listed AEE resources and keeps the current
+  configuration unless `--config FILE` is given. The plan binds the file's content.
+  History, the ownership ledger, journals, rules backups and user files are kept.
+  Managed-file drift refuses (exit 4).
+- **Project remove** runs rc.1 `uninstall`. It deletes only manifest-listed AEE files and
+  keeps history, the ownership ledger, transaction journals, rules backups, mission state
+  and every other file. It never deletes the project directory or native settings. It is
+  refused (`owned-registrations-present`, exit 3) while the ledger still records AEE-owned
+  native registrations; remove those first with `harness hook remove` or `agent profile
+  remove`. A drifted or duplicate owned entry cannot be removed by AEE: first restore its
+  recorded bytes, or clean it up manually so that it becomes `missing` (then `remove`
+  forgets it).
+- **Global operations** require the harness argument, `--root` (absolute, not a symbolic
+  link) and `--yes`. The registry `consent` gate is checked by the dispatcher, and the
+  service re-checks the harness and root. Another harness's sidecar in the same root is a
+  conflict (exit 4). So is a root holding INT-09C project state (ownership ledger,
+  journals, lock, rules snapshots, pins or retention): `project-sidecar`, exit 4, use the
+  project commands. Global sidecars carry no C ledger or journals, so no AEE lock is taken
+  there. A failure after the lifecycle child started exits 1 (rc.1 apply is not atomic).
+  Success is verified against the expected sidecar state.
+- **`--adopt`** (new registry option, on `harness hook register` and `agent profile
+  register`) records ownership of a compatible manual entry. It writes only the ledger and
+  never edits native files or takes over an incompatible entry.
+- **`--replace-existing`** binds to the unowned entry's fingerprint observed when the
+  applying command plans, not to an earlier `--dry-run`. The transaction re-verifies it under its lock (`stale-plan` otherwise)
+  and backs up the replaced bytes in its journal. Neither option is implied by `--yes`.
+- **Activation.** Registration and configuration never prove that a running harness loaded
+  a resource. The minimal C.6E qualification is one live Claude Code session per
+  registered resource:
+  - for the hook, a transcript-verified PreToolUse observation (`mission close`
+    `hookObservations`);
+  - for profiles, the native agent listing.
+
+  For Codex it first needs a documented native placement.
+
+### INT-09C.6D2 additions (configuration, snapshots, rollback and rules)
+
+Command forms, reconciled with ADR 0005: nouns and verbs, at most three tokens, with a
+third token only for a domain that manages several resources:
+- `config set KEY VALUE` and `config diff`;
+- `config rollback --to ID [--key KEY]`;
+- `config snapshots list|pin|prune`;
+- `rules diff SNAPSHOT`;
+- `rules propose SOURCE SECTION --file FILE`.
+
+No new top-level domain. Snapshots are the C transaction journals of the project
+sidecar, kept with the configuration that governs their retention.
+
+- **`config set`** applies explicit keys through the single configuration writer (rc.1
+  `update --config` under the AEE lock, history snapshot kept, result verified).
+  - It never persists CLI or environment overrides.
+  - It refuses `version-skew` (exit 4) when the installed kit differs from this
+    distribution; use `project update`.
+  - `retention.keep` keeps its own storage.
+- **`config diff`** is read-only. Per key it reports the default, the project value, the
+  effective value and its source, plus `retention.keep`. Values are AEE enums and
+  booleans.
+- **`config rollback --to ID`** rolls back one committed C transaction, using the
+  existing journal integrity, current-state fingerprint and backup safeguards.
+  - Whole rc.1 lifecycle snapshots are refused, with `next: aee project rollback`.
+  - A transaction that changed native harness files (`.claude/`) needs explicit
+    harness and scope consent. Resolved in C.6D3 through the INT-09D2.2 contract (see
+    below); the C.6D2 `consent-form-required` refusal is superseded.
+- **`config rollback --key KEY --to snapshot-ID`** reads the key from an
+  integrity-verified rc.1 lifecycle snapshot and applies it as an ordinary change to the
+  current configuration. Every other key is unchanged, and the result is validated
+  before any write. `retention.keep` is not versioned there and is refused.
+- **`config snapshots list`** is read-only: transaction journals (state, protection,
+  pins), retention, the lock, interrupted transactions, and the rc.1 lifecycle history in
+  chronological order, with the `previous` pointer and integrity (`verified`, `failed`
+  when hashes differ, or `incompatible` when hashes are intact but the configuration is
+  invalid for this version). The history is read-only and never pinned or pruned.
+- **`config snapshots pin ID`** requires `confirmation`. **`config snapshots prune`**
+  requires `confirmation` and keeps the service-layer recorded-apply precondition and all
+  protections.
+- `config snapshots unpin` and the recovery form were unresolved in C.6D2. INT-09D2.2
+  defined their shared contracts (an exact AEE resource consent target, and
+  `project recover`); C.6D3 wires them (see below).
+- **`rules diff SNAPSHOT`** is read-only. **`rules propose SOURCE SECTION --file FILE`**
+  writes only a proposal under `.aee/rules/proposals/` and never edits the rule file;
+  `--dry-run` writes nothing and `--output` is refused. Rule restoration keeps the §6
+  contract.
+- **Scope safeguards (C.6D1 carry-forward).**
+  - `ROOT/.aee` that is a regular file, a symbolic link or unmanaged is refused
+    (`root-sidecar-invalid`, exit 4) before any rc.1 call.
+  - Canonical `harness install` writes a global-scope marker (`.aee/global-scope.json`).
+    Global `update|rollback|remove`, and `install` into an existing sidecar, require that
+    marker for the same harness. Otherwise they are refused (`scope-unverified`), so an
+    unmarked project sidecar is never treated as global.
+  - Global sidecars created by the legacy form stay managed by the legacy
+    `--global-harness` form.
+  - Project-side commands refuse a marked global root (`global-sidecar`, exit 4). The
+    refusal sits in the AEE lock, which every C project mutation takes: configuration,
+    retention, pins, prune, rollback, rules, registrations, integrations and project
+    lifecycle. Plans and dry runs of `config set`, integrations and registrations refuse
+    too.
+  - If install succeeds but the marker write fails (`marker-failed`, exit 4), the sidecar
+    stays manageable only through the legacy form.
+  - Residual: global sidecars created by the legacy form carry no marker, so project-side
+    commands run inside such a root are not refused. The canonical global commands still
+    refuse to manage it (`scope-unverified`).
+  - `--replace-existing` binds to the fingerprint observed by the applying command, never
+    to an earlier dry run.
+  - Global rc.1 operations take no AEE lock and keep no C journal. Concurrent global
+    operations on one root are not serialized by AEE, and their recovery is rc.1
+    `rollback` (single `previous` pointer).
+
+### INT-09C.6D3 additions (C/D convergence)
+
+Merges main `06ae9e7` (INT-09D2.1, D2.2, D3, D4.1) and wires the remaining operational
+entries on the accepted contracts. C services are reused unchanged in their engines; no
+execution, consent, recovery or orchestration mechanism is duplicated.
+
+- **`workflow run PLAN`** (INT-09D2.1):
+  - always runs the `programmatic` engine, selected explicitly. Effect stays
+    programmatic-API only and experimental; Paseo stays disabled and fail-closed;
+  - forwards `context.signal`, so a dispatcher deadline (`--timeout`, earliest wins) is
+    journaled by the runner as `run.stopReason: deadline`;
+  - tracks the runner's budget snapshot child with `context.track(child)`;
+  - before running, reports through `context.reportExecution`:
+    - descendants `unobserved` at the boundary `programmatic runner native sessions`,
+      because the runner stops its harness process groups itself and observes only each
+      leader exit;
+    - a required reconciliation (`aee session status`).
+
+    An interrupted run therefore never reports `termination: confirmed`. The
+    dispatcher's `transitionEvidence` remains the only transition rule;
+  - only a verified completion (closure closed) exits 0. `completed-unverified` and
+    `failed` exit 1; `refused` and `blocked` exit 3;
+  - `--dry-run` is the read-only `prepareWorkflow` readiness and launches nothing;
+  - unreconciled executions of the plan still block a run (`runMission`).
+- **`mission freeze --dir DIR`**:
+  - **Tracked mode in the native helper.** The helper gains optional direct-child
+    tracking: `git` and `check-applicable.py` are handed to `context.track`, bounded and
+    cancellable. The validation snapshot is acquired by the same tracked child path as
+    `mission admit`, only after a ready candidate record (legacy order): a refused or
+    failed freeze never runs the snapshot command. A failed acquisition is recorded as a
+    refusal with its observation.
+  - **Commit candidates only.** Tracked mode binds commit candidates (the clean HEAD) only,
+    because the content binding of a worktree candidate spawns untracked children. That
+    form stays with the legacy helper.
+  - **Interruption.** An interrupted or timed-out check records nothing (it is not a
+    permanent candidate failure). The handler reports unobserved descendants and a
+    required reconciliation (`aee mission status --dir DIR`).
+  - **Candidate root.** The kit checkout, as with the legacy form.
+  - **Registry.** `providerContact: conditional`.
+- **`project recover --transaction ID --action revert|accept`**:
+  - the D2.2 `createRecoveryHandler`, bound statically to C's `planRecovery` and
+    `applyRecovery`;
+  - native reverts need `--harness claude-code --scope project`, including dry runs.
+    `accept` and reverts of AEE-owned files need confirmation.
+- **`config rollback --to TRANSACTION`**:
+  - `authorizeResourcePlan` runs on every ready plan before `applyRollback`, which
+    receives its `expected`, `confirmed` and optional `consent` for the same directory and
+    transaction;
+  - native files need exactly `--harness claude-code --scope project`, including dry
+    runs. Other harnesses, scopes and `--root` are refused. Native selection on an
+    AEE-owned plan conflicts (4), and `--expected` mismatch conflicts (4);
+  - `--key` with `--harness`, `--scope` or `--root` is a usage error. Key rollback and the
+    lifecycle-snapshot restriction are unchanged.
+- **`config snapshots unpin ID`**:
+  - `snapshotUnpinInput` with the exact AEE project resource target, and `consent` through
+    `--yes`;
+  - the dry run uses the read-only `listSnapshots` and never calls `setPin`. It reports the
+    protection that remains (`incomplete`, `evidence`, `unreadable`,
+    `recovery-evidence`), because unpin removes the pin only.
+- **Global sidecars.** `planRollback`, `applyRollback`, `planRecovery`, `applyRecovery` and
+  `setPin` refuse a sidecar carrying `global-scope.json` (`global-sidecar`) before any
+  journal is read or plan is built, and the unpin and pin dry runs do the same. Nothing
+  is migrated, no marker is created and no scope is inferred.
+  - Exit codes: through the shared recovery adapter the refusal exits 3; through
+    `config rollback` it exits 4 (conflict).
+  - Residual: global sidecars created by the legacy form carry no marker and remain
+    indistinguishable from a project sidecar. INT-09C.6E.2 restricts them operationally
+    (see below).
+
+### INT-09C.6E.2: legacy global sidecars (operational restriction)
+
+- **Finding: no reliable identification.** rc.1 persists no scope:
+  - a legacy global install writes the same `config.json` (only `harness` fixed to the
+    selected harness) and manifest as a project install;
+  - the scope appears only in the lifecycle's printed output (`scripts/aee.py`, `payload`,
+    `manifest`, `scope=` in the plan output);
+  - a project whose `harness` is `codex` or `claude-code` is byte-equivalent.
+
+  AEE therefore infers nothing from directory names, location, harness or the absence of
+  registrations, and creates no marker.
+- **Existing protection.** Canonical `harness update|rollback|remove`, and `harness
+  install` into an existing sidecar, refuse an unmarked sidecar (`scope-unverified`), so
+  they never adopt a legacy global sidecar. Project-side commands cannot tell one apart.
+  For example, `aee project rollback` run inside a legacy global root restores that
+  sidecar's previous snapshot.
+- **No conversion path.** After legacy `uninstall` the sidecar is `uninstalled`, not
+  `absent`, so canonical `harness install` still refuses it. Converting a legacy global
+  sidecar would need either deleting `ROOT/.aee` (destructive, not offered) or an explicit
+  adoption operation (a new ownership contract: owner decision, not implemented).
+- **Restriction**, the supported daily procedure:
+  1. A sidecar under a harness configuration root without `.aee/global-scope.json` is a
+     legacy global sidecar. Manage it only with the legacy form, `python3 scripts/aee.py
+     install|update|rollback|uninstall --global-harness H --global-root ROOT`, which checks
+     the stored harness.
+  2. Never run project-scope `aee` commands (`project`, `config`, `rules`, `integration`,
+     `harness hook`, `agent profile`, `workflow`) with the working directory or `-C` at a
+     harness configuration root. Run them from project directories only.
+  3. Create new global sidecars only with canonical `aee harness install H --root ROOT`,
+     which writes the marker. Project-side commands then refuse that root.
+  4. If a project command was run on a legacy global root by mistake, restore it with the
+     legacy `rollback --global-harness H --global-root ROOT`, after a `--dry-run`. C state
+     files left in it (for example `transactions/`) keep the canonical global commands
+     refused (`project-sidecar`).

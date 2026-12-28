@@ -196,6 +196,39 @@ and disposable Claude statusline
 registration/relocation with consent. No provider, real global installation or live
 mission is exercised. Existing A–D test evidence is reused outside the affected scope.
 
+`node --test tests/project-services.test.mjs` checks the INT-09C.1
+[project and configuration services](../core/services/README.md): rc.1 schema parity,
+read-only discovery (whole-fixture byte/metadata comparison), collisions, explicit
+adoption, per-entry drift, provenance, ambiguity, plan preconditions and idempotency.
+Fixtures are built with the rc.1 lifecycle in one canonical temporary root that is
+removed only after validation of its location and prefix. No dispatcher, provider or
+owner configuration is involved.
+
+`node --test tests/harness-rules-services.test.mjs` checks the INT-09C.2 harness
+registration, rules and transaction services: consent and scope, collisions and
+fingerprint-bound replacement, adoption, per-entry drift, preserved unrelated settings,
+symlink refusal, fault-injected rollback, locks and interrupted journals, rules
+backup/diff/restore/proposals and rc.1 lifecycle compatibility. It uses the shared
+validated temporary root in `tests/temp-root.mjs`.
+
+`node --test tests/recovery-integration-services.test.mjs` checks the INT-09C.3 services:
+transaction rollback (consent, byte-identical restore, drift and snapshot tampering),
+the owner's rule-restore decision, interrupted-transaction recovery outcomes, pins,
+retention and pruning protection, and integration selection through the rc.1 lifecycle
+including Paseo fail-closed and Effect experimental gating.
+
+`node --test tests/quota-budget-services.test.mjs` checks the INT-09C.4 quota and budget
+services against synthetic Claude stores, a fake Codex app-server and native mission
+files: capture states and provenance, parity with `scripts/quota-snapshot.mjs`, manual
+observations, dry admission refusals without bypass, and advisory versus hook-configured
+admission.
+
+`node --test tests/workflow-mission-services.test.mjs` checks the INT-09C.5 agent,
+workflow and mission services with synthetic adapters: plan validation, explicit engine
+selection, verified completion, reuse and invalidation on resume, cancellation versus
+interruption, budget refusals before dispatch, Effect gating and native mission
+lifecycle refusals.
+
 `node --test tests/cli-foundation.test.mjs` checks the INT-09D0 CLI foundation with
 synthetic registries and spy handlers:
 

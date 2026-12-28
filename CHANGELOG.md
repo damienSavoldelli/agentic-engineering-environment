@@ -6,6 +6,76 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
+  [qualification record](qualification/int09c6e.md).
+  - Live-qualified: Claude Code profile and hook registration, discovery, invocation
+    and use, plus two live workflows.
+  - Codex: one admitted native read-only check using the AIDD `05-review` skill.
+  - Not qualified: Codex runner execution and a full AIDD workflow.
+  - The original Codex mission remains blocked (process violation recorded).
+
+  INT-09C accepted with documented operational restrictions.
+
+- INT-09C.6E.2: documents an operational restriction for legacy global sidecars. rc.1
+  persists no scope, so they cannot be identified reliably: manage them with the legacy
+  form only, and never run project commands from a harness configuration root. No code
+  change, migration or marker creation. An explicit adoption operation awaits an owner
+  decision.
+
+- INT-09C.6D3: C/D convergence.
+  - Merges main `06ae9e7` (INT-09D2.1, D2.2, D3 and D4.1) into the C branch.
+  - `workflow run` and `mission freeze` follow the D2.1 execution contract:
+    signal, earliest deadline, handler-reported unobserved descendants and required
+    reconciliation. `mission freeze` gains a tracked mode in the native helper, limited
+    to commit candidates.
+  - `project recover`, native `config rollback` and `config snapshots unpin` use the
+    D2.2 shared resource contracts on the existing C recovery service.
+  - Recovery, transaction rollback and pin changes refuse a marked global sidecar
+    before planning.
+
+  Fixture-qualified: a local stub `codex` on an isolated PATH, with no provider
+  contact.
+
+- INT-09C.6D2:
+  - commands: `config set` (all keys, applied through the rc.1 writer), `config
+    diff`, `config rollback --to ID [--key KEY]`, `config snapshots list|pin|prune`,
+    `rules diff SNAPSHOT` and `rules propose SOURCE SECTION --file FILE`;
+  - single-key rollback that leaves every other key unchanged;
+  - scope safeguards: a structured refusal for an invalid `ROOT/.aee`, and a
+    global-scope marker so that global commands never target an unmarked project
+    sidecar.
+
+  `config snapshots unpin`, the recovery forms and the rollback of native-file
+  journals await owner decisions. Fixture-qualified.
+
+- INT-09C.6D1: canonical `project update|remove` and global `harness
+  install|update|rollback|remove|status|validate` (Claude Code and Codex, explicit
+  `--root`), through the rc.1 lifecycle as tracked children. Project removal keeps
+  history and evidence and is refused while AEE owns native registrations. Global commands
+  refuse roots holding project state. `--adopt` and `--replace-existing` (bound to the
+  fingerprint observed at run time, with a journal backup) are added for hook and agent profile
+  registration. Codex native registration and global-scope native registration stay
+  explicitly unsupported. Fixture-qualified.
+
+- INT-09C.6C: canonical `agent list|show|validate`, `agent profile
+  list|show|register|remove`, `workflow validate|show` and `mission
+  status|begin|admit|gate|close`, plus a fail-closed `mission override`. Budget
+  snapshot acquisition is a tracked child. `workflow run` and `mission freeze` stay
+  planned pending INT-09D coordination. Fixture-qualified.
+
+- INT-09C.6B: canonical `project status|validate|init|rollback`, `harness list`,
+  `harness hook list|show|register|remove`, `rules list|show|validate|audit|backup|restore`,
+  `config show|get|validate|set` (`set` applies `retention.keep`), `integration
+  list|status|prepare|enable|disable`, `quota read|record|status`, `quota statusline
+  status|preview|enable|disable|decline|configure` and `budget show|validate|check`,
+  wired to the INT-09C services. Fixture-qualified. The lifecycle children are now
+  asynchronous and tracked, and prune runs only after a recorded apply.
+
+- INT-09C.1–C.5: [application services](core/services/README.md) for
+  project, configuration, harness registration, rules, transactions and recovery,
+  integrations, quota, budget, agents, workflows and missions. Fixture-qualified;
+  not yet wired to canonical commands (each still reports `unavailable`).
+
 - INT-09D2.1:
   - structured interruption evidence through `context.reportExecution`
     (handler, direct children, descendants, reconciliation); a direct-child exit

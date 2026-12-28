@@ -181,9 +181,13 @@ test('D2.2 native rollback requires harness AND scope, including dry-run; AEE ro
   }
 });
 
-test('D2.2 shipped operational entries remain unavailable until C services are wired', async () => {
+test('D2.2 shipped operational entries are wired to the C services (INT-09C.6D3)', async () => {
   const registry = loadRegistry({ handlers: HANDLERS });
+  for (const id of ['project.recover', 'config.rollback', 'config.snapshots.unpin']) assert.equal(registry.index.get(id).availability, 'implemented', id);
+  // Outside an installed project the C services refuse; the entries are no longer `planned`.
   for (const argv of [recovery('--yes'), ['config', 'rollback', '--to', ID, '--yes'], ['config', 'snapshots', 'unpin', ID, '--yes']]) {
-    assert.equal((await run(argv, { registry, handlers: HANDLERS })).code, 5);
+    const result = await run(argv, { registry, handlers: HANDLERS });
+    assert.notEqual(result.code, 0);
+    assert.doesNotMatch(JSON.stringify(result), /is planned/);
   }
 });
