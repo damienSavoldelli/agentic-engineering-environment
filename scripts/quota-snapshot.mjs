@@ -4,7 +4,8 @@
 import { spawn } from 'node:child_process';
 import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeObservation, claudeActivity, advanceActivity, preferManual, storedClaudeSnapshot, claudeFreshness } from '../core/quota-snapshot.mjs';
 
 const TIMEOUT_MS = 20000;
@@ -207,7 +208,10 @@ async function main(args) {
   throw new Error(USAGE);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) try {
+// Entry point: compare real paths (Node resolves the main module's symlinks; argv[1] is as typed), so a
+// symlinked or aliased invocation still runs and keeps its exit semantics.
+const invokedAsScript = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
+if (invokedAsScript) try {
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { active?.kill('SIGKILL'); process.exit(1); });
   const result = await main(process.argv.slice(2));
   process.stdout.write(`${typeof result === 'string' ? result : JSON.stringify(result)}\n`);

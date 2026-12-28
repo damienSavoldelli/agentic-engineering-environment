@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,4 +136,14 @@ test('canonical renew: tracked acquisition through the effective strategy; unava
   assert.equal(await readFile(path.join(dir, 'decisions.jsonl'), 'utf8'), '');
   const ok = await missionRenew({ dir, snapshot: snap(1, 21, at(270)), now: T + 2 * 60000 });
   assert.deepEqual([ok.status, ok.admission, ok.recorded], ['unchanged', false, false]);
+});
+
+test('snapshot script keeps exit semantics when invoked through a symlinked path (correction B1)', async t => {
+  const dir = await tmp(t);
+  await symlink(path.join(ROOT, 'scripts'), path.join(dir, 's'));
+  for (const script of [SCRIPT, path.join(dir, 's', 'quota-snapshot.mjs')]) {
+    const r = spawnSync(process.execPath, [script, 'bogus'], { encoding: 'utf8' });
+    assert.equal(r.status, 1, script);
+    assert.match(r.stderr, /^usage: quota-snapshot\.mjs/);
+  }
 });
