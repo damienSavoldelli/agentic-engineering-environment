@@ -18,8 +18,9 @@ change. Every other input, including invalid input, keeps its legacy behavior.
 | [resource-contracts.mjs](resource-contracts.mjs) | D2.2 recovery adapter factory and exact resource consent inputs for C-owned services |
 | [result.mjs](result.mjs) | Service result shape, `CliError`, exit-code mapping, `aee.cli/v1` envelope and redaction |
 | [help.mjs](help.mjs) | Root, group and action help generated from registry metadata |
+| [completion.mjs](completion.mjs) | Static bash/zsh completion scripts generated from the completion model (INT-09D5) |
 | [handlers.mjs](handlers.mjs) | The trusted handler table: static imports only, built by `createHandlers({home, env, managedPaths})` so tests can inject synthetic roots |
-| [aee.mjs](aee.mjs) | Process entry: streams, TTY detection, signal → `AbortSignal` |
+| [aee.mjs](aee.mjs) | Process entry: streams, TTY detection, signal → `AbortSignal`, output-consumer closure (EPIPE) |
 
 ## Dispatch order
 
@@ -90,9 +91,10 @@ replace them.
 
 Not yet implemented (INT-09D work):
 
-- completion scripts (D0 provides only `completionModel`);
+- fish and powershell completion (bash and zsh are implemented, INT-09D5);
 - generated reference docs and the drift check;
-- NDJSON events, color and deprecation notices.
+- NDJSON progress events, ANSI color and deprecation notices (no human output uses color; `--no-color`
+  and `NO_COLOR` are honoured by construction).
 
 ## Output redaction (INT-09D1)
 

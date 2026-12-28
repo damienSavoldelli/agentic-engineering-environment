@@ -3,7 +3,8 @@
 import { GLOBAL_OPTIONS, providerContactOf, visibleChildren } from './registry.mjs';
 import { EXIT } from './result.mjs';
 
-const tag = c => [c.availability === 'planned' ? 'unavailable: planned' : null, c.stability === 'experimental' ? 'experimental' : null].filter(Boolean);
+const GATE_TAG = { consent: 'consent required', authorization: 'owner authorization', refused: 'refused' };
+const tag = c => [c.availability === 'planned' ? 'unavailable: planned' : null, c.stability === 'experimental' ? 'experimental' : null, GATE_TAG[c.gate] ?? null].filter(Boolean);
 const label = c => (tag(c).length ? `  [${tag(c).join(', ')}]` : '');
 const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
 
@@ -23,7 +24,7 @@ export function helpModel(registry, path) {
   }
   const children = visibleChildren(registry, path).map(c => c.group
     ? { name: c.token, group: true, summary: `${visibleChildren(registry, [...path, c.token]).length} actions` }
-    : { name: c.token, summary: c.command.summary, availability: c.command.availability, stability: c.command.stability });
+    : { name: c.token, summary: c.command.summary, availability: c.command.availability, stability: c.command.stability, gate: c.command.gate ?? null });
   const domains = path.length ? [] : Object.entries(registry.domains).map(([name, d]) => ({ name, summary: d.summary, stability: d.stability }));
   return { kind: 'aee.help', version: 1, level: path.length ? 'group' : 'root', path, summary: path.length === 1 ? registry.domains[path[0]]?.summary ?? null : null, domains, commands: children };
 }
@@ -43,7 +44,8 @@ export function renderHelp(model) {
     for (const d of model.domains) lines.push(`  ${pad(d.name, 14)}${d.summary}${d.stability === 'experimental' ? '  [experimental]' : ''}`);
     lines.push('', 'Global options:', ...globalLines(),
       '', 'Planned commands report "unavailable" (exit 5) until implemented; legacy forms (install, status, claude-quota, run, ...)',
-      'remain available through the compatibility facade: python3 aee help.', 'Use aee <domain> -h or aee help <domain> [action].');
+      'remain available through the compatibility facade: python3 aee help.', 'Use aee <domain> -h or aee help <domain> [action].',
+      'Shell completion (bash, zsh): source <(aee completion zsh); AEE never edits shell startup files.');
     return lines.join('\n') + '\n';
   }
   if (model.level === 'group') {

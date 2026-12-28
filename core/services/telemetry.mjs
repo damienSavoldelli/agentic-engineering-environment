@@ -109,7 +109,7 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
 export function renderTelemetryReport(report) {
   const d = report.data ?? report;
   const fmt = v => (v === null || v === undefined ? 'unknown' : String(v));
-  const q = d.quota.windows ? Object.entries(d.quota.windows).map(([n, w]) => `${n} ${fmt(w.delta ?? null)}${w.status === 'measured' ? '' : ` (${w.status})`}`).join(', ') : d.quota.reason;
+  const q = d.quota.windows ? Object.entries(d.quota.windows).map(([n, w]) => `${n} ${fmt(w.delta ?? null)}${w.status === 'measured' ? '' : ` (${w.status})`}`).join(', ') : `unavailable (${d.quota.status ?? 'unknown'}${d.quota.reason ? `: ${d.quota.reason}` : ''})`;
   const phaseLine = Object.entries(d.phases).map(([p, v]) => `${p} ${v.admitted}/${v.admitted + v.refused}`).join(', ') || 'none';
   return [
     `${d.task}: ${d.status}`,

@@ -138,8 +138,11 @@ const ALREADY = String.raw`(?!(?:(?:Bearer|Basic|Token|Digest)\s+)?\[redacted\](
 const TEXT_RULES = [
   // PEM private key blocks.
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted private key]'],
-  // HTTP authorization schemes.
-  [/\b(Bearer|Basic|Token|Digest)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
+  // HTTP authorization schemes. `Token` is also an ordinary English word ("Token counters"), so its value
+  // must look like a credential: at least one digit or token symbol, or 20+ characters (INT-09D5).
+  // Bearer, Basic and Digest values keep the unconditional rule.
+  [/\b(Bearer|Basic|Digest)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
+  [/\b(Token)\s+(?!\[redacted\])(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z0-9._~+/=-]{20,})[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
   // URL userinfo passwords and secret query parameters.
   [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s@/]+@/gi, '$1:[redacted]@'],
   [/([?&](?:key|api[-_]?key|token|access[-_]?token|sig|signature|password|secret)=)[^&#\s]+/gi, '$1[redacted]'],

@@ -405,9 +405,9 @@
       "path": [
         "completion"
       ],
-      "summary": "Print a shell completion script generated from the registry",
+      "summary": "Print a shell completion script generated from the registry (bash, zsh; never edits shell files)",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "stable",
       "effect": "read",
       "provider": false,
@@ -425,7 +425,8 @@
         }
       ],
       "examples": [
-        "aee completion zsh"
+        "aee completion zsh",
+        "aee completion bash"
       ],
       "handler": "completion"
     },
