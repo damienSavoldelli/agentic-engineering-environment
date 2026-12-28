@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingObservation, checkHistory, digest, evaluateAccountingAdmission, planRenewal, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
+import { accountingObservation, conservativeAccounting, checkHistory, digest, evaluateAccountingAdmission, planRenewal, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -58,12 +58,15 @@ async function assertActive(dir) {
 // Explicit instrumentation only; counts describe recorded events, never complete human supervision.
 export async function lifecycleEvents(dir, mission) {
   await privateRecord(files(dir).events, mission?.reliabilityVersion === 1);
-  const rows = await lines(files(dir).events);
+  return validateLifecycleEvents(await lines(files(dir).events));
+}
+export function validateLifecycleEvents(rows) {
   let previous = null;
   for (const [i, row] of rows.entries()) {
     const { hash: fingerprint, ...body } = row;
     if (row.type !== 'lifecycle-event' || row.version !== 1 || row.sequence !== i + 1 || row.previous !== previous ||
-        fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention', 'governance'].includes(row.kind) ||
+        fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention', 'governance', 'continuity-policy'].includes(row.kind) ||
+        (row.kind === 'continuity-policy' && (row.data?.version !== 2 || row.data?.authorizedBy !== 'owner' || typeof row.data?.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || !/^[a-f0-9]{64}$/.test(row.data.historicalEvidence ?? '') || !row.data.historyCounts || ['decisions', 'observations', 'renewals'].some(k => !Number.isSafeInteger(row.data.historyCounts[k]) || row.data.historyCounts[k] < 0))) ||
         !Number.isFinite(Date.parse(row.at)) || (row.actor !== null && !['owner', 'agent'].includes(row.actor)) ||
         !row.data || typeof row.data !== 'object' || Array.isArray(row.data) ||
         (row.data.preparationMs !== undefined && (!Number.isSafeInteger(row.data.preparationMs) || row.data.preparationMs < 0)) ||
@@ -210,6 +213,39 @@ export async function advance(dir, { phase, budget, beginOptions, candidate, bas
   }
 }
 
+export async function activeContinuityVersion(dir, mission, at = Date.now()) {
+  const rows = await lifecycleEvents(dir, mission);
+  const adopted = rows.filter(r => r.kind === 'continuity-policy' && Date.parse(r.at) <= at).at(-1);
+  if (adopted) {
+    const history = {};
+    for (const [name, file] of [['decisions', files(dir).decisions], ['observations', files(dir).observations], ['renewals', files(dir).renewals]]) {
+      await privateRecord(file);
+      const records = await lines(file), count = adopted.data.historyCounts?.[name];
+      if (!Number.isSafeInteger(count) || count < 0 || count > records.length) throw new Error('continuity adoption history unavailable');
+      history[name] = records.slice(0, count);
+    }
+    if (digest(history) !== adopted.data.historicalEvidence) throw new Error('continuity adoption historical evidence changed');
+  }
+  return adopted?.data.version ?? mission.continuityVersion ?? 1;
+}
+export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  await assertActive(dir);
+  if (version !== 2 || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner continuity adoption required');
+  const decisions = await lines(files(dir).decisions);
+  checkHistory(mission, decisions, Date.now());
+  for (const file of [files(dir).closure, files(dir).candidates, files(dir).gates]) if (await privateRecord(file)) throw new Error('continuity adoption requires a never-admitted, unfrozen mission');
+  const prior = await readRenewals(dir, mission, decisions);
+  const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, version);
+  if (conservative.conflicts.length) throw new Error(conservative.conflicts.join('; '));
+  if (await activeContinuityVersion(dir, mission) === version) return { status: 'unchanged', admission: false };
+  const record = await event(dir, 'continuity-policy', { version, authorizedBy, reason, previousVersion: mission.continuityVersion ?? 1,
+    historicalEvidence: digest({ decisions, observations: prior.readings, renewals: prior.events }),
+    historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: prior.events.length },
+    conservativeHigh: conservative.state.fiveHour?.high ?? null }, 'owner');
+  return { status: 'adopted', version, admission: false, event: record.hash, next: 'Fresh native admission required; prior verdicts and raw observations are unchanged.' };
+});
+
 // Preserve same-process parallel hook classification: claim and admission are
 // serialized together. A conflicting external transition still refuses immediately.
 const hookQueue = new Map();
@@ -248,9 +284,11 @@ async function readRenewals(dir, mission, decisions) {
 async function retainObservation(dir, mission, decisions, prior, snapshot, now, transitionName) {
   let current;
   try { current = accountingSnapshot(snapshot, mission.baseline, mission.policy, now); } catch { return; }
-  const result = accountingObservation(retainedAccounting(mission, decisions, prior.events, prior.readings), current);
+  const continuityVersion = await activeContinuityVersion(dir, mission, now);
+  const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, continuityVersion);
+  const result = accountingObservation(conservative.state, current, [], undefined, continuityVersion, now);
   const accepted = Object.keys(current.windows).filter(n => !result.conflicts.some(r => r.startsWith(`${n}:`)));
-  const body = { type: 'quota-observation', version: 1, sequence: prior.readings.length + 1, previous: prior.readings.at(-1)?.hash ?? null,
+  const body = { type: 'quota-observation', version: 1, continuityVersion, sequence: prior.readings.length + 1, previous: prior.readings.at(-1)?.hash ?? null,
     mission: digest({ baseline: mission.baseline, startedAt: mission.startedAt }),
     decisions: { count: decisions.length, hash: digest(decisions) }, renewals: { count: prior.events.length, hash: digest(prior.events) },
     transition: transitionName, at: new Date(now).toISOString(), snapshot, accepted };
@@ -270,7 +308,18 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   for (const file of [f.closure, f.candidates, f.gates]) {
     if (await privateRecord(file)) throw new Error('renewal refused: closed, frozen or ambiguous mission evidence');
   }
-  if ((await readdir(dir)).some(name => !['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'transition.lock'].includes(name))) {
+  const instrumentation = await lifecycleEvents(dir, mission);
+  const { overrides = [], ...policyBase } = mission.policy;
+  const policyHistory = new Set([digest(policyBase), digest({ ...policyBase, overrides: [] }), ...overrides.map((_, i) => digest({ ...policyBase, overrides: overrides.slice(0, i + 1) }))]);
+  for (const row of instrumentation) {
+    const refusedEntry = row.kind === 'advance' && row.data.phase === 'execution' && row.data.outcome === 'refused' &&
+      decisions.some(d => d.decision.phase === 'execution' && d.decision.admit === false);
+    const approval = row.kind === 'intervention' && row.data.kind === 'native-approval-request';
+    const adoption = row.kind === 'continuity-policy' && row.data.version === 2 && row.data.authorizedBy === 'owner';
+    const governance = row.kind === 'governance' && policyHistory.has(row.data.before);
+    if (!refusedEntry && !approval && !adoption && !governance) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
+  }
+  if ((await readdir(dir)).some(name => !['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'events.jsonl', 'transition.lock'].includes(name))) {
     throw new Error('renewal refused: active or unknown mission evidence');
   }
   let prior = await readRenewals(dir, mission, decisions);
@@ -368,7 +417,7 @@ const append = async (file, record) => { await lines(file); await appendFile(fil
 // Read-side validation: a truncated, malformed or mis-shaped record fails closed with its file and
 // line; valid records are preserved and nothing is repaired or skipped.
 const SHAPES = {
-  'decisions.jsonl': r => r.decision && typeof r.decision === 'object' && typeof r.decision.admit === 'boolean',
+  'decisions.jsonl': r => (r.continuityVersion === undefined || [1, 2].includes(r.continuityVersion)) && r.decision && typeof r.decision === 'object' && typeof r.decision.admit === 'boolean',
   'gates.jsonl': r => r.type === 'gate' && ROLES.includes(r.role) && VERDICTS.includes(r.verdict) && typeof r.candidate === 'string',
   'candidates.jsonl': r => r.type === 'candidate' && typeof r.candidate === 'string' && typeof r.structural?.status === 'string' && Array.isArray(r.circular),
 };
@@ -428,6 +477,7 @@ export async function readMission(dir) {
   await privateDir(dir, false);
   await privateRecord(files(dir).mission, true);
   const mission = JSON.parse(await readFile(files(dir).mission, 'utf8'));
+  if (mission.continuityVersion !== undefined && ![1, 2].includes(mission.continuityVersion)) throw new Error('unsupported continuity contract');
   if (mission.mode !== undefined && !['implementation', 'analysis'].includes(mission.mode)) throw new Error('invalid mission mode');
   await lifecycleEvents(dir, mission);
   if (mission.recovery) {
@@ -446,8 +496,9 @@ export async function readMission(dir) {
 }
 
 // Entry gate: validates the budget, acquires the baseline and records prerequisites. Refuses to restart.
-export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
+export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, continuityVersion = 1, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
   budget = validateBudgetFile(budget);
+  if (![1, 2].includes(continuityVersion)) throw new Error('unsupported continuity contract');
   if (!['implementation', 'analysis'].includes(mode)) throw new Error('invalid mission mode');
   if (criteriaHash !== null && !/^[a-f0-9]{64}$/.test(criteriaHash)) throw new Error('invalid criteria hash');
   gates ??= mode === 'analysis' ? [] : ROLES;
@@ -464,7 +515,7 @@ export async function begin(dir, budget, { task = null, gates, mode = 'implement
     baseline = snapshot;
   }
   normalizeSnapshot(baseline);
-  const record = { version: VERSION, mode, criteriaHash, reliabilityVersion: 1, startedAt: new Date(now).toISOString(), task, gates, policy: budget.policy,
+  const record = { version: VERSION, mode, criteriaHash, continuityVersion, reliabilityVersion: 1, startedAt: new Date(now).toISOString(), task, gates, policy: budget.policy,
     snapshotCommand: budget.snapshotCommand, baseline, prerequisites,
     // Missions begun with this version accept a candidate only with passing freeze evidence.
     requireFreeze: true, renewalVersion: 1, observationVersion: 1 };
@@ -525,11 +576,12 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   } else acquisition = { strategy: 'unknown', acquiredBy: 'caller', reason: 'snapshot supplied without strategy provenance' };
   if (capture) capture.snapshot = current ?? false;
   const renewal = await readRenewals(dir, mission, prior);
-  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, now ?? Date.now());
+  const continuityVersion = await activeContinuityVersion(dir, mission, now ?? Date.now());
+  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, now ?? Date.now(), continuityVersion);
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
   await retainObservation(dir, mission, prior, renewal, current, now ?? Date.now(), 'admit');
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
-  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition,
+  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition, continuityVersion,
     ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}), ...(observation ? { observation } : {}) });
   return decision;
 }
@@ -748,8 +800,10 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
       let renewal = await readRenewals(dir, mission, decisions);
       await retainObservation(dir, mission, decisions, renewal, current, observationClock(), 'close');
       renewal = await readRenewals(dir, mission, decisions);
-      const conflicts = renewalConflicts(renewal.events, current, mission, decisions, renewal.readings);
-      quota = quotaMovement(mission.baseline, current, renewal);
+      const continuityVersion = await activeContinuityVersion(dir, mission, observationClock());
+      const conflicts = renewalConflicts(renewal.events, current, mission, decisions, renewal.readings, continuityVersion, observationClock());
+      const retained = conservativeAccounting(mission, decisions, renewal.events, renewal.readings, continuityVersion);
+      quota = quotaMovement(mission.baseline, current, { ...renewal, continuityVersion, retainedWindows: retained.state });
       // A reported reset is unknown cross-window consumption, not a lower
       // effective total or an anchor advance. Preserve that legacy evidence.
       const unresolved = conflicts.filter(reason => quota.windows?.[reason.split(':')[0]]?.status !== 'reset');
@@ -886,6 +940,7 @@ export async function doctor(dir, { projectDir, session = null, env = process.en
 
 const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
+  adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   intervention --kind native-approval-request|manual-terminal-intervention|recovery --actor owner|agent [--preparation-ms N]
   complete-analysis --evidence FILE.json  (array of absolute path + sha256 references; closure admission required)
   abandon  --reason TEXT --authorized-by owner  (unqualified terminal outcome)
@@ -930,7 +985,7 @@ async function main([command, ...rest]) {
   const print = value => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
   if (command === 'begin') {
     print(await begin(dir, await json(o.budget), { task: o.task ?? null, gates: o.gates === undefined ? undefined : o.gates.split(','),
-      mode: o.mode ?? 'implementation', criteriaHash: o['criteria-hash'] ?? null,
+      mode: o.mode ?? 'implementation', criteriaHash: o['criteria-hash'] ?? null, continuityVersion: o['continuity-version'] === undefined ? 1 : Number(o['continuity-version']),
       telemetry: { status: o.telemetry ?? 'unknown', reason: o['telemetry-reason'] ?? (o.telemetry ? '' : 'not supplied') } }));
     return 0;
   }
@@ -941,6 +996,7 @@ async function main([command, ...rest]) {
       beginOptions: { task: o.task ?? null, mode: o.mode ?? 'implementation', criteriaHash: o['criteria-hash'] ?? null } });
     print(r); return r.admit === false || r.admission?.admit === false || r.ready === false || (r.status && r.status !== 'closed') ? 3 : 0;
   }
+  if (command === 'adopt-continuity') { print(await adoptContinuity(dir, { version: Number(o.version), reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
   if (command === 'intervention') {
     print(await recordIntervention(dir, { kind: o.kind, actor: o.actor, preparationMs: o['preparation-ms'] === undefined ? undefined : Number(o['preparation-ms']) })); return 0;
   }

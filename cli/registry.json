@@ -3027,7 +3027,8 @@
       "--telemetry",
       "--telemetry-reason",
       "--to",
-      "--verdict"
+      "--verdict",
+      "--version"
     ],
     "runner": [
       "--budget",

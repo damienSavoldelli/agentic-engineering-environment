@@ -9,7 +9,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { admitDispatch, governanceAt, phaseCapacity, strictHeadroom, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
-import { validateBudgetFile } from '../../orchestration/native/mission.mjs';
+import { validateBudgetFile, validateLifecycleEvents } from '../../orchestration/native/mission.mjs';
 import { digest, evaluateAccountingAdmission, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
 import { HOOK_ID, inspectRegistrations } from './project.mjs';
 import { readClaudeQuota } from './quota.mjs';
@@ -149,6 +149,7 @@ function readMissionState(dir) {
       if (text && !text.endsWith('\n')) throw new Error('Truncated accounting journal');
       return text.split('\n').filter(Boolean).map(JSON.parse);
     };
+    if (validateLifecycleEvents(journal('events.jsonl', value.reliabilityVersion === 1)).some(e => e.kind === 'continuity-policy')) throw new Error('Prospective continuity adoption requires validated native lifecycle context');
     const accounting = resolveAccounting(value, decisions, journal('renewals.jsonl', value.renewalVersion === 1), journal('observations.jsonl', value.observationVersion === 1));
     if (lstatSync(join(dir, 'transition.lock'), { throwIfNoEntry: false })) throw new Error('Native transition changed during advisory read');
     return { mission: value, decisions, accounting };

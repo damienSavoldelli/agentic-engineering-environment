@@ -602,3 +602,74 @@ coordinate those resources with E before integration. No other worktree is synch
 ## Versioned owner control
 
 See [budget, time and owner control](../../docs/budget-owner-control.md) for new advisory defaults, explicit hard limits, independent time constraints, persistent policy files and auditable maintenance. Legacy policies remain strict; owner adjustment never grants admission or waives evidence requirements.
+
+## Native renewal and continuity contracts (INT-09G.4.4)
+
+Renewal recognizes the mandatory reliability-version-1 `events.jsonl` through the same chain
+validator as ordinary lifecycle reads. Empty instrumentation is allowed. Validated refused
+execution-entry events must have a matching refused execution decision; native approval-request
+instrumentation and validated prospective continuity adoption are non-execution metadata.
+Other activity, ambiguous events, malformed chains, successful admissions, candidate/gate/closure
+records and unknown files still refuse. Explicit analysis missions keep their empty gate contract;
+implementation missions retain required gate declarations. Renewal still proves the actual reset,
+keeps unchanged-window accounting and never grants admission.
+
+### Explicit continuity versions
+
+Contract 1 remains the default for new and existing missions: exact native positive-window identity,
+with separately documented manual approximation and Codex idle-window handling. New qualified
+missions may explicitly select `begin --continuity-version 2`. Contract 2 is restricted to native
+Codex `fiveHour`, whose duration is mapped from the provider's 300-minute window. Other providers,
+quota windows, manual readings and idle projections retain their existing separate rules.
+
+The provider interface returns integer epoch seconds. The recorded G.1 observations differed by
+one such unit while usage was stable/increasing. Contract 2 deliberately qualifies that smallest
+observed metadata uncertainty; it does not assert a provider cause or a general timestamp tolerance.
+Its positive-use reset anchor is fixed: raw observations within plus/minus one second may describe
+the same window only while capture and admission are strictly before anchor minus one second.
+At that earliest possible expiry, or for a successor identity, admission refuses. The anchor never
+moves to a subsequent jittered observation; repeated variation cannot accumulate into drift.
+Usage must not regress below the conservative high-water mark. No timestamp is rounded or replaced.
+
+Admission and retained accounting use the same `windowContinuity` predicate. Every new native
+decision/observation records its continuity version, so historical reads retain their original rules.
+Legacy reporting remains unchanged; version-aware quota reporting retains original raw observations
+and labels counter movement as account-level, never exclusive mission consumption or savings.
+
+### Prospective adoption for never-admitted missions
+
+After qualification and separate owner authorization, the native helper supports:
+
+```sh
+node orchestration/native/mission.mjs adopt-continuity --dir DIR --version 2 --reason TEXT --authorized-by owner
+```
+
+The flag records explicit owner authorization; it is not an authenticated identity or permission
+bypass. Adoption requires a valid never-admitted mission with no candidate/gate/closure. It appends
+a hash-linked event binding the previous history prefixes, without rewriting the mission baseline,
+observations, acceptance fields or refused decisions. Fresh phase admission remains mandatory.
+Historical prefixes are revalidated on use. A decision clock before adoption uses the original
+contract; no past refusal becomes a pass. Existing credible rejected counter readings conservatively
+raise the future high-water floor without becoming accepted observations. Lower readings never
+lower that floor; unresolved out-of-interval metadata prevents adoption. Old helpers must not be
+used to operate version-2 histories. The synchronous advisory budget reader refuses adopted
+contexts requiring native validation instead of guessing an effective contract.
+
+### Qualification and immutable bootstrapping
+
+The G.4.4 implementation mission is governed only by the clean qualified baseline helper, including
+candidate binding, actual provider acquisitions, every admission and closure. One real fresh native
+observation is reused unchanged for its baseline and entry through existing APIs, as explicitly
+authorized. Subsequent admissions retain the immutable helper's strict rules. Candidate code is
+exercised only with deterministic synthetic fixtures and inspected by independent gates; it never
+authorizes its own implementation. There is no automatic source exception, retry or budget extension.
+
+Targeted cases cover empty/benign/active/malformed instrumentation, fixed-anchor variations, drift,
+expiry, genuine successors, usage regression, provider/window scope, manual/idle separation,
+prospective adoption and rejected-observation high-water accounting. Existing G.1 episodes are not
+adopted, resumed, abandoned or altered during this qualification. Later continuation requires explicit
+owner authorization, a fresh native admission and sufficient time under its existing policy.
+
+### Controlled G.4 convergence
+
+Owner governance authorization intents are non-execution instrumentation. Renewal accepts them only through the shared validated event chain and when their before-policy fingerprint belongs to retained policy history; an unapplied intent grants neither admission nor a policy change. Active, malformed and unbound evidence still refuses. Versioned continuity and governance adoption remain distinct, prospective owner decisions. The G.4.4 bootstrap above is historical; combined missions may use a separately qualified G.4.5 controller with explicit hard ceilings, advisory estimates and optional deadlines, preserving mandatory reserves, accounting and independent gates.

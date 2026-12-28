@@ -170,6 +170,28 @@ export function idleSlide(start, name, before, after) {
   return time(after.resetsAt) < anchor + length - SLIDE_MARGIN_MS;
 }
 
+// Contract 1 is exact native identity. Contract 2 admits one provider-second of
+// Codex fiveHour metadata uncertainty around one fixed positive-use anchor only.
+export const NATIVE_CONTINUITY_VERSION = 2;
+export function windowContinuity({ anchor, current, name, before, after, establishedReset = null, establishedApproximate = false,
+  minimumUsed = before?.used, continuityVersion = 1, now = Date.parse(current?.capturedAt) }) {
+  if (![1, 2].includes(continuityVersion) || !before || !after || !points(after.used) || after.used < minimumUsed) return false;
+  if (anchor?.provider && current?.provider && anchor.provider !== current.provider) return false;
+  const approximate = establishedApproximate === true || approximateSources(anchor, current);
+  const fixed = establishedReset ?? before.resetsAt;
+  const quantum = !approximate && continuityVersion === 2 && anchor?.provider === 'codex' && current?.provider === 'codex' &&
+    anchor.source === 'native' && current.source === 'native' && name === 'fiveHour' &&
+    (before.used > 0 || establishedReset !== null);
+  if (quantum) {
+    const reset = time(fixed), reported = time(after.resetsAt), captured = time(current.capturedAt);
+    const earliest = reset - 1000;
+    return Number.isFinite(now) && Number.isFinite(captured) && captured <= now &&
+      Math.abs(reported - reset) <= 1000 && captured < earliest && now < earliest;
+  }
+  if (establishedReset !== null) return resetIdentity(after.resetsAt, fixed, { approximate }) === 'same';
+  return resetIdentity(before.resetsAt, after.resetsAt, { approximate }) === 'same' || idleSlide(anchor, name, before, after);
+}
+
 // Accepted sources at `now`: the latest applied source exception, else the policy (absent means any).
 function acceptedSources(policy, now) {
   const last = (policy.overrides ?? []).filter(o => o.snapshotSources && time(o.at) <= now).at(-1);
@@ -231,9 +253,9 @@ export function strictHeadroom(threshold, consumed) {
 }
 
 // Admit iff every configured window, the deadline and the correction allowance permit `phase`.
-export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {} }) {
+export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {}, continuityVersion = 1, retainedWindows = {} }) {
   validateBudgetPolicy(policy);
-  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed)) throw new Error('invalid admission request');
+  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || ![1, 2].includes(continuityVersion)) throw new Error('invalid admission request');
   const capacity = phaseCapacity(policy, phase, now);
   const reasons = [], warnings = [], windows = {};
   let start, snapshot;
@@ -260,7 +282,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       if (!before || !after) { reasons.push(`${name}: window missing from snapshot`); continue; }
       const identity = resetIdentity(before.resetsAt, after.resetsAt, { approximate: approximateSources(anchor, snapshot) });
       const slid = identity !== 'same';
-      if (after.used < before.used || (slid && !idleSlide(anchor, name, before, after))) { reasons.push(`${name}: unexpected reset`); continue; }
+      if (!windowContinuity({ anchor, current: snapshot, name, before, after, establishedReset: retainedWindows[name]?.reset ?? null, establishedApproximate: retainedWindows[name]?.approximate === true, minimumUsed: retainedWindows[name]?.high ?? before.used, continuityVersion, now })) { reasons.push(`${name}: unexpected reset`); continue; }
       if (!(time(after.resetsAt) > now)) { reasons.push(`${name}: reset time passed`); continue; }
       const { limit, protectedPoints: later, threshold } = capacity.windows[name];
       const consumed = after.used - before.used;
@@ -304,7 +326,7 @@ export function nextActions(reasons) {
 // Account-level window movement between two snapshots. A delta is `measured` only when both ends are
 // native observations; any manual or unspecified end yields `observed` (owner readings, not a measured
 // consumption), and identical manual readings are never reported as zero consumption.
-export function quotaMovement(baseline, current, { windowBaselines = {} } = {}) {
+export function quotaMovement(baseline, current, { windowBaselines = {}, continuityVersion = 1, retainedWindows = {} } = {}) {
   if (!current) return { status: 'unavailable' };
   const before = normalizeSnapshot(baseline), after = normalizeSnapshot(current);
   const measured = before.source === 'native' && after.source === 'native' && Object.values(windowBaselines).every(s => normalizeSnapshot(s).source === 'native');
@@ -314,7 +336,7 @@ export function quotaMovement(baseline, current, { windowBaselines = {} } = {}) 
     const b = anchor.windows[name];
     const identity = b ? resetIdentity(b.resetsAt, w.resetsAt, { approximate: approximateSources(anchor, after) }) : null;
     const slid = b && identity !== 'same';
-    windows[name] = !b ? { status: 'missing-baseline' } : slid && !idleSlide(anchor, name, b, w) ? { status: 'reset', used: w.used }
+    windows[name] = !b ? { status: 'missing-baseline' } : (continuityVersion === 1 ? slid && !idleSlide(anchor, name, b, w) : !windowContinuity({ anchor, current: after, name, before: b, after: w, establishedReset: retainedWindows[name]?.reset ?? null, establishedApproximate: retainedWindows[name]?.approximate === true, minimumUsed: retainedWindows[name]?.high ?? b.used, continuityVersion })) ? { status: 'reset', used: w.used }
       : { status: measured ? 'measured' : 'observed', baselineUsed: b.used, used: w.used, delta: measured ? w.used - b.used : null, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
     if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
   }
