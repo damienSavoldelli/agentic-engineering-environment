@@ -156,10 +156,32 @@ export function accountingSnapshot(snapshot, baseline, policy, now) {
   return { ...current, credible, windows: credible ? windows : {} };
 }
 
+// Shared limits used by admission and read-only preflight; no acquisition or policy changes.
+export function phaseWindowCapacity(limit, phase) {
+  if (!PHASES.includes(phase) || !points(limit?.ceiling) || !validReserve(limit?.reserve)) return null;
+  const protectedPoints = sum(limit.reserve, LATER[phase]);
+  return { limit, protectedPoints, threshold: limit.ceiling - protectedPoints, providerUsedExclusiveLimit: 100 - protectedPoints };
+}
+export function phaseCapacity(policy, phase, now = Date.now()) {
+  validateBudgetPolicy(policy);
+  if (!PHASES.includes(phase) || !Number.isFinite(now)) throw new Error('invalid phase capacity request');
+  return { phase, protectedPhases: [...LATER[phase]], protectedTimeMs: sum(policy.timeReserveMs, LATER[phase]),
+    deadline: new Date(time(policy.deadline) - sum(policy.timeReserveMs, LATER[phase])).toISOString(),
+    windows: Object.fromEntries(Object.keys(policy.windows).map(name => [name, phaseWindowCapacity(effective(policy, name, now), phase)])),
+    note: 'Limits only; no admission, measurement, attribution or future account-capacity guarantee.' };
+}
+export function strictHeadroom(threshold, consumed) {
+  if (!points(threshold) || !points(consumed)) return { status: 'unavailable', distanceToRefusal: null, additionalWholePointsBeforeRefusal: null };
+  return { status: 'derived', distanceToRefusal: threshold - consumed,
+    additionalWholePointsBeforeRefusal: Math.max(0, threshold - consumed - 1), belowThresholdAtObservation: consumed < threshold,
+    comparison: 'consumed < threshold', note: 'Integer observation margin only; consumption between observations and concurrent usage remain unknown.' };
+}
+
 // Admit iff every configured window, the deadline and the correction allowance permit `phase`.
 export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {} }) {
   validateBudgetPolicy(policy);
   if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed)) throw new Error('invalid admission request');
+  const capacity = phaseCapacity(policy, phase, now);
   const reasons = [], windows = {};
   let start, snapshot;
   try { start = normalizeSnapshot(baseline); } catch { reasons.push('missing or invalid baseline snapshot'); }
@@ -187,11 +209,9 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       const slid = identity !== 'same';
       if (after.used < before.used || (slid && !idleSlide(anchor, name, before, after))) { reasons.push(`${name}: unexpected reset`); continue; }
       if (!(time(after.resetsAt) > now)) { reasons.push(`${name}: reset time passed`); continue; }
-      const limit = effective(policy, name, now);
+      const { limit, protectedPoints: later, threshold } = capacity.windows[name];
       const consumed = after.used - before.used;
-      const later = sum(limit.reserve, LATER[phase]);
-      // Strict comparison: an integer display at the threshold means the phase budget is exhausted.
-      const threshold = limit.ceiling - later;
+      // Strict comparison is unchanged; shared preflight exposes the same limit.
       // basis: ceiling/threshold/consumed are points since the baseline; used/baselineUsed/stopAtUsed are absolute.
       windows[name] = { basis: CEILING_BASIS, baselineUsed: before.used, used: after.used, consumed, threshold,
         stopAtUsed: before.used + threshold, resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}), ...limit };
@@ -201,7 +221,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       if (!(after.used < 100 - later)) reasons.push(`${name}: ${phase} provider capacity exhausted (${after.used}% used, ${later} reserved)`);
     }
   }
-  const deadline = time(policy.deadline) - sum(policy.timeReserveMs, LATER[phase]);
+  const deadline = time(capacity.deadline);
   if (!(now < deadline)) reasons.push(`${phase} deadline expired`);
   if (phase === 'correction' && !(correctionsUsed < policy.correction.maxCycles)) reasons.push('correction allowance exhausted');
   return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: new Date(deadline).toISOString(), at: new Date(now).toISOString(),

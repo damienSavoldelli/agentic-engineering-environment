@@ -473,8 +473,10 @@ export async function begin(dir, budget, { task = null, gates, mode = 'implement
 }
 
 // Owner overrides may only be appended (same rule as the runner journal).
-async function overrideLocked(dir, policy) {
+async function overrideLocked(dir, policy, { expectedPolicy, activeOnly = false } = {}) {
   const mission = await readMission(dir);
+  if (expectedPolicy !== undefined && expectedPolicy !== digest(mission.policy)) throw new Error('allocation policy changed before locked mutation');
+  if (activeOnly === true) await assertActive(dir);
   validateBudgetPolicy(policy);
   assertPolicyContinuation(mission.policy, policy);
   await writeAtomic(files(dir).mission, `${JSON.stringify({ ...mission, policy }, null, 2)}\n`);

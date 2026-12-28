@@ -13,7 +13,7 @@ import { runChild } from './child.mjs';
 import {
   abandon, advance, completeAnalysis, recover, recordIntervention, acquisitionCategory, admit, begin, close, effectiveSnapshotCommand, strategyDescriptor, freeze, override, readMission, recordGate, renew, status,
 } from '../../orchestration/native/mission.mjs';
-import { admissionMode, validateBudget } from './budget.mjs';
+import { admissionMode, validateBudget, verifyAllocationPlan } from './budget.mjs';
 import { sanitize } from './workflow.mjs';
 
 /** @param {string} code @param {string} message */
@@ -186,12 +186,12 @@ export async function missionGate({ dir, role, verdict, candidate, now }) {
  * gate table, cli/README.md). Owners apply overrides with the native helper
  * (`orchestration/native/mission.mjs override`) or trusted owner code passing
  * `ownerAuthorized`, which then reaches the native append-only check.
- * @param {{ dir: string, policy: unknown, ownerAuthorized?: boolean }} input
+ * @param {{ dir: string, policy: unknown, ownerAuthorized?: boolean, expectedPolicy?: string, activeOnly?: boolean }} input
  */
-export async function missionOverride({ dir, policy, ownerAuthorized = false }) {
+export async function missionOverride({ dir, policy, ownerAuthorized = false, expectedPolicy, activeOnly = false }) {
   if (ownerAuthorized !== true) return { status: 'refused', errors: [diag('authorization-required', 'Budget overrides are an owner authorization; the CLI cannot grant it')] };
   try {
-    await override(dir, policy);
+    await override(dir, policy, { expectedPolicy, activeOnly });
     return { status: 'overridden', errors: [] };
   } catch (error) { return failure(error); }
 }
@@ -242,3 +242,16 @@ export const missionCompleteAnalysis = input => reliabilityOperation(completeAna
 export const missionAbandon = input => reliabilityOperation(abandon, input);
 export const missionRecover = input => reliabilityOperation(recover, input);
 export const missionRecordIntervention = input => reliabilityOperation(recordIntervention, input);
+
+/** Trusted owner code only; no CLI flag grants this business authorization. */
+export async function missionApplyAllocation({ dir, plan, ownerAuthorized = false, now = Date.now() }) {
+  if (ownerAuthorized !== true) return { status: 'refused', errors: [diag('authorization-required', 'Allocation adjustment requires explicit owner authorization')] };
+  try {
+    const mission = await readMission(dir);
+    const state = await status(dir, { now });
+    if (['closed', 'completed-analysis', 'abandoned'].includes(state.closure)) throw new Error('terminal mission allocation cannot change');
+    const adjustment = verifyAllocationPlan({ policy: mission.policy, plan, now });
+    // Native policy-precondition and active-state checks run atomically under its existing transition lock.
+    return await missionOverride({ dir, policy: { ...mission.policy, overrides: [...(mission.policy.overrides ?? []), adjustment] }, ownerAuthorized: true, expectedPolicy: plan.precondition, activeOnly: true });
+  } catch (error) { return failure(error); }
+}

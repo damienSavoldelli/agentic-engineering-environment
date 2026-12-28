@@ -343,3 +343,13 @@ human attention. No ingestion, consent change or native quota acquisition occurs
 Recovered episodes expose a sealed source fingerprint; the current quota delta covers only the
 new authorized episode, with earlier consumption/refusals retained in the source.
 See [native reliability operations](../../orchestration/native/README.md#native-reliability-operations-int-09g43).
+
+## Recorded budget margins (INT-09G.4.2)
+
+The existing budget view adds derived `headroom`: signed distance to the recorded strict threshold
+and additional whole integer points before refusal. Missing historical fields stay unavailable.
+For validation decisions, `correctionAfterValidation` illustrates the correction threshold from
+that decision's own ceiling/reserves; it is not a new admission or freshness claim. Human output
+shows the same margin and warns that validation admission does not guarantee a later correction.
+Budget and partial friction fields continue to coexist; neither report acquires quota or infers
+mission attribution. See [allocation preflight](../../docs/guides/quota-admission.md#proportional-sizing-and-allocation-preflight-int-09g42).

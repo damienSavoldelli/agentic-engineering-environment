@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { admitDispatch, normalizeSnapshot, validateBudgetPolicy } from '../core/budget-gate.mjs';
+import { admitDispatch, normalizeSnapshot, validateBudgetPolicy, phaseCapacity, phaseWindowCapacity, strictHeadroom } from '../core/budget-gate.mjs';
 import { orchestrate } from '../orchestration/programmatic/src/orchestrator.js';
 
 const T0 = Date.parse('2026-12-26T20:00:00Z');
@@ -189,4 +189,123 @@ test('runner enforces admission before reservation and dispatch, and journals de
   await assert.rejects(orchestrate(plan(), { cwd, budget: { policy: live, baseline: codex(0, 101), snapshot: async () => snap(52) } }), /invalid quota snapshot/);
   await assert.rejects(orchestrate(plan(), { cwd, adapters: { codex: codexAdapter }, budget: { policy: live, snapshot: async () => snap(52) } }), /append.*override/,
     'dropping a recorded override is not an append');
+});
+
+
+test('phase preflight exposes strict granularity and validation-to-correction capacity without granting admission', async () => {
+  const { budgetPreflight } = await import('../core/services/budget.mjs');
+  const p = policy({ windows: { fiveHour: { ceiling: 20, reserve: { correction: 1, validation: 6, closure: 3 } } } });
+  const baseline = claude(0, 20), current = claude(1, 32);
+  const validation = admitDispatch({ policy: p, baseline, current, now: T0 + 60000, phase: 'validation' });
+  const correction = admitDispatch({ policy: p, baseline, current, now: T0 + 60000, phase: 'correction' });
+  assert.equal(validation.admit, true);
+  assert.equal(correction.admit, false);
+  assert.match(correction.reasons.join(), /correction budget exhausted/);
+  const preflight = budgetPreflight({ policy: p, decision: validation, now: T0 + 60000 });
+  assert.equal(preflight.grantsAdmission, false);
+  assert.deepEqual(preflight.phases.validation.protectedPhases, ['closure']);
+  assert.deepEqual(preflight.phases.correction.protectedPhases, ['validation', 'closure']);
+  assert.equal(preflight.phases.validation.windows.fiveHour.threshold, 17);
+  assert.equal(preflight.phases.correction.windows.fiveHour.threshold, 11);
+  assert.equal(preflight.phases.correction.windows.fiveHour.headroom.distanceToRefusal, -1);
+  assert.equal(preflight.phases.correction.windows.fiveHour.accountRemainingAtObservation, 68);
+  assert.match(preflight.warning, /does not guarantee/);
+  assert.deepEqual(strictHeadroom(5, 5), { status: 'derived', distanceToRefusal: 0, additionalWholePointsBeforeRefusal: 0,
+    belowThresholdAtObservation: false, comparison: 'consumed < threshold', note: 'Integer observation margin only; consumption between observations and concurrent usage remain unknown.' });
+  assert.equal(strictHeadroom(5, 4).additionalWholePointsBeforeRefusal, 0);
+  assert.equal(strictHeadroom(5, 0).additionalWholePointsBeforeRefusal, 4);
+  assert.equal(strictHeadroom(undefined, 0).status, 'unavailable');
+  assert.equal(phaseWindowCapacity({ ceiling: 20, reserve: {} }, 'correction'), null);
+  assert.equal(phaseCapacity(p, 'execution', T0).windows.fiveHour.threshold, 10);
+});
+
+test('all phase thresholds keep strict equality and existing reserve releases under overrides', () => {
+  const p = policy({ windows: { fiveHour: { ceiling: 15, reserve: { correction: 2, validation: 4, closure: 3 } } },
+    overrides: [{ at: at(1), window: 'fiveHour', ceiling: 18, reserve: { correction: 3, validation: 5, closure: 2 }, reason: 'owner selected' }] });
+  const expected = { execution: 8, correction: 11, validation: 16, closure: 18 };
+  for (const [phase, threshold] of Object.entries(expected)) {
+    for (const consumed of [threshold - 1, threshold, threshold + 1]) {
+      const d = admitDispatch({ policy: p, baseline: claude(0, 20), current: claude(2, 20 + consumed), now: T0 + 120000, phase });
+      assert.equal(d.windows.fiveHour.threshold, threshold);
+      assert.equal(d.admit, consumed < threshold);
+    }
+  }
+});
+
+test('sizing guidance is deterministic, contextual and explicit about account-level evidence', async () => {
+  const { recommendBudget } = await import('../core/services/budget.mjs');
+  const input = { complexity: 'standard', risk: 'medium', mandatoryGates: 2, remainingWork: 0.5,
+    evidence: [{ id: 'G.4.3', applicability: 'comparable', fiveHourPoints: 23, weeklyPoints: 4 },
+      { id: 'convergence', applicability: 'context-only', fiveHourPoints: 6, weeklyPoints: 1 }] };
+  const before = JSON.stringify(input), a = recommendBudget(input), b = recommendBudget(input);
+  assert.deepEqual(a, b);
+  assert.equal(JSON.stringify(input), before);
+  assert.equal(a.grantsAdmission, false);
+  assert.equal(a.windows.fiveHour.ceiling, 25);
+  assert.equal(a.windows.fiveHour.reserve.validation, 4);
+  assert.match(a.evidence[0].scope, /concurrent/);
+  assert.match(a.note, /not forecasts or targets/);
+  assert.throws(() => recommendBudget({ ...input, remainingWork: 0 }), /invalid/);
+  assert.throws(() => recommendBudget({ ...input, mandatoryGates: -1 }), /invalid/);
+});
+
+test('allocation proposals preserve original floors and ceilings; owner apply retains refusals and rejects replay/tampering', async t => {
+  const { planAllocationAdjustment, verifyAllocationPlan } = await import('../core/services/budget.mjs');
+  const { missionApplyAllocation } = await import('../core/services/mission.mjs');
+  const { begin, admit, readMission } = await import('../orchestration/native/mission.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-allocation-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const p = policy({ windows: { fiveHour: { ceiling: 12, reserve: { correction: 1, validation: 2, closure: 1 } } },
+    overrides: [{ at: at(1), window: 'fiveHour', ceiling: 12, reserve: { correction: 3, validation: 2, closure: 1 }, reason: 'extra contingent capacity' }] });
+  const args = { policy: p, window: 'fiveHour', reserve: { correction: 1, validation: 2, closure: 1 }, reason: 'owner releases extra contingency only', now: T0 + 120000 };
+  const plan = planAllocationAdjustment(args);
+  assert.equal(plan.ceiling, 12);
+  assert.equal(plan.before.execution, 6);
+  assert.equal(plan.after.execution, 8);
+  assert.equal(plan.authorizationRequired, true);
+  for (const phase of ['correction', 'validation', 'closure']) assert.throws(() => planAllocationAdjustment({ ...args, reserve: { ...args.reserve, [phase]: 0 } }), /floor/);
+  assert.equal(planAllocationAdjustment({ ...args, reserve: { correction: 3, validation: 2, closure: 1 } }).status, 'unchanged');
+  assert.throws(() => verifyAllocationPlan({ policy: p, plan: { ...plan, ceiling: 13 }, now: T0 + 120000 }), /changed/);
+  const dir = path.join(root, 'mission');
+  await begin(dir, { policy: p, baseline: claude(0, 20), snapshotCommand: [process.execPath, '-e', 'throw Error("no acquisition expected")'] }, { now: T0 });
+  await admit(dir, 'execution', { now: T0 + 60000, snapshot: false });
+  const history = await readFile(path.join(dir, 'decisions.jsonl'), 'utf8');
+  assert.equal((await missionApplyAllocation({ dir, plan, now: T0 + 120000 })).status, 'refused');
+  assert.equal((await missionApplyAllocation({ dir, plan, ownerAuthorized: true, now: T0 + 120000 })).status, 'overridden');
+  assert.equal(await readFile(path.join(dir, 'decisions.jsonl'), 'utf8'), history);
+  const updated = await readMission(dir);
+  assert.equal(updated.policy.windows.fiveHour.ceiling, 12);
+  assert.equal(updated.policy.overrides.at(-1).ceiling, 12);
+  assert.deepEqual(updated.policy.overrides.at(-1).reserve, args.reserve);
+  assert.notEqual((await missionApplyAllocation({ dir, plan, ownerAuthorized: true, now: T0 + 180000 })).status, 'overridden');
+});
+
+
+test('preflight omits private override reasons and flags a deadline crossing the observed reset', async () => {
+  const { budgetPreflight } = await import('../core/services/budget.mjs');
+  const p = policy({ deadline: at(400), overrides: [{ at: at(1), window: 'fiveHour', ceiling: 9, reason: '/private/owner-context' }] });
+  const d = admitDispatch({ policy: p, baseline: codex(0, 60), current: codex(2, 59), now: T0 + 120000, phase: 'execution' });
+  const result = budgetPreflight({ policy: p, decision: d, now: T0 + 120000 });
+  assert.ok(!JSON.stringify(result).includes('/private/owner-context'));
+  assert.equal(result.phases.execution.windows.fiveHour.deadlineCrossesReset, true);
+  assert.equal(result.phases.execution.windows.fiveHour.limit.overrides, 1);
+});
+
+
+test('atomic allocation mutation refuses termination after active preflight without changing historical policy', async t => {
+  const { begin, readMission, status, abandon, override } = await import('../orchestration/native/mission.mjs');
+  const { digest } = await import('../orchestration/native/renewal.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-allocation-race-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'mission');
+  const p = policy({ windows: { fiveHour: { ceiling: 12, reserve: { correction: 1, validation: 2, closure: 1 } } } });
+  await begin(dir, { policy: p, baseline: claude(0, 20), snapshotCommand: [process.execPath, '-e', 'throw Error("no acquisition expected")'] }, { now: T0 });
+  const inspected = await readMission(dir);
+  assert.equal((await status(dir, { now: T0 })).closure, null);
+  const pending = { ...inspected.policy, overrides: [{ at: at(1), window: 'fiveHour', ceiling: 12,
+    reserve: { correction: 2, validation: 2, closure: 1 }, reason: 'previously authorized active allocation' }] };
+  await assert.rejects(override(dir, pending, { expectedPolicy: '0'.repeat(64), activeOnly: true }), /policy changed/);
+  // Deterministic interleaving: the owner terminal transition wins after preflight but before mutation.
+  await abandon(dir, { reason: 'owner termination won the transition race', authorizedBy: 'owner' });
+  await assert.rejects(override(dir, pending, { expectedPolicy: digest(inspected.policy), activeOnly: true }), /terminal/);
+  assert.deepEqual((await readMission(dir)).policy, inspected.policy);
+  assert.equal((await status(dir, { now: T0 })).closure, 'abandoned');
 });

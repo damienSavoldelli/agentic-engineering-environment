@@ -99,3 +99,52 @@ Relative `--claude-dir` inputs are made absolute before registration. `status` a
 `nodeAvailable`, `scriptAvailable` and a prioritized `next` action: overrides, missing
 runtime/resources, registration, then observation/admission. A moved installation
 requires preview and explicit `enable --yes` to register the new absolute paths.
+
+## Proportional sizing and allocation preflight (INT-09G.4.2)
+
+Ceilings are maximum allowances, never consumption targets. Size a mission using declared
+complexity, risk, remaining work, mandatory independent gates and explicitly selected comparable
+evidence. The deterministic `recommendBudget` service returns heuristic guidance with reserve
+and integer-observation margins; it does not create provider capacity, change a policy or waive
+gates. Historical account-level movements include concurrent sessions and every mission phase;
+neither exclusive attribution nor savings are inferred. Context-only evidence does not set a floor.
+
+`budget show` now exposes effective limits for each phase. Existing `budget check` adds a
+read-only `preflight` around the same admission decision and observation. No extra acquisition
+or accounting engine is involved. Limits come from the same pure helper used by native admission.
+Headroom is `threshold - consumed`; the additional whole observed points before strict refusal
+are `max(0, threshold - consumed - 1)`. Equality refuses. Missing observations remain unavailable.
+This is neither guaranteed executable work nor protection from usage between observations.
+Provider availability (`100 - used`) is distinct from incremental mission headroom. A deadline
+crossing an observed reset is flagged; a new observation/admission remains necessary at boundaries.
+
+### Reserve releases and returning to correction
+
+Existing rules are unchanged: execution protects correction, validation and closure; correction
+protects validation and closure; validation protects closure; closure protects no later phase.
+Consequently, a passing validation admission does **not** guarantee that a subsequent correction
+will be admissible. Returning to correction protects validation/closure again and also checks the
+correction allowance, current observation, deadlines and provider capacity. Preflight illustrates
+all phase limits at the same observation without simulating admissions. Historical telemetry
+derives margins only from retained decision fields and never fills gaps with the current policy.
+
+### Guarded owner allocation proposals
+
+`planAllocationAdjustment` produces a pure, reasoned proposal bound to the entire current policy.
+The original policy's correction, validation and closure reserves are minimum floors. An owner
+may redistribute additional capacity from prior reserve overrides, or add protection from execution
+headroom, while preserving the effective global ceiling and original floors. No account movement
+is interpreted as unused mission consumption. Unchanged allocations need no override; the existing
+phase release often suffices. No automatic global increase or mandatory-reserve reduction exists.
+
+Trusted owner code may pass a proposal to `missionApplyAllocation` with explicit `ownerAuthorized`.
+Technical tool approval, `--yes`, a prompt or a CLI flag never supplies this business authorization.
+The service rejects altered/stale proposals and terminal missions, and applies one dated existing
+native reserve override. Policy-precondition and active-state checks run under the same native
+transition lock as the write, so a closure/abandonment winning after preflight prevents mutation. Native continuation checks reject concurrent policy changes. Original
+accounting/refusals remain intact; applying an override confers no phase admission. A fresh native
+admission is still required. No new canonical CLI command, collector or telemetry activation is added.
+
+These are Z-13/14 budget/observability contracts. Existing resource paths and registry remain
+unchanged for E packaging. Native approval is preferred over manual terminal execution under the
+existing autonomous execution policy. Stop on refusal rather than beginning another preparation loop.

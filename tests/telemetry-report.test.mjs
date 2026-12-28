@@ -240,3 +240,27 @@ test('successor CLI report combines historical budget and partial friction in JS
   assert.equal(errors, '');
   assert.deepEqual(await tree(dir), before);
 });
+
+
+test('historical budget headroom exposes integer margin and validation correction risk alongside friction', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'validation', { snapshot: snapshot(35) });
+  const report = await telemetryReport({ dir });
+  const w = report.data.budget.windows.fiveHour;
+  assert.equal(report.data.budget.admitted, true);
+  assert.equal(w.threshold, 29);
+  assert.equal(w.headroom.distanceToRefusal, 4);
+  assert.equal(w.headroom.additionalWholePointsBeforeRefusal, 3);
+  assert.equal(w.correctionAfterValidation.threshold, 27);
+  assert.match(w.correctionAfterValidation.note, /does not guarantee/);
+  assert.match(renderTelemetryReport(report), /correction warning: validation admission does not guarantee/);
+  assert.match(renderTelemetryReport(report), /distance to refusal 4 pp/);
+  assert.equal(report.data.lifecycle.preparation.status, 'unavailable');
+  const rows = JSON.parse((await readFile(path.join(dir, 'decisions.jsonl'), 'utf8')).trim());
+  delete rows.decision.windows.fiveHour.threshold;
+  delete rows.decision.windows.fiveHour.reserve;
+  await writeFile(path.join(dir, 'decisions.jsonl'), JSON.stringify(rows) + '\n');
+  const legacy = (await telemetryReport({ dir })).data.budget.windows.fiveHour;
+  assert.equal(legacy.headroom.status, 'unavailable');
+  assert.equal(legacy.correctionAfterValidation.status, 'unavailable');
+});

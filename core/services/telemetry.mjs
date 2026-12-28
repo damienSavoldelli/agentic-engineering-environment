@@ -12,6 +12,7 @@
 import { createRequire } from 'node:module';
 import { missionEvidence } from '../../orchestration/native/mission.mjs';
 import { sanitize } from './workflow.mjs';
+import { strictHeadroom, phaseWindowCapacity } from '../budget-gate.mjs';
 
 const require = createRequire(import.meta.url);
 const KIND = 'aee.telemetry.report';
@@ -49,6 +50,14 @@ function recordedBudget(decisions, policy) {
         consumed: w.consumed ?? null, threshold: w.threshold ?? null,
         stopAtUsed: w.stopAtUsed ?? null, ceiling: w.ceiling ?? null,
         reserve: Object.fromEntries(['correction', 'validation', 'closure'].map(p => [p, w.reserve?.[p] ?? null])),
+        headroom: strictHeadroom(w.threshold, w.consumed),
+        correctionAfterValidation: decision.phase === 'validation' ? (() => {
+          const correction = phaseWindowCapacity({ ceiling: w.ceiling, reserve: w.reserve }, 'correction');
+          return correction ? { status: 'illustration', threshold: correction.threshold,
+            headroom: strictHeadroom(correction.threshold, w.consumed),
+            note: 'Same historical consumption only; validation admission does not guarantee fresh correction admission.' }
+            : unavailable('historical correction reserves unavailable');
+        })() : unavailable('latest decision is not validation'),
       } : unavailable('window unavailable in the latest decision')];
     })),
     note: 'Historical decision only; recordedAt is decision time, not measurement freshness. This report grants no admission.',
@@ -152,7 +161,7 @@ export function renderTelemetryReport(report) {
   const budgetLines = b?.status === 'recorded' ? [
     `budget decision (historical, account-level, not mission-attributed; grants no admission): ${fmt(b.phase)} ${b.admitted === true ? 'admitted' : b.admitted === false ? 'refused' : 'unknown'}; recorded ${fmt(b.recordedAt)}; source ${fmt(b.source)}; measurement capture time unknown`,
     ...Object.entries(b.windows).map(([name, w]) => w.status === 'recorded'
-      ? `  ${name}: consumed ${fmt(w.consumed)} / phase threshold ${fmt(w.threshold)} pp; ceiling ${fmt(w.ceiling)} pp; reserves correction/validation/closure ${fmt(w.reserve.correction)}/${fmt(w.reserve.validation)}/${fmt(w.reserve.closure)} pp; basis ${fmt(w.basis)}`
+      ? `  ${name}: consumed ${fmt(w.consumed)} / phase threshold ${fmt(w.threshold)} pp; ceiling ${fmt(w.ceiling)} pp; reserves correction/validation/closure ${fmt(w.reserve.correction)}/${fmt(w.reserve.validation)}/${fmt(w.reserve.closure)} pp; basis ${fmt(w.basis)}; distance to refusal ${fmt(w.headroom?.distanceToRefusal)} pp; additional whole points before refusal ${fmt(w.headroom?.additionalWholePointsBeforeRefusal)}`
       : `  ${name}: unavailable (${w.reason})`),
   ] : [`budget decision: unavailable (${b?.reason ?? 'not recorded in this report'})`];
   return [
@@ -160,6 +169,7 @@ export function renderTelemetryReport(report) {
     `duration: ${d.duration.execution.valueMs != null ? `${Math.round(d.duration.execution.valueMs / 1000)}s` : `unknown (${d.duration.execution.reason})`}; supervision: unknown`,
     `admissions (admitted/total): ${phaseLine}`,
     ...budgetLines,
+    ...(b?.phase === 'validation' ? ['correction warning: validation admission does not guarantee subsequent correction; fresh admission and protected validation/closure reserves still apply.'] : []),
     `freezes ${d.overhead.freezes}, verdicts ${d.overhead.gateVerdicts.length}, corrections ${d.overhead.correctionsUsed}/${fmt(d.overhead.correctionAllowance)}`,
     `quota (account-level, not mission-attributed): ${q}`,
     `tokens: ${d.tokens.status}${d.tokens.reason ? ` (${d.tokens.reason})` : ''}`,

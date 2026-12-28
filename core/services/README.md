@@ -357,3 +357,12 @@ commands are documented in the [native guide](../../orchestration/native/README.
 No additional canonical CLI route is registered. Host execution approval remains a native host
 operation; no wrapper expands permissions or substitutes technical approval for authorization.
 Refused admission remains refused in the structured wrapper result.
+
+## Proportional budget services (INT-09G.4.2)
+
+`budgetPreflight`, `recommendBudget`, `planAllocationAdjustment` and `verifyAllocationPlan` are
+pure/read-only budget projections and owner guidance. Existing show/check/report routes expose
+phase limits and margins without provider acquisition. `missionApplyAllocation` requires explicit
+owner authorization and revalidates the policy-bound proposal before the existing native override;
+it never increases the effective ceiling, lowers original reserve floors or grants admission.
+See the [quota guide](../../docs/guides/quota-admission.md#proportional-sizing-and-allocation-preflight-int-09g42).
