@@ -10,7 +10,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { admitDispatch, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
 import { validateBudgetFile } from '../../orchestration/native/mission.mjs';
-import { evaluateAccountingAdmission, resolveAccounting } from '../../orchestration/native/renewal.mjs';
+import { evaluateAccountingAdmission, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
 import { HOOK_ID, inspectRegistrations } from './project.mjs';
 import { readClaudeQuota } from './quota.mjs';
 
@@ -106,7 +106,7 @@ export function admissionMode({ directory }) {
 /** @param {string} dir */
 function readMissionState(dir) {
   if (typeof dir !== 'string' || !isAbsolute(dir)) return { error: diag('path-invalid', 'An explicit absolute mission directory is required') };
-  let stat, dstat;
+  let stat, dstat, renewalPresent;
   try { stat = lstatSync(dir, { throwIfNoEntry: false }); } catch { return { error: diag('mission-unsafe', 'Mission directory not accessible') }; }
   if (!stat || stat.isSymbolicLink() || !stat.isDirectory() || stat.mode & 0o077) return { error: diag('mission-unsafe', 'Mission directory must be a private, real directory') };
   if (lstatSync(join(dir, 'transition.lock'), { throwIfNoEntry: false })) return { error: diag('mission-unsafe', 'Native transition active or interrupted; advisory check unavailable') };
@@ -116,10 +116,14 @@ function readMissionState(dir) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.baseline === undefined) return { error: diag('mission-invalid', 'mission.json is not a valid mission record') };
   try { validateBudgetPolicy(value.policy); } catch { return { error: diag('mission-invalid', 'mission.json has no valid budget policy') }; }
   let decisions = [];
+  try { renewalPresent = Boolean(lstatSync(join(dir, 'renewals.jsonl'), { throwIfNoEntry: false })); }
+  catch { return { error: diag('mission-unsafe', 'Renewal journal not accessible') }; }
+  const requiredHistory = requiresDecisionHistory(value, renewalPresent);
   const file = join(dir, 'decisions.jsonl');
   try { dstat = lstatSync(file, { throwIfNoEntry: false }); } catch { return { error: diag('mission-unsafe', 'decisions.jsonl not accessible') }; }
+  if (!dstat && requiredHistory) return { error: diag('decisions-invalid', 'Required decisions.jsonl is missing; nothing initialized') };
   if (dstat) {
-    if (dstat.isSymbolicLink() || !dstat.isFile()) return { error: diag('mission-unsafe', 'decisions.jsonl is not a regular file') };
+    if (dstat.isSymbolicLink() || !dstat.isFile() || (requiredHistory && dstat.mode & 0o077)) return { error: diag('mission-unsafe', 'decisions.jsonl is not a private regular file') };
     // Same read-side checks as `mission admit` (orchestration/native/mission.mjs lines()):
     // trailing newline, JSON per line and a boolean `decision.admit`; nothing is skipped.
     let text;

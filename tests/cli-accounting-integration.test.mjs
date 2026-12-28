@@ -1,7 +1,7 @@
 // Targeted C/D convergence; isolated fixtures, no provider calls.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, readdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { begin, admit, renew } from '../orchestration/native/mission.mjs';
@@ -61,5 +61,37 @@ test('C/D tracked canonical acquisition retains valid windows beside missing or 
     assert.equal(f.count(), 3);
     await writeFile(path.join(f.dir, 'observations.jsonl'), '{');
     assert.equal(checkBudget({ missionDir: f.dir, phase: 'execution', current: snapshot(4, 22, 0), now: T + 240000 }).status, 'invalid');
+  });
+});
+
+test('advisory history requirements match authoritative evidence without repair or initialization', async t => {
+  for (const kind of ['mandatory missing', 'invalid', 'valid empty', 'valid populated', 'legacy permitted missing', 'legacy renewal requires history', 'unsafe permissions']) await t.test(kind, async t => {
+    const f = await fixture(t), history = path.join(f.dir, 'decisions.jsonl');
+    if (kind.startsWith('legacy')) {
+      const file = path.join(f.dir, 'mission.json'), mission = JSON.parse(await readFile(file, 'utf8'));
+      delete mission.renewalVersion; delete mission.observationVersion;
+      await writeFile(file, JSON.stringify(mission));
+      await rm(path.join(f.dir, 'observations.jsonl'));
+      if (kind === 'legacy permitted missing') await rm(path.join(f.dir, 'renewals.jsonl'));
+    }
+    if (kind.includes('missing') || kind === 'legacy renewal requires history') await rm(history);
+    if (kind === 'invalid') await writeFile(history, '{');
+    if (kind === 'unsafe permissions') await chmod(history, 0o644);
+    if (kind === 'valid populated') await admit(f.dir, 'execution', { snapshot: snapshot(1, 10, 0), now: T + 60000 });
+    const current = snapshot(2, kind === 'valid populated' ? 5 : 1, 0);
+    const beforeNames = (await readdir(f.dir)).sort();
+    const before = await Promise.all(beforeNames.map(n => readFile(path.join(f.dir, n), 'utf8')));
+    const advisory = checkBudget({ missionDir: f.dir, phase: 'execution', current, now: T + 120000 });
+    assert.deepEqual((await readdir(f.dir)).sort(), beforeNames);
+    assert.deepEqual(await Promise.all(beforeNames.map(n => readFile(path.join(f.dir, n), 'utf8'))), before);
+    if (['mandatory missing', 'invalid', 'legacy renewal requires history', 'unsafe permissions'].includes(kind)) {
+      assert.equal(advisory.status, 'invalid');
+      await assert.rejects(admit(f.dir, 'execution', { snapshot: current, now: T + 120000 }));
+    } else {
+      const authoritative = await admit(f.dir, 'execution', { snapshot: current, now: T + 120000 });
+      assert.equal(advisory.decision.admit, authoritative.admit);
+      assert.deepEqual(advisory.decision.windows, authoritative.windows);
+      assert.equal(advisory.recorded, false);
+    }
   });
 });

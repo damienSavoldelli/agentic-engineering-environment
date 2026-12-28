@@ -71,6 +71,12 @@ uses the native pure resolver/evaluator; it acquires nothing, writes nothing and
 confers no admission. An active transition or inconsistent journal refuses that
 advisory view. `renew` remains a native helper command; canonical wiring is deferred.
 
+Both readers share `requiresDecisionHistory`: a declared renewal schema or an
+existing renewal journal requires a private regular decision ledger. Missing or
+invalid required history refuses; a valid empty initialized ledger is permitted.
+Legacy absence is permitted only under the authoritative legacy rules. Advisory
+checks never create, initialize or repair evidence.
+
 `freeze` checks the working tree; a commit candidate must be the clean `HEAD`, so the
 checks see exactly that tree. `check-applicable.py` selects every affected mandatory
 check (distribution inventory for added/removed paths; full integration and provenance for

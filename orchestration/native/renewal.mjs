@@ -5,6 +5,8 @@ import { accountingSnapshot, admitDispatch, assertPolicyContinuation, idleSlide,
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 export const digest = value => createHash('sha256').update(canonical(value)).digest('hex');
+// Shared by authoritative and advisory readers; presence is supplied by each I/O adapter.
+export const requiresDecisionHistory = (mission, renewalJournalPresent) => mission.renewalVersion === 1 || renewalJournalPresent;
 const refuse = message => { throw new Error(`renewal refused: ${message}`); };
 const missionIdentity = m => digest({ version: m.version, startedAt: m.startedAt, task: m.task, gates: m.gates,
   baseline: m.baseline, snapshotCommand: m.snapshotCommand, requireFreeze: m.requireFreeze });

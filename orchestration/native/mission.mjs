@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingObservation, checkHistory, digest, evaluateAccountingAdmission, planRenewal, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
+import { accountingObservation, checkHistory, digest, evaluateAccountingAdmission, planRenewal, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -71,7 +71,7 @@ async function readRenewals(dir, mission, decisions) {
   const f = files(dir);
   if (mission.renewalVersion !== undefined && mission.renewalVersion !== 1) throw new Error('unsupported native renewal schema');
   const ledger = await privateRecord(f.renewals, mission.renewalVersion === 1);
-  if (mission.renewalVersion === 1 || ledger) await privateRecord(f.decisions, true);
+  if (requiresDecisionHistory(mission, Boolean(ledger))) await privateRecord(f.decisions, true);
   const events = await lines(f.renewals);
   if (mission.observationVersion !== undefined && mission.observationVersion !== 1) throw new Error('unsupported observation schema');
   await privateRecord(f.observations, mission.observationVersion === 1);
