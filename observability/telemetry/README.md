@@ -257,6 +257,7 @@ writes; without a ledger nothing beyond the mission directory is read.
 | `duration.execution` | Mission begin to recorded closure (wall clock); `unavailable` while open |
 | `duration.humanSupervision` | Always `unavailable`: no supervision-time instrument exists |
 | `phases`, `overhead` | Decision, candidate and gate journals: admissions per phase, freezes, verdicts, corrections used/allowed |
+| `budget` | Latest recorded decision: phase, admission outcome, decision time/source, phase deadline, account-level window consumption, threshold, ceiling and correction/validation/closure reserves. Missing fields are null; missing decisions/windows are explicitly unavailable. No earlier decision or current policy fills missing historical values. |
 | `quota` | Recorded closure `quotaMovement`: `account-level`, `missionAttribution: not-inferred`, concurrent sessions included |
 | `tokens`, `agents` | Only the mission measurement (input/output/cache/reasoning per tool and native `agent` role); `not-supplied`/`refused` otherwise. Identities and duplicates are owned by the measurement interface |
 | `cost` | `estimatedApiCost: not-computed`, `actualBilling: not-available`; subscription quota is not billing |
@@ -265,6 +266,13 @@ writes; without a ledger nothing beyond the mission directory is read.
 
 Unavailable values are `null` with a status and reason, never zero. An open mission with a ledger
 requires an explicit `--until` (no clock read). `telemetry status` and `declare` remain planned.
+
+Budget values are historical observations in percentage points, not a fresh quota reading or a
+new admission. `recordedAt` is the decision time; measurement capture time is not retained in
+decision records and `observationCapturedAt` remains unavailable. The threshold already reflects
+the phase's protected reserves according to the existing budget gate; the report does not
+recalculate it or predict remaining work. Account-level movement includes concurrent sessions.
+Correction usage and allowance remain in `overhead`. Human output includes the same compact budget view.
 
 ## Mission measurement interface
 

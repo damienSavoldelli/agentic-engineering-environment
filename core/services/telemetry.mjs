@@ -30,6 +30,31 @@ function phases(decisions) {
   return out;
 }
 
+/** Latest recorded decision only; no clock, acquisition, policy replay or admission. @param {any[]} decisions @param {any} policy */
+function recordedBudget(decisions, policy) {
+  const decision = decisions.at(-1)?.decision;
+  if (!decision) return unavailable('no budget decision recorded');
+  const names = new Set([...Object.keys(policy?.windows ?? {}), ...Object.keys(decision.windows ?? {})]);
+  return {
+    status: 'recorded', scope: 'account-level', missionAttribution: 'not-inferred',
+    phase: decision.phase ?? null, admitted: decision.admit ?? null,
+    recordedAt: decision.at ?? null, source: decision.source ?? null,
+    observationCapturedAt: unavailable('measurement capture time is not retained in the decision record'),
+    deadline: decision.deadline ?? null,
+    windows: Object.fromEntries([...names].map(name => {
+      const w = decision.windows?.[name];
+      return [name, w ? {
+        status: 'recorded', basis: w.basis ?? null,
+        baselineUsed: w.baselineUsed ?? null, used: w.used ?? null,
+        consumed: w.consumed ?? null, threshold: w.threshold ?? null,
+        stopAtUsed: w.stopAtUsed ?? null, ceiling: w.ceiling ?? null,
+        reserve: Object.fromEntries(['correction', 'validation', 'closure'].map(p => [p, w.reserve?.[p] ?? null])),
+      } : unavailable('window unavailable in the latest decision')];
+    })),
+    note: 'Historical decision only; recordedAt is decision time, not measurement freshness. This report grants no admission.',
+  };
+}
+
 /** Strategy provenance per decision; decisions recorded before INT-09D4.4 stay `unknown`. @param {any[]} decisions @param {any[]} strategies */
 function strategyTrace(decisions, strategies) {
   const counts = {};
@@ -78,6 +103,7 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
       humanSupervision: unavailable('not measured: no supervision-time instrument exists'),
     },
     phases: phases(decisions),
+    budget: recordedBudget(decisions, mission.policy),
     overhead: {
       freezes, gateVerdicts: verdicts, correctionsUsed,
       correctionAllowance: mission.policy?.correction?.maxCycles ?? null,
@@ -122,10 +148,18 @@ export function renderTelemetryReport(report) {
   const fmt = v => (v === null || v === undefined ? 'unknown' : String(v));
   const q = d.quota.windows ? Object.entries(d.quota.windows).map(([n, w]) => `${n} ${fmt(w.delta ?? null)}${w.status === 'measured' ? '' : ` (${w.status})`}`).join(', ') : `unavailable (${d.quota.status ?? 'unknown'}${d.quota.reason ? `: ${d.quota.reason}` : ''})`;
   const phaseLine = Object.entries(d.phases).map(([p, v]) => `${p} ${v.admitted}/${v.admitted + v.refused}`).join(', ') || 'none';
+  const b = d.budget;
+  const budgetLines = b?.status === 'recorded' ? [
+    `budget decision (historical, account-level, not mission-attributed; grants no admission): ${fmt(b.phase)} ${b.admitted === true ? 'admitted' : b.admitted === false ? 'refused' : 'unknown'}; recorded ${fmt(b.recordedAt)}; source ${fmt(b.source)}; measurement capture time unknown`,
+    ...Object.entries(b.windows).map(([name, w]) => w.status === 'recorded'
+      ? `  ${name}: consumed ${fmt(w.consumed)} / phase threshold ${fmt(w.threshold)} pp; ceiling ${fmt(w.ceiling)} pp; reserves correction/validation/closure ${fmt(w.reserve.correction)}/${fmt(w.reserve.validation)}/${fmt(w.reserve.closure)} pp; basis ${fmt(w.basis)}`
+      : `  ${name}: unavailable (${w.reason})`),
+  ] : [`budget decision: unavailable (${b?.reason ?? 'not recorded in this report'})`];
   return [
     `${d.task}: ${d.status}`,
     `duration: ${d.duration.execution.valueMs != null ? `${Math.round(d.duration.execution.valueMs / 1000)}s` : `unknown (${d.duration.execution.reason})`}; supervision: unknown`,
     `admissions (admitted/total): ${phaseLine}`,
+    ...budgetLines,
     `freezes ${d.overhead.freezes}, verdicts ${d.overhead.gateVerdicts.length}, corrections ${d.overhead.correctionsUsed}/${fmt(d.overhead.correctionAllowance)}`,
     `quota (account-level, not mission-attributed): ${q}`,
     `tokens: ${d.tokens.status}${d.tokens.reason ? ` (${d.tokens.reason})` : ''}`,
