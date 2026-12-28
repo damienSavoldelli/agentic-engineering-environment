@@ -142,6 +142,8 @@ const TEXT_RULES = [
   // must look like a credential: at least one digit or token symbol, or 20+ characters (INT-09D5).
   // Bearer, Basic and Digest values keep the unconditional rule.
   [/\b(Bearer|Basic|Digest)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
+  // After an authorization label, any Token value is a credential, whatever its shape (correction B1).
+  [/(\bauthorization["']?\s*[:=]\s*["']?Token\s+)(?!\[redacted\])[A-Za-z0-9._~+/=-]{6,}/gi, '$1[redacted]'],
   [/\b(Token)\s+(?!\[redacted\])(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z0-9._~+/=-]{20,})[A-Za-z0-9._~+/=-]{6,}/g, '$1 [redacted]'],
   // URL userinfo passwords and secret query parameters.
   [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s@/]+@/gi, '$1:[redacted]@'],

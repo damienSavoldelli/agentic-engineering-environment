@@ -63,6 +63,26 @@ Applicable structural checks run through `scripts/check-applicable.py`.
 
 Reused: INT-09D0–D4.4 and INT-09C qualification records within their scope.
 
+## Single correction cycle
+
+Candidate `3c265420dfe8d93555b8bc461d7290748f25a072`: Validator pass, Reviewer blocked. The Reviewer
+demonstrated that `Authorization: Token deadbeefcafe` (an all-letter value of 6–19 characters) was masked on
+main but printed in clear by the narrowed `Token` rule. After native correction admission, a
+case-insensitive rule always masks a `Token` value that follows an `authorization` label (`:`/`=`, optional
+quotes); free prose such as "Token counters" stays readable. Four regression cases were added. Only
+cli-reliability, cli-foundation, cli-diagnostics and telemetry-report (32 passed) and the structural
+checks were rerun.
+
+Deferred non-blocking review observations:
+- A non-EPIPE stdout error prints a second, mislabelled EPIPE diagnostic.
+- "output not delivered" is printed after a failure that wrote no stdout.
+- Completion walks the value of `-C`/`--directory` as if it were a command word.
+- `compgen -W` re-expands the word list (safe only because registry tokens are validated identifiers).
+- zsh was tested through bashcompinit emulation, not a live session.
+- Output smaller than the pipe buffer read with `| head` exits 0 (normal Unix behavior).
+- The EPIPE line is printed even with `-q`.
+- Group help tags only base gates, not conditional ones.
+
 ## Newly identified issues
 
 | Issue | Severity | Evidence | Destination |

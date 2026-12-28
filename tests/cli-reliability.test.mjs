@@ -60,6 +60,10 @@ test('redaction: harmless "Token counters" label survives; credentials stay mask
     ['Bearer abcdefgh', 'Bearer [redacted]'],
     ['Basic dXNlcjpwYXNz', 'Basic [redacted]'],
     ['token=secret123', 'token=[redacted]'],
+    ['curl -H "Authorization: Token deadbeefcafe"', 'curl -H "Authorization: Token [redacted]"'], // correction B1
+    ['Authorization: Token AbCdEfGhIjKlMnOpQr', 'Authorization: Token [redacted]'],
+    ['authorization=Token QwErTyUiOpAsDf', 'authorization=Token [redacted]'],
+    ['"authorization": "Token abcdefg"', '"authorization": "Token [redacted]"'],
     ['sk-ant-abcdefghijklmnopqrstuv', '[redacted]'],
   ]) assert.equal(redactText(input), expected, input);
 });
