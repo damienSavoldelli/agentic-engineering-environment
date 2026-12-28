@@ -8,7 +8,34 @@ import { HANDLERS } from './handlers.mjs';
 import { runCli } from './run.mjs';
 import { EXIT, envelope, fail, redactText } from './result.mjs';
 
-const write = stream => text => { stream.write(text); };
+// Output consumer closure (INT-09D5): when a downstream reader closes stdout early (EPIPE, e.g. `| head`),
+// further stdout writes are dropped instead of raising an unhandled error or stack trace. The result was
+// not delivered, so a would-be success exits 1 (`failed`) with one stderr diagnostic; a non-zero result
+// keeps its own exit code (interruption 130/143 included). A closed stderr is ignored silently.
+const closed = { stdout: false, stderr: false };
+for (const [name, stream] of [['stdout', process.stdout], ['stderr', process.stderr]]) {
+  stream.on('error', error => {
+    if (error?.code === 'EPIPE' || error?.code === 'ERR_STREAM_DESTROYED') { closed[name] = true; return; }
+    closed[name] = true;
+    if (name === 'stdout' && !closed.stderr) process.stderr.write(`aee: failed: stdout write error (${error?.code ?? 'unknown'})\n`);
+  });
+}
+const write = stream => text => {
+  const name = stream === process.stdout ? 'stdout' : 'stderr';
+  if (closed[name] || stream.destroyed) { closed[name] = true; return; }
+  try { stream.write(text); } catch (error) { closed[name] = true; if (error?.code !== 'EPIPE') throw error; }
+};
+// Resolves after pending stdout data is flushed (or the consumer is gone). Returns whether stdout was lost.
+const flushStdout = () => new Promise(resolve => {
+  if (closed.stdout || process.stdout.destroyed) return resolve(true);
+  process.stdout.write('', error => resolve(Boolean(error) || closed.stdout));
+});
+async function settleDelivery(code) {
+  const lost = await flushStdout();
+  if (!lost) return code;
+  if (!closed.stderr) write(process.stderr)('aee: output not delivered: stdout was closed by its consumer (EPIPE)\n');
+  return code === EXIT.success ? EXIT.failed : code;
+}
 const argv = process.argv.slice(2);
 const major = Number(process.versions.node.split('.')[0]);
 
@@ -36,8 +63,8 @@ async function confirm(question, { signal } = {}) {
 
 function earlyFailure(code, message, exitCode) {
   const end = argv.indexOf('--');
-  if ((end === -1 ? argv : argv.slice(0, end)).includes('--json')) process.stdout.write(JSON.stringify(envelope(null, fail(code, message))) + '\n');
-  process.stderr.write(redactText(`aee: ${code}: ${message}\n`));
+  if ((end === -1 ? argv : argv.slice(0, end)).includes('--json')) write(process.stdout)(JSON.stringify(envelope(null, fail(code, message))) + '\n');
+  write(process.stderr)(redactText(`aee: ${code}: ${message}\n`));
   process.exitCode = exitCode;
 }
 
@@ -72,9 +99,11 @@ if (!Number.isInteger(major) || major < 22) {
       process.off('SIGINT', onInt);
       process.off('SIGTERM', onTerm);
     }
+    process.exitCode = await settleDelivery(Number(process.exitCode ?? 0));
     if (forceExit) {
       const code = process.exitCode;
-      process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
+      if (closed.stderr) process.exit(code);
+      process.stderr.write('', () => process.exit(code));
     }
   }
 }
