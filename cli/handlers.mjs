@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { helpModel, renderHelp } from './help.mjs';
 import { COMPLETION_DEFERRED, completionScript } from './completion.mjs';
 import { fail, ok } from './result.mjs';
-import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS } from '../services/diagnostics/inspect.mjs';
+import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS, readBounded } from '../services/diagnostics/inspect.mjs';
 import * as session from '../services/session/index.mjs';
 import * as evidenceRecords from '../services/evidence/index.mjs';
 import { remaining } from '../services/execution/index.mjs';
@@ -212,6 +212,26 @@ export function createHandlers(deps = {}) {
         return ok(await evidenceRecords.provenance(context.cwd, found.record));
       },
       render: renderJson,
+    },
+    'evidence.plan': {
+      run: async (request, context) => {
+        if (!request.options.file) return fail('usage', 'evidence plan requires --file MANIFEST (aee.verification.manifest)');
+        const read = await readBounded(path.resolve(context.cwd, request.options.file));
+        if (read.state !== 'present') return fail('usage', `manifest is ${read.state}`);
+        let manifest;
+        try { manifest = JSON.parse(read.text ?? ''); } catch { return fail('usage', 'manifest is not JSON'); }
+        try { return ok(await evidenceRecords.plan(context.cwd, manifest, { gateView: request.options['gate-view'] === true })); }
+        catch (error) { return fail('usage', `invalid manifest: ${error instanceof Error ? error.message : String(error)}`); }
+      },
+      render: data => {
+        const m = data.measurement;
+        return [`evidence: ${m.available}  reused: ${m.reused}  invalidated: ${m.invalidated}  unknown: ${m.unknown}  missing criteria: ${m.missingCriteria}`,
+          `activities required: ${m.requiredActivities}  avoided (planned): ${m.avoidedActivities}  pending: ${data.execution.pending.length}${m.actualDurationMs === null ? '' : `  actual duration: ${m.actualDurationMs} ms`}`,
+          ...data.activities.required.map(a => `required ${a.activity}: ${a.reasons.join('; ')}`),
+          ...data.activities.avoided.map(a => `avoided ${a.activity}: ${a.reason}`),
+          ...(data.acceptance ? [`decision: ${data.acceptance.decision} (${data.acceptance.next})`] : []),
+          ...data.mandatory.map(x => `mandatory: ${x}`), ''].join('\n');
+      },
     },
     'permissions.explain': {
       run: (request, context) => {

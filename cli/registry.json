@@ -276,6 +276,10 @@
       "summary": "Input file",
       "type": "path"
     },
+    "gate-view": {
+      "summary": "Omit the acceptance section (independent gate input: no peer verdicts or findings)",
+      "type": "boolean"
+    },
     "replace-existing": {
       "summary": "Back up and replace a foreign entry (never implied by --yes)",
       "type": "boolean"
@@ -2261,6 +2265,23 @@
         }
       ],
       "handler": "evidence.provenance"
+    },
+    {
+      "path": [
+        "evidence",
+        "plan"
+      ],
+      "summary": "Plan verification from a manifest: reusable, affected, missing and unknown evidence; required and avoided activities",
+      "owner": "INT-09G.3",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "evidence.plan",
+      "options": [
+        "file",
+        "gate-view"
+      ]
     },
     {
       "path": [

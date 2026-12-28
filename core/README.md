@@ -42,6 +42,15 @@ containing `key`, `result` and `evidence`. Native key serialization is unchanged
 execution identity remains supplied by the backend boundary. Undeclared inputs
 and native configuration are not newly fingerprinted.
 
+[Verification planning](verification-plan.mjs) (INT-09G.3) is pure: given resolved file
+hashes, change sets and the runtime environment, `planVerification(manifest, observed)`
+classifies evidence as reusable, affected or unknown, derives missing criteria, required
+and avoided activities and deterministic counts; `acceptanceDecision(input)` separates
+mandatory criteria, blocking defects, non-blocking observations, owner-accepted
+limitations and optional improvements: `accept`, `awaiting-gates`, a bounded `correct` or
+`blocked`, never an open-ended loop. Mandatory
+kinds (`structural`, `security`, `gate`) are never satisfied by reuse.
+
 [Mission closure](mission-closure.mjs) (INT-07) deterministically aggregates
 verified records, gate verdicts, budget decisions and journal usage receipts into a
 fingerprinted closure with an explicit `closed`/`incomplete`/`blocked` status and a

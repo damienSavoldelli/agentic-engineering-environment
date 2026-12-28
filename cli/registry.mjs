@@ -26,7 +26,7 @@ export const GATES = Object.freeze(['none', 'confirmation', 'consent', 'authoriz
 export const EFFECTS = Object.freeze(['read', 'write']);
 const STABILITY = ['stable', 'experimental', 'hidden'];
 const AVAILABILITY = ['implemented', 'planned'];
-const OWNERS = ['D0', 'INT-09C', 'INT-09D', 'INT-09G.4.5'];
+const OWNERS = ['D0', 'INT-09C', 'INT-09D', 'INT-09G.4.5', 'INT-09G.3'];
 // Capability classification only (INT-09D2.1): never an authorization, never used to execute anything.
 export const PROVIDER_CONTACT = Object.freeze(['none', 'conditional', 'required']);
 /** Effective provider contact class; legacy entries derive it from the boolean `provider`. */
