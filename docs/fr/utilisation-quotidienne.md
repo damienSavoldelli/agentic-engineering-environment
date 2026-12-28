@@ -184,6 +184,10 @@ Règles :
   instantané valide déjà disponible : il n'en acquiert aucun.
 - Les pourcentages d'abonnement sont des mouvements à l'échelle du compte, jamais des
   jetons ni des économies.
+- Observation indisponible ou périmée : suivre le
+  [parcours d'observation manuelle](../guides/daily-workflow.md#quota-observation-owner-path)
+  (`python3 aee quota manual --file …`, `python3 aee quota prefer-manual …`). Une
+  observation manuelle n'établit jamais une consommation mesurée.
 
 ## 9. Préparer, valider et exécuter un workflow
 

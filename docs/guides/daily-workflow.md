@@ -102,3 +102,78 @@ absolute store. The existing absolute Node/script form also remains valid.
 
 Manual observations never establish measured quota consumption. Concurrent account
 use remains included; no mission-specific quota savings are demonstrated.
+
+## Canonical daily adoption (INT-09C)
+
+French equivalent: [utilisation quotidienne](../fr/utilisation-quotidienne.md). Evidence
+and limits: [INT-09C.6E record](../../qualification/int09c6e.md). The exact syntax is
+in the [CLI contract](../cli-contract.md) and `aee help`. The observed environment
+(Claude Code 2.1.326, codex-cli 0.180.0, AIDD 5.9.0, macOS) is not a universal
+compatibility guarantee.
+
+Status labels used below:
+- **implemented:** fixture-qualified;
+- **live:** observed with a subscription-authenticated harness;
+- **native only:** no AEE command;
+- **unsupported:** refused by AEE;
+- **experimental;**
+- **unverified.**
+
+`python3 aee` keeps its legacy meaning for `install`, `status`, `config`, `doctor`,
+`mission` and other first words. For the canonical forms below, call the Node CLI:
+`alias aee='node /reviewed/aee/cli/aee.mjs'`, or `node .aee/kit/cli/aee.mjs` inside an
+installed project. Run `--dry-run` before every write, then `--yes`. `--yes` never
+satisfies a business authorization.
+
+| Task | Canonical commands | Status and restrictions |
+| --- | --- | --- |
+| Global sidecar | `aee harness install codex --root "$CODEX_ROOT" --dry-run`, then `--yes`; `aee harness status codex --root "$CODEX_ROOT"`; `aee harness update …` | Implemented. Writes `.aee/global-scope.json`; project commands then refuse that root |
+| Project setup | `aee project status`; `aee project init --dry-run`, then `--yes`; `aee project validate`; `aee project update --dry-run` | Live. Adds only `.aee/`; user and native files untouched |
+| Configuration and diagnostics | `aee config show`; `aee config get mode`; `aee config set methodology aidd --dry-run`, then `--yes`; `aee config diff`; `aee status`; `aee doctor`; `aee permissions show\|check` | Live. One key per `config set`; `version-skew` → `aee project update`; `unknown` doctor checks are not failures |
+| Rules | `aee rules list\|audit`; `aee rules show claude-code:project:CLAUDE.md`; `aee rules list --scope global --harness claude-code --root "$CLAUDE_ROOT"`; `aee rules backup --scope project`; `aee rules diff SNAPSHOT`; `aee rules propose SOURCE SECTION --file FILE --dry-run` | Implemented. Read-only; proposals only under `.aee/rules/proposals/`; restore is fingerprint-bound |
+| Claude Code profile and hook | `aee agent profile register executor --harness claude-code --scope project --dry-run`, then `--yes`; `aee harness hook register mission-admission --harness claude-code --scope project --yes`; `aee agent profile list`; `aee harness hook list` | Live: registration, discovery, `aee-executor` use and hook invocation observed |
+| Quota and admission | `aee quota read --harness claude-code`; `aee quota status`; `aee mission begin --dir DIR --budget B.json --task TASK --gates validator,reviewer`; `aee mission admit --dir DIR --phase execution` | Live. A refusal (exit 3) forbids execution |
+| Workflow | `aee workflow validate\|show plan.json`; `aee workflow run plan.json --dry-run`; `aee workflow run plan.json --timeout 15m`; `aee session status` | Live with Claude (explicit programmatic engine). Each mission declares output files; Claude gets only `Edit(./<output>)` |
+| Missions and evidence | `aee mission status\|freeze\|gate\|close --dir DIR …`; `aee evidence list`; `aee evidence verify` | Implemented. Canonical freeze accepts clean commit candidates only |
+| Snapshots, rollback, recovery | `aee config snapshots list\|pin ID\|unpin ID\|prune`; `aee config rollback --key KEY --to snapshot-ID`; `aee config rollback --to TRANSACTION [--harness claude-code --scope project]`; `aee project rollback`; `aee project recover --transaction ID --action revert\|accept` | Implemented. Native files need exact `--harness claude-code --scope project`, including dry runs; drift, stale plans and corrupt journals refuse |
+| Removal | `aee harness hook remove mission-admission --harness claude-code --scope project --yes`; `aee agent profile remove executor --harness claude-code --scope project --yes`; `aee project remove --dry-run`, then `--yes` | Live. Refused while AEE owns registrations; keeps history and evidence. Leaves an emptied `settings.local.json` hook structure and an empty `.claude/agents/` |
+
+Operational restrictions:
+
+- **Legacy global sidecars.** Sidecars created by `--global-harness` carry no marker and
+  cannot be identified. Manage them only with `python3 scripts/aee.py
+  install|update|rollback|uninstall --global-harness H --global-root R`. There is no
+  automatic migration. Never run project commands, or point `-C`, at a harness
+  configuration root.
+- **Claude mission-admission hook.**
+  - It needs the complete kit runtime tree at the project root (`orchestration/`,
+    `core/`, `observability/`, …), and reads `.aee/native/current`.
+  - A failing hook (exit 1) is non-blocking: the subagent still launches, without
+    admission.
+  - Registration is not activation, and activation is not enforcement. Enforcement
+    stays advisory and limited to subagent launches.
+- **Codex.**
+  - AEE hook and profile registration for Codex is unsupported; use native
+    `AGENTS.md`, plugins and skills.
+  - The native read-only sandbox of an untrusted project is never bypassed.
+  - Runner-mediated Codex execution is unverified, because the runner requires
+    declared output files.
+  - A native read-only `codex exec` can be admitted separately (live).
+- **Admission.**
+  - Check the structured decision (`admit: true`, no reasons) and bind it to execution
+    in one conditional step; never chain admission and launch with `;`.
+  - After an unexpected window reset, begin a new mission with a new baseline; there is
+    no renewal.
+  - `mission admit --dry-run` is advisory and needs an already available valid
+    snapshot.
+- **AIDD.**
+  - `methodology: aidd` is declarative, not activation.
+  - Resources are per harness: installed for Codex and absent for Claude Code in the
+    qualified environment. Discover them natively (`aidd doctor`, `aidd plugin list`).
+  - Live: a read-only Check using `aidd-dev` `05-review` consumed its procedure.
+  - Unverified: a full AIDD-driven Frame/Deliver/Check.
+  - AEE never installs or changes AIDD.
+- **Other options.** Paseo is disabled and fail-closed; Effect is experimental; RTK,
+  Context Mode and telemetry are optional and inactive by default. There are no
+  automatic model or reasoning-effort changes, and subscription authentication is the
+  only qualified mode.

@@ -76,8 +76,12 @@ test('status line capture records receipt separately and never re-dates an uncha
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aee-d41-')));
   try {
     const store = path.join(dir, 'claude.json');
+    // Reset times are fixed once: recomputing them per render moves them across a second boundary,
+    // which the capture classifies (correctly) as a window reset rather than an unchanged reading.
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const fiveHourReset = nowSeconds + 3600, sevenDayReset = nowSeconds + 86400;
     const render = (used, apiMs) => spawnSync(process.execPath, [path.join(ROOT, 'scripts/quota-snapshot.mjs'), 'claude-capture', '--store', store],
-      { input: JSON.stringify({ session_id: 'synthetic', cost: { total_api_duration_ms: apiMs }, rate_limits: { five_hour: { used_percentage: used, resets_at: Math.floor(Date.now() / 1000) + 3600 }, seven_day: { used_percentage: 5, resets_at: Math.floor(Date.now() / 1000) + 86400 } } }), encoding: 'utf8' });
+      { input: JSON.stringify({ session_id: 'synthetic', cost: { total_api_duration_ms: apiMs }, rate_limits: { five_hour: { used_percentage: used, resets_at: fiveHourReset }, seven_day: { used_percentage: 5, resets_at: sevenDayReset } } }), encoding: 'utf8' });
     render(1, 10);
     const first = JSON.parse(readFileSync(store, 'utf8'));
     const act1 = JSON.parse(readFileSync(`${store}.activity`, 'utf8'));
