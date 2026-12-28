@@ -1,5 +1,9 @@
 # Core
 
+The opt-in [context service](../docs/context-engineering.md) prepares explicit role
+context and bounded continuity handoffs using the existing mission/evidence contracts.
+It makes no lifecycle, admission or evidence-applicability decision.
+
 Status: Implemented policy, evidence helpers and reusable session ledger; no runtime engine.
 
 Core holds shared engineering principles and the proportional mission lifecycle.

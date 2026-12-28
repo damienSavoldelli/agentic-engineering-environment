@@ -1,5 +1,10 @@
 # AEE application services (INT-09C.1–C.5)
 
+G.1 adds the opt-in [context service](../../docs/context-engineering.md): explicit
+fingerprinted inventory, role packets, bounded mission-contract handoffs, verified
+retrieval and deterministic byte measurements. It does not activate integrations or
+change existing rule, mission, evidence, telemetry or governance interfaces.
+
 Status: implemented application services with service-level tests; not yet wired
 to the CLI. Registration with the command registry, `--json` envelopes, gates and
 exit codes belong to the INT-09D0 foundation ([CLI contract](../../docs/cli-contract.md)).
