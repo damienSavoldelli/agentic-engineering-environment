@@ -1,0 +1,200 @@
+"""INT-09E.6 integrated qualification: the distributed user archive, installed with the stable launcher in an
+isolated HOME (Node-only PATH), through installation, harness adoption, operations, maintenance and the Claude
+status line. Deterministic and offline; no real installation, harness CLI or provider is touched."""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location('build_archive', ROOT / 'scripts/build-archive.py')
+build_archive = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(build_archive)
+NODE = shutil.which('node')
+TOOLS = ['node', 'shasum', 'tar', 'mkdir', 'ln', 'rm', 'cp', 'cat', 'sh']
+
+
+def tree_digest(root):
+    """Content and mode of every file under root (directories with spaces included)."""
+    out = {}
+    for path in sorted(Path(root).rglob('*')):
+        if path.is_file() and not path.is_symlink():
+            out[str(path.relative_to(root))] = (oct(path.stat().st_mode & 0o777), hashlib.sha256(path.read_bytes()).hexdigest())
+    return out
+
+
+@unittest.skipUnless(NODE and shutil.which('shasum') and shutil.which('tar'), 'node, shasum and tar required')
+class IntegratedQualification(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix='aee e6 ')
+        cls.base = Path(cls.temp.name).resolve()
+        cls.version = (ROOT / 'VERSION').read_text().strip()
+        dist = cls.base / 'dist'
+        cls.archive = dist / build_archive.build(dist, release=False)['archive']
+        cls.home = cls.base / 'home dir'
+        cls.tools = cls.base / 'tools'
+        for d in (cls.home, cls.tools):
+            d.mkdir()
+        for tool in TOOLS:
+            (cls.tools / tool).symlink_to(shutil.which(tool))
+        cls.prefix = cls.home / '.local/share/aee'
+        cls.bindir = cls.home / '.local/bin'
+        cls.env = {'HOME': str(cls.home), 'PATH': f'{cls.bindir}{os.pathsep}{cls.tools}'}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def sh(self, script, cwd=None, code=0):
+        run = subprocess.run(['sh', '-c', script], cwd=cwd or self.home, env=self.env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, code, script + '\n' + run.stdout + run.stderr)
+        return run
+
+    def aee(self, *argv, cwd=None, code=0, stdin=None):
+        run = subprocess.run(['aee', *argv], cwd=cwd or self.home, env=self.env, capture_output=True, text=True, input=stdin)
+        self.assertEqual(run.returncode, code, ' '.join(argv) + '\n' + run.stdout + run.stderr)
+        return run
+
+    def js(self, *argv, cwd=None, code=0):
+        return json.loads(self.aee(*argv, '--json', '--non-interactive', cwd=cwd, code=code).stdout)
+
+    def test_integrated_journeys(self):
+        version, kit = self.version, self.prefix / f'aee-{self.version}'
+        # ---- A. Installation and first use (documented commands, verbatim shapes) ----
+        self.assertEqual(self.sh('command -v python3 python || echo absent').stdout.strip(), 'absent')
+        self.sh('shasum -a 256 -c SHA256SUMS', cwd=self.archive.parent)
+        self.sh(f'mkdir -p "{self.prefix}" "{self.bindir}" && tar -xzf "{self.archive}" -C "{self.prefix}" '
+                f'&& ln -sfn "{kit}/bin/aee" "{self.bindir}/aee"')
+        elsewhere = self.base / 'some other dir'
+        elsewhere.mkdir()
+        data = self.js('--version', cwd=elsewhere)['data']
+        self.assertEqual((data['program']['version'], data['kit']['root']), (version, str(kit.resolve())))
+        self.aee('help', cwd=elsewhere)
+        self.assertEqual(self.js('status', cwd=elsewhere)['data']['kind'], 'aee.status')
+        doctor = self.js('doctor', cwd=elsewhere)['data']['checks']
+        self.assertEqual({c['id']: c['status'] for c in doctor}['runtime.python3'], 'pass')
+        self.assertIn('compdef aee', self.aee('completion', 'zsh').stdout)
+
+        # ---- B. Harness adoption, project initialisation, existing files preserved ----
+        codex, claude, project = self.home / 'codex root', self.home / 'claude root', self.home / 'work project'
+        for d in (codex, claude, project):
+            d.mkdir()
+        (codex / 'config.toml').write_text('model = "owner-choice"\n')
+        (claude / 'settings.json').write_text('{"theme": "dark", "permissions": {"allow": ["Bash(ls)"]}}\n')
+        (project / 'CLAUDE.md').write_text('owner instructions\n')
+        (project / 'AGENTS.md').write_text('owner agents\n')
+        owner_files = {p: p.read_bytes() for p in (codex / 'config.toml', claude / 'settings.json', project / 'CLAUDE.md', project / 'AGENTS.md')}
+        for harness, root in (('codex', codex), ('claude-code', claude)):
+            self.assertEqual(self.js('harness', 'install', harness, '--root', str(root), '--dry-run')['data']['status'], 'ready')
+            self.js('harness', 'install', harness, '--root', str(root), '--yes')
+            self.assertEqual(self.js('harness', 'validate', harness, '--root', str(root))['data']['status'], 'installed')
+        self.assertEqual(self.js('-C', str(project), 'project', 'init', '--yes')['data']['status'], 'registered')
+        self.assertEqual(self.js('-C', str(project), 'config', 'show')['data']['status'], 'ok')
+        self.assertEqual(self.js('-C', str(project), 'config', 'set', 'methodology', 'aidd', '--yes')['data']['status'], 'applied')
+        self.assertEqual(self.js('-C', str(project), 'project', 'validate')['data']['status'], 'installed')
+        # Incompatibilities are refused: a project at a harness root, a harness mismatch.
+        wrong_scope = subprocess.run(['aee', '-C', str(codex), 'project', 'init', '--dry-run', '--json'], cwd=self.home, env=self.env,
+                                     capture_output=True, text=True)
+        self.assertNotEqual(wrong_scope.returncode, 0, wrong_scope.stdout)
+        mismatch = subprocess.run(['aee', 'harness', 'install', 'claude-code', '--root', str(codex), '--dry-run', '--json'],
+                                  cwd=self.home, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(mismatch.returncode, 0, mismatch.stdout)
+        for path, content in owner_files.items():
+            self.assertEqual(path.read_bytes(), content, path)
+        integrations = self.js('-C', str(project), 'integration', 'list')['data']
+        self.assertFalse(any(i.get('prepared') for i in integrations.get('integrations', [])), integrations)
+        self.assertFalse((project / '.aee/dependencies').exists() or list(self.home.rglob('node_modules')))
+
+        # ---- C. Operations: budgeted mission, admission decisions, diagnostics ----
+        work = self.home / 'mission work'
+        work.mkdir()
+        snap, reader = work / 'snapshot.json', work / 'reader.mjs'
+        reader.write_text("import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync(process.argv[2], 'utf8'));\n")
+        def observe(used):
+            now = time.time()
+            iso = lambda s: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(s))
+            snap.write_text(json.dumps({'provider': 'claude', 'source': 'native', 'capturedAt': iso(now),
+                                        'windows': {'fiveHour': {'usedPercent': used, 'resetsAt': iso(now + 3 * 3600)}}}))
+        observe(10)
+        zero = {'correction': 0, 'validation': 0, 'closure': 0}
+        budget = work / 'budget.json'
+        budget.write_text(json.dumps({'policy': {'deadline': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 3600)),
+            'timeReserveMs': zero, 'maxSnapshotAgeMs': 600000, 'correction': {'maxCycles': 1},
+            'windows': {'fiveHour': {'ceiling': 10, 'reserve': {'correction': 2, 'validation': 2, 'closure': 1}}}},
+            'snapshotCommand': [NODE, str(reader), str(snap)]}))
+        mission = work / 'mission'
+        self.assertEqual(self.js('mission', 'begin', '--dir', str(mission), '--budget', str(budget), '--task', 'e6')['data']['status'], 'begun')
+        self.assertEqual(self.js('mission', 'admit', '--dir', str(mission), '--phase', 'execution')['data']['status'], 'admitted')
+        observe(19)  # 9 points consumed of a ceiling of 10 with reserves: the next phase is refused
+        refused = self.js('mission', 'admit', '--dir', str(mission), '--phase', 'validation', code=3)
+        self.assertEqual(refused['error']['code'], 'refused')
+        self.assertIn('next', json.dumps(self.js('mission', 'status', '--dir', str(mission))['data']))
+        frozen = self.js('mission', 'freeze', '--dir', str(mission), code=3)  # user kit: freeze is for AEE checkouts
+        self.assertIn('freeze unavailable', json.dumps(frozen))
+        self.assertEqual(self.js('-C', str(project), 'evidence', 'list')['data']['kind'], 'aee.evidence.list')
+        report = self.js('telemetry', 'report', '--dir', str(mission))['data']  # experimental, read-only
+        self.assertEqual(report['kind'], 'aee.telemetry.report', report)
+
+        # ---- E. Claude status line: consent, stable kit, real capture command, protection, restoration ----
+        settings_before = (claude / 'settings.json').read_bytes()
+        self.aee('quota', 'statusline', 'enable', '--harness', 'claude-code', '--root', str(claude), '--json', '--non-interactive', code=3)
+        self.assertEqual((claude / 'settings.json').read_bytes(), settings_before)
+        self.js('quota', 'statusline', 'enable', '--harness', 'claude-code', '--root', str(claude), '--yes')
+        command = json.loads((claude / 'settings.json').read_text())['statusLine']['command']
+        self.assertIn(str(claude / '.aee/kit/scripts/quota-snapshot.mjs'), command)
+        # Run the registered command as Claude Code would (shell, empty environment) with a status line payload.
+        now = int(time.time())
+        payload = json.dumps({'session_id': 'e6', 'cost': {'total_api_duration_ms': 1200},
+                              'rate_limits': {'five_hour': {'used_percentage': 12, 'resets_at': now + 7200},
+                                              'seven_day': {'used_percentage': 30, 'resets_at': now + 400000}}})
+        captured = subprocess.run(['/bin/sh', '-c', command], env={}, input=payload, capture_output=True, text=True)
+        self.assertEqual(captured.returncode, 0, captured.stderr)
+        store = claude / 'aee-quota/claude.json'
+        reading = self.js('quota', 'read', '--harness', 'claude-code', '--store', str(store))['data']
+        self.assertEqual((reading['status'], reading['windows']['fiveHour']['usedPercent']), ('fresh', 12), reading)
+        status = self.js('quota', 'statusline', 'status', '--harness', 'claude-code', '--root', str(claude))['data']['result']
+        self.assertEqual((status['statusLine'], status['scriptStable'], status['capture']['freshness']), ('aee', True, 'fresh'))
+
+        # ---- D. Maintenance: program update, skew, resource updates, old version removal, rollback ----
+        newer = self.prefix / 'aee-0.1.0-rc.2-test'
+        shutil.copytree(kit, newer, symlinks=True)
+        (newer / 'VERSION').write_text('0.1.0-rc.2-test\n')
+        project_before = tree_digest(project / '.aee')
+        self.sh(f'ln -sfn "{newer}/bin/aee" "{self.bindir}/aee"')
+        self.assertEqual(self.js('--version')['data']['program']['version'], '0.1.0-rc.2-test')
+        self.assertEqual(tree_digest(project / '.aee'), project_before)  # a program update touches no project
+        self.assertIn('version-skew', self.aee('-C', str(project), 'project', 'init', '--dry-run', '--json').stdout)
+        self.js('-C', str(project), 'project', 'update', '--yes')
+        self.assertNotIn('version-skew', self.aee('-C', str(project), 'project', 'init', '--dry-run', '--json').stdout)
+        self.assertEqual(self.js('-C', str(project), 'config', 'get', 'methodology')['data']['value'], 'aidd')  # data kept
+        self.js('harness', 'update', 'codex', '--root', str(codex), '--yes')
+        self.sh(f'rm -r "{kit}"')  # remove the old program version
+        captured = subprocess.run(['/bin/sh', '-c', command], env={}, input=payload, capture_output=True, text=True)
+        self.assertEqual(captured.returncode, 0, captured.stderr)  # the status line survives the removed version
+        self.assertEqual(self.js('-C', str(project), 'project', 'validate')['data']['status'], 'installed')
+        # Removing the harness kit the status line uses is refused; disabling restores the owner settings.
+        self.aee('harness', 'remove', 'claude-code', '--root', str(claude), '--yes', '--json', '--non-interactive', code=3)
+        self.js('quota', 'statusline', 'disable', '--harness', 'claude-code', '--root', str(claude), '--yes')
+        self.assertEqual(json.loads((claude / 'settings.json').read_text()), json.loads(settings_before))
+        # Clean removal of every lifecycle, owner files intact.
+        self.js('-C', str(project), 'project', 'remove', '--yes')
+        for harness, root in (('codex', codex), ('claude-code', claude)):
+            self.js('harness', 'remove', harness, '--root', str(root), '--yes')
+        for path, content in owner_files.items():
+            if path.name != 'settings.json':
+                self.assertEqual(path.read_bytes(), content, path)
+        self.assertTrue((project / '.aee/history').is_dir())  # private history retained by design
+        self.sh(f'rm "{self.bindir}/aee" && rm -r "{newer}"')
+        self.assertFalse(any((self.home / n).exists() for n in ('.zshrc', '.bashrc', '.profile', '.claude', '.codex')))
+
+
+if __name__ == '__main__':
+    unittest.main()

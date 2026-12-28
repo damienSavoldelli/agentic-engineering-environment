@@ -14,6 +14,9 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.6: integrated qualification of the distributed user archive on macOS (installation, harness
+  adoption, operations, maintenance, Claude status line) in `tests/integrated_test.py`; consolidated register
+  of INT-09E reserves in [qualification/int09e6.md](qualification/int09e6.md).
 - INT-09E.5: the Claude status line capture is always the harness kit's (`<claude-dir>/.aee/kit`), never a
   program version directory: enabling from an extracted program without the Claude Code harness resources
   is refused, removing or rolling back those resources while the status line uses them is refused, and

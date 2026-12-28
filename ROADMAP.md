@@ -422,7 +422,9 @@ workstream uses its own worktree, branch and candidate.
 | **D/E convergence** | closed (`84903d3`) | INT-09D (D4.3, D4.4, D5) merged into E; D runtime (`core/services/telemetry.mjs`, `cli/completion.mjs`) in the `user` profile, D tests and qualification records source-only; `aee status` `qualified.recordScope`; `mission freeze` refuses as unavailable from a kit without repository checks, before any candidate record |
 | E.3 / E.3.2 | E.3 closed (`82518eb`); E.3.2 closed (`7d924fe`, after R1/R2) | Project and harness lifecycle, configuration apply (E.3) and Claude status line configuration (E.3.2) ported once to Node (`core/services/lifecycle.mjs`, `core/services/statusline.mjs`), qualified differentially, by the Python suites as black-box tests and from the `user` archive with no Python: Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths |
 | E.4 | closed (`a533255`) | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |
-| E.5 | this increment | Dependencies by category; status line capture bound to the harness kit (survives program versions); archive provenance documented; no channel beyond the local archive |
+| E.5 | closed (`42f6ee4`) | Dependencies by category; status line capture bound to the harness kit (survives program versions); archive provenance documented; no channel beyond the local archive |
+| E.6 | this increment | Integrated qualification of the distributed archive on macOS ([record](qualification/int09e6.md)); consolidated register of E reserves |
+| E.6.1 | planned | Remediation & stabilization of the residual E reserves (register E-08…E-19) before the Release Candidate |
 
 **RETEX for INT-10 (recorded during INT-09E.3.2-R1, not opened).** A technically advanced migration
 needed several validations because of data-preservation defects (lossy settings decoding and number
