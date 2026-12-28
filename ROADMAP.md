@@ -424,7 +424,31 @@ workstream uses its own worktree, branch and candidate.
 | E.4 | closed (`a533255`) | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |
 | E.5 | closed (`42f6ee4`) | Dependencies by category; status line capture bound to the harness kit (survives program versions); archive provenance documented; no channel beyond the local archive |
 | E.6 | closed (`e27aae7`) | Integrated qualification of the distributed archive on macOS ([record](qualification/int09e6.md)); consolidated register of E reserves |
-| E.6.1 | this increment | Remediation & stabilization: E-08…E-11, E-14…E-17, E-20 resolved; E-12 owner procedure; E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified ([register](qualification/int09e6.md)) |
+| E.6.1 | closed (`86a9140`) | Remediation & stabilization: E-08…E-11, E-14…E-17, E-20 resolved; E-12 owner procedure; E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified ([register](qualification/int09e6.md)) |
+
+**INT-09E.6.1 transmission to INT-09G (owner-validated, 2026-12-28).** Reference: [register](qualification/int09e6.md), candidate `86a9140`.
+
+- **E-18 — host-project mission lifecycle: P0 dependency on INT-09G**, on the INT-09D native mission
+  contract (`orchestration/native/mission.mjs`, `services/orchestration`, `mission freeze` registry option).
+  Blocks INT-09E.7 as a daily-use Release Candidate. Cause: `freeze` defaults its root to the kit and the
+  canonical CLI never sets another (`freezeRoot` is test-only); the check it runs is the kit's
+  `scripts/check-applicable.py`; `requireFreeze` blocks `gate pass` and `close`. From a user kit the refusal is
+  already explicit and writes nothing (`freeze unavailable`, exit 3); G adds the host-project path, reusing the
+  native mechanisms (no second mission engine). **Acceptance criterion:** from the extracted user archive with
+  the stable launcher, on a host project that is a Git worktree, `mission begin` → `admit` → `freeze` (candidate
+  root = the host project, a project-declared structural check recorded with the freeze, content binding
+  verified) → independent `gate pass` → `close` ends with native status `closed`, candidate integrity and gate
+  independence preserved; extend journey C of `tests/integrated_test.py` to assert it.
+- **E-19 — distributed workflow:** deterministic part qualified from the user archive (`workflow validate`,
+  `workflow run --dry-run`); the real Claude Code run is covered by INT-09C.6E. **Remaining real
+  qualification: the Codex runner** (one real `aee workflow run` with the Codex adapter from the distributed
+  launcher after convergence); a real Claude Code run from the launcher stays optional.
+- **E-20 — window identity: fixture defect, product behaviour conforming.** The E.6 test recomputed `resetsAt`
+  at every simulated observation; the native window-identity check correctly refused an unproven reset. The
+  test now keeps one window identity and asserts a real budget refusal. For INT-09G.4.4: keep stable window
+  identities in fixtures; no common product cause is implied.
+- Priorities unchanged: finish G.4.4, unblock G.1, integrate Budget Governance & Owner Control, place E-18
+  before the daily-use Release Candidate, then complete E-19 evidence. Not transferred to INT-09Z.
 
 **RETEX for INT-10 (recorded during INT-09E.3.2-R1, not opened).** A technically advanced migration
 needed several validations because of data-preservation defects (lossy settings decoding and number
