@@ -12,7 +12,8 @@ import { createHandlers } from '../cli/handlers.mjs';
 import { loadRegistry } from '../cli/registry.mjs';
 import { runCli } from '../cli/run.mjs';
 import { createTempRoot } from './temp-root.mjs';
-import { lifecycleChild } from '../core/services/lifecycle.mjs';
+import { lifecycleChild, runLifecycle } from '../core/services/lifecycle.mjs';
+import { activeCaptureScripts, registeredScript } from '../core/services/statusline-command.mjs';
 import { lifecycle as lockedLifecycle } from '../core/services/integration.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -226,4 +227,24 @@ test('INT-09E.3.2-R1: facade entries defer SIGINT/SIGTERM until the synchronous 
   const unarmed = spawnSync(process.execPath, ['--input-type=module', '-e',
     `import { deferSignals } from ${JSON.stringify(signals)}; deferSignals({ now: false }); process.kill(process.pid, 'SIGINT'); setTimeout(() => {}, 1000);`], { encoding: 'utf8' });
   assert.equal(unarmed.signal, 'SIGINT');
+});
+
+test('INT-09E.5: status line command parsing and the shared harness-kit removal guard', () => {
+  assert.equal(registeredScript("/usr/bin/node '/a b/.aee/kit/scripts/quota-snapshot.mjs' claude-capture --store '/a b/aee-quota/claude.json'"), '/a b/.aee/kit/scripts/quota-snapshot.mjs');
+  assert.equal(registeredScript('/usr/bin/node /x/s.mjs other --store y'), null);
+  assert.equal(registeredScript("node 'unterminated"), null);
+  assert.equal(registeredScript(undefined), null);
+  const root = join(BASE, 'e5 claude root');
+  mkdirSync(root);
+  assert.equal(runLifecycle(['install', '--global-harness', 'claude-code', '--global-root', root]).code, 0);
+  const capture = join(root, '.aee', 'kit', 'scripts', 'quota-snapshot.mjs');
+  writeFileSync(join(root, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: `${process.execPath} '${capture}' claude-capture --store x`, padding: 0 } }));
+  assert.equal(activeCaptureScripts(root).length, 1);
+  const refused = runLifecycle(['uninstall', '--global-harness', 'claude-code', '--global-root', root, '--dry-run']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /statusline-active/);
+  assert.equal(existsSync(capture), true);
+  writeFileSync(join(root, 'settings.json'), '{}');
+  assert.equal(runLifecycle(['uninstall', '--global-harness', 'claude-code', '--global-root', root]).code, 0);
+  assert.equal(existsSync(capture), false);
 });

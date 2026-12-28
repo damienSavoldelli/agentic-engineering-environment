@@ -9,6 +9,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG, safePath, validateConfig } from './installation.mjs';
+import { activeCaptureScripts, realOrResolved } from './statusline-command.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const DEFAULT = DEFAULT_CONFIG; // single source of the default selection (installation.mjs)
@@ -303,6 +304,13 @@ export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd =
       files = new Map(Object.keys(prior.files).map(n => [n, readFileSync(safe(backup, n))]));
       if (!files.has('.gitignore')) files.set('.gitignore', Buffer.from('*\n'));
       outVersion = prior.version;
+    }
+    // INT-09E.5: whatever the entry point (canonical service, rc.1 lifecycle entry or legacy facade), never
+    // remove the capture script an active Claude status line of this root runs; disable it first.
+    const capture = join(home, 'kit', 'scripts', 'quota-snapshot.mjs');
+    if (old?.files?.['kit/scripts/quota-snapshot.mjs'] && !files.has('kit/scripts/quota-snapshot.mjs')
+        && activeCaptureScripts(dirname(home)).includes(realOrResolved(capture))) {
+      refuse(`statusline-active: the Claude status line runs ${capture}; disable it first (aee quota statusline disable --harness claude-code --root ${dirname(home)} --yes); nothing changed`);
     }
     preflight(home, old, files);
     const desired = manifest(files, outVersion);

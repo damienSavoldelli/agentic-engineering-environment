@@ -231,8 +231,12 @@ reachable. Channels (npm `bin`, Homebrew) would only provide this same launcher;
 
 The status line capture belongs to the harness resources lifecycle: it runs from
 `<claude-dir>/.aee/kit` (installed by `aee harness install claude-code`), never from a program version
-directory, so program updates, rollbacks and removals do not break it; removing the harness resources
-it uses is refused until it is disabled (INT-09E.5).
+directory, so program updates, rollbacks and removals do not break it; removing or rolling back the
+harness resources it uses is refused until it is disabled, by the shared lifecycle, hence on every entry
+point (canonical, rc.1 lifecycle entry, legacy facade), checking both the recorded and the live
+`settings.json` registration (INT-09E.5). A kit without `.git` at its root (extracted archive) counts as a
+program installation and never registers its own script; a development checkout (`.git` directory or
+worktree file) keeps the historical checkout fallback.
 
 ## Versions and channels
 

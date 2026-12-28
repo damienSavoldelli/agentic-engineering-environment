@@ -60,6 +60,7 @@
   "core/services/rules.mjs",
   "core/services/sidecar.mjs",
   "core/services/signals.mjs",
+  "core/services/statusline-command.mjs",
   "core/services/statusline.mjs",
   "core/services/telemetry.mjs",
   "core/services/transaction.mjs",

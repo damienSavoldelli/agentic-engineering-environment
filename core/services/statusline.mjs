@@ -10,6 +10,9 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:pa
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { pyDumps } from './lifecycle.mjs';
+import { registeredScript } from './statusline-command.mjs';
+
+export { registeredScript };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const FALLBACK_SCRIPT = join(ROOT, 'scripts/quota-snapshot.mjs');
@@ -189,22 +192,6 @@ function provenance(p) {
     const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     return { changedAt: value.changedAt ?? null, responseAt: value.responseAt ?? null, lastObservation: value.lastObservation ?? null };
   } catch { return none; }
-}
-
-/** Script path registered in an AEE status line command (`node script claude-capture --store S`), or null. */
-export function registeredScript(command) {
-  if (typeof command !== 'string') return null;
-  const tokens = [];
-  let current = '', quote = null, started = false;
-  for (const c of command) {
-    if (quote) { if (c === quote) quote = null; else current += c; continue; }
-    if (c === "'" || c === '"') { quote = c; started = true; continue; }
-    if (/\s/.test(c)) { if (started) { tokens.push(current); current = ''; started = false; } continue; }
-    current += c; started = true;
-  }
-  if (quote) return null;
-  if (started) tokens.push(current);
-  return tokens[2] === CAPTURE_MODE ? tokens[1] : null;
 }
 
 const STALE_NEXT = 'an owner manual observation (quota-snapshot.mjs prefer-manual) accepted by the budget policy, '

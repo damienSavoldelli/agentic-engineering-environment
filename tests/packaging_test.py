@@ -675,6 +675,21 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual((code, removal['error']['code']), (3, 'refused'), removal)
         self.assertIn('statusline-active', json.dumps(removal))
         self.assertTrue((claude / '.aee/kit/scripts/quota-snapshot.mjs').is_file())
+        # The same guard holds on the rc.1 lifecycle entry (and the legacy facade that runs it).
+        legacy = subprocess.run([NODE, str(new / 'scripts/lifecycle.mjs'), 'uninstall', '--global-harness', 'claude-code',
+                                 '--global-root', str(claude)], cwd=home, env=env, capture_output=True, text=True)
+        self.assertEqual(legacy.returncode, 1, legacy.stdout + legacy.stderr)
+        self.assertIn('statusline-active', legacy.stderr)
+        self.assertTrue((claude / '.aee/kit/scripts/quota-snapshot.mjs').is_file())
+        # Both registrations are checked: the live settings value alone still protects the script.
+        state_path = claude / 'aee-quota/state.json'
+        state_bytes = state_path.read_bytes()
+        state = json.loads(state_bytes)
+        state['installed'] = {**state['installed'], 'command': state['installed']['command'].replace(str(claude / '.aee'), '/elsewhere/.aee')}
+        state_path.write_text(json.dumps(state))
+        code, removal = aee(new, 'harness', 'remove', 'claude-code', '--root', str(claude), '--dry-run')
+        self.assertIn('statusline-active', json.dumps(removal))
+        state_path.write_bytes(state_bytes)
         self.assertEqual(sl(new, 'disable', '--yes')[0], 0)
         self.assertEqual(json.loads((claude / 'settings.json').read_text()), {'theme': 'dark'})
         self.assertEqual(aee(new, 'harness', 'remove', 'claude-code', '--root', str(claude), '--yes')[0], 0)

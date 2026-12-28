@@ -69,8 +69,9 @@ signals and exit codes unchanged. It works from any directory, including paths w
   with the absolute Node path, so it does not depend on Claude Code's `PATH` and survives program updates,
   rollbacks and the removal of old program versions. From a program version directory, enabling without
   those harness resources is refused (nothing changed). Removing or rolling back the harness resources
-  while the status line uses them is refused: run `aee quota statusline disable --harness claude-code
-  --root "$CLAUDE_DIR" --yes` first. `aee quota statusline status` reports a registered script that no
+  while the status line uses them is refused on every path (canonical `aee harness remove|rollback`, the
+  rc.1 lifecycle entry `node scripts/lifecycle.mjs … --global-harness`, and the legacy facade that runs it):
+  run `aee quota statusline disable --harness claude-code --root "$CLAUDE_DIR" --yes` first. `aee quota statusline status` reports a registered script that no
   longer exists (for example from a historical activation) and the consented re-enable step.
 - `SHA256SUMS` detects accidental corruption only; it does not authenticate the archive.
 
