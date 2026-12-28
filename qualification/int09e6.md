@@ -70,7 +70,7 @@ the facade probe with the system Python 3.9 (E-16). E-01 to E-07 keep their E.6 
 | E-09 | resolved | The shared guard applies to global Claude Code roots only; project lifecycles are not blocked. Node test. |
 | E-10 | resolved (detection and explicit recovery) | `statusline status` reports `currentNode`/`currentNodeAvailable` and the consented `enable --yes [--node ABS]` step; the absolute `PATH` entry is kept by decision (manager-stable links survive upgrades; no fragile indirection). Archive test (Node removed, diagnosis without write, recovery). |
 | E-11 | resolved | Program identity is explicit: the embedded inventory of a `user`-profile kit omits the maintainer archive builder; checkouts and full source distributions keep the fallback; an unreadable inventory is treated conservatively as a program installation. Archive test (user, source, checkout). |
-| E-12 | open — owner step | Owner procedure below; simulation (journey E) stays distinct from a real invocation. |
+| E-12 | resolved (2026-12-28, real owner session) | Real Claude Code invocation of the harness-kit capture from the distributed launcher; evidence below. Simulation (journey E) stays a separate, deterministic check. |
 | E-13 | open — restriction | Multiplatform lots; corrections use only portable Node/Python APIs. |
 | E-14 | resolved | Concurrent or owner changes of the native settings are `conflict` (exit 4, contract §4.3); consent, custom entries and links stay `refused` (3); unpreservable input stays `failed` (1). Archive test. |
 | E-15 | resolved | The read side now shares `parseConfigText` and refuses a configuration `schemaVersion` of `1.0`, as rc.1 did in `status`/`validate`; manifests keep accepting `1.0`/`true` (rc.1 `!= 1`). Node test. |
@@ -116,7 +116,34 @@ aee quota statusline status --harness claude-code --root "$CLAUDE_CONFIG_DIR" --
 echo "$E"         # send this directory's e12-status.json, then: rm -rf "$E"
 ```
 
-Expected: `capture.freshness` is `fresh` with `capturedAt` after the session start and `source` `native`, which
-proves a real Claude Code invocation of the harness-kit capture. Evidence to transmit: `e12-status.json` only
+Expected: `data.result.capture.source` is `native` and `data.result.capture.capturedAt` is later than the
+procedure start (record it with `date -u` before `claude`), which proves a real Claude Code invocation of the
+harness-kit capture. `freshness` only describes the reading's age when `status` runs (default maximum 300 s): a
+`stale` reading after a long session still proves the invocation. Evidence to transmit: `e12-status.json` only
 (no credentials are written to it). Any login performed for the disposable directory stays with Claude Code's
 own credential storage.
+
+### E-12 evidence — real status line session (2026-12-28)
+
+- Program: user archive built from the clean tree at `46eabf1` (`aee-0.1.0-rc.1.tar.gz`, SHA-256
+  `e41c2584419831284f501dffebba4b0d0af594d6d2a886b8753183984ab058c3`); 166 members byte-identical to the
+  qualified candidate `86a9140`, the only differences being `ROADMAP.md` (documentation, `46eabf1`) and the
+  embedded inventory, verified to be exactly the `user`-profile filter of the `86a9140` inventory. Launched
+  through the stable `bin/aee` link.
+- Isolation: disposable `CLAUDE_CONFIG_DIR`; harness resources installed and status line enabled there only by
+  the distributed launcher; the registered command runs the harness kit's `quota-snapshot.mjs` with absolute
+  paths. No API key in the environment; owner login with the Claude subscription for that directory only.
+- Real session (owner): Claude Code 2.1.326, one short message, status line shown `quota 5h 24% · 7d 72%`.
+- Persisted evidence (`aee quota statusline status --json`, `data.result.capture`, no paths or secrets):
+  `source: native`, `capturedAt: 2026-12-28T16:37:40.151Z` (procedure start `16:30:36Z`), `responseAt:
+  16:38:47.628Z`, windows `fiveHour` 24% (reset `20:10Z`) and `weekly` 72% (reset `2026-12-29T15:00Z`),
+  `freshness: fresh` at consultation (108 s), `scriptSource: installed-kit`, `currentNodeAvailable: true`.
+- Identity: the same window identities (reset instants) and percentages were captured independently by the
+  owner's real configuration at 16:39:28Z, so the reading belongs to the owner's subscription windows.
+- Weekly point gap: native `/usage`, consulted by the owner after the capture, showed 73% weekly. The capture
+  (16:37:40Z) precedes it and the weekly window only grows; a one-point gap between the status-line payload
+  and a later `/usage` reading is temporally consistent and not a contradiction. No cause is asserted.
+- Preservation: SHA-256 of the real `settings.json` identical before and after; the real credential entry kept
+  its creation date and its modification date precedes the procedure start; Claude Code stored the disposable
+  login in a separate entry whose suffix is derived from the disposable directory path. Secret scan of the
+  evidence files: no match. Its removal is an owner decision.

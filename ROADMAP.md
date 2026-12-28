@@ -424,7 +424,7 @@ workstream uses its own worktree, branch and candidate.
 | E.4 | closed (`a533255`) | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |
 | E.5 | closed (`42f6ee4`) | Dependencies by category; status line capture bound to the harness kit (survives program versions); archive provenance documented; no channel beyond the local archive |
 | E.6 | closed (`e27aae7`) | Integrated qualification of the distributed archive on macOS ([record](qualification/int09e6.md)); consolidated register of E reserves |
-| E.6.1 | closed (`86a9140`) | Remediation & stabilization: E-08…E-11, E-14…E-17, E-20 resolved; E-12 owner procedure; E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified ([register](qualification/int09e6.md)) |
+| E.6.1 | closed (`86a9140`) | Remediation & stabilization: E-08…E-12, E-14…E-17, E-20 resolved (E-12 by a real owner session, 2026-12-28); E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified ([register](qualification/int09e6.md)) |
 
 **INT-09E.6.1 transmission to INT-09G (owner-validated, 2026-12-28).** Reference: [register](qualification/int09e6.md), candidate `86a9140`.
 
