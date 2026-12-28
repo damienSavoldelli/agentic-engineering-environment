@@ -69,9 +69,9 @@ test('shipped registry is valid, deterministic and fully classified', () => {
   for (const id of ['quota.statusline.enable', 'quota.statusline.disable', 'quota.statusline.decline', 'harness.install', 'harness.hook.register', 'agent.profile.register']) assert.equal(gate(id), 'consent', id);
   assert.equal(effectiveGate(REGISTRY.index.get('integration.enable'), { name: 'paseo' }).gate, 'refused');
   assert.equal(effectiveGate(REGISTRY.index.get('rules.restore'), { scope: 'global' }).gate, 'consent');
-  // --experimental exists only on integration enable; implemented handlers are exactly help and version.
+  // --experimental exists only on integration enable; implemented handlers are exactly the D and INT-09C.6B sets.
   assert.deepEqual(REGISTRY.commands.filter(c => c.optionSpecs.has('experimental')).map(c => c.id), ['integration.enable']);
-  assert.deepEqual(REGISTRY.commands.filter(c => c.availability === 'implemented').map(c => c.id).sort(), ['doctor', 'evidence.list', 'evidence.provenance', 'evidence.show', 'evidence.verify', 'help', 'permissions.check', 'permissions.diff', 'permissions.explain', 'permissions.show', 'session.reconcile', 'session.recover', 'session.status', 'session.wait', 'status', 'version']);
+  assert.deepEqual(REGISTRY.commands.filter(c => c.availability === 'implemented').map(c => c.id).sort(), ['agent.list', 'agent.profile.list', 'agent.profile.register', 'agent.profile.remove', 'agent.profile.show', 'agent.show', 'agent.validate', 'budget.check', 'budget.show', 'budget.validate', 'config.diff', 'config.get', 'config.rollback', 'config.set', 'config.show', 'config.snapshots.list', 'config.snapshots.pin', 'config.snapshots.prune', 'config.snapshots.unpin', 'config.validate', 'doctor', 'evidence.list', 'evidence.provenance', 'evidence.show', 'evidence.verify', 'harness.hook.list', 'harness.hook.register', 'harness.hook.remove', 'harness.hook.show', 'harness.install', 'harness.list', 'harness.remove', 'harness.rollback', 'harness.status', 'harness.update', 'harness.validate', 'help', 'integration.disable', 'integration.enable', 'integration.list', 'integration.prepare', 'integration.status', 'mission.admit', 'mission.begin', 'mission.close', 'mission.freeze', 'mission.gate', 'mission.override', 'mission.status', 'permissions.check', 'permissions.diff', 'permissions.explain', 'permissions.show', 'project.init', 'project.recover', 'project.remove', 'project.rollback', 'project.status', 'project.update', 'project.validate', 'quota.read', 'quota.record', 'quota.status', 'quota.statusline.configure', 'quota.statusline.decline', 'quota.statusline.disable', 'quota.statusline.enable', 'quota.statusline.preview', 'quota.statusline.status', 'rules.audit', 'rules.backup', 'rules.diff', 'rules.list', 'rules.propose', 'rules.restore', 'rules.show', 'rules.validate', 'session.reconcile', 'session.recover', 'session.status', 'session.wait', 'status', 'version', 'workflow.run', 'workflow.show', 'workflow.validate']);
   const model = completionModel(REGISTRY);
   assert.ok(model.commands.every(c => !['mission', 'quota'].includes(c.path[0]) || !['hook', 'capture', 'statusline-hook'].includes(c.path.at(-1))));
 });
@@ -106,9 +106,9 @@ test('registry validation rejects malformed definitions', () => {
     assert.throws(() => validateRegistry(raw, { handlers: HANDLERS }), RegistryError, name);
   }
   const planned = clone();
-  assert.throws(() => validateRegistry(planned, { handlers: { ...HANDLERS, 'project.status': { run() {} } } }), /planned but a handler/);
+  assert.throws(() => validateRegistry(planned, { handlers: { ...HANDLERS, 'harness.doctor': { run() {} } } }), /planned but a handler/);
   const missing = clone();
-  missing.commands.find(c => c.handler === 'project.status').availability = 'implemented';
+  missing.commands.find(c => c.handler === 'harness.doctor').availability = 'implemented';
   assert.throws(() => validateRegistry(missing, { handlers: HANDLERS }), /without a trusted handler/);
 });
 
@@ -167,7 +167,7 @@ test('help is contextual, truthful and never invokes handlers', async () => {
   const action = await run(['help', 'quota', 'statusline', 'enable']);
   assert.match(action.stdout, /gate: consent/);
   assert.match(action.stdout, /--root, --claude-dir/);
-  assert.match(action.stdout, /unavailable \(planned, INT-09C\)/);
+  assert.match((await run(['help', 'mission', 'hook'])).stdout, /unavailable \(planned, INT-09C\)/);
   const json = oneJson((await run(['integration', 'enable', '-h', '--json'])).stdout);
   assert.equal(json.data.level, 'action');
   assert.deepEqual(json.data.gateRules, [{ when: { name: ['paseo'] }, gate: 'refused', reason: 'Paseo is disabled and fail-closed' }]);
@@ -309,14 +309,14 @@ test('entry points: canonical routing, legacy preservation and no writes on help
   try {
     const node = (args, opts = {}) => spawnSync(process.execPath, [path.join(ROOT, 'cli/aee.mjs'), ...args], { cwd: dir, encoding: 'utf8', ...opts });
     const py = (args) => spawnSync('python3', [path.join(ROOT, 'aee'), ...args], { cwd: dir, encoding: 'utf8' });
-    for (const args of [['-h'], ['-V'], ['--version', '--json'], ['help', 'project'], ['project', 'init', '-h'], ['--json', 'project', 'init', '--yes']]) {
+    for (const args of [['-h'], ['-V'], ['--version', '--json'], ['help', 'project'], ['project', 'init', '-h'], ['--json', 'workflow', 'run', 'plan.json']]) {
       const r = node(args);
       assert.ok([0, 5].includes(r.status), `${args} ${r.stderr}`);
       if (args.includes('--json')) oneJson(r.stdout);
     }
-    let r = py(['--json', 'harness', 'list']);
+    let r = py(['--json', 'workflow', 'run', 'plan.json']);
     assert.equal(r.status, 5);
-    assert.equal(oneJson(r.stdout).command, 'harness.list');
+    assert.equal(oneJson(r.stdout).command, 'workflow.run');
     assert.equal(py(['-V']).stdout.trim(), readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim());
     // Legacy forms stay on the facade with their own output and exit codes.
     r = py(['status']);

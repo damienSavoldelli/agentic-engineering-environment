@@ -26,5 +26,6 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p '*_test.py'
           node --test tests/integration.test.mjs tests/cli-foundation.test.mjs tests/cli-diagnostics.test.mjs tests/cli-session.test.mjs tests/cli-evidence.test.mjs tests/quota-freshness.test.mjs tests/execution-contract.test.mjs tests/execution-deadline.test.mjs tests/execution-evidence.test.mjs tests/execution-transition.test.mjs
+          node --test tests/project-services.test.mjs tests/harness-rules-services.test.mjs tests/recovery-integration-services.test.mjs tests/quota-budget-services.test.mjs tests/workflow-mission-services.test.mjs tests/cli-daily.test.mjs tests/cli-orchestration.test.mjs tests/cli-lifecycle.test.mjs tests/cli-config.test.mjs tests/cli-convergence.test.mjs
       - name: Whitespace
         run: git diff --check

@@ -57,6 +57,20 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Diagnose | `doctor [--project DIR] [--session ID]` (`--dir` optional) | Read-only: mission state, hook configuration versus observed session state, instruction/worktree scope, one `next` action ([lifecycle diagnostics](#lifecycle-diagnostics)) |
 | Close | `close --candidate ID [--admit] [--measurement M.json] [--no-quota]` | `--admit` records the closure admission first; fingerprinted `closure.json` plus an unfingerprinted `next`; exit 0 only when `closed` |
 
+The canonical `aee mission freeze` (INT-09C.6D3) calls `freeze` in tracked mode
+(`exec: {signal, onSpawn, timeoutMs}`): each `git` and check child is handed to the CLI
+supervisor, only commit candidates are accepted, an interrupted check records nothing, and the
+validation snapshot is acquired by the caller's tracked child only after a ready candidate record. The legacy command is unchanged.
+
+C/D convergence retains the native transition lock throughout this tracked freeze;
+its validation admission calls the internal locked path, never reacquiring the lock.
+Canonical mission acquisition uses the same global/per-window split validation as
+the native helper, retaining trustworthy partial observations while admission stays
+strict. The synchronous, read-only canonical `checkBudget` reads the journals and
+uses the native pure resolver/evaluator; it acquires nothing, writes nothing and
+confers no admission. An active transition or inconsistent journal refuses that
+advisory view. `renew` remains a native helper command; canonical wiring is deferred.
+
 `freeze` checks the working tree; a commit candidate must be the clean `HEAD`, so the
 checks see exactly that tree. `check-applicable.py` selects every affected mandatory
 check (distribution inventory for added/removed paths; full integration and provenance for

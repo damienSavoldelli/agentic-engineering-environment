@@ -68,3 +68,7 @@ and do not add another orchestrator. The optional [INT-06D workflow](../orchestr
 reuses these rules for one synthetic mission; graphs and corrections are rejected. All INT-06B
 [reservations](../ROADMAP.md#int-06b--security-session-management-and-observability)
 remain in force.
+
+[Project and configuration services](services/README.md) (INT-09C.1) provide
+read-only discovery, effective configuration with provenance, managed-entry drift and
+explicit registration/adoption as application services for the future CLI adapter.

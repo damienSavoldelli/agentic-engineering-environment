@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingObservation, checkHistory, digest, planRenewal, retainedAccounting, renewalConflicts, renewalEvent, resolveRenewals } from './renewal.mjs';
+import { accountingObservation, checkHistory, digest, evaluateAccountingAdmission, planRenewal, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -76,28 +76,7 @@ async function readRenewals(dir, mission, decisions) {
   if (mission.observationVersion !== undefined && mission.observationVersion !== 1) throw new Error('unsupported observation schema');
   await privateRecord(f.observations, mission.observationVersion === 1);
   const readings = await lines(f.observations);
-  let previous = null, decisionCount = 0, renewalCount = 0;
-  for (const [i, row] of readings.entries()) {
-    const { hash: fingerprint, ...body } = row;
-    if (row.type !== 'quota-observation' || row.version !== 1 || row.sequence !== i + 1 || row.previous !== previous || fingerprint !== digest(body) ||
-        row.mission !== digest({ baseline: mission.baseline, startedAt: mission.startedAt }) ||
-        !Number.isInteger(row.decisions?.count) || row.decisions.count < decisionCount || row.decisions.count > decisions.length ||
-        !Number.isInteger(row.renewals?.count) || row.renewals.count < renewalCount || row.renewals.count > events.length ||
-        row.decisions.hash !== digest(decisions.slice(0, row.decisions.count)) || row.renewals.hash !== digest(events.slice(0, row.renewals.count)) ||
-        !['admit', 'renew', 'close'].includes(row.transition) || !Array.isArray(row.accepted) || new Set(row.accepted).size !== row.accepted.length ||
-        row.accepted.some(n => !Object.hasOwn(mission.policy.windows, n)) || !Number.isFinite(Date.parse(row.at))) throw new Error('invalid observation chain');
-    const available = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at));
-    if (row.accepted.some(name => !available.windows[name])) throw new Error('invalid accepted observation window');
-    previous = fingerprint; decisionCount = row.decisions.count; renewalCount = row.renewals.count;
-  }
-  const resolved = resolveRenewals(mission, decisions, events, readings);
-  retainedAccounting(mission, decisions, events, readings);
-  resolved.readings = readings;
-  for (const [index, row] of decisions.entries()) if (row.renewal !== undefined) {
-    const event = resolved.events[row.renewal?.sequence - 1];
-    if (!event || event.hash !== row.renewal.hash || event.decisions.count > index) throw new Error('admission renewal reference is missing or inconsistent');
-  }
-  return resolved;
+  return resolveAccounting(mission, decisions, events, readings);
 }
 
 // Every mission-bound acquisition uses the same append/replay path under the
@@ -251,13 +230,10 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
   const mission = await readMission(dir);
   const prior = await lines(files(dir).decisions);
-  const correctionsUsed = prior.filter(d => d.decision.phase === 'correction' && d.decision.admit).length;
   let current = snapshot, acquisitionError = null;
   if (current === undefined) ({ snapshot: current, error: acquisitionError } = await acquire(mission.snapshotCommand));
   const renewal = await readRenewals(dir, mission, prior);
-  const decision = admitDispatch({ policy: mission.policy, phase, baseline: mission.baseline, current, now: now ?? Date.now(), correctionsUsed, windowBaselines: renewal.windowBaselines });
-  const conflicts = renewalConflicts(renewal.events, current, mission, prior, renewal.readings);
-  if (conflicts.length) { decision.admit = false; decision.reasons.push(...conflicts); }
+  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, now ?? Date.now());
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
   await retainObservation(dir, mission, prior, renewal, current, now ?? Date.now(), 'admit');
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
@@ -270,10 +246,17 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
 // check-applicable selector), a circular-evidence check, then the validation admission.
 // A candidate must not reference this mission's own state (gates, closure): those records only
 // exist after the candidate is judged, so such a candidate would depend on its own closure.
-async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot,
+async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot, observation, exec, acquireValidation,
   check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
   await readMission(dir);
-  const git = async (...args) => (await run('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  // Optional direct-child tracking (INT-09C.6D3): each child is handed to the caller's supervisor
+  // (`onSpawn`), bounded by its timeout and cancellable by its signal. Never process-group tracking.
+  const spawn = (file, args, options) => {
+    const pending = run(file, args, { ...options, ...(exec?.signal ? { signal: exec.signal } : {}), ...(exec?.timeoutMs ? { timeout: exec.timeoutMs } : {}) });
+    if (exec?.onSpawn && pending.child) exec.onSpawn(pending.child);
+    return pending;
+  };
+  const git = async (...args) => (await spawn('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
   const head = (await git('rev-parse', 'HEAD').catch(() => {
     throw new Error('freeze requires a Git worktree with a commit at the candidate root (structural selection and content binding use Git)');
   })).trim();
@@ -286,14 +269,22 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   // A commit candidate is checked only as the clean HEAD, so the checks see exactly that tree.
   const commit = await git('rev-parse', '--verify', '--quiet', `${candidate}^{commit}`).then(out => out.trim(), () => null);
   if (commit && (commit !== head || !clean)) throw new Error('a commit candidate must be the clean HEAD of the worktree');
+  // Content binding of a non-commit candidate spawns untracked Git children: not offered in tracked mode.
+  if (exec && !commit) throw new Error('tracked freeze supports a commit candidate (the clean HEAD) only; use the native helper for worktree-content candidates');
   const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
   const exclude = markers.filter(m => !path.isAbsolute(m));
   // A non-commit candidate is fingerprinted before and after the checks: content edited while the
   // checks ran was not checked, so the freeze fails instead of binding unchecked content.
   const before = commit ? null : await contentFingerprint(root, { exclude });
   let result;
-  try { result = { code: 0, out: (await run(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
-  catch (error) { result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}` }; }
+  try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
+  catch (error) {
+    result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}`,
+      timedOut: error.killed === true && error.signal === 'SIGTERM' && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' };
+  }
+  // An interrupted or timed-out check is not a check failure of the candidate: nothing is recorded.
+  if (exec?.signal?.aborted) throw new Error('freeze interrupted before any candidate record');
+  if (exec && result.timedOut) throw new Error('freeze checks did not finish within the deadline; nothing recorded');
   const after = commit ? null : await contentFingerprint(root, { exclude });
   // A commit candidate must still be the clean HEAD once the checks finish: output produced while the
   // worktree moved or was modified is not evidence for that commit.
@@ -325,7 +316,10 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
     at: new Date(now ?? Date.now()).toISOString() };
   await append(files(dir).candidates, record);
   const ready = structural.status === 'pass' && !circular.length;
-  const admission = ready && admitValidation ? await admitLocked(dir, 'validation', { now, snapshot }) : null;
+  // Tracked mode: the validation snapshot is acquired by the caller only now, after a ready
+  // candidate record, as in the legacy order (never before preconditions or checks).
+  if (ready && admitValidation && snapshot === undefined && acquireValidation) ({ snapshot, observation } = await acquireValidation());
+  const admission = ready && admitValidation ? await admitLocked(dir, 'validation', { now, snapshot, ...(observation ? { observation } : {}) }) : null;
   return { ...record, structural: { ...structural, summary }, ready, admission };
 }
 

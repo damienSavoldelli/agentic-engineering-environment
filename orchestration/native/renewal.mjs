@@ -185,3 +185,40 @@ export function resolveRenewals(mission, decisions, events, readings = []) {
   }
   return { windowBaselines, events };
 }
+
+// Shared pure resolver for native operations and read-only canonical advisory checks.
+export function resolveAccounting(mission, decisions, events = [], readings = []) {
+  if ((mission.renewalVersion !== undefined && mission.renewalVersion !== 1) ||
+      (mission.observationVersion !== undefined && mission.observationVersion !== 1)) throw new Error('unsupported accounting schema');
+  let previous = null, decisionCount = 0, renewalCount = 0;
+  for (const [i, row] of readings.entries()) {
+    const { hash: fingerprint, ...body } = row;
+    if (row.type !== 'quota-observation' || row.version !== 1 || row.sequence !== i + 1 || row.previous !== previous || fingerprint !== digest(body) ||
+        row.mission !== digest({ baseline: mission.baseline, startedAt: mission.startedAt }) ||
+        !Number.isInteger(row.decisions?.count) || row.decisions.count < decisionCount || row.decisions.count > decisions.length ||
+        !Number.isInteger(row.renewals?.count) || row.renewals.count < renewalCount || row.renewals.count > events.length ||
+        row.decisions.hash !== digest(decisions.slice(0, row.decisions.count)) || row.renewals.hash !== digest(events.slice(0, row.renewals.count)) ||
+        !['admit', 'renew', 'close'].includes(row.transition) || !Array.isArray(row.accepted) || new Set(row.accepted).size !== row.accepted.length ||
+        row.accepted.some(n => !Object.hasOwn(mission.policy.windows, n)) || !Number.isFinite(Date.parse(row.at))) throw new Error('invalid observation chain');
+    const available = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at));
+    if (row.accepted.some(name => !available.windows[name])) throw new Error('invalid accepted observation window');
+    previous = fingerprint; decisionCount = row.decisions.count; renewalCount = row.renewals.count;
+  }
+  const resolved = resolveRenewals(mission, decisions, events, readings);
+  retainedAccounting(mission, decisions, events, readings);
+  resolved.readings = readings;
+  for (const [index, row] of decisions.entries()) if (row.renewal !== undefined) {
+    const event = resolved.events[row.renewal?.sequence - 1];
+    if (!event || event.hash !== row.renewal.hash || event.decisions.count > index) throw new Error('admission renewal reference is missing or inconsistent');
+  }
+  return resolved;
+}
+
+export function evaluateAccountingAdmission(mission, decisions, state, current, phase, now) {
+  const correctionsUsed = decisions.filter(r => r.decision.phase === 'correction' && r.decision.admit).length;
+  const decision = admitDispatch({ policy: mission.policy, phase, baseline: mission.baseline, current, now,
+    correctionsUsed, windowBaselines: state.windowBaselines });
+  const conflicts = renewalConflicts(state.events, current, mission, decisions, state.readings);
+  if (conflicts.length) { decision.admit = false; decision.reasons.push(...conflicts); }
+  return decision;
+}

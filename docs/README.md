@@ -9,7 +9,7 @@ navigation starts at [fr/README.md](fr/README.md). Guides describe the integrate
 | Architectural decisions | [ADR index](adr/README.md) |
 | Target public CLI contract (INT-09, not implemented) | [CLI contract](cli-contract.md) |
 | Target packaging and release strategy | [Distribution strategy](distribution-strategy.md) |
-| Quick Start and daily workflow (Codex / Claude Code) | [Operational commands](guides/daily-workflow.md) |
+| Quick Start and daily workflow (Codex / Claude Code) | [Operational commands](guides/daily-workflow.md), including [canonical daily adoption](guides/daily-workflow.md#canonical-daily-adoption-int-09c); French: [utilisation quotidienne](fr/utilisation-quotidienne.md) |
 | Installation and configuration | [Guide](guides/installation-configuration.md) |
 | Progressive global/local native adoption | [Codex and Claude Code procedure](guides/native-adoption.md) |
 | Usage, methodology and mission lifecycle | [Guide](guides/usage-methodology.md) |

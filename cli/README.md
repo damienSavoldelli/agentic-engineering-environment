@@ -242,6 +242,8 @@ The `workflow run` handler must:
    The earliest deadline wins.
 3. Track every child it spawns directly with `context.track`, using
    `{group: true}` for children spawned `detached` that start subprocesses.
+   For INT-09C, `{group: true}` is suspended until a corrected termination contract is
+   accepted ([cli-contract §9](../docs/cli-contract.md#9-int-09c-reconciliation-c6a-c6b-c6c)).
    Ownership rules as above: descendants that outlive an untracked leader exit
    are reported, not killed. The native adapters' own children stay under the
    runner's existing termination.
