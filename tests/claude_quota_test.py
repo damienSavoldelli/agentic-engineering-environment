@@ -37,7 +37,8 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
         # INT-09E.3.2: the service lives in core/services/statusline.mjs (single implementation).
         module = (ROOT / 'core/services/statusline.mjs').as_uri()
         result = subprocess.run(['node', '--input-type=module', '-e',
-                                 f"import * as s from {json.dumps(module)}; const p = s.paths(process.argv[1]);"
+                                 f"import * as s from {json.dumps(module)}; import * as fs from 'node:fs';"
+                                 f" const p = s.paths(process.argv[1]);"
                                  f" const out = (() => {{ {script} }})(); process.stdout.write(JSON.stringify(out ?? null));",
                                  str(self.dir)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -179,6 +180,23 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
         self.assertIn('require claude-quota', subprocess.run([sys.executable, str(ROOT / 'scripts/aee.py'), 'status', '--yes'],
                                                             capture_output=True, text=True).stderr)
 
+    def test_unpreservable_settings_refused_without_write(self):
+        # INT-09E.3.2 B1/N1: invalid UTF-8 (refused by rc.1 too) and numbers JSON cannot round-trip exactly are
+        # refused before any write, so a rewrite never alters a value the owner wrote.
+        for raw, message in [(b'{"a": "\xe9"}', 'not valid UTF-8'),
+                             (b'{"big": 12345678901234567890}', 'cannot be preserved exactly'),
+                             (b'{"huge": 1e400}', 'cannot be preserved exactly')]:
+            self.settings.write_bytes(raw)
+            for action in (['status'], ['enable', '--yes']):
+                result = self.cli(*action, ok=False)
+                self.assertIn(message, result.stderr)
+            self.assertEqual(self.settings.read_bytes(), raw)
+            self.assertFalse((self.dir / 'aee-quota').exists())
+        self.settings.write_bytes(b'{"ratio": 1.5, "count": 9007199254740991, "name": "caf\xc3\xa9"}\n')
+        self.cli('enable', '--yes')
+        self.cli('disable', '--yes')
+        self.assertEqual(self.value(), {'ratio': 1.5, 'count': 9007199254740991, 'name': 'caf\u00e9'})
+
     def test_created_settings_removed_and_menu_reports_conflicts(self):
         self.settings.unlink()
         self.cli('enable', '--yes')
@@ -192,7 +210,7 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
     def test_concurrent_native_write_is_refused(self):
         outcome = self.service(
             "const [original, value] = s.readSettings(p);"
-            " require_write: { const fs = process.getBuiltinModule('node:fs'); fs.writeFileSync(p.settings, '{\"theme\": \"light\"}'); }"
+            " fs.writeFileSync(p.settings, '{\"theme\": \"light\"}');"
             " try { s.writeSettings(p, original, value); return 'written'; }"
             " catch (e) { return e instanceof s.Conflict ? 'conflict: ' + e.message : 'other: ' + e.message; }")
         self.assertEqual(outcome, 'conflict: Claude settings changed during configuration; retry')

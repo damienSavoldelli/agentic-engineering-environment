@@ -22,8 +22,9 @@ n'est **pas** une garantie de compatibilité universelle.
 
 ## 1. Prérequis et point d'entrée
 
-- Python 3.11+ pour le cycle de vie rc.1 (`python3 aee …`, formes historiques).
-- Node.js 22+ pour les commandes canoniques.
+- Node.js 22+ : seul runtime requis par les commandes canoniques, cycle de vie, configuration
+  et statusline Claude compris (INT-09E.3.2).
+- Python 3.11+ seulement pour les formes historiques facultatives (`python3 aee …`).
 - Claude Code et/ou Codex déjà installés et authentifiés **par abonnement**
   (`claude auth status`, `codex login status`). Aucune clé API, aucun changement
   automatique de modèle ou d'effort de raisonnement.

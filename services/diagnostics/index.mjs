@@ -168,7 +168,7 @@ export function doctor(ev, meta, options = {}) {
     const status = { fresh: 'pass', missing: 'unknown', invalid: 'fail' }[f.state] ?? 'warn';
     const detail = f.measuredAt ? `; value established ${f.measuredAt}${f.receivedAt ? `, last received ${f.receivedAt}` : ''}` : '';
     checks.push(check('quota.claude.freshness', status, `native Claude quota capture ${f.state}${detail} (provider measurement time unavailable)`,
-      f.state === 'fresh' ? null : (f.next ?? 'Inspect with aee claude-quota status')));
+      f.state === 'fresh' ? null : (f.next ?? 'Inspect with aee quota statusline status')));
   }
   const sel = ev.project.config.selection;
   checks.push(check('telemetry', sel?.telemetry ? 'unknown' : 'pass', sel?.telemetry ? 'telemetry requested; consent and ingestion not verified by doctor' : 'telemetry not requested'));

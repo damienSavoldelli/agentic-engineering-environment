@@ -543,7 +543,7 @@ Owner decisions:
 
 1. **`quota statusline configure`** (option A): the explicit target (`--root` or
    `--claude-dir`) and `--yes` satisfy the registry `consent` gate before the existing
-   TTY-only Python `claude-quota --interactive` menu opens. The menu's own prompts only
+   TTY-only status line menu (`scripts/statusline.mjs`, Node since INT-09E.3.2) opens. The menu's own prompts only
    confirm further, and §8 is unchanged. Without a TTY the command is refused (exit 3).
    Under `--json` the parser rejects it as a usage error (exit 2).
 2. **Prune preconditions** are enforced in the service, not only by CLI handlers.

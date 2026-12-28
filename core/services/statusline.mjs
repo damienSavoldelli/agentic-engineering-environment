@@ -30,12 +30,14 @@ export const defaultClaudeDir = (env = process.env) => env.CLAUDE_CONFIG_DIR || 
 /** @param {string} claudeDir */
 export function paths(claudeDir) {
   // Native statusline commands must work from any project cwd, including spaces.
-  const dir = resolve(claudeDir);
-  const priv = join(dir, 'aee-quota');
-  return { claudeDir: dir, settings: join(dir, 'settings.json'), private: priv, store: join(priv, 'claude.json'),
-    activity: join(priv, 'claude.json.activity'), state: join(priv, 'state.json'),
+  // Like Python Path.absolute(): made absolute but not normalized, so `a/../b` keeps the OS meaning when `a` is a link.
+  const dir = (isAbsolute(claudeDir) ? claudeDir : `${process.cwd()}/${claudeDir}`).replace(/\/+$/, '') || '/';
+  const under = (base, ...names) => [base === '/' ? '' : base, ...names].join('/');
+  const priv = under(dir, 'aee-quota');
+  return { claudeDir: dir, settings: under(dir, 'settings.json'), private: priv, store: under(priv, 'claude.json'),
+    activity: under(priv, 'claude.json.activity'), state: under(priv, 'state.json'),
     // Stable installation written by the global claude-code harness lifecycle.
-    kitScript: join(dir, '.aee', 'kit', 'scripts', 'quota-snapshot.mjs') };
+    kitScript: under(dir, '.aee', 'kit', 'scripts', 'quota-snapshot.mjs') };
 }
 
 const lstat = p => { try { return lstatSync(p); } catch { return null; } };
@@ -88,7 +90,28 @@ function regular(path, label) {
   if (isLink(path)) conflict(label + ' is a symbolic link; refused');
   if (exists(path) && !isFile(path)) conflict(label + ' is not a regular file');
 }
-const parseJson = (raw, label) => { try { return JSON.parse(raw.toString('utf8')); } catch { return conflict(label + ' is not valid JSON'); } };
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+/**
+ * Strict read of a native JSON file: invalid UTF-8 refuses (rc.1 refused it too, never a lossy U+FFFD rewrite),
+ * and so does any number JSON cannot round-trip exactly (an integer beyond 2^53 or an overflow to Infinity), using
+ * the standard JSON.parse source access, so a rewrite can never alter a value the owner wrote.
+ */
+function parseJson(raw, label) {
+  let text;
+  try { text = UTF8.decode(raw); } catch { return conflict(label + ' is not valid UTF-8; nothing changed'); }
+  let unsafe = null;
+  let value;
+  try {
+    value = JSON.parse(text, (key, v, context) => {
+      const source = context?.source;
+      if (typeof v === 'number' && typeof source === 'string'
+          && (!Number.isFinite(v) || (!/[.eE]/.test(source) && !Number.isSafeInteger(v)))) unsafe ??= source;
+      return v;
+    });
+  } catch { return conflict(label + ' is not valid JSON'); }
+  if (unsafe !== null) conflict(`${label} contains a number that cannot be preserved exactly (${unsafe.slice(0, 40)}); nothing changed`);
+  return value;
+}
 
 /** @returns {[Buffer|null, Record<string, any>]} */
 export function readSettings(p) {
@@ -343,7 +366,7 @@ export function runStatusline(argv, { cwd = process.cwd(), env = process.env, st
     if (!Number.isInteger(maxAge) || maxAge <= 0) throw new Error('--max-age-seconds must be positive');
     if (args.interactive && args.action) throw new Error('--interactive replaces the action');
     if (args.node && !isAbsolute(args.node)) throw new Error('--node must be absolute');
-    const p = paths(args.claudeDir ? resolve(cwd, args.claudeDir) : defaultClaudeDir(env));
+    const p = paths(args.claudeDir ? (isAbsolute(args.claudeDir) ? args.claudeDir : `${cwd}/${args.claudeDir}`) : defaultClaudeDir(env));
     const node = args.node ?? which('node', env);
     if (!node || !isAbsolute(node)) throw new Error('Absolute Node executable required (--node)');
     const script = FALLBACK_SCRIPT;

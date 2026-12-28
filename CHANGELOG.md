@@ -18,6 +18,8 @@ User-facing changes are recorded here. No release has been published.
   Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths. The facade
   forwards normalized options; configuration `schemaVersion: 1.0` is refused again (rc.1 contract);
   defaults and pins have a single source; `doctor` treats a missing `python3` as optional.
+  Claude settings that cannot be preserved exactly (invalid UTF-8, unrepresentable numbers) are
+  refused without writing.
 - INT-09E.3: project/harness lifecycle and configuration apply run in Node
   (`core/services/lifecycle.mjs`, `scripts/lifecycle.mjs`); no Python needed for them. Python
   remains required only for Claude status line configuration and legacy `python3 aee` forms.

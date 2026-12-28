@@ -73,8 +73,9 @@ delivery metadata only, never logic.
   qualification records, and `aee mission freeze` checks only an AEE development checkout
   ([daily workflow](guides/daily-workflow.md)): from a user kit it fails closed (structural
   check unavailable), exactly as it cannot freeze a host project today. Sizes at 0.1.0-rc.1
-  after INT-09E.3.2: `user` 165 files (437 KB gzip, 1.6 MB tar, 210 members), `source` 293 files
-  (759 KB gzip, 2.9 MB tar, 344 members); `build` reports the gzip size. User documentation may
+  after INT-09E.3.2: `user` 165 files (about 0.44 MB gzip, 1.6 MB tar, 210 members), `source` 293
+  files (about 0.76 MB gzip, 2.9 MB tar, 344 members); `build` reports the exact gzip size, which
+  varies by a few hundred bytes with documentation edits. User documentation may
   cite source-only records (qualification, tests, contributing, repository checks); such links resolve in the
   source archive and repository, and no other link may dangle.
 - [I] **Build**: `python3 scripts/build-archive.py build --out DIR [--profile user|source]`
@@ -181,8 +182,14 @@ matched the rc.1 implementation. This is not a universal equivalence claim. Know
 - `schemaVersion` keeps the rc.1 contract: a configuration with `1.0` or `1e0` is refused (number
   lexeme from the standard JSON.parse source access); a manifest with `1.0` is accepted, as rc.1
   did. The read-only `installation.mjs` inspection still cannot see the lexeme and accepts `1.0`.
-- `settings.json` is rewritten as before, but JavaScript objects order integer-like keys first and
-  cannot keep a float written as `1.0` (written `1`); Claude Code settings use neither.
+- Claude `settings.json` reading is strict where rc.1 was lossy or lenient: invalid UTF-8 refuses (as
+  rc.1), and so does a number JSON cannot round-trip exactly (an integer beyond 2^53, an overflow such
+  as `1e400`, which rc.1 rewrote as `Infinity`), `NaN` (accepted by rc.1) and a UTF-8 BOM (rc.1 dropped
+  it); each refusal writes nothing. Accepted files are rewritten as before, except that JavaScript
+  orders integer-like keys first and writes a float `1.0` as `1`; Claude Code settings use neither.
+- The status line `capturedAt` diagnostic is parsed with `Date.parse`, more lenient than Python
+  `fromisoformat` for non-ISO strings (diagnostic only; admission uses the core quota reader).
+- `--claude-dir` is made absolute without normalization, as rc.1 (`a/../b` keeps its OS meaning).
 - **Interruption**: the lifecycle and non-interactive status line actions run synchronously in
   process (local I/O only, no network or wait), so they need no timeout or child tracking. A
   signal before start refuses as `interrupted` with nothing written; a signal during a run is

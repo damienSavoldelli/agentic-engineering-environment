@@ -100,8 +100,8 @@ function parseValue(raw) {
 }
 
 /**
- * Runs one legacy `claude-quota` action as an asynchronous, tracked child (existing
- * Python status line service). Returns its JSON output or a failure.
+ * Runs one status line action: in process for non-interactive actions, or the interactive menu as a
+ * tracked child with the terminal (Node status line service, INT-09E.3.2). Returns its JSON output or a failure.
  * @param {any} context @param {string[]} args @param {boolean} [inherit]
  */
 function legacyQuota(context, args, inherit = false) {
@@ -519,7 +519,7 @@ export function createDailyHandlers({ home, env }) {
   }
   table['quota.statusline.configure'] = {
     // Owner decision (option A): explicit target and --yes (consent gate, enforced by the
-    // dispatcher) before the existing TTY-only Python menu opens.
+    // dispatcher) before the TTY-only status line menu (Node, scripts/statusline.mjs) opens.
     run: async (request, context) => {
       const wrong = claudeOnly(request);
       if (wrong) return wrong;

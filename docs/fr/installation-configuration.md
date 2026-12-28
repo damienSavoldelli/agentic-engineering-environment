@@ -2,8 +2,9 @@
 
 Équivalent utilisateur de la [source anglaise](../guides/installation-configuration.md),
 version `0.1.0-rc.1`. AEE est un kit local, sans téléchargement automatique, serveur
-ni installation globale implicite. Python 3.11+ suffit ; Node.js 22+ concerne le moteur
-programmatique. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste
+ni installation globale implicite. Node.js 22+ est le seul runtime requis par les commandes
+canoniques, installation et configuration comprises (INT-09E.3.2) ; Python 3.11+ ne sert qu'aux
+formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste
 théorique. Voir la [matrice](../compatibility.md).
 
 Depuis une copie source relue, pour un projet nouveau ou existant :

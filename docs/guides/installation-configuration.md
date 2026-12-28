@@ -1,9 +1,11 @@
 # Installation and configuration
 
 AEE v0.1.0 release candidate is an offline project-local kit. Use a reviewed checkout
-or extracted source archive. Python 3.11+ is required for installation and checks;
-Node.js 22+ is required for mission/quota/session routes, the programmatic runner and its tests. There are
-no required Python/npm packages, global runtime, background server or network calls.
+or extracted archive. Node.js 22+ is the only runtime required by the canonical commands
+(`aee project|harness|config|quota statusline|mission|…`), including installation and configuration
+(INT-09E.3.2). Python 3.11+ is needed only for the optional legacy `python3 aee …` forms shown below
+and for maintainer checks. There are no required Python/npm packages, global runtime, background
+server or network calls.
 INT-06E adds explicitly selected global AEE sidecars and optional dependency manifests.
 See the [compatibility matrix](../compatibility.md) for measured platform scope.
 

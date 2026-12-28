@@ -30,8 +30,9 @@ configuration. Direct work needs no runner or quota activity generated for setup
 
 For subsequent examples, `aee …` abbreviates `python3 .aee/kit/aee …` from the
 project root. From elsewhere, invoke that entry point by its quoted path. Node 22+
-on the selected PATH is required for mission, quota and session routes and execution;
-installation, configuration and help need only Python. No PATH or global installation
+on the selected PATH is required by every route, including installation and configuration
+(the facade runs the Node lifecycle); Python is needed only for this legacy facade form, and the
+canonical `node .aee/kit/cli/aee.mjs …` commands need no Python. No PATH or global installation
 is modified. `aee help mission|run|session|quota` gives route synopses.
 
 ## Choose the existing workflow

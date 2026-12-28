@@ -5,6 +5,7 @@ No production qualification or demonstrated subscription quota saving is claimed
 
 | Surface | Requirement | Evidence/status |
 | --- | --- | --- |
+| Canonical user paths (INT-09E.3.2, current) | Node.js 22+ only; Python 3.11+ optional (legacy `python3 aee` facade, maintainer checks) | Extracted `user` archive with only `node` on `PATH`, isolated HOME: lifecycles, configuration, Claude status line, status/doctor; Darwin arm64, Node 22.14.0 |
 | Installer and deterministic checks | Python 3.11+ standard library | KIT-01C synthetic lifecycle suite on Darwin arm64, Python 3.14.0 |
 | INT-08E CLI / portability | Python 3.11+; PATH Node 22+ for delegated routes | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |
 | INT-06E lifecycle | Python 3.11+; Node only for explicit `doctor` probe | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |
