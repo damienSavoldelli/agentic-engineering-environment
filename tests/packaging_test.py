@@ -78,7 +78,9 @@ class ReleaseArchive(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'new or empty'):
             build_archive.build(busy, EPOCH)
         self.assertEqual((busy / 'keep').read_text(), 'x')
-        for label, mutate in [('private', self._add_private), ('mode', self._chmod_member)]:
+        for label, mutate in [('private', self._add_private), ('mode', self._chmod_member),
+                              ('private-dir', lambda: self._rewrite(extra='.aee/')),
+                              ('duplicate', lambda: self._rewrite(extra='README.md'))]:
             bad = self.base / f'bad-{label}.tar.gz'
             bad.write_bytes(mutate())
             with self.assertRaises(ValueError, msg=label):
@@ -93,8 +95,12 @@ class ReleaseArchive(unittest.TestCase):
                 dst.addfile(m, io.BytesIO(data) if data is not None else None)
             if extra:
                 info = tarfile.TarInfo(f'aee-{self.version}/{extra}')
-                info.size, info.mode = 2, 0o644
-                dst.addfile(info, io.BytesIO(b'{}'))
+                if extra.endswith('/'):
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
+                    dst.addfile(info)
+                else:
+                    info.size, info.mode = 2, 0o644
+                    dst.addfile(info, io.BytesIO(b'{}'))
         return raw.getvalue()
 
     def _add_private(self):

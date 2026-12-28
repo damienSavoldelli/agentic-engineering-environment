@@ -88,10 +88,12 @@ def normalize(info, epoch):
 
 
 def build(out, epoch=None):
+    if Path(out).is_symlink():
+        raise ValueError('Output directory must not be a symbolic link')
     out = Path(out).resolve()
     if out.is_relative_to(ROOT):
         raise ValueError('Output directory must be outside the source tree')
-    if out.is_symlink() or (out.exists() and (not out.is_dir() or any(out.iterdir()))):
+    if (out.exists() and (not out.is_dir() or any(out.iterdir()))):
         raise ValueError('Output directory must be new or empty')
     # The archive is exactly the reviewed public inventory: refuse a drifted tree.
     subprocess.run([sys.executable, str(ROOT / 'scripts/check-distribution.py')], cwd=ROOT, check=True,
@@ -119,12 +121,15 @@ def verify(archive, expected=None):
             rel = m.name[len(top) + 1:] if m.name != top else ''
             if m.name != top and not m.name.startswith(top + '/'):
                 raise ValueError('Member outside archive root: ' + m.name)
+            if (rel and (not safe_name(rel) or private(rel))) or m.uid or m.gid or m.uname or m.gname \
+                    or not (m.isdir() or m.isfile()):
+                raise ValueError('Refused archive member: ' + m.name)
+            if m.mode != (0o755 if m.isdir() or rel in EXECUTABLES else 0o644):
+                raise ValueError('Unnormalized mode: ' + m.name)
             if m.isdir():
                 continue
-            if not m.isfile() or not safe_name(rel) or private(rel) or m.uid or m.gid or m.uname or m.gname:
-                raise ValueError('Refused archive member: ' + m.name)
-            if m.mode != (0o755 if rel in EXECUTABLES else 0o644):
-                raise ValueError('Unnormalized mode: ' + m.name)
+            if rel in files:
+                raise ValueError('Duplicate archive member: ' + m.name)
             files[rel] = tar.extractfile(m).read()
     names = sorted(files)
     if expected is not None and names != list(expected):
