@@ -7,8 +7,14 @@ canoniques, installation et configuration comprises (INT-09E.3.2) ; Python 3.11+
 formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste
 théorique. Voir la [matrice](../compatibility.md).
 
-**Programme et lanceur stable.** L'archive `aee-<VERSION>.tar.gz` (profil user) et son
-`SHA256SUMS` constituent le programme. Après `shasum -a 256 -c SHA256SUMS`, l'extraire dans un
+**Programme et lanceur stable.** Aucune release publique n'est encore publiée : l'archive
+`aee-<VERSION>.tar.gz` (profil user) et son `SHA256SUMS` se construisent depuis une copie source relue
+(étape mainteneur : Python 3.11+ et git, `python3 scripts/build-archive.py build --out ../aee-dist`),
+puis se copient sur la machine cible. Plateformes qualifiées : macOS (Darwin arm64) avec Node.js
+22.14.0 ; Linux configuré en CI sans qualification ; Windows non pris en charge. Statusline Claude :
+installer d'abord les ressources du harness (`aee harness install claude-code --root <répertoire
+absolu>`), puis l'activer ; le script enregistré est celui du kit du harness, indépendant des versions
+du programme. Après `shasum -a 256 -c SHA256SUMS`, l'extraire dans un
 répertoire à soi (`tar -xzf aee-<VERSION>.tar.gz -C "$HOME/.local/share/aee"`) puis créer un lien
 vers son lanceur dans un répertoire déjà présent dans le `PATH`
 (`ln -sfn "$HOME/.local/share/aee/aee-<VERSION>/bin/aee" "$HOME/.local/bin/aee"`) ; AEE ne modifie

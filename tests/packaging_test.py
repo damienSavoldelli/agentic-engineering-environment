@@ -381,7 +381,7 @@ class ReleaseArchive(unittest.TestCase):
         pattern = re.compile('|'.join(re.escape(n) for n in sorted(excluded) if n.startswith('scripts/'))
                              + r'|\btests/[\w.-]+\.(?:py|mjs|cjs)')
         citing = {n for n in selected if pattern.search((ROOT / n).read_text(errors='replace'))}
-        marked = {n for n in citing if n.endswith('.md') and 'source checkout' in (ROOT / n).read_text()}
+        marked = {n for n in citing if n.endswith('.md') and any(m in (ROOT / n).read_text() for m in ('source checkout', 'copie source'))}
         # Maintainer/architecture documents and inventories describe the source repository by design;
         # runtime code may only name the D-owned freeze default and a descriptive evidence label.
         source_docs = {'CHANGELOG.md', 'docs/cli-contract.md',
@@ -392,7 +392,8 @@ class ReleaseArchive(unittest.TestCase):
         evidence_links = {'cli/README.md', 'docs/guides/operations.md', 'orchestration/effect/README.md'}
         self.assertEqual(citing - marked, source_docs | runtime | evidence_links)
         # agents/validator.md: reworded in INT-09E.3 with a provenance evolution record.
-        self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md'})
+        self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md',
+                                  'docs/fr/installation-configuration.md', 'docs/guides/installation-configuration.md'})
 
     # ---- INT-09E.3 ----
 
@@ -492,6 +493,14 @@ class ReleaseArchive(unittest.TestCase):
             self.assertEqual(run.returncode, code, argv + (run.stdout, run.stderr))
             return json.loads(run.stdout)
         self.assertEqual(line('status')['data']['result']['statusLine'], 'absent')
+        # INT-09E.5: from a program version directory, enabling is refused until the stable harness kit exists.
+        unstable = line('enable', '--yes', code=3)
+        self.assertIn('harness resources', unstable['error']['message'])
+        self.assertEqual((claude / 'settings.json').read_bytes(), before)
+        installed = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), 'harness', 'install', 'claude-code', '--root', str(claude),
+                                    '--yes', '--json', '--non-interactive'], cwd=project, env=env, capture_output=True, text=True)
+        self.assertEqual(installed.returncode, 0, installed.stdout)
+        self.assertEqual((claude / 'settings.json').read_bytes(), before)  # harness install never touches settings
         self.assertEqual(line('preview')['data']['result']['action'], 'enable')
         refused = line('enable', code=3)  # consent required: nothing written
         self.assertEqual(refused['error']['code'], 'refused')
@@ -500,7 +509,7 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual(enabled['action'], 'enable')
         value = json.loads((claude / 'settings.json').read_text())
         self.assertEqual({k: v for k, v in value.items() if k != 'statusLine'}, original)
-        self.assertIn(str(kit / 'scripts/quota-snapshot.mjs'), value['statusLine']['command'])
+        self.assertIn(str(claude / '.aee/kit/scripts/quota-snapshot.mjs'), value['statusLine']['command'])
         self.assertEqual(line('enable', '--yes')['data']['result']['action'], 'none')  # idempotent
         self.assertEqual(line('status')['data']['result']['statusLine'], 'aee')
         self.assertEqual(line('disable', '--yes')['data']['result']['action'], 'restore')
@@ -628,6 +637,57 @@ class ReleaseArchive(unittest.TestCase):
         self.assertNotIn('version-skew', aee('-C', str(project), 'project', 'init', '--dry-run', '--json').stdout)
         self.assertEqual((project / '.aee/manifest.json').read_bytes(), manifest)
         self.assertFalse((home / '.claude').exists() or (home / '.zshrc').exists() or (home / '.bashrc').exists())
+
+    @unittest.skipUnless(NODE, 'node required')
+    def test_statusline_survives_program_versions_and_guards_harness_removal(self):
+        # INT-09E.5: the status line capture lives in the harness kit, not in a program version directory.
+        import shutil
+        prefix, home, nodebin = self.base / 'sl prefix', self.base / 'sl home', self.base / 'sl node'
+        for d in (prefix, home, nodebin):
+            d.mkdir()
+        (nodebin / 'node').symlink_to(NODE)
+        extract(self.user_archive, prefix)
+        old = prefix / f'aee-{self.version}'
+        new = prefix / 'aee-0.1.0-rc.2-test'
+        shutil.copytree(old, new, symlinks=True)
+        (new / 'VERSION').write_text('0.1.0-rc.2-test\n')
+        env = {'PATH': str(nodebin), 'HOME': str(home)}
+        claude = home / 'claude dir'
+        claude.mkdir()
+        (claude / 'settings.json').write_text('{"theme": "dark"}\n')
+        def aee(kit, *argv):
+            run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), *argv, '--json', '--non-interactive'], cwd=home, env=env,
+                                 capture_output=True, text=True)
+            return run.returncode, json.loads(run.stdout)
+        sl = lambda kit, *a: aee(kit, 'quota', 'statusline', *a, '--harness', 'claude-code', '--root', str(claude))
+        self.assertEqual(aee(old, 'harness', 'install', 'claude-code', '--root', str(claude), '--yes')[0], 0)
+        self.assertEqual(sl(old, 'enable', '--yes')[0], 0)
+        command = json.loads((claude / 'settings.json').read_text())['statusLine']['command']
+        self.assertIn(str(claude / '.aee/kit/scripts/quota-snapshot.mjs'), command)
+        self.assertNotIn(str(prefix), command)
+        # A program update then the removal of the old version leave the status line working.
+        shutil.rmtree(old)
+        code, status = sl(new, 'status')
+        result = status['data']['result']
+        self.assertEqual((code, result['statusLine'], result['upToDate'], result['currentScriptAvailable']), (0, 'aee', True, True))
+        # Removing (or rolling back) the harness kit the active status line runs is refused, nothing changed.
+        code, removal = aee(new, 'harness', 'remove', 'claude-code', '--root', str(claude), '--yes')
+        self.assertEqual((code, removal['error']['code']), (3, 'refused'), removal)
+        self.assertIn('statusline-active', json.dumps(removal))
+        self.assertTrue((claude / '.aee/kit/scripts/quota-snapshot.mjs').is_file())
+        self.assertEqual(sl(new, 'disable', '--yes')[0], 0)
+        self.assertEqual(json.loads((claude / 'settings.json').read_text()), {'theme': 'dark'})
+        self.assertEqual(aee(new, 'harness', 'remove', 'claude-code', '--root', str(claude), '--yes')[0], 0)
+        # A historical registration pointing to a removed version is diagnosed; re-enabling needs consent.
+        stale = str(prefix / 'aee-0.0.9/scripts/quota-snapshot.mjs')
+        entry = {'type': 'command', 'command': f"{NODE} '{stale}' claude-capture --store '{claude}/aee-quota/claude.json'", 'padding': 0}
+        (claude / 'aee-quota').mkdir(mode=0o700, exist_ok=True)
+        (claude / 'aee-quota/state.json').write_text(json.dumps({'installed': entry, 'schemaVersion': 1}))
+        (claude / 'settings.json').write_text(json.dumps({'theme': 'dark', 'statusLine': entry}))
+        result = sl(new, 'status')[1]['data']['result']
+        self.assertEqual((result['statusLine'], result['currentScript'], result['currentScriptAvailable']), ('aee', stale, False))
+        self.assertIn('no longer exists', result['next'])
+        self.assertEqual(json.loads((claude / 'settings.json').read_text())['statusLine'], entry)  # diagnosis never writes
 
     # ---- INT-09E.2: user distribution profile ----
 

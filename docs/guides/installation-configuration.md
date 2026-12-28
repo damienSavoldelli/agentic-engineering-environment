@@ -17,9 +17,24 @@ Python 3.11+ and Node.js 22+).
 
 ## Install the program and the stable launcher
 
-The release archive `aee-<VERSION>.tar.gz` (user profile) and its `SHA256SUMS` are the program.
-Install it in a directory you own and link its launcher `bin/aee` into a directory that is already
-on your `PATH` (AEE never edits shell configuration). Only Node.js 22+ is required:
+**Provenance.** No public release of AEE is published yet. The archive `aee-<VERSION>.tar.gz` (user
+profile) and its `SHA256SUMS` are built locally from a reviewed source checkout; that build is a
+maintainer step with its own prerequisites (Python 3.11+ for the maintainer tool and git; never
+needed by users of the archive):
+
+```sh
+git status --short                       # a release build refuses a modified working tree
+python3 scripts/build-archive.py build --out ../aee-dist
+python3 scripts/build-archive.py verify ../aee-dist/aee-0.1.0-rc.1.tar.gz
+```
+
+`build` writes `aee-<VERSION>.tar.gz` and `SHA256SUMS` into the new or empty directory; the archive is
+reproducible (same tree, same bytes). Copy both files to the machine that will run AEE.
+**Platforms**: qualified on macOS (Darwin arm64) with Node.js 22.14.0; Linux is configured in CI but
+not qualified, Windows is not supported yet.
+
+To install, put the program in a directory you own and link its launcher `bin/aee` into a directory
+that is already on your `PATH` (AEE never edits shell configuration). Users need only Node.js 22+:
 
 ```sh
 VERSION=0.1.0-rc.1
@@ -47,6 +62,16 @@ signals and exit codes unchanged. It works from any directory, including paths w
   separate `aee project update` (and `aee harness update` for global sidecars).
 - Completion: `source <(aee completion zsh)` (or `bash`); add that line to your shell configuration
   yourself if you want it permanently.
+- **Claude status line**: install the Claude Code harness resources first
+  (`aee harness install claude-code --root "$CLAUDE_DIR" --dry-run`, then `--yes`, with the absolute Claude
+  Code directory), then `aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes`. The
+  registered capture script is the harness kit's (`$CLAUDE_DIR/.aee/kit/scripts/quota-snapshot.mjs`), run
+  with the absolute Node path, so it does not depend on Claude Code's `PATH` and survives program updates,
+  rollbacks and the removal of old program versions. From a program version directory, enabling without
+  those harness resources is refused (nothing changed). Removing or rolling back the harness resources
+  while the status line uses them is refused: run `aee quota statusline disable --harness claude-code
+  --root "$CLAUDE_DIR" --yes` first. `aee quota statusline status` reports a registered script that no
+  longer exists (for example from a historical activation) and the consented re-enable step.
 - `SHA256SUMS` detects accidental corruption only; it does not authenticate the archive.
 
 Without the launcher, every `aee …` command below is also `node <kit>/cli/aee.mjs …`.

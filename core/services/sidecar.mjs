@@ -14,6 +14,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { inspectInstallation, sha256 } from './installation.mjs';
 import { lifecycle } from './integration.mjs';
 import { lifecycleChild } from './lifecycle.mjs';
+import { paths as statuslinePaths, readSettings as readStatuslineSettings, readState as readStatuslineState, registeredScript } from './statusline.mjs';
 import { discoverHarnessInstallations, readLedger } from './project.mjs';
 import { atomicWrite } from './transaction.mjs';
 
@@ -182,6 +183,20 @@ export async function planGlobalHarness({ operation, harness, root, configFile, 
   const lifecyclePlan = await dryRun(globalArgs(operation, harness, base, { configFile, migrateFrom }), exec);
   if (lifecyclePlan.error) return { status: 'refused', errors: [lifecyclePlan.error] };
   const plan = lifecyclePlan.plan;
+  // INT-09E.5: never remove the capture script an active Claude status line runs from this harness kit.
+  if (harness === 'claude-code' && (plan.remove ?? []).includes('kit/scripts/quota-snapshot.mjs')) {
+    const capture = join(base, '.aee', 'kit', 'scripts', 'quota-snapshot.mjs');
+    let registered = null;
+    try {
+      const sl = statuslinePaths(base);
+      const state = readStatuslineState(sl);
+      const [, settings] = readStatuslineSettings(sl);
+      registered = [registeredScript(state.installed?.command), registeredScript(settings.statusLine?.command)].find(Boolean) ?? null;
+    } catch { registered = null; }
+    if (registered && resolve(registered) === resolve(capture)) {
+      return refused('statusline-active', `The Claude status line runs ${capture}; disable it first (aee quota statusline disable --harness claude-code --root ${base} --yes), then retry; nothing changed`);
+    }
+  }
   const unchanged = !plan.write?.length && !plan.remove?.length;
   const precondition = sha256(JSON.stringify([installation.fingerprint, contentSha(configFile), migrateFrom ?? null, plan]));
   return { status: unchanged ? 'unchanged' : 'ready', gate: 'consent', operation, harness, version: plan.version, write: plan.write ?? [], remove: plan.remove ?? [],

@@ -13,6 +13,13 @@ import { pyDumps } from './lifecycle.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const FALLBACK_SCRIPT = join(ROOT, 'scripts/quota-snapshot.mjs');
+/**
+ * INT-09E.5: a kit without `.git` at its root is a versioned program installation (extracted archive). Its
+ * directory disappears when that program version is removed, so it is never registered as the status line
+ * capture: the version-independent harness kit (`<claude-dir>/.aee/kit`, harness resources lifecycle) is.
+ * A development checkout keeps the historical fallback (documented restriction).
+ */
+export const PROGRAM_INSTALLATION = !existsSync(join(ROOT, '.git'));
 const SCHEMA = 1;
 const CAPTURE_MODE = 'claude-capture';
 // Capability markers of the INT-08A capture; an older kit lacks them and is not selected.
@@ -184,6 +191,22 @@ function provenance(p) {
   } catch { return none; }
 }
 
+/** Script path registered in an AEE status line command (`node script claude-capture --store S`), or null. */
+export function registeredScript(command) {
+  if (typeof command !== 'string') return null;
+  const tokens = [];
+  let current = '', quote = null, started = false;
+  for (const c of command) {
+    if (quote) { if (c === quote) quote = null; else current += c; continue; }
+    if (c === "'" || c === '"') { quote = c; started = true; continue; }
+    if (/\s/.test(c)) { if (started) { tokens.push(current); current = ''; started = false; } continue; }
+    current += c; started = true;
+  }
+  if (quote) return null;
+  if (started) tokens.push(current);
+  return tokens[2] === CAPTURE_MODE ? tokens[1] : null;
+}
+
 const STALE_NEXT = 'an owner manual observation (quota-snapshot.mjs prefer-manual) accepted by the budget policy, '
   + 'or a changed reading in an interactive Claude Code session with the AEE status line '
   + '(a provider response alone does not prove an unchanged reading fresh)';
@@ -231,10 +254,15 @@ export function inspect(p, node, script, maxAgeSeconds = 300, projectDir = null,
   try { accessSync(node, constants.X_OK); nodeAvailable = isFile(node); } catch { nodeAvailable = false; }
   const scriptAvailable = isFile(selected);
   const capture = storeStatus(p, maxAgeSeconds);
+  const currentScript = kind === 'aee' ? registeredScript(current?.command) : null;
+  const currentScriptAvailable = currentScript === null ? null : isFile(currentScript);
+  const scriptStable = scriptKind === 'installed-kit' || !PROGRAM_INSTALLATION;
   let next;
-  if (overrides.length) next = 'Owner: inspect overriddenBy settings before changing the user statusLine; use a manual observation meanwhile';
+  if (currentScriptAvailable === false) next = 'Owner: the registered capture script no longer exists (removed program version or harness kit); install the Claude Code harness resources if needed, preview, then enable --yes to re-register';
+  else if (overrides.length) next = 'Owner: inspect overriddenBy settings before changing the user statusLine; use a manual observation meanwhile';
   else if (!nodeAvailable) next = 'Owner: select an existing executable with --node, preview, then enable --yes to register its path';
   else if (!scriptAvailable) next = 'Owner: restore a reviewed kit, preview, then enable --yes; use a manual observation meanwhile';
+  else if (!scriptStable) next = 'Owner: install the Claude Code harness resources (aee harness install claude-code --root <claude-dir>), then preview and enable --yes: a program version directory is not registered';
   else if (kind !== 'aee') next = 'Owner: preview before enable --yes (custom statusLine needs --replace-existing), or retain it and use a manual observation';
   else if (!deepEqual(current, desired)) next = 'Owner: preview then enable --yes to register the selected kit and Node paths';
   else if (capture.next) next = capture.next;
@@ -242,12 +270,13 @@ export function inspect(p, node, script, maxAgeSeconds = 300, projectDir = null,
   return { settings: p.settings, statusLine: kind, current: current ?? null, desired, enabled: kind === 'aee',
     upToDate: kind === 'aee' && deepEqual(current, desired), declined: Boolean(state.declinedAt),
     staleOwnership: installed !== undefined && installed !== null && kind !== 'aee', hooksDisabled: settings.disableAllHooks === true,
-    script: selected, scriptSource: scriptKind, overriddenBy: overrides, nodeAvailable, scriptAvailable, next, store: p.store, capture };
+    script: selected, scriptSource: scriptKind, scriptStable, currentScript, currentScriptAvailable, overriddenBy: overrides, nodeAvailable, scriptAvailable, next, store: p.store, capture };
 }
 
 /** Deterministic enable plan; throws Conflict for anything not explicitly resolved. */
 export function planEnable(p, node, script, replaceExisting = false) {
   const info = inspect(p, node, script);
+  if (!info.scriptStable) conflict(`Status line refused: the capture script would live in this program version directory (${dirname(dirname(info.script))}), which disappears when that version is removed. Install the Claude Code harness resources first (aee harness install claude-code --root ${p.claudeDir}), then enable again; nothing changed`);
   if (info.upToDate) return { action: 'none', reason: 'already enabled', before: info.current, after: info.current };
   if (info.statusLine === 'aee') return { action: 'update', before: info.current, after: info.desired };
   if (info.statusLine === 'custom') {

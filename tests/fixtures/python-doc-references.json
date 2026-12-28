@@ -114,7 +114,7 @@
  },
  {
   "file": "ROADMAP.md",
-  "text": "| E.4 | this increment | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |",
+  "text": "| E.4 | closed (`a533255`) | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |",
   "category": "E",
   "reason": "milestone row; anchor text only",
   "count": 1
@@ -522,6 +522,27 @@
  },
  {
   "file": "docs/distribution-strategy.md",
+  "text": "| Legacy facade (optional) | Python 3.11+ | `python3 aee …` forms only | the owner |",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Maintainer tools | Python 3.11+, git | repository checks, `candidate.py`, the archive builder | the maintainer |",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Build | Python 3.11+ standard library (tarfile, gzip), git (epoch, clean-tree check) | `scripts/build-archive.py` | the maintainer |",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
   "text": "- CI matrix: macOS, Linux, Windows × Node 22 LTS and current LTS; Python 3.11+",
   "category": "E",
   "reason": "CI runtimes; Python for facade and maintainer tooling only",
@@ -539,6 +560,13 @@
   "text": "formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste",
   "category": "B",
   "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/installation-configuration.md",
+  "text": "(étape mainteneur : Python 3.11+ et git, `python3 scripts/build-archive.py build --out ../aee-dist`),",
+  "category": "C",
+  "reason": "maintainer tool",
   "count": 1
  },
  {
@@ -717,6 +745,27 @@
   "reason": "qualified legacy facade (qualifier on a preceding line)",
   "count": 1,
   "qualifier": "The legacy `python3 aee` entry points used in the references below remain supported (optional;"
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "maintainer step with its own prerequisites (Python 3.11+ for the maintainer tool and git; never",
+  "category": "C",
+  "reason": "maintainer build prerequisites, never needed by users",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "python3 scripts/build-archive.py build --out ../aee-dist",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "python3 scripts/build-archive.py verify ../aee-dist/aee-0.1.0-rc.1.tar.gz",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
  },
  {
   "file": "docs/guides/installation-configuration.md",

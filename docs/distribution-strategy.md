@@ -217,6 +217,23 @@ operations on the program lifecycle only
 Qualified on macOS (Darwin arm64, Node 22.14.0) from the extracted user archive with no Python
 reachable. Channels (npm `bin`, Homebrew) would only provide this same launcher; none is produced.
 
+## Dependencies (INT-09E.5)
+
+| Category | What | Required for | Installed by |
+| --- | --- | --- | --- |
+| User runtime | Node.js 22+ | every canonical user path, the launcher and the status line capture | the owner (no `node_modules` shipped) |
+| Harnesses (external) | Claude Code, Codex, authenticated by subscription | the native sessions AEE organizes | the owner; AEE never installs or configures them |
+| Optional integrations | Paseo client `0.22.4` (disabled, fail-closed); Effect `4.2.2` and `@effect/sql-sqlite-node` `4.2.2` (experimental; needs `node:sqlite` with `backup`); RTK and Context Mode (disabled examples) | only after explicit selection | pins prepared by `aee integration prepare`; nothing downloaded or activated automatically |
+| Legacy facade (optional) | Python 3.11+ | `python3 aee …` forms only | the owner |
+| Maintainer tools | Python 3.11+, git | repository checks, `candidate.py`, the archive builder | the maintainer |
+| Build | Python 3.11+ standard library (tarfile, gzip), git (epoch, clean-tree check) | `scripts/build-archive.py` | the maintainer |
+| Platform | macOS (Darwin arm64) qualified with Node.js 22.14.0; Linux configured in CI, not qualified; Windows not supported | — | — |
+
+The status line capture belongs to the harness resources lifecycle: it runs from
+`<claude-dir>/.aee/kit` (installed by `aee harness install claude-code`), never from a program version
+directory, so program updates, rollbacks and removals do not break it; removing the harness resources
+it uses is refused until it is disabled (INT-09E.5).
+
 ## Versions and channels
 
 - [T] SemVer for the program; the CLI contract (`aee.cli/vN`), configuration

@@ -14,6 +14,12 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.5: the Claude status line capture is always the harness kit's (`<claude-dir>/.aee/kit`), never a
+  program version directory: enabling from an extracted program without the Claude Code harness resources
+  is refused, removing or rolling back those resources while the status line uses them is refused, and
+  `status` reports a registered script that no longer exists. Dependencies are documented by category;
+  the installation guide states the archive's local provenance, maintainer prerequisites and qualified
+  platforms.
 - INT-09E.4: stable `aee` launcher (`bin/aee`, linked into a `PATH` directory by the owner; same-process
   canonical CLI, real kit resolved through the link, `aee --version --json` reports `data.kit.root`);
   user archive ships it executable; program update and rollback are link operations that leave

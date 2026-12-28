@@ -90,9 +90,11 @@ deadline or strategy override is implied. See the [event and concurrency contrac
 ## Claude status line path
 
 `aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit
-(`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`) when it supports capture, and
-from the running checkout otherwise; `status` reports `scriptSource`
-(`installed-kit`/`checkout`). An existing activation pointing at a checkout shows
+(`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`, installed by `aee harness install claude-code`) when it
+supports capture. From a program version directory (an extracted archive) without that kit, enabling is
+refused (INT-09E.5: the version directory disappears when that version is removed); only a development
+checkout keeps the checkout fallback. `status` reports `scriptSource` (`installed-kit`/`checkout`),
+`scriptStable`, and `currentScript`/`currentScriptAvailable` for the registered command. An existing activation pointing at a checkout shows
 `upToDate: false`; after updating the kit, `enable --yes` moves it (consent required).
 `status` also lists managed or project settings files that define `statusLine`
 (`overriddenBy`), which take precedence and prevent captures.
