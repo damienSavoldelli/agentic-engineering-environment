@@ -161,3 +161,42 @@ Notes:
   historical-only records, plus the mandatory controls, which reuse never
   replaces.
 - Nothing is executed.
+
+### Verification planning (INT-09G.3)
+
+`plan(root, manifest, {gateView})` (CLI `aee evidence plan --file M.json [--gate-view]`)
+classifies mission-supplied evidence with the pure
+[verification planner](../core/verification-plan.mjs). The manifest
+(`aee.verification.manifest` v1) declares `criteria` (`mandatory` or `optional`) and
+`evidence` items: `kind`, `activity`, `covers`, `result`, plus applicability conditions:
+`inputs` (path + SHA-256), `watch` (`since` commit + path scopes for source and
+dependency changes), `environment` (`node`, `platform`, `arch`), `expiresAt` and
+`scope: candidate`. Optional `risks`, `executed` (actual runs) and `acceptance`.
+
+| Status | Rule |
+| --- | --- |
+| `reusable` | every declared condition holds and the recorded result passed |
+| `affected` | changed or missing input, dependency change in a watched scope (committed, unstaged or untracked), environment differs, expired, bound to another candidate, recorded failure, or an identified risk |
+| `unknown` | no applicability declared, unreadable input, unresolvable baseline, unobservable environment key, malformed item or undeclared criterion; always verified, never reusable |
+
+A criterion is `reusable` only when all covering evidence is reusable, `missing` when no
+evidence covers it (an `establish:` activity). Activities are `required` (affected,
+unknown, missing or mandatory) or `avoided` (planned, not a measured saving).
+`structural`, `security` and `gate` kinds are always required and counted as `mandatory`,
+never as reused; gate verdicts are never echoed. `measurement` counts available, mandatory,
+reused, invalidated and unknown evidence,
+missing criteria, required and avoided activities; `actualDurationMs` sums only supplied
+executions. Paths must be canonical Git paths (directory scopes may end with `/`); `.`, `./x`, empty
+segments, backslashes and globs are malformed, hence `unknown`.
+`acceptance` returns the principal's stopping decision (`accept`,
+`awaiting-gates`, `correct`, `blocked`): only unmet mandatory criteria, blocking
+findings and non-passing gates on the same candidate block (Validator and Reviewer are always
+required; any recorded refusal on the candidate decides at once and a later pass does not
+replace it; unassessed criteria are awaited until the gates report); observations and
+improvements never trigger correction; an owner-accepted limitation needs a reference
+and cannot waive a mandatory criterion or security finding. `--gate-view` omits that
+section, never reuses `review` evidence, replaces recorded-result reasons with `recorded
+result not reusable` and drops `executed` results, so independent gates get the plan without peer verdicts or principal
+findings. Paths are relative to the directory it runs from (`diff --relative`, NUL-separated).
+Read-only: the only subprocess is `git rev-parse`, `diff --name-only` and `ls-files --others`.
+It reports; native freeze, gates and closure remain authoritative.

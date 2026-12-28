@@ -62,6 +62,7 @@
   "core/services/workflow.mjs",
   "core/session-lifecycle.md",
   "core/session-lifecycle.mjs",
+  "core/verification-plan.mjs",
   "distribution/files.json",
   "docs/README.md",
   "docs/adr/0001-component-boundaries.md",
@@ -190,6 +191,8 @@
   "qualification/int09d4-3.md",
   "qualification/int09d4-4.md",
   "qualification/int09d5.md",
+  "qualification/int09g3-provenance.json",
+  "qualification/int09g3.md",
   "qualification/kit-01a.md",
   "qualification/kit-01b-candidate.json",
   "qualification/kit-01b-review.md",
@@ -285,5 +288,6 @@
   "tests/telemetry-reliability.test.cjs",
   "tests/telemetry-report.test.mjs",
   "tests/temp-root.mjs",
+  "tests/verification-plan.test.mjs",
   "tests/workflow-mission-services.test.mjs"
 ]

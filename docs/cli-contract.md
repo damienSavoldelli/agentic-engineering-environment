@@ -503,6 +503,17 @@ Confirmation, technical consent and business authorization remain separate.
 - **Reuse rule.** Evidence reuse never satisfies the mandatory independent gates
   or the applicable structural checks.
 
+### INT-09G.3 additions
+
+- **Implemented.** `evidence plan --file MANIFEST [--gate-view]` (read-only):
+  deterministic reusable/affected/missing/unknown evidence, required and avoided
+  verification activities, planned versus executed activities and, outside the gate
+  view, the acceptance decision ([services](../services/README.md#verification-planning-int-09g3)).
+- **Exit codes.** Missing `--file`, unreadable or symbolic-link manifest, invalid JSON
+  or schema exit 2 (`usage`). Classification results exit 0.
+- **Reuse rule.** Unchanged: reuse never satisfies the mandatory independent gates or
+  structural checks.
+
 ### INT-09D2.1 additions
 
 - **Interruption envelope.** Structured interruption evidence (`handler`,

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { canonical, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { readBounded } from '../diagnostics/inspect.mjs';
+import { acceptanceDecision, planVerification, requiredObservations, validateManifest } from '../../core/verification-plan.mjs';
 
 const run = promisify(execFile);
 const sha256 = data => createHash('sha256').update(data).digest('hex');
@@ -151,8 +152,11 @@ async function verifyCurated(root, record, all, cache) {
 // core.fsmonitor=false: inspection never runs a configured fsmonitor command (INT-09D3-R1). This removes
 // that execution path only; it is not a general guarantee for arbitrary hostile repositories.
 const SAFE_GIT = ['-c', 'core.fsmonitor=false'];
+async function gitRaw(root, args) {
+  return (await run('git', [...SAFE_GIT, ...args], { cwd: root, timeout: 10000, maxBuffer: 1 << 22 })).stdout;
+}
 async function git(root, args) {
-  return (await run('git', [...SAFE_GIT, ...args], { cwd: root, timeout: 10000, maxBuffer: 1 << 22 })).stdout.trim();
+  return (await gitRaw(root, args)).trim();
 }
 
 /**
@@ -287,4 +291,37 @@ export async function provenance(root, record) {
     return { path: t.path, chain: ordered.map(l => ({ record: l.record, sha256: l.sha256, current: l.record === record.id && l.sha256 === t.sha256 })), unlinked };
   });
   return { kind: 'aee.evidence.provenance', version: 1, id: record.id, type: record.type, mission: record.mission, baseline: record.baseline, chains };
+}
+
+/**
+ * Verification plan (INT-09G.3) over a mission-supplied manifest: resolves the declared input hashes
+ * (bounded, UTF-8 content as `verify`), change sets since each recorded commit (tracked changes plus
+ * untracked non-ignored files; any Git failure → unknown) and the observable runtime environment, then
+ * classifies deterministically. Read-only; nothing is executed or recorded. `gateView` omits the
+ * acceptance section so independent gates never see peer verdicts or principal findings.
+ */
+export async function plan(root, manifest, { gateView = false, now = Date.now() } = {}) {
+  validateManifest(manifest);
+  const need = requiredObservations(manifest);
+  const cache = new Map();
+  const files = new Map();
+  for (const p of need.paths) files.set(p, await targetState(root, { path: p }, cache));
+  const changes = new Map();
+  let untracked = null;
+  for (const since of need.since) {
+    try {
+      await git(root, ['rev-parse', '--verify', '--quiet', `${since}^{commit}`]);
+      // NUL-separated and untrimmed: names are never quoted or altered. `--relative` keeps diff paths relative
+      // to root like ls-files, inputs and watch scopes (a subdirectory root sees only its own subtree).
+      untracked ??= (await gitRaw(root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
+      const tracked = (await gitRaw(root, ['diff', '--name-only', '--no-renames', '--relative', '-z', since, '--'])).split('\0').filter(Boolean);
+      changes.set(since, [...new Set([...tracked, ...untracked])].sort());
+    } catch { changes.set(since, 'unknown'); }
+  }
+  const environment = { node: process.versions.node, platform: process.platform, arch: process.arch };
+  const result = planVerification(manifest, { files, changes, environment, now }, { gateView });
+  const acceptance = !gateView && isObject(manifest.acceptance)
+    ? acceptanceDecision({ ...manifest.acceptance, criteria: manifest.criteria, candidate: manifest.candidate }) : null;
+  return { ...result, environment, ...(acceptance ? { acceptance } : {}), gateView, mandatory: MANDATORY,
+    note: 'Reuse never replaces mandatory gates or structural checks; unknown applicability requires verification; nothing was executed.' };
 }
