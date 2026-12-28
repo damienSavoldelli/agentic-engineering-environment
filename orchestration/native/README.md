@@ -277,6 +277,37 @@ state; contradictory historical successful admissions fail closed. No record is
 migrated, repaired or rewritten. Closure may still report cross-window usage as
 `reset` (unknown), which neither establishes a new anchor nor reports zero usage.
 
+R2 applies that same accounting transition to every mission-bound acquisition:
+
+| Boundary | Acquisition and retention |
+| --- | --- |
+| `begin` | Immutable original baseline; initializes private observation journal |
+| `admit` | Retains a raw observation before appending its admission decision |
+| `freeze`, native hook | Use the same locked `admit` boundary |
+| `renew` | Retains the acquisition even if unchanged/refused; only validated renewal changes anchors |
+| `close`, combined close admission | Both acquisitions use the same retention path; a later close cannot erase a higher reading |
+| `status`, `doctor`, gates, override | No acquisition; existing accounting evidence remains unchanged |
+
+`observations.jsonl` uses the existing private append-only JSONL and transition
+lock, not another accounting engine. Each `quota-observation/v1` entry retains
+the complete raw snapshot, transition (`admit|renew|close`), wall receipt time,
+sequence/prior hash, stable baseline identity, bound decision/renewal prefix
+counts and hashes, and the window names accepted by the existing continuity
+function. Invalid-schema acquisition is not retained; valid but unauthorized,
+stale or ambiguous readings cannot advance effective state. Coherent windows
+advance independently, even when another window refuses.
+
+Replay interleaves observations, renewal events and decisions by their bound
+prefix counts; duplicate evidence is idempotent under the high-water rule.
+Only authorized renewal events change anchors. Observation chains and ordering
+fail closed when inconsistent/truncated/missing. New missions add
+`observationVersion: 1` and initialize the journal; legacy records are not rewritten,
+and start retaining observations prospectively on their next acquisition.
+Historical acquisitions without raw evidence are not reconstructed. Standalone
+quota reads without a mission identity are outside this mission accounting scope.
+The original combined-close admission clock limitation remains deferred to D4.3;
+the new observation receipt clock is evaluated after acquisition.
+
 The budget gate accepts optional `windowBaselines` containing complete original
 observations keyed by configured window. Omitting it retains legacy behavior.
 Renewed window output adds `baselineSource` and `baselineCapturedAt`. Closure and

@@ -256,7 +256,7 @@ test('admission evidence binds its renewal anchor chain; losing the journal cann
   assert.equal(row.renewal.sequence, 1);
   assert.equal(row.renewal.hash, (await events(dir))[0].hash);
   await writeFile(path.join(dir, 'renewals.jsonl'), '', { mode: 0o600 });
-  await assert.rejects(status(dir), /renewal reference is missing/);
+  await assert.rejects(status(dir), /renewal reference is missing|invalid observation chain/);
 });
 
 test('expired idle Codex projections never become renewal resets: preserve consumption for both windows independently', async t => {
@@ -343,4 +343,39 @@ test('R1 later admission observations also establish a monotonic high-water mark
     assert.equal(r.admit, expected);
   }
   await assert.rejects(renew(dir, { snapshot: snap(401, 700, 10080, 2, 0), now: T + 401 * 60000 }), /permanently forbidden/);
+});
+
+test('R2 all acquisition boundaries share retained accounting: renew, admit, close and subsequent operations', async t => {
+  const dir = await fixture(t, snap(0, 300, 10080, 0, 0));
+  // A non-mutating renewal inspection is still an observed high-water reading.
+  assert.equal((await renew(dir, { snapshot: snap(1, 300, 10080, 10, 4), now: T + 60000 })).status, 'unchanged');
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(2, 300, 10080, 5, 3), now: T + 120000 })).admit, false);
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(3, 300, 10080, 12, 5), now: T + 180000 })).admit, true);
+  const first = await close(dir, { candidate: 'unfrozen', snapshot: snap(4, 300, 10080, 20, 6), now: T + 240000 });
+  assert.equal(first.quota.windows.fiveHour.delta, 20);
+  for (const [minute, five, week, reset] of [[5, 15, 6, 300], [6, 21, 5, 300], [7, 15, 6, 310]]) {
+    const later = await close(dir, { candidate: 'unfrozen', snapshot: snap(minute, reset, 10080, five, week), now: T + minute * 60000 });
+    assert.equal(later.quota.status, 'invalid');
+  }
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(8, 300, 10080, 20, 6), now: T + 480000 })).admit, false, 'valid higher five-hour reading from partially refused closure retained independently');
+  const recovered = await admit(dir, 'execution', { snapshot: snap(9, 300, 10080, 21, 6), now: T + 540000 });
+  assert.equal(recovered.admit, true);
+  const readings = (await readFile(path.join(dir, 'observations.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual([...new Set(readings.map(r => r.transition))].sort(), ['admit', 'close', 'renew']);
+  assert.equal(readings[0].snapshot.windows.fiveHour.usedPercent, 10);
+  assert.equal(readings[1].snapshot.windows.fiveHour.usedPercent, 5, 'raw lower reading preserved, not substituted for effective state');
+});
+
+test('R2 observation continuity spans authorized window renewal and rejects a UI-only simultaneous reset', async t => {
+  const dir = await fixture(t, snap(0, 60, 120, 80, 20));
+  await renew(dir, { snapshot: snap(1, 60, 120, 81, 21), now: T + 60000 });
+  await renew(dir, { snapshot: snap(61, 360, 120, 2, 23), now: T + 61 * 60000 });
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(62, 360, 120, 3, 22), now: T + 62 * 60000 })).admit, false);
+  // The owner's 01:14 UI observation is a scenario, never native renewal proof.
+  const ui = { ...snap(63, 663, 10143, 0, 0), source: 'manual', windows: {
+    fiveHour: { remainingPercent: 100, resetsAt: at(663) }, weekly: { remainingPercent: 100, resetsAt: at(10143) },
+  } };
+  await assert.rejects(renew(dir, { snapshot: ui, now: T + 63 * 60000 }), /source|ambiguous|premature/);
+  assert.equal((await events(dir)).length, 1);
+  assert.equal((await admit(dir, 'execution', { snapshot: snap(64, 360, 120, 4, 23), now: T + 64 * 60000 })).admit, true);
 });

@@ -13,7 +13,7 @@ export function checkHistory(mission, decisions, now) {
   validateBudgetPolicy(mission.policy);
   normalizeSnapshot(mission.baseline);
   let previous = Date.parse(mission.startedAt);
-  const fields = ['version', 'startedAt', 'task', 'gates', 'policy', 'snapshotCommand', 'baseline', 'prerequisites', 'requireFreeze', 'renewalVersion'];
+  const fields = ['version', 'startedAt', 'task', 'gates', 'policy', 'snapshotCommand', 'baseline', 'prerequisites', 'requireFreeze', 'renewalVersion', 'observationVersion'];
   if (mission.version !== 1 || !Number.isFinite(previous) || previous > now || !Array.isArray(mission.gates) || !mission.gates.length ||
       new Set(mission.gates).size !== mission.gates.length || mission.gates.some(g => !['validator', 'reviewer'].includes(g)) ||
       mission.prerequisites?.budget !== 'ready' || mission.prerequisites?.snapshot !== 'ready' ||
@@ -32,7 +32,7 @@ export function checkHistory(mission, decisions, now) {
   }
 }
 
-export function planRenewal(mission, decisions, windowBaselines, snapshot, now, observations = [], events = []) {
+export function planRenewal(mission, decisions, windowBaselines, snapshot, now, observations = [], events = [], readings = []) {
   checkHistory(mission, decisions, now);
   const original = normalizeSnapshot(mission.baseline);
   const current = normalizeSnapshot(snapshot);
@@ -40,7 +40,7 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
   const taken = Date.parse(current.capturedAt);
   if (!Number.isFinite(now) || taken > now || taken < Date.parse(original.capturedAt) || now - taken > mission.policy.maxSnapshotAgeMs) refuse('stale or invalid snapshot clock');
   if (observations.some(s => Date.parse(s.capturedAt) > taken)) refuse('capture regressed against renewal evidence');
-  const retained = retainedAccounting(mission, decisions, events);
+  const retained = retainedAccounting(mission, decisions, events, readings);
   const next = { ...windowBaselines }, renewed = [];
   for (const name of Object.keys(mission.policy.windows)) {
     const anchor = normalizeSnapshot(windowBaselines[name] ?? mission.baseline);
@@ -86,9 +86,10 @@ export function renewalEvent(mission, decisions, events, snapshot, renewed, now)
 
 // Raw readings never replace accounting anchors. Positive evidence establishes
 // one reset identity and a high-water mark, until an authorized renewal advances it.
-export function accountingObservation(state, current, renewed = []) {
+export function accountingObservation(state, current, renewed = [], selected = Object.keys(state)) {
   const next = { ...state }, conflicts = [];
   for (const [name, before] of Object.entries(state)) {
+    if (!selected.includes(name)) continue;
     const after = current.windows[name];
     if (!after) { conflicts.push(`${name}: accounting observation missing`); continue; }
     if (renewed.includes(name)) {
@@ -109,16 +110,23 @@ export function accountingObservation(state, current, renewed = []) {
 }
 
 /** Derive effective state in recorded order. No observation or journal is rewritten. */
-export function retainedAccounting(mission, decisions, events) {
+export function retainedAccounting(mission, decisions, events, readings = []) {
   const baseline = normalizeSnapshot(mission.baseline);
   let state = Object.fromEntries(Object.keys(mission.policy.windows).map(name => {
     const w = baseline.windows[name];
     if (!w) refuse(`${name}: accounting baseline missing`);
     return [name, { anchor: baseline, high: w.used, reset: w.used > 0 ? w.resetsAt : null, projection: w.resetsAt }];
   }));
-  let index = 0;
+  let index = 0, reading = 0;
   for (let i = 0; i <= decisions.length; i++) {
-    while (events[index]?.decisions.count === i) {
+    for (;;) {
+      while (readings[reading]?.decisions.count === i && readings[reading].renewals.count === index) {
+        const row = readings[reading++];
+        const result = accountingObservation(state, normalizeSnapshot(row.snapshot), [], row.accepted);
+        if (result.conflicts.length) refuse('inconsistent observation accounting');
+        state = result.state;
+      }
+      if (events[index]?.decisions.count !== i) break;
       const event = events[index++];
       const result = accountingObservation(state, normalizeSnapshot(event.snapshot), event.renewed);
       if (result.conflicts.length) refuse('inconsistent retained renewal accounting');
@@ -132,11 +140,12 @@ export function retainedAccounting(mission, decisions, events) {
     if (d.admit && result.conflicts.length) refuse('successful admission contradicts retained accounting');
     state = result.state;
   }
+  if (reading !== readings.length) refuse('observation ordering is inconsistent');
   return state;
 }
 
 /** Admission and closure check the same effective state as renewal planning. */
-export function renewalConflicts(events, snapshot, mission, decisions = []) {
+export function renewalConflicts(events, snapshot, mission, decisions = [], readings = []) {
   let current;
   try { current = normalizeSnapshot(snapshot); } catch { return ['invalid current observation after renewal']; }
   const reasons = new Set();
@@ -149,12 +158,12 @@ export function renewalConflicts(events, snapshot, mission, decisions = []) {
           (after.resetsAt === before.resetsAt && after.used < before.used)) reasons.add(`${name}: observation regressed after renewal`);
     }
   }
-  for (const reason of accountingObservation(retainedAccounting(mission, decisions, events), current).conflicts) reasons.add(reason);
+  for (const reason of accountingObservation(retainedAccounting(mission, decisions, events, readings), current).conflicts) reasons.add(reason);
   return [...reasons];
 }
 
 /** Replay and verify append-only history; never infer or repair a missing link. */
-export function resolveRenewals(mission, decisions, events) {
+export function resolveRenewals(mission, decisions, events, readings = []) {
   let windowBaselines = {}, previous = null, at = Date.parse(mission.startedAt), count = 0;
   const observations = [];
   for (const [i, event] of events.entries()) {
@@ -166,7 +175,8 @@ export function resolveRenewals(mission, decisions, events) {
     const prefix = decisions.slice(0, event.decisions.count);
     if (event.decisions.hash !== digest(prefix)) refuse('admission evidence changed since renewal');
     assertPolicyContinuation(event.policy, mission.policy);
-    const plan = planRenewal({ ...mission, policy: event.policy }, prefix, windowBaselines, event.snapshot, Date.parse(event.at), observations, events.slice(0, i));
+    const priorReadings = readings.filter(r => r.decisions.count <= prefix.length && r.renewals.count <= i);
+    const plan = planRenewal({ ...mission, policy: event.policy }, prefix, windowBaselines, event.snapshot, Date.parse(event.at), observations, events.slice(0, i), priorReadings);
     if (canonical(plan.renewed) !== canonical(event.renewed)) refuse('renewed windows do not match evidence');
     windowBaselines = plan.windowBaselines;
     previous = hash; at = Date.parse(event.at); count = event.decisions.count;
