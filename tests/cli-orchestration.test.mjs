@@ -12,6 +12,7 @@ import { createHandlers } from '../cli/handlers.mjs';
 import { loadRegistry } from '../cli/registry.mjs';
 import { runCli } from '../cli/run.mjs';
 import { prepareWorkflow, runWorkflow } from '../core/services/workflow.mjs';
+import { close as closeNative } from '../orchestration/native/mission.mjs';
 import { createTempRoot } from './temp-root.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -180,18 +181,23 @@ test('acquisition failure is a recorded refusal; a signal interrupts the tracked
   assert.ok(missing.envelope.data.decision.reasons.some(r => /missing or invalid current snapshot/.test(r)), 'never admitted without a measurement');
   const row = JSON.parse(readFileSync(join(dir, 'decisions.jsonl'), 'utf8').trim().split('\n').at(-1));
   assert.equal(row.observation.acquisition, 'unavailable', 'acquisition error recorded in the decision row');
-  // A signal during acquisition stops the tracked child; nothing is recorded.
+  // Begin legitimately initializes empty journals; interruption appends nothing.
   const pidFile = join(fresh(), 'pid');
   const slowDir = join(fresh(), 'mission');
   const slowBudget = budgetFile([process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`],
     { baseline: JSON.parse(readFileSync(store(30), 'utf8')) });
   await cli(['mission', 'begin', '--dir', slowDir, '--budget', slowBudget], { cwd });
+  const decisionsBefore = readFileSync(join(slowDir, 'decisions.jsonl'), 'utf8');
+  const observationsBefore = readFileSync(join(slowDir, 'observations.jsonl'), 'utf8');
+  assert.equal(decisionsBefore, '', 'begin initializes history, without recording an admission');
+  assert.equal(observationsBefore, '');
   const interrupted = await cli(['mission', 'admit', '--dir', slowDir, '--phase', 'execution'], { cwd, signalAfterMs: 400 });
   assert.deepEqual([interrupted.code, interrupted.envelope.error.code, interrupted.envelope.error.details.reason], [130, 'interrupted', 'signal']);
   assert.equal(interrupted.envelope.error.details.cancellation.children.unresolved, 0, 'tracked acquisition child confirmed terminated');
   const pid = Number(readFileSync(pidFile, 'utf8'));
   assert.throws(() => process.kill(pid, 0), 'acquisition child no longer running');
-  assert.throws(() => lstatSync(join(slowDir, 'decisions.jsonl')), 'no decision recorded on interruption');
+  assert.equal(readFileSync(join(slowDir, 'decisions.jsonl'), 'utf8'), decisionsBefore, 'no decision appended on interruption');
+  assert.equal(readFileSync(join(slowDir, 'observations.jsonl'), 'utf8'), observationsBefore, 'no quota observation fabricated on interruption');
 });
 
 test('mission close acquires once through the tracked path; failed acquisition is quota unavailable (C6C-03, C6C-13, C6C-14)', async () => {
@@ -218,7 +224,19 @@ test('mission close acquires once through the tracked path; failed acquisition i
   await cli(['mission', 'close', '--dir', dir, '--candidate', 'c1', '--admit'], { cwd });
   const closure = JSON.parse(readFileSync(join(dir, 'closure.json'), 'utf8'));
   assert.equal(closure.quota.status, 'unavailable', 'a failed acquisition is never reported as not-requested');
-  assert.equal(JSON.parse(readFileSync(join(dir, 'decisions.jsonl'), 'utf8').trim()).observation.acquisition, 'unavailable');
+  const refused = JSON.parse(readFileSync(join(dir, 'decisions.jsonl'), 'utf8').trim());
+  assert.equal(refused.observation.acquisition, 'unavailable');
+  assert.equal(refused.decision.admit, false, 'unavailable acquisition never grants admission');
+  assert.equal(readFileSync(join(dir, 'observations.jsonl'), 'utf8'), '', 'absence is not fabricated as an accounting observation');
+  const invalidDir = join(fresh(), 'mission');
+  await cli(['mission', 'begin', '--dir', invalidDir, '--budget', budget], { cwd });
+  const countBeforeInvalid = count();
+  const receivedInvalid = await closeNative(invalidDir, { candidate: 'c1', snapshot: {
+    ...JSON.parse(readFileSync(reading, 'utf8')), capturedAt: 'invalid',
+  } });
+  assert.equal(receivedInvalid.quota.status, 'invalid', 'a received invalid observation is not an acquisition absence');
+  assert.equal(count(), countBeforeInvalid, 'explicit invalid evidence never triggers another acquisition');
+  assert.equal(readFileSync(join(invalidDir, 'observations.jsonl'), 'utf8'), '', 'invalid evidence never contributes accounting');
   const noQuotaDir = join(fresh(), 'mission');
   await cli(['mission', 'begin', '--dir', noQuotaDir, '--budget', budget], { cwd });
   await cli(['mission', 'close', '--dir', noQuotaDir, '--candidate', 'c1', '--no-quota'], { cwd });

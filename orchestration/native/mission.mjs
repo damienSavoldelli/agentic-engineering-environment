@@ -436,7 +436,10 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
   if (snapshot !== null) {
     let current = snapshot;
     if (current === undefined) current = (await acquire(mission.snapshotCommand)).snapshot;
-    try {
+    // undefined: native acquisition failed; false: the canonical caller already
+    // attempted acquisition. Neither is an observation to validate or retain.
+    if (current === undefined || current === false) quota = { status: 'unavailable' };
+    else try {
       let renewal = await readRenewals(dir, mission, decisions);
       await retainObservation(dir, mission, decisions, renewal, current, observationClock(), 'close');
       renewal = await readRenewals(dir, mission, decisions);
