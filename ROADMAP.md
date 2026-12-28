@@ -293,8 +293,25 @@ baseline with D0–D2): services in `core/services/`; command wiring is C.6B–E
 C.6B–C.6D2 wired the daily, orchestration, lifecycle and configuration commands, and
 C.6D3 converged with INT-09D2.1/D2.2: `workflow run`, `mission freeze`, `project
 recover`, native `config rollback` and `config snapshots unpin` (cli-contract §9).
-C.6E (live activation qualification and guides) remains. Residual: global sidecars
-created by the legacy form carry no scope marker.
+C.6E closed INT-09C:
+- the AIDD coverage assessment (minor gaps);
+- the legacy global-sidecar operational restriction;
+- live Claude Code qualification, with an admitted Codex read-only AIDD check;
+- the [French daily guide](docs/fr/utilisation-quotidienne.md).
+
+**INT-09C — accepted with documented operational restrictions**
+([record](qualification/int09c6e.md)).
+
+Follow-ups (not opened as missions):
+- **INT-09D:** read-only runner output and evidence contracts (Codex read-only
+  execution through the runner); a deterministic admission-to-execution binding;
+  hook dependency readiness checks in `doctor`; an operational-qualification
+  lifecycle without a software candidate.
+- **INT-09E:** adoption or migration of legacy global sidecars (explicit, consented);
+  emptied native-settings residue after removal.
+- **INT-10:** generic skill discovery and procedural execution, reusing the observed
+  AIDD `05-review` procedure evidence; real-project AIDD Frame/Deliver/Check
+  end-to-end qualification.
 
 INT-09D3 (evidence engineering): `evidence list|show|verify|provenance`, which
 separate integrity from applicability and expose deterministic selective

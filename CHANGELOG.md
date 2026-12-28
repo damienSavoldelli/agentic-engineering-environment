@@ -6,6 +6,16 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
+  [qualification record](qualification/int09c6e.md).
+  - Live-qualified: Claude Code profile and hook registration, discovery, invocation
+    and use, plus two live workflows.
+  - Codex: one admitted native read-only check using the AIDD `05-review` skill.
+  - Not qualified: Codex runner execution and a full AIDD workflow.
+  - The original Codex mission remains blocked (process violation recorded).
+
+  INT-09C accepted with documented operational restrictions.
+
 - INT-09C.6E.2: documents an operational restriction for legacy global sidecars. rc.1
   persists no scope, so they cannot be identified reliably: manage them with the legacy
   form only, and never run project commands from a harness configuration root. No code
