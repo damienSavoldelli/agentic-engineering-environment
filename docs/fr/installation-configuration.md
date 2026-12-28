@@ -19,7 +19,8 @@ node cli/aee.mjs -C ../demo project status
 
 Les valeurs par défaut sont : mode `direct`, harness `both`, méthodologie `none`, options
 désactivées. Pour une autre sélection : `project init`, puis
-`node cli/aee.mjs -C ../demo project update --config demande.json --yes` (forme historique
+`node cli/aee.mjs -C ../demo project update --config "$PWD/demande.json" --yes` (chemin absolu :
+un chemin relatif est résolu depuis le répertoire `-C` ; forme historique
 facultative : `python3 scripts/aee.py install --project ../demo --config demande.json` ou
 `--interactive`). Le fichier exige les sept clés suivantes :
 
@@ -52,20 +53,25 @@ Conserver l'existant, sauvegarder les modifications puis restaurer les octets re
 ou choisir un autre projet ; aucune option de remplacement forcé n'existe.
 Lire les [opérations](operations.md) avant mise à jour ou suppression.
 
-INT-06E ajoute une installation globale facultative dans un répertoire `.aee/`
-séparé, via les deux options explicites `--global-harness codex|claude-code` et
-`--global-root <racine-relue>`, sans `--project`. Aucun chemin personnel n'est
+L'installation globale facultative (INT-06E) utilise un répertoire `.aee/` séparé sous une
+racine explicite et **absolue** : `node cli/aee.mjs harness install codex|claude-code --root
+<racine-absolue> --dry-run`, puis `--yes` (forme rc.1 du cycle de vie, sans Python :
+`node scripts/lifecycle.mjs install --global-harness codex|claude-code --global-root <racine>` ;
+forme historique facultative : `python3 scripts/aee.py` avec les mêmes options), sans `--project`. Aucun chemin personnel n'est
 détecté automatiquement. Les réglages natifs restent intacts ; l'utilisation des
-ressources exige une référence manuelle relue. `install` et `update` acceptent
-`--migrate-from <installation/.aee>` pour copier uniquement une sélection AEE
+ressources exige une référence manuelle relue. `harness install` et la forme rc.1
+`install|update` acceptent `--migrate-from <installation/.aee>` pour copier uniquement une sélection AEE
 intacte, sans supprimer la source ni importer son historique ou ses données privées.
 Toutes les mutations acceptent `--dry-run`, y compris dans les deux périmètres globaux.
 
-La clé facultative `dependencies`, ou `--dependencies none|paseo|effect|both`, prépare
+La clé facultative `dependencies`, ou `node cli/aee.mjs -C ../demo integration prepare
+paseo|effect|both` (forme rc.1 : `--dependencies none|paseo|effect|both`), prépare
 uniquement un manifeste privé épinglé : `@getpaseo/client@0.22.4`, `effect@4.2.2`
 et `@effect/sql-sqlite-node@4.2.2` selon la sélection. Aucun paquet n'est installé.
-`doctor [--node <exécutable>] [--sdk-root <répertoire>]` sonde les capacités SQLite
-du Node sélectionné et les métadonnées des paquets, sans modifier Node globalement.
+`node cli/aee.mjs doctor --node <exécutable> --sdk-root <répertoire>` vérifie les
+métadonnées des paquets épinglés ; la sonde des capacités SQLite du Node sélectionné n'existe
+que dans le `doctor` de la façade historique facultative (`python3 scripts/aee.py doctor`), sans
+modifier Node globalement.
 Node 22.14.0 ne fournit pas `sqlite.backup` ; le succès synthétique antérieur utilisait
 22.22.0. Paseo reste désactivé et fail-closed. Le rollback restaure les manifestes et
 la configuration AEE, jamais les paquets externes ou bases privées. Voir les

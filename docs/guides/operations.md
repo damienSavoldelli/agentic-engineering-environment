@@ -1,10 +1,10 @@
 # Troubleshooting, upgrades and maintenance
 
 Use the canonical `node <kit>/cli/aee.mjs` (Node.js only; installed copy:
-`node ../demo/.aee/kit/cli/aee.mjs ...`). The examples below use the optional legacy facade
-`python3 aee` from a reviewed source distribution or its installed copy
-(`python3 ../demo/.aee/kit/aee ...`; Python 3.11+ and Node.js 22+). No development checkout is
-needed for installed operations. Retain an external reviewed distribution through uninstall:
+`node ../demo/.aee/kit/cli/aee.mjs ...`); the examples below use it. Each block also names the
+equivalent optional legacy facade form (`python3 aee`, installed `python3 ../demo/.aee/kit/aee`;
+Python 3.11+ and Node.js 22+) where one is shown. No development checkout is needed for
+installed operations. Retain an external reviewed distribution through uninstall:
 the installed entry point is removed by uninstall. See the [daily workflow](daily-workflow.md).
 There is no self-download, remote version lookup or automatic migration.
 Explicit `--migrate-from` copies an intact AEE selection without moving native
@@ -85,23 +85,24 @@ configuration changes, preserving existing project settings and private data.
 ## Reproduce an isolated lifecycle
 
 Use disposable directories, including disposable global roots; never substitute an
-actual global configuration during qualification. From a reviewed source distribution, with the
-legacy facade (Python 3.11+ and Node.js 22+; the canonical equivalents are `aee project init|validate|update|rollback`,
-which need Node.js only):
+actual global configuration during qualification. From a reviewed source distribution (Node.js only):
 
 ```sh
-scratch=$(mktemp -d)
-python3 aee install --project "$scratch/demo" --dry-run
-python3 aee install --project "$scratch/demo"
-python3 "$scratch/demo/.aee/kit/aee" validate --project "$scratch/demo"
-python3 aee update --project "$scratch/demo" --dry-run
-python3 aee update --project "$scratch/demo"
-python3 aee rollback --project "$scratch/demo" --dry-run
+scratch=$(mktemp -d); mkdir -p "$scratch/demo"
+node cli/aee.mjs -C "$scratch/demo" project init --dry-run
+node cli/aee.mjs -C "$scratch/demo" project init --yes
+node "$scratch/demo/.aee/kit/cli/aee.mjs" -C "$scratch/demo" project validate
+node cli/aee.mjs -C "$scratch/demo" project update --dry-run
+node cli/aee.mjs -C "$scratch/demo" project update --yes
+node cli/aee.mjs -C "$scratch/demo" project rollback --dry-run
 ```
+
+Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+): the same steps with
+`python3 aee install|validate|update|rollback --project "$scratch/demo" [--dry-run]`.
 
 An identical update is a no-op, so the rollback pointer above still refers to the
 initial absent installation. To exercise update rollback, supply a reviewed changed
-configuration with `--config requested.json` on both update commands, or invoke the
+configuration with `--config "$PWD/requested.json"` on both update commands, or invoke the
 update from a reviewed newer distribution. Inspect the dry-run, then apply rollback
 and validate. Preserve this distinction rather than assuming every command creates
 a snapshot. The automated [CLI tests](../../tests/cli_test.py) check source removal,

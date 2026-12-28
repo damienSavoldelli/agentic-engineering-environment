@@ -33,7 +33,7 @@ and never stored: the process still shows pre-reset state.
 ## Normal admission path
 
 1. Native: `snapshotCommand` `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"]`
-   or `[... "codex"]`. Claude captures require the AEE status line (`aee quota statusline enable --harness claude-code --yes`).
+   or `[... "codex"]`. Claude captures require the AEE status line (`aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes`, with the absolute Claude Code directory, for example `~/.claude`).
 2. To keep an owner fallback available without changing the lifecycle, use instead
    `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "prefer-manual", "--file", "$MANUAL", "--", "claude", "--store", "$STORE"]`.
    With no `$MANUAL` file it is exactly the native command.
@@ -89,7 +89,7 @@ deadline or strategy override is implied. See the [event and concurrency contrac
 
 ## Claude status line path
 
-`aee quota statusline enable` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit
+`aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit
 (`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`) when it supports capture, and
 from the running checkout otherwise; `status` reports `scriptSource`
 (`installed-kit`/`checkout`). An existing activation pointing at a checkout shows

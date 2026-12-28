@@ -23,7 +23,7 @@ a project override cannot weaken native controls or expand business authorizatio
 ## Install reusable global resources
 
 From a reviewed AEE checkout or extracted archive (Node.js 22+ only), choose each harness
-configuration root explicitly. The following variables represent owner-selected paths, not
+configuration root explicitly. The following variables represent owner-selected absolute paths, not
 automatic discovery:
 
 ```sh

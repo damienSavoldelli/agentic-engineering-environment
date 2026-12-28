@@ -531,16 +531,18 @@ class ReleaseArchive(unittest.TestCase):
         # or edited occurrence needs an explicit decision. Classification is per line, never per file.
         import collections
         import re
-        detect = re.compile(r'\bpython3?\b|scripts/aee\.py|claude-quota|\.aee/kit/aee\b|\baee (?:install|update|validate|uninstall|'
+        detect = re.compile(r'\bpython3?\b|\bpip3? install\b|claude_quota\.py|scripts/aee\.py|claude-quota|\.aee/kit/aee\b|\baee (?:install|update|validate|uninstall|'
                             r'rollback|config\b(?! (?:show|get|set|validate|diff|rollback|snapshots))|run [A-Z]|quota (?:manual|'
                             r'prefer-manual|claude|codex)|doctor --node|help (?:mission|run|session|quota))', re.I)
         shipped = build_archive.profile_names(ROOT, self.names, 'user')
         documents = [n for n in shipped if n.endswith('.md')] + ['cli/help.mjs', 'cli/parse.mjs']
         found = collections.Counter()
+        lines_of = {}
         for name in documents:
-            for text in (ROOT / name).read_text(errors='replace').splitlines():
+            lines_of[name] = [line.strip() for line in (ROOT / name).read_text(errors='replace').splitlines()]
+            for text in lines_of[name]:
                 if detect.search(text):
-                    found[(name, text.strip())] += 1
+                    found[(name, text)] += 1
         entries = json.loads((ROOT / 'tests/fixtures/python-doc-references.json').read_text())
         classified = collections.Counter({(e['file'], e['text']): e['count'] for e in entries})
         self.assertTrue(all(e['category'] in {'B', 'C', 'D', 'E'} and e['reason'].strip() for e in entries))
@@ -549,6 +551,19 @@ class ReleaseArchive(unittest.TestCase):
         stale = sorted(f'{f}: {t}' for (f, t), n in classified.items() if found[(f, t)] != n)
         self.assertEqual(unclassified, [], 'classify these lines (or convert them to Node)')
         self.assertEqual(stale, [], 'remove or update these classifications')
+        # A B line qualified by a neighbouring line keeps that exact qualifier within the 3 preceding lines.
+        qualifier = re.compile(r'legacy|historique|facultati|optional|compatibility facade|façade', re.I)
+        lost = []
+        for e in entries:
+            if e['category'] != 'B' or qualifier.search(e['text']):
+                continue
+            lines = lines_of.get(e['file'], [])
+            ok = 'qualifier' in e and qualifier.search(e['qualifier']) and all(
+                any(lines[j] == e['qualifier'] for j in range(max(0, i - 3), i))
+                for i, line in enumerate(lines) if line == e['text'])
+            if not ok:
+                lost.append(f"{e['file']}: {e['text']}")
+        self.assertEqual(lost, [], 'qualifier missing or moved away from these legacy lines')
 
     # ---- INT-09E.2: user distribution profile ----
 

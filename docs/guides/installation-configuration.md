@@ -33,7 +33,8 @@ Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+):
 `python3 scripts/aee.py install|validate|status --project ../demo`. A first installation with
 `--interactive` or `--config` exists only in that legacy form or in the Node lifecycle entry
 `node scripts/lifecycle.mjs install --project ../demo --config F`; canonically, run
-`project init`, then `project update --config F`.
+`project init`, then `project update --config F` (a relative `--config` path is resolved from
+the `-C` directory; prefer an absolute path).
 
 Omit `--interactive` for deterministic defaults: direct mode, both harness resource
 sets, no methodology and all optional integrations disabled. Every mutation prints
@@ -116,18 +117,21 @@ See [operations](operations.md) for updates, rollback, recovery and removal.
 ## Optional global Codex and Claude Code configuration
 
 Global installation uses the same lifecycle in an isolated `.aee/` sidecar under an
-explicit harness configuration root. Both `--global-harness` and `--global-root` are
-required on every global command; `--project` cannot be combined with them. AEE never
-discovers or reads your actual home configuration automatically. Supply the actual
-root yourself only after reviewing a dry-run. For example, with disposable roots:
+explicit harness configuration root. Every global command names the harness and an explicit
+**absolute** root (`harness H --root ABS`; the rc.1 lifecycle form needs both `--global-harness`
+and `--global-root`, without `--project`). AEE never discovers or reads your actual home
+configuration automatically. Supply the actual root yourself only after reviewing a dry-run.
+For example, with disposable roots:
 
 ```sh
-node cli/aee.mjs harness install codex --root ../codex-config --dry-run
-node cli/aee.mjs harness install codex --root ../codex-config --yes
-node cli/aee.mjs harness install claude-code --root ../claude-config --dry-run
-node cli/aee.mjs harness install claude-code --root ../claude-config --yes
-node cli/aee.mjs harness update codex --root ../codex-config --dry-run
-node cli/aee.mjs harness rollback codex --root ../codex-config --dry-run
+CODEX_ROOT="$(cd .. && pwd)/codex-config"; CLAUDE_ROOT="$(cd .. && pwd)/claude-config"
+mkdir -p "$CODEX_ROOT" "$CLAUDE_ROOT"
+node cli/aee.mjs harness install codex --root "$CODEX_ROOT" --dry-run
+node cli/aee.mjs harness install codex --root "$CODEX_ROOT" --yes
+node cli/aee.mjs harness install claude-code --root "$CLAUDE_ROOT" --dry-run
+node cli/aee.mjs harness install claude-code --root "$CLAUDE_ROOT" --yes
+node cli/aee.mjs harness update codex --root "$CODEX_ROOT" --dry-run
+node cli/aee.mjs harness rollback codex --root "$CODEX_ROOT" --dry-run
 ```
 
 The sidecar contains AEE configuration, the reviewed distribution (including OPT-01
@@ -155,7 +159,7 @@ Migrate a reviewed AEE selection from a project or another global sidecar using 
 it leaves the source, native settings, private history and runtime data untouched:
 
 ```sh
-node cli/aee.mjs harness install codex --root ../codex-config --migrate-from ../demo/.aee --dry-run
+node cli/aee.mjs harness install codex --root "$CODEX_ROOT" --migrate-from "$(cd ../demo && pwd)/.aee" --dry-run
 node scripts/lifecycle.mjs install --project ../work-project --migrate-from ../codex-config/.aee --dry-run
 ```
 
@@ -180,8 +184,9 @@ node cli/aee.mjs -C ../demo integration prepare both --yes
 node cli/aee.mjs doctor
 ```
 
-The optional-SDK package probe (`--node`, `--sdk-root`) runs only in the legacy facade doctor
-(optional; Python 3.11+): `python3 scripts/aee.py doctor --node /path/to/selected/node --sdk-root ../demo/.aee/dependencies`.
+`node cli/aee.mjs doctor --node /path/to/selected/node --sdk-root "$(cd ../demo && pwd)/.aee/dependencies"`
+checks the pinned package metadata; the SQLite/Effect runtime capability probe runs only in the
+legacy facade doctor (optional; Python 3.11+): `python3 scripts/aee.py doctor --node … --sdk-root …`.
 
 | Selection | Exact dependencies | Activation boundary |
 | --- | --- | --- |
