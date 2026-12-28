@@ -325,10 +325,12 @@ class ReleaseArchive(unittest.TestCase):
         excluded = set(self.names) - set(selected)
         self.assertTrue(all(n.startswith(('tests/', 'qualification/', '.github/')) or n in {
             'CONTRIBUTING.md', 'scripts/build-archive.py', 'scripts/candidate.py', 'scripts/measure-contracts.mjs'}
-            for n in excluded))
+            or (n.startswith('scripts/check-') and n.endswith('.py')) for n in excluded))
+        # Repository checks need qualification records and only serve AEE development freezes.
+        self.assertFalse([n for n in selected if n.startswith(('qualification/', 'scripts/check-'))])
         # Runtime references are kept even when they look like maintainer tooling.
         for needed in ['scripts/aee.py', 'scripts/claude_quota.py', 'scripts/quota-snapshot.mjs',
-                       'scripts/check-applicable.py', 'distribution/profiles.json', 'LICENSE', 'THIRD_PARTY.md',
+                       'distribution/profiles.json', 'LICENSE', 'THIRD_PARTY.md',
                        'docs/fr/utilisation-quotidienne.md', 'templates/missions/native.md']:
             self.assertIn(needed, selected)
         with tarfile.open(self.user_archive, 'r:gz') as tar:
@@ -367,8 +369,8 @@ class ReleaseArchive(unittest.TestCase):
                 else:
                     unresolved.append(f'{name} -> {link}')
         self.assertEqual(unresolved, [])
-        # Documented policy: user docs may cite source-only records (evidence, tests, contributing).
-        self.assertTrue(all(r.startswith(('qualification', 'tests', 'CONTRIBUTING.md')) for r in source_only), source_only)
+        # Documented policy: user docs may cite source-only records (evidence, tests, contributing, repository checks).
+        self.assertTrue(all(r.startswith(('qualification', 'tests', 'CONTRIBUTING.md', 'scripts/check-')) for r in source_only), source_only)
 
     @unittest.skipUnless(NODE, 'node required')
     def test_user_archive_supports_project_lifecycle_without_checkout(self):
@@ -380,14 +382,17 @@ class ReleaseArchive(unittest.TestCase):
         self.assertFalse((kit / 'tests').exists() or (kit / 'qualification').exists())
         env = {'PATH': os.environ['PATH'], 'HOME': str(home)}
         for argv, status in [(['project', 'init', '--yes'], 'registered'), (['project', 'status'], 'ok'),
-                             (['project', 'validate'], 'installed'), (['project', 'update', '--yes'], 'unchanged')]:
+                             (['project', 'validate'], 'installed'), (['project', 'update', '--yes'], 'unchanged'),
+                             (['project', 'rollback', '--yes'], 'rolled-back')]:
             run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), *argv, '--json', '--non-interactive'], cwd=project,
                                  env=env, capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(json.loads(run.stdout)['data']['status'], status, argv)
             self.assertNotIn(str(ROOT), run.stdout)
-        installed = json.loads((project / '.aee/kit/distribution/files.json').read_text())
-        self.assertEqual(installed, build_archive.profile_names(ROOT, self.names, 'user'))
+            if argv[:2] == ['project', 'update']:
+                installed = json.loads((project / '.aee/kit/distribution/files.json').read_text())
+                self.assertEqual(installed, build_archive.profile_names(ROOT, self.names, 'user'))
+        self.assertFalse((home / '.claude').exists() or (home / '.codex').exists())  # no global writes
 
     @unittest.skipUnless(NODE, 'node required')
     def test_extracted_copy_runs_from_other_cwd_with_spaces(self):

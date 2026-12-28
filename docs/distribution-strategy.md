@@ -68,10 +68,13 @@ delivery metadata only, never logic.
 - [I] **User profile**: runtime and CLI, embedded resources (agents, templates, policies,
   harness profiles, optional integration sources), user documentation EN/FR, licences and
   metadata. Excluded: `tests/`, `qualification/`, `.github/`, `CONTRIBUTING.md` and the
-  maintainer-only `scripts/build-archive.py`, `scripts/candidate.py`,
-  `scripts/measure-contracts.mjs` (no runtime reference). `scripts/check-*.py` stay because
-  `aee mission freeze` invokes `check-applicable.py` from the kit. User documentation may
-  cite source-only records (qualification, tests, contributing); such links resolve in the
+  maintainer scripts `scripts/build-archive.py`, `scripts/candidate.py`,
+  `scripts/measure-contracts.mjs` and `scripts/check-*.py`. The repository checks read
+  qualification records, and `aee mission freeze` checks only an AEE development checkout
+  ([daily workflow](guides/daily-workflow.md)): from a user kit it fails closed (structural
+  check unavailable), exactly as it cannot freeze a host project today. Sizes at 0.1.0-rc.1:
+  `user` 160 files, `source` 281 files (gzip sizes are reported by `build`). User documentation may
+  cite source-only records (qualification, tests, contributing, repository checks); such links resolve in the
   source archive and repository, and no other link may dangle.
 - [I] **Build**: `python3 scripts/build-archive.py build --out DIR [--profile user|source]`
   (DIR new or empty, outside the source tree) writes the archive plus `SHA256SUMS`. The
@@ -125,11 +128,11 @@ delivery metadata only, never logic.
 | --- | --- | --- | --- | --- | --- |
 | Project init/update/rollback/remove, validate/status | `aee project …` → `core/services/sidecar.mjs`, `integration.mjs`, `project-apply.mjs` run `python3 scripts/aee.py` (`apply`, `preflight`, manifests) | `installation.mjs` (read side), `transaction.mjs`, `project.mjs` | Handler wiring only; services are E-owned | Critical path | Port the write path behind the Python suites as black-box tests (E.3) |
 | Harness install/update/rollback/remove | `aee harness …` → `sidecar.mjs` → `scripts/aee.py --global-harness` | `harness.mjs`, `transaction.mjs` | Same | High | Port with the project path (E.3) |
-| Configuration apply | `configuration.mjs` → `scripts/aee.py update --config` | `configuration.mjs` plan/validate | None | High | Follows the lifecycle port |
+| Configuration apply | `configuration.mjs` → `integration.mjs` `writeConfiguration` → `scripts/aee.py update --config` | `configuration.mjs` plan/validate | None | High | Follows the lifecycle port |
 | Claude status line (status/enable/disable/menu) | `services/adoption` → `python3 scripts/aee.py claude-quota` → `claude_quota.py` | `core/quota-snapshot.mjs`, `quota.mjs` (store reading) | Adoption handler | Medium | Port after lifecycle (E.3) |
 | Legacy forms (`install`, `status`, …) | `aee` → `scripts/aee.py` facade | Canonical commands | Registry aliases (D) | Low | Keep as optional shim through 1.x |
 | `aee doctor` legacy flags | `scripts/aee.py doctor` | `services/diagnostics` | None | Low | Canonical already Node |
-| Repository checks, candidate, archive builder | `scripts/check-*.py`, `candidate.py`, `build-archive.py` | — | `mission freeze` runs `check-applicable.py` (D contract) | Maintainer | Stay Python (ADR 0005 §5) |
+| Repository checks, candidate, archive builder | `scripts/check-*.py`, `candidate.py`, `build-archive.py` | — | `mission freeze` runs `check-applicable.py` on the AEE checkout (D contract) | Maintainer | Stay Python (ADR 0005 §5); source profile only |
 
 No migration was performed in INT-09E.2: every user-facing responsibility above writes
 manifests or native files whose formats are qualified through the Python suites, so a port
@@ -163,6 +166,7 @@ environment, forwards signals and exit codes unchanged, and reports the kit path
   normalized permissions/owners, `SOURCE_DATE_EPOCH` timestamps; CI rebuilds and
   compares hashes.
 - CI matrix: macOS, Linux, Windows × Node 22 LTS and current LTS; Python 3.11+
-  for the optional shim and maintainer tooling through 1.x. Existing `deterministic` check stays required.
+  for the lifecycle child process (a user prerequisite until ported, see the matrix
+  above), the optional shim and maintainer tooling. Existing `deterministic` check stays required.
 - Publication jobs run only on a human-approved tag and protected environment;
   the [release checklist](release-checklist.md) and independent gates remain mandatory.

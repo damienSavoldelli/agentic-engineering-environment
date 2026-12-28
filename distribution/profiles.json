@@ -6,13 +6,17 @@
       "exclude": []
     },
     "user": {
-      "reason": "Installable program: runtime, CLI, embedded resources, templates, integrations, user documentation, licences. Excludes only files with no runtime reference: tests, qualification records, CI and maintainer-only scripts. scripts/check-*.py stay: aee mission freeze invokes check-applicable.py from the kit.",
+      "reason": "Installable program: runtime, CLI, embedded resources, templates, integrations, user documentation, licences. Excludes files with no user runtime path: tests, qualification records, CI and maintainer scripts. Repository checks are excluded too: they read qualification records, and aee mission freeze checks only an AEE development checkout (docs/guides/daily-workflow.md), never an installed kit.",
       "exclude": [
         ".github/",
         "CONTRIBUTING.md",
         "qualification/",
         "scripts/build-archive.py",
         "scripts/candidate.py",
+        "scripts/check-applicable.py",
+        "scripts/check-distribution.py",
+        "scripts/check-foundation.py",
+        "scripts/check-integration.py",
         "scripts/measure-contracts.mjs",
         "tests/"
       ]
