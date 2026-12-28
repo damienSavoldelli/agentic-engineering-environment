@@ -53,6 +53,36 @@ delivery. No channel installs or configures Codex, Claude Code or any external h
 
 No package channel is required for the [January 4 objective](../ROADMAP.md#int-09-cli-product-and-v10-preparation).
 
+## Release archive contract (INT-09E.1)
+
+The archive is the single artifact every channel repackages; npm and Homebrew add
+delivery metadata only, never logic.
+
+- [I] **Content**: exactly `distribution/files.json` (already checked against public
+  files by `check-distribution.py`), under one `aee-<VERSION>/` root. Built locally by
+  `python3 scripts/build-archive.py build --out DIR` (DIR new or empty, outside the
+  source tree) as `aee-<VERSION>.tar.gz` plus `SHA256SUMS`; `verify ARCHIVE` re-checks
+  an artifact. No network, publication, tag or installation.
+- [I] **Reproducible**: sorted members, mode 0755 for `aee` and `cli/aee.mjs` and 0644
+  otherwise, uid/gid 0 without names, `SOURCE_DATE_EPOCH` (default: last commit time)
+  for entries and the gzip header.
+- [I] **Private exclusion**: inventory plus a refusal list (`.aee`, `.git`, `.claude`,
+  `.codex`, `node_modules`, `.env*`, keys, databases, logs) at build and verify.
+- [I] **Entry points**: `aee-<VERSION>/cli/aee.mjs` (canonical, Node.js 22+, as enforced
+  by the entry itself and CI) and `aee` (Python 3.11+ shim for legacy lifecycle forms).
+  No `node_modules` is shipped or needed; optional integrations keep their own pinned,
+  explicitly prepared dependencies.
+- [I] **Resource resolution**: every resource path is resolved from the module location
+  (`import.meta.url`, `__file__`), never from the working directory or the originating
+  checkout; the working directory only selects user targets. Tested from an extracted
+  copy, another directory and paths containing spaces.
+- [I] **Versions**: `VERSION` is the program version; `aee --version --json` also
+  reports the CLI contract, registry and resource schema.
+- [T] Not yet decided: a runtime-minimal profile (tests, qualification records and
+  maintainer scripts are shipped today because the reviewed tree links to them), a
+  stable `PATH` launcher, zip/Windows layout, and how installed `.aee/kit` copies
+  relate to an archive install. Existing installations are untouched.
+
 ## Versions and channels
 
 - [T] SemVer for the program; the CLI contract (`aee.cli/vN`), configuration
