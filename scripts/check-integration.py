@@ -114,7 +114,8 @@ def main(argv=None):
                ("int08d-provenance.json", "INT-08D", {"scripts/telemetry-context.cjs"}),
                ("int08f-provenance.json", "INT-08F", {"scripts/telemetry-context.cjs"}),
                ("int09d2-1-provenance.json", "INT-09D2.1", {"orchestration/programmatic/src/orchestrator.js"}),
-               ("int09g3-provenance.json", "INT-09G.3", {"agents/validator.md", "agents/reviewer.md"})]
+               ("int09g3-provenance.json", "INT-09G.3", {"agents/validator.md", "agents/reviewer.md"}),
+               ("int09g2-provenance.json", "INT-09G.2", {"core/policies/delegation.md"})]
     chain = []
     for name, label, scope in records:
         targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]

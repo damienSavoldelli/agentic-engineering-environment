@@ -47,6 +47,14 @@ limitations and optional improvements: `accept`, `awaiting-gates`, a bounded `co
 `blocked`, never an open-ended loop. Mandatory
 kinds (`structural`, `security`, `gate`) are never satisfied by reuse.
 
+[Delegation planning](delegation-plan.mjs) (INT-09G.2) is pure: `decideDelegation(task)`
+applies the [execution-mode rules](policies/delegation.md#execution-mode--principal-int-09g2)
+to declared items (kind, size, risk, dependencies, scope, outputs, evidence state, G.4
+admission state) and returns the mode with reasons, native operations, direct work, targeted
+role missions with stages, serialization reasons and retained gates. `toRunnerPlan` projects a
+fully delegated decision onto the existing runner plan; `measureDecision`/`compareDelegation`
+report simulated counts against a delegate-all comparator. No model, effort or routing input.
+
 [Mission closure](mission-closure.mjs) (INT-07) deterministically aggregates
 verified records, gate verdicts, budget decisions and journal usage receipts into a
 fingerprinted closure with an explicit `closed`/`incomplete`/`blocked` status and a

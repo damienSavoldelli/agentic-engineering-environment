@@ -309,3 +309,8 @@ tracked child, and preserved legitimate cases.
 transition invariant with a 360-case table-driven matrix (previous state ×
 incoming state × counts × boundary) against an independent oracle, plus coverage
 and end-to-end reconciliation cases. Runs in memory.
+
+`node --test tests/delegation-plan.test.mjs` checks INT-09G.2 execution-mode decisions on
+[synthetic scenarios](fixtures/delegation/scenarios.json) (simple, dependent, independent,
+higher-risk, hybrid), conservative fallback, gate preservation, owner-field rejection and
+real runner dispatch with in-process stub adapters. No model call.
