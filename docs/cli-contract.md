@@ -244,8 +244,10 @@ until removed (section 7).
 
 ## 5. Mapping from implemented commands
 
-All legacy forms remain supported (section 7). `aee` below is the installed or
-checkout entry point (`python3 aee`, `python3 scripts/aee.py`).
+All legacy forms remain supported (section 7). In the left column, `aee` is the legacy
+compatibility facade (`python3 aee`, `python3 scripts/aee.py`; INT-09B baseline); in the right
+column it is the canonical Node CLI (the stable `aee` launcher since INT-09E.4, or
+`node <kit>/cli/aee.mjs`).
 
 | Implemented [I] | Canonical target [T] |
 | --- | --- |

@@ -34,7 +34,9 @@ See [native adoption](native-adoption.md) for deliberate registration and per-wo
 configuration. Direct work needs no runner or quota activity generated for setup.
 
 For subsequent examples, `aee …` abbreviates the canonical `node .aee/kit/cli/aee.mjs …` from the
-project root (Node.js 22+ only; no launcher is installed on `PATH` before INT-09E.4). From elsewhere,
+project root (Node.js 22+ only); once the stable launcher is installed
+([installation](installation-configuration.md#install-the-program-and-the-stable-launcher)), plain `aee`
+on `PATH` is the same CLI. From elsewhere,
 invoke that entry point by its quoted path. The optional legacy facade `python3 .aee/kit/aee …`
 (Python 3.11+ and Node.js 22+) keeps the rc.1 first words. No PATH or global installation is
 modified. `aee help [domain]` lists the commands.

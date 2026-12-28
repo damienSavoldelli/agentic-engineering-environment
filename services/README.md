@@ -46,7 +46,8 @@ What the diagnostics never do:
   `claudeFreshness` (diagnostic default 15 min; missions apply their own policy).
   It never generates activity;
 - probe the runtime. The SQLite/Effect capability is reported `unknown`; the
-  legacy `python3 aee doctor` probes it;
+  read-only Node probe `node <kit>/scripts/runtime-capabilities.mjs` reports it (the legacy facade
+  doctor runs the same probe);
 - verify managed-file integrity. It is reported `unknown`; that is `project validate`,
   owned by INT-09C.
 

@@ -8,7 +8,9 @@ evidence-driven, cost-aware and progressively adoptable.
 ## Daily use
 
 Start with the [Quick Start and daily workflow](docs/guides/daily-workflow.md) for
-Codex and Claude Code. The canonical entry point `node <kit>/cli/aee.mjs` (Node.js 22+ only)
+Codex and Claude Code. Install the program and its stable `aee` launcher from the release archive
+([installation](docs/guides/installation-configuration.md#install-the-program-and-the-stable-launcher)).
+The canonical entry point `aee` / `node <kit>/cli/aee.mjs` (Node.js 22+ only)
 covers installation, configuration, mission admission, execution, recovery and evidence
 commands; `aee help` lists them. The installed kit resolves its own resources without a
 development checkout. The legacy `python3 aee` facade remains supported (optional).

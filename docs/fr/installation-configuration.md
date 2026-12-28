@@ -7,6 +7,18 @@ canoniques, installation et configuration comprises (INT-09E.3.2) ; Python 3.11+
 formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste
 théorique. Voir la [matrice](../compatibility.md).
 
+**Programme et lanceur stable.** L'archive `aee-<VERSION>.tar.gz` (profil user) et son
+`SHA256SUMS` constituent le programme. Après `shasum -a 256 -c SHA256SUMS`, l'extraire dans un
+répertoire à soi (`tar -xzf aee-<VERSION>.tar.gz -C "$HOME/.local/share/aee"`) puis créer un lien
+vers son lanceur dans un répertoire déjà présent dans le `PATH`
+(`ln -sfn "$HOME/.local/share/aee/aee-<VERSION>/bin/aee" "$HOME/.local/bin/aee"`) ; AEE ne modifie
+jamais la configuration du shell. `aee --version --json` indique la version et `data.kit.root`.
+Mise à jour : extraire la nouvelle version à côté et repointer le lien ; retour arrière : repointer
+vers la précédente. Ces opérations ne touchent ni les ressources des harnesses, ni les projets, ni
+la configuration ; ensuite, `aee project init --dry-run` signale `version-skew` pour un projet
+installé par la version précédente et les changements de configuration ou d'intégration sont
+refusés (code 4) jusqu'à `aee project update`, qui reste une opération séparée. Sans lanceur, `aee …` équivaut à `node <kit>/cli/aee.mjs …`.
+
 Depuis une copie source relue, pour un projet nouveau ou existant :
 
 ```sh
@@ -69,9 +81,9 @@ paseo|effect|both` (forme rc.1 : `--dependencies none|paseo|effect|both`), prép
 uniquement un manifeste privé épinglé : `@getpaseo/client@0.22.4`, `effect@4.2.2`
 et `@effect/sql-sqlite-node@4.2.2` selon la sélection. Aucun paquet n'est installé.
 `node cli/aee.mjs doctor --node <exécutable> --sdk-root <répertoire>` vérifie les
-métadonnées des paquets épinglés ; la sonde des capacités SQLite du Node sélectionné n'existe
-que dans le `doctor` de la façade historique facultative (`python3 scripts/aee.py doctor`), sans
-modifier Node globalement.
+métadonnées des paquets épinglés ; la sonde en lecture seule des capacités SQLite du Node
+sélectionné est `node scripts/runtime-capabilities.mjs` (Node seul ; le `doctor` de la façade
+historique l'utilise aussi), sans modifier Node globalement.
 Node 22.14.0 ne fournit pas `sqlite.backup` ; le succès synthétique antérieur utilisait
 22.22.0. Paseo reste désactivé et fail-closed. Le rollback restaure les manifestes et
 la configuration AEE, jamais les paquets externes ou bases privées. Voir les

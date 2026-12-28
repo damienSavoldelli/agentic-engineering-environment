@@ -58,8 +58,10 @@ malicious-local-user protection or multi-generation history selection UI. Snapsh
 ordinary corruption but do not authenticate distributions. Check the source's provenance.
 Keep enough disk space for the kit and a complete snapshot per changed operation.
 
-INT-06E global sidecars use the same commands and protections: replace `--project`
-with both `--global-harness codex|claude-code` and `--global-root <reviewed-root>`.
+Global sidecars use the same protections through `aee harness install|status|validate|update|rollback|remove
+codex|claude-code --root <absolute-root>` (canonical). Unmarked sidecars created by the INT-06E legacy form
+are managed with the rc.1 lifecycle form `node scripts/lifecycle.mjs … --global-harness H --global-root R`
+(legacy facade: `python3 scripts/aee.py` with the same options).
 No global root is inferred. All lifecycle operations, including uninstall and
 rollback, stay inside that root's `.aee/`; manually added native references require
 separate reviewed removal. New managed files and snapshot directories use 0600/0700;

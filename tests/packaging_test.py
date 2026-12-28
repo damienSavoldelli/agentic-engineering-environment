@@ -201,7 +201,7 @@ class ReleaseArchive(unittest.TestCase):
 
     def test_private_file_in_source_inventory_is_refused_end_to_end(self):
         root = self.base / 'source with private'
-        files = {'VERSION': '1.0.0\n', 'aee': '#!/bin/sh\n', 'cli/aee.mjs': '//\n', '.env': 'TOKEN=x\n'}
+        files = {'VERSION': '1.0.0\n', 'aee': '#!/bin/sh\n', 'bin/aee': '#!/usr/bin/env node\n', 'cli/aee.mjs': '//\n', '.env': 'TOKEN=x\n'}
         files['distribution/files.json'] = json.dumps(sorted([*files, 'distribution/files.json']))
         for name, text in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -244,7 +244,7 @@ class ReleaseArchive(unittest.TestCase):
 
     def fixture(self, label, extra):
         root = self.base / label
-        files = {'VERSION': '1.0.0\n', 'aee': '#!/bin/sh\n', 'cli/aee.mjs': '//\n', **extra}
+        files = {'VERSION': '1.0.0\n', 'aee': '#!/bin/sh\n', 'bin/aee': '#!/usr/bin/env node\n', 'cli/aee.mjs': '//\n', **extra}
         files['distribution/files.json'] = json.dumps(sorted([*files, 'distribution/files.json']))
         files['distribution/profiles.json'] = json.dumps({'schemaVersion': 1, 'profiles': {'user': {'exclude': []}}})
         for name, text in files.items():
@@ -552,7 +552,8 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual(unclassified, [], 'classify these lines (or convert them to Node)')
         self.assertEqual(stale, [], 'remove or update these classifications')
         # A B line qualified by a neighbouring line keeps that exact qualifier within the 3 preceding lines.
-        qualifier = re.compile(r'legacy|historique|facultati|optional|compatibility facade|façade', re.I)
+        # INT-09E.4: only explicit legacy markers qualify ("optional" alone is too weak).
+        qualifier = re.compile(r'legacy|historique|compatibility facade', re.I)
         lost = []
         for e in entries:
             if e['category'] != 'B' or qualifier.search(e['text']):
@@ -564,6 +565,69 @@ class ReleaseArchive(unittest.TestCase):
             if not ok:
                 lost.append(f"{e['file']}: {e['text']}")
         self.assertEqual(lost, [], 'qualifier missing or moved away from these legacy lines')
+
+    @unittest.skipUnless(NODE, 'node required')
+    def test_stable_launcher_from_the_user_archive(self):
+        # INT-09E.4: install the program as documented (extract + link bin/aee into a PATH directory), Node only.
+        import shutil, signal, time
+        prefix, bindir, nodebin, home = (self.base / n for n in ('launcher prefix', 'launcher bin dir', 'launcher node', 'launcher home'))
+        for d in (prefix, bindir, nodebin, home):
+            d.mkdir()
+        (nodebin / 'node').symlink_to(NODE)
+        extract(self.user_archive, prefix)
+        kit = prefix / f'aee-{self.version}'
+        self.assertEqual(os.stat(kit / 'bin/aee').st_mode & 0o777, 0o755)
+        (bindir / 'aee').symlink_to(kit / 'bin/aee')
+        env = {'PATH': f'{bindir}{os.pathsep}{nodebin}', 'HOME': str(home)}
+        self.assertEqual(subprocess.run(['/bin/sh', '-c', 'command -v python3 python || echo absent'], env=env,
+                                        capture_output=True, text=True).stdout.strip(), 'absent')
+        aee = lambda *argv, cwd=home, **kw: subprocess.run(['aee', *argv], cwd=cwd, env=env, capture_output=True, text=True, **kw)
+        work = self.base / 'launcher work dir'
+        work.mkdir()
+        for cwd in (home, work):
+            data = json.loads(aee('--version', '--json', cwd=cwd).stdout)['data']
+            self.assertEqual((data['program']['version'], data['kit']['root']), (self.version, str(kit.resolve())))
+        project = self.base / 'launcher project with spaces'
+        project.mkdir()
+        self.assertEqual(aee('-C', str(project), 'project', 'init', '--yes', '--json').returncode, 0)
+        manifest = (project / '.aee/manifest.json').read_bytes()
+        status = json.loads(aee('-C', str(project), 'project', 'status', '--json').stdout)
+        self.assertEqual(status['data']['status'], 'ok')
+        self.assertEqual(aee('bogus-command').returncode, 2)  # usage error passes through unchanged
+        claude = home / 'claude dir'
+        claude.mkdir()
+        refused = aee('quota', 'statusline', 'enable', '--harness', 'claude-code', '--root', str(claude), '--json', '--non-interactive')
+        self.assertEqual(refused.returncode, 3, refused.stdout)  # consent refusal passes through unchanged
+        self.assertIn('compdef aee', aee('completion', 'zsh').stdout)
+        # Signals reach the canonical CLI in the same process: SIGINT during a provider wait exits 130.
+        fake = self.base / 'fake codex'
+        fake.write_text('#!/usr/bin/env node\nsetTimeout(() => {}, 20000);\n')
+        fake.chmod(0o755)
+        proc = subprocess.Popen(['aee', 'quota', 'read', '--harness', 'codex', '--codex-bin', str(fake), '--timeout', '30s', '--json'],
+                                cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(1.0)
+        proc.send_signal(signal.SIGINT)
+        proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 130)
+        # Program update and rollback are link operations; project resources are never touched.
+        newer = prefix / 'aee-0.1.0-rc.2-test'
+        shutil.copytree(kit, newer, symlinks=True)
+        (newer / 'VERSION').write_text('0.1.0-rc.2-test\n')
+        (bindir / 'aee').unlink()
+        (bindir / 'aee').symlink_to(newer / 'bin/aee')
+        self.assertEqual(json.loads(aee('--version', '--json').stdout)['data']['program']['version'], '0.1.0-rc.2-test')
+        plan = aee('-C', str(project), 'project', 'init', '--dry-run', '--json')
+        self.assertIn('version-skew', plan.stdout)  # the plan reports the skew; nothing is written
+        change = aee('-C', str(project), 'config', 'set', 'mode', 'native', '--dry-run', '--json')
+        self.assertEqual(change.returncode, 4, change.stdout)  # changes refuse until `project update`
+        self.assertIn('version-skew', change.stdout)
+        self.assertEqual((project / '.aee/manifest.json').read_bytes(), manifest)
+        (bindir / 'aee').unlink()
+        (bindir / 'aee').symlink_to(kit / 'bin/aee')
+        self.assertEqual(json.loads(aee('--version', '--json').stdout)['data']['program']['version'], self.version)
+        self.assertNotIn('version-skew', aee('-C', str(project), 'project', 'init', '--dry-run', '--json').stdout)
+        self.assertEqual((project / '.aee/manifest.json').read_bytes(), manifest)
+        self.assertFalse((home / '.claude').exists() or (home / '.zshrc').exists() or (home / '.bashrc').exists())
 
     # ---- INT-09E.2: user distribution profile ----
 
@@ -711,7 +775,11 @@ class ReleaseArchive(unittest.TestCase):
             run = subprocess.run([*argv, '--version', '--json'], cwd=elsewhere, env=env,
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertEqual(run.stdout, checkout)  # CLI contract output unchanged by packaging
+            # CLI contract output unchanged by packaging, except the INT-09E.4 kit location (additive field).
+            got, ref = json.loads(run.stdout), json.loads(checkout)
+            self.assertEqual(got['data'].pop('kit')['root'], str(kit.resolve()))
+            self.assertEqual(ref['data'].pop('kit')['root'], str(ROOT))
+            self.assertEqual(got, ref)
             self.assertNotIn(str(ROOT), run.stdout + run.stderr)
         help_run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), '--help'], cwd=elsewhere, env=env,
                                   capture_output=True, text=True)

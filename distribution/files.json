@@ -20,6 +20,7 @@
   "agents/explorer.md",
   "agents/reviewer.md",
   "agents/validator.md",
+  "bin/aee",
   "cli/README.md",
   "cli/aee.mjs",
   "cli/completion.mjs",

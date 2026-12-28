@@ -27,7 +27,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 # Entry points shipped executable; every other member is 0644 regardless of local modes.
-EXECUTABLES = {'aee', 'cli/aee.mjs'}
+EXECUTABLES = {'aee', 'bin/aee', 'cli/aee.mjs'}
 # Defence in depth on top of the inventory check, applied to every path segment: never ship private
 # state or secrets. No exception exists today; one would have to be listed here explicitly.
 PRIVATE_SEGMENTS = {'.aee', '.git', 'node_modules', '.claude', '.codex'}

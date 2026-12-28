@@ -201,9 +201,12 @@ of that input (fractions rounded up) with the file's modification time as `captu
 so an unrefreshed copy goes stale; AEE registers nothing and writes no such file. The Agent SDK usage request is
 marked experimental and is not used; no programmatic Claude acquisition is supported.
 
-`aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes` (absolute Claude Code directory;
-or `aee quota statusline configure --harness claude-code --root "$CLAUDE_DIR" --yes`;
-legacy facade: `python3 scripts/aee.py claude-quota enable --yes`) registers the
+With the canonical CLI (`aee` = the stable launcher installed per the
+[installation guide](../../docs/guides/installation-configuration.md#install-the-program-and-the-stable-launcher),
+or `node <kit>/cli/aee.mjs`), `aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes`
+(absolute Claude Code directory; the interactive `aee quota statusline configure --harness claude-code
+--root "$CLAUDE_DIR" --yes` needs a terminal and is refused without one; legacy facade:
+`python3 scripts/aee.py claude-quota enable --yes`) registers the
 AEE capture command as the owner's Claude Code `statusLine`, after preview and consent;
 it refuses an existing custom status line unless `--replace-existing`, backs up the
 settings file privately and `disable --yes` restores the previous value. The capture

@@ -14,6 +14,11 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.4: stable `aee` launcher (`bin/aee`, linked into a `PATH` directory by the owner; same-process
+  canonical CLI, real kit resolved through the link, `aee --version --json` reports `data.kit.root`);
+  user archive ships it executable; program update and rollback are link operations that leave
+  project and harness resources untouched; doctor points the Effect probe to the Node script;
+  documentation guard accepts only explicit legacy markers.
 - INT-09E.3.2-R1: underflow and negative float zero refused in Claude settings; strict UTF-8 for
   higher-precedence settings; facade entries defer signals until the write completes (exit 130/143);
   Node-only documentation aligned, with a guard against stale Python claims.

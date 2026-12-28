@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+'use strict';
+// Stable AEE launcher (INT-09E.4). Put a symbolic link to this file in a directory of your PATH; the
+// installation never edits shell configuration. Node resolves the symbolic links of the main script, so
+// __dirname is this file's real directory and the kit it belongs to is used, whatever the working
+// directory. The canonical CLI runs in this same process: arguments, stdin/stdout/stderr, signals and
+// exit codes are exactly those of cli/aee.mjs (no shell, no child, no cwd or environment change).
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const entry = join(__dirname, '..', 'cli', 'aee.mjs');
+import(pathToFileURL(entry).href).catch(error => {
+  process.stderr.write(`aee: failed: cannot load the AEE CLI from ${entry}: ${error && error.message ? error.message : error}\n`);
+  process.exitCode = 1;
+});

@@ -46,7 +46,8 @@ Chaque écriture propose `--dry-run` ; l'appliquer d'abord, puis confirmer avec
 ## 2. Installation globale par harness (facultative)
 
 **Implémenté.** Le side-car global est une copie dormante de la distribution, sous
-une racine de configuration explicite :
+une racine de configuration explicite et **absolue** (`$RACINE_CODEX`, chemin absolu choisi par
+le propriétaire ; un chemin relatif est refusé) :
 
 ```sh
 aee harness install codex --root "$RACINE_CODEX" --dry-run

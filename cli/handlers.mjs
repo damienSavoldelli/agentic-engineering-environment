@@ -247,6 +247,8 @@ const BUILTIN = Object.freeze({
       program: { name: 'aee', version: readFileSync(VERSION_FILE, 'utf8').trim() },
       contract: 'aee.cli/v1', registry: 'aee.cli.registry/v1', resourceSchema: 1,
       runtime: { node: process.versions.node },
+      // INT-09E.4: the kit this program runs from (additive; the stable launcher resolves symbolic links).
+      kit: { root: path.resolve(KIT_ROOT) },
     }),
     render: data => `${data.program.version}\n`, // same human output as legacy `aee version`
   },

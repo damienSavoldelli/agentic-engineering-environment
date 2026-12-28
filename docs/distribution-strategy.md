@@ -139,8 +139,8 @@ delivery metadata only, never logic.
   isolated home.
 - [I] **Versions**: `VERSION` is the program version; `aee --version --json` also
   reports the CLI contract, registry and resource schema.
-- [T] Open: zip/Windows layout, archive install versus existing `.aee/kit` copies
-  (existing installations are untouched), stable launcher (below).
+- [T] Open: zip/Windows layout, npm and Homebrew channels; existing `.aee/kit` copies are untouched
+  by a program installation (stable launcher: implemented, below).
 - **User-kit consistency** (D/E convergence, resolved): `aee status` capabilities report
   `qualified.recordScope: "source-repository"` next to each `record`, which is resolved in the
   source repository or source archive, never in a user kit (additive field). `aee mission freeze`
@@ -205,11 +205,17 @@ matched the rc.1 implementation. This is not a universal equivalence claim. Know
 
 Without Node, the facade refuses lifecycle and status line forms explicitly and changes nothing.
 
-**Stable launcher contract** ([T], INT-09E.4; the D/E dispatcher convergence it waited for is complete): an
-`aee` executable on `PATH` that resolves its own real location (following symbolic links),
-executes `node <kit>/cli/aee.mjs "$@"` without a shell, changes no working directory or
-environment, forwards signals and exit codes unchanged, and reports the kit path in
-`aee --version --json`. Channels (archive, npm `bin`, Homebrew) only provide this launcher.
+**Stable launcher contract** ([I], INT-09E.4): `bin/aee` (mode 0755 in the archive) is a Node script
+(`#!/usr/bin/env node`) meant to be linked into a `PATH` directory by the owner; nothing edits shell
+configuration. Node resolves the symbolic links of the main script, so it runs the kit it belongs to
+from any working directory, including paths with spaces. It loads `cli/aee.mjs` in the same process:
+no shell, no child, no working-directory or environment change, so arguments, output streams,
+signals (130/143) and exit codes are exactly the canonical CLI's. `aee --version --json` reports the
+kit as `data.kit.root` (additive field). Program update, rollback and removal are link and directory
+operations on the program lifecycle only
+([installation](guides/installation-configuration.md#install-the-program-and-the-stable-launcher)).
+Qualified on macOS (Darwin arm64, Node 22.14.0) from the extracted user archive with no Python
+reachable. Channels (npm `bin`, Homebrew) would only provide this same launcher; none is produced.
 
 ## Versions and channels
 

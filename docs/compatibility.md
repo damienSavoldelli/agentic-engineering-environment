@@ -7,10 +7,10 @@ No production qualification or demonstrated subscription quota saving is claimed
 | --- | --- | --- |
 | Canonical user paths (INT-09E.3.2, current) | Node.js 22+ only; Python 3.11+ optional (legacy `python3 aee` facade, maintainer checks) | Extracted `user` archive with only `node` on `PATH`, isolated HOME: lifecycles, configuration, Claude status line, status/doctor; Darwin arm64, Node 22.14.0 |
 | Installer and deterministic checks (KIT-01C, historical) | Python 3.11+ standard library (historical; now maintainer checks only) | KIT-01C synthetic lifecycle suite on Darwin arm64, Python 3.14.0 |
-| INT-08E CLI / portability | Python 3.11+; PATH Node 22+ for delegated routes | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |
-| INT-06E lifecycle | Python 3.11+; Node only for explicit `doctor` probe | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |
+| INT-08E CLI / portability (historical) | Python 3.11+; PATH Node 22+ for delegated routes (historical requirement) | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |
+| INT-06E lifecycle (historical) | Python 3.11+; Node only for explicit `doctor` probe (historical requirement) | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |
 | Effect runtime detection | Explicit Node with `node:sqlite.DatabaseSync` and `backup` | Capability detection only; Node 22.14.0 lacks backup; prior INT-06D synthetic runtime success on 22.22.0 remains separate |
-| First real-world adoption | AEE `0.1.0-rc.1`; reported Codex `0.180.0`, GPT-6.1 Sol, medium | KIT-02A installation/dry-run/validation/status succeeded; KIT-02B behavioral qualification partial; native configurations preserved |
+| First real-world adoption (KIT-02, historical) | AEE `0.1.0-rc.1`; reported Codex `0.180.0`, GPT-6.1 Sol, medium | KIT-02A installation/dry-run/validation/status succeeded; KIT-02B behavioral qualification partial; native configurations preserved |
 | Linux (KIT-01C, historical) | Python 3.11+, Node 22 for tests (historical requirement) | CI configured on Ubuntu; remote execution not observed during KIT-01C |
 | Windows (KIT-01C, historical) | Python 3.11+, filesystem support (historical requirement) | Theoretical compatibility only; no Windows qualification |
 | Programmatic runner | Node.js 22+, no npm install | Existing integration checks; historical ORCH evidence reused |

@@ -139,7 +139,7 @@ export function doctor(ev, meta, options = {}) {
   checks.push(check('runtime.node', ev.runtime.nodeMajor >= 22 ? 'pass' : 'fail', `Node.js ${ev.runtime.node}`, ev.runtime.nodeMajor >= 22 ? null : 'Select Node.js 22+'));
   checks.push(check('runtime.python3', 'pass', ev.runtime.python3 ? 'python3 on PATH (optional legacy facade available)' : 'python3 not on PATH: optional legacy facade unavailable; canonical commands do not need it', null));
   if (options.node !== undefined) checks.push(check('runtime.node-option', options.nodeExecutable ? 'pass' : 'fail', `--node ${options.nodeExecutable ? 'is executable' : 'is not executable'}; runtime capability probe not run by canonical doctor`, options.nodeExecutable ? null : 'Pass an absolute executable Node path'));
-  checks.push(check('runtime.effect', 'unknown', 'SQLite/Effect runtime capability not probed (no subprocess in canonical diagnostics)', 'python3 aee doctor'));
+  checks.push(check('runtime.effect', 'unknown', 'SQLite/Effect runtime capability not probed (no subprocess in canonical diagnostics)', 'node <kit>/scripts/runtime-capabilities.mjs (read-only Node probe)'));
   checks.push(check('kit.version', ev.kit.version ? 'pass' : 'fail', ev.kit.version ? `kit ${ev.kit.version}` : 'VERSION missing', ev.kit.version ? null : 'Reinstall from the reviewed distribution'));
   checks.push(check('kit.registry', 'pass', `${meta.commands.length} registry commands validated`));
   const p = ev.project.sidecar;

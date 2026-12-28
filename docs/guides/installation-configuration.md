@@ -15,6 +15,42 @@ resolve relative to that distribution, with no executable-bit or shell wrapper r
 The legacy `python3 aee` entry points used in the references below remain supported (optional;
 Python 3.11+ and Node.js 22+).
 
+## Install the program and the stable launcher
+
+The release archive `aee-<VERSION>.tar.gz` (user profile) and its `SHA256SUMS` are the program.
+Install it in a directory you own and link its launcher `bin/aee` into a directory that is already
+on your `PATH` (AEE never edits shell configuration). Only Node.js 22+ is required:
+
+```sh
+VERSION=0.1.0-rc.1
+PREFIX="$HOME/.local/share/aee"   # program versions, side by side
+BIN="$HOME/.local/bin"            # a directory already on your PATH
+shasum -a 256 -c SHA256SUMS       # run where the archive and SHA256SUMS are
+mkdir -p "$PREFIX" "$BIN"
+tar -xzf "aee-$VERSION.tar.gz" -C "$PREFIX"
+command -v aee || true            # check you are not replacing another aee
+ln -sfn "$PREFIX/aee-$VERSION/bin/aee" "$BIN/aee"
+aee --version --json              # reports the version and data.kit.root
+```
+
+The launcher resolves its own real location through the link, runs the canonical CLI of that kit
+in the same process (no shell, no working-directory or environment change) and returns its output,
+signals and exit codes unchanged. It works from any directory, including paths with spaces.
+
+- **Update the program**: extract the new version next to the old one, then point the link to it
+  (`ln -sfn "$PREFIX/aee-<NEW>/bin/aee" "$BIN/aee"`). **Roll back**: point the link back to the previous
+  version. **Remove**: delete the link, then the version directory.
+- These program operations never touch harness resources, project installations, optional
+  integrations, configuration or history. After a program update, a project installed by the
+  previous version is reported as `version-skew` by `aee project init --dry-run`, and configuration
+  or integration changes refuse with `version-skew` (exit 4) until its resources are updated with the
+  separate `aee project update` (and `aee harness update` for global sidecars).
+- Completion: `source <(aee completion zsh)` (or `bash`); add that line to your shell configuration
+  yourself if you want it permanently.
+- `SHA256SUMS` detects accidental corruption only; it does not authenticate the archive.
+
+Without the launcher, every `aee …` command below is also `node <kit>/cli/aee.mjs …`.
+
 ## Quick start: new or existing project
 
 Run from the AEE directory (checkout or extracted archive) with Node.js 22+; the project
@@ -185,8 +221,9 @@ node cli/aee.mjs doctor
 ```
 
 `node cli/aee.mjs doctor --node /path/to/selected/node --sdk-root "$(cd ../demo && pwd)/.aee/dependencies"`
-checks the pinned package metadata; the SQLite/Effect runtime capability probe runs only in the
-legacy facade doctor (optional; Python 3.11+): `python3 scripts/aee.py doctor --node … --sdk-root …`.
+checks the pinned package metadata; the SQLite/Effect runtime capability probe is the read-only Node
+script `node scripts/runtime-capabilities.mjs` (run it with the selected Node), which the legacy facade
+doctor (`python3 scripts/aee.py doctor --node … --sdk-root …`) also uses.
 
 | Selection | Exact dependencies | Activation boundary |
 | --- | --- | --- |

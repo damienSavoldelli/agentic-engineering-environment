@@ -7,6 +7,9 @@ existing native lifecycle, runner and quota scripts; `config` reads the validate
 No business logic, native approval or retry policy is duplicated. See the
 [daily workflow](../docs/guides/daily-workflow.md). Legacy entry points remain supported.
 
+The stable launcher is `bin/aee` (INT-09E.4; link it into a `PATH` directory, see the
+[installation guide](../docs/guides/installation-configuration.md#install-the-program-and-the-stable-launcher)).
+
 Maintainer tools (`check-*.py`, `candidate.py`, `build-archive.py`,
 `measure-contracts.mjs`) exist only in a source checkout (repository or source archive);
 the user archive ships the runtime scripts only
