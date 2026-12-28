@@ -28,7 +28,7 @@ export const MEASURES = Object.freeze({
 /** @param {string} code @param {string} message */
 const diag = (code, message) => ({ code, message });
 
-/** Store location written by the Claude status line capture (scripts/claude_quota.py Paths). @param {string} claudeDir */
+/** Store location written by the Claude status line capture (core/services/statusline.mjs paths). @param {string} claudeDir */
 export const claudeStorePaths = claudeDir => {
   const priv = join(resolve(claudeDir), 'aee-quota');
   return { store: join(priv, 'claude.json'), activity: join(priv, 'claude.json.activity') };

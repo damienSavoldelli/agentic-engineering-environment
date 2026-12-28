@@ -39,8 +39,9 @@ the user archive ships the runtime scripts only
 - `python3 scripts/candidate.py freeze|verify`: Git-aware file/hash manifest for
   independent controls over uncommitted changes. Excludes only its own manifest and
   the explicitly named closure/verdict records; these exclusions are recorded.
-- `python3 scripts/aee.py claude-quota [status|preview|enable|disable|decline]`:
-  Claude Code quota status line configuration ([claude_quota.py](claude_quota.py) service);
+- `python3 scripts/aee.py claude-quota [status|preview|enable|disable|decline]` (legacy facade) and
+  `aee quota statusline …` (canonical): Claude Code quota status line configuration, implemented once in
+  Node ([statusline service](../core/services/statusline.mjs), entry [statusline.mjs](statusline.mjs), INT-09E.3.2);
   `--interactive` for the menu, `--yes` for consent, `--claude-dir` to target another directory.
 - `node scripts/quota-snapshot.mjs codex|claude|claude-capture|claude-statusline|manual|prefer-manual`: prints one budget
   quota snapshot from a supported native interface or an owner file; see

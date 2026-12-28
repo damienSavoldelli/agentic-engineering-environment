@@ -174,7 +174,7 @@ in process through `lifecycle.mjs` (INT-09E.3; no `python3`).
   `orchestration/native/mission.mjs`. Recorded admission stays `mission admit`; telemetry
   (consent, ingestion, deduplication) is untouched and belongs to INT-09D.
 - **Claude store**: `<claude dir>/aee-quota/claude.json` (written only by the AEE status
-  line capture, `scripts/claude_quota.py`). The Claude directory is always explicit; the
+  line capture configured by `core/services/statusline.mjs`). The Claude directory is always explicit; the
   services never read `$HOME` or `CLAUDE_CONFIG_DIR` themselves. States: `fresh`,
   `stale` (never re-dated), `missing`, `invalid` (shape, future time) and `unavailable`
   (link, non-file or non-private store). Each window reports `current` or `reset-passed`.

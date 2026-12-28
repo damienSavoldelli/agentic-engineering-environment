@@ -137,7 +137,8 @@ command against a fake app-server driving a runner refusal. No provider is conta
 It also covers the Claude store update rule and the status line capture/read modes
 (private atomic writes, identity removal, no re-dating, staleness and permission refusal).
 
-`python3 -m unittest discover -s tests -p claude_quota_test.py` covers `aee.py claude-quota`
+`python3 -m unittest discover -s tests -p claude_quota_test.py` covers `aee.py claude-quota` (black box
+of the Node service `core/services/statusline.mjs` since INT-09E.3.2)
 on temporary Claude directories: consent, preview, idempotent enable, exact restoration,
 unrelated-setting preservation, custom/owner-changed conflicts, interactive choices,
 decline, symlink/invalid settings refusal and concurrent native writes.

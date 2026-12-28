@@ -64,19 +64,18 @@ function readOnly(fn) {
   return result;
 }
 
-test('defaults and schema validation match the rc.1 Python lifecycle', () => {
-  const py = JSON.parse(execFileSync('python3', ['-c', `import importlib.util,json;s=importlib.util.spec_from_file_location('a','${join(ROOT, 'scripts/aee.py')}');a=importlib.util.module_from_spec(s);s.loader.exec_module(a);print(json.dumps(a.DEFAULT))`], { encoding: 'utf8' }));
-  assert.deepEqual({ ...DEFAULT_CONFIG }, py);
+test('defaults and schema validation match the rc.1 contract on read and write sides', async () => {
+  // INT-09E.3.2: the Python lifecycle is gone; the rc.1 outcomes below were observed with it (82518eb)
+  // and stay the oracle. Read side (installation.mjs) and write side (lifecycle.mjs) must agree.
+  const lifecycle = await import('../core/services/lifecycle.mjs');
+  assert.deepEqual({ ...lifecycle.DEFAULT }, { schemaVersion: 1, mode: 'direct', harness: 'both', methodology: 'none', telemetry: false, rtk: false, contextMode: false });
+  assert.deepEqual({ ...DEFAULT_CONFIG }, { ...lifecycle.DEFAULT });
   const samples = [DEFAULT_CONFIG, { ...DEFAULT_CONFIG, dependencies: 'both' }, { ...DEFAULT_CONFIG, schemaVersion: true },
     { ...DEFAULT_CONFIG, schemaVersion: 2 }, { ...DEFAULT_CONFIG, mode: 'auto' }, { ...DEFAULT_CONFIG, rtk: 'yes' },
     { ...DEFAULT_CONFIG, extra: 1 }, { ...DEFAULT_CONFIG, dependencies: 'all' }, [], 'x'];
-  const pyValid = JSON.parse(execFileSync('python3', ['-c', `import importlib.util,json,sys;s=importlib.util.spec_from_file_location('a','${join(ROOT, 'scripts/aee.py')}');a=importlib.util.module_from_spec(s);s.loader.exec_module(a)
-r=[]
-for v in json.load(sys.stdin):
-  try: a.config(v); r.append(True)
-  except ValueError: r.append(False)
-print(json.dumps(r))`], { input: JSON.stringify(samples), encoding: 'utf8' }));
-  assert.deepEqual(samples.map(v => validateConfig(v).length === 0), pyValid);
+  const rc1 = [true, true, false, false, false, false, false, false, false, false];
+  assert.deepEqual(samples.map(v => validateConfig(v).length === 0), rc1);
+  assert.deepEqual(samples.map(v => { try { lifecycle.config(v); return true; } catch { return false; } }), rc1);
 });
 
 test('discovery of absent, rc.1 project and harness installations is read-only (C1-01, C1-02, C1-08)', () => {

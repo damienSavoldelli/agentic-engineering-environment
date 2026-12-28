@@ -18,7 +18,9 @@ const QUALIFICATION = {
 };
 const SCOPE_ORDER = ['managed', 'local', 'project', 'user']; // Claude Code precedence, highest first
 export const QUOTA_MAX_AGE_MS = 900000; // diagnostic default (15 min), not a mission policy
-const LEGACY = { install: 'python3 aee install --project DIR', validate: 'python3 aee validate', missionDoctor: 'python3 aee mission doctor --project DIR' };
+// Next actions use the canonical Node commands (INT-09E.3.2: no Python on supported user paths); the mission
+// doctor stays the native helper, which the legacy facade only forwarded to.
+const LEGACY = { install: 'aee project init', validate: 'aee project validate', missionDoctor: 'node <kit>/orchestration/native/mission.mjs doctor --project DIR' };
 
 const yn = (v, evidence) => ({ value: v === null || v === undefined ? 'unknown' : v === 'n/a' ? 'n/a' : v ? 'yes' : 'no', evidence });
 const selected = (sel, test) => (sel ? test(sel) : null);
@@ -74,7 +76,7 @@ export function status(ev, cli) {
     cap('context-mode', 'extension', { installed: yn(null, 'external; not inspected'), configured: yn(selected(sel, s => s.contextMode), 'selection flag (requests resources only)'), registered: yn('n/a'), enabled: yn(null, 'not observable locally') }),
   ];
   const next = [];
-  if (project.state === 'not-installed') next.push({ command: LEGACY.install, reason: 'No project sidecar (canonical project init is planned)' });
+  if (project.state === 'not-installed') next.push({ command: LEGACY.install, reason: 'No project sidecar' });
   else if (project.state === 'installed') next.push({ command: LEGACY.validate, reason: 'Managed-file integrity is not checked by status' });
   return {
     data: { kind: 'aee.status', version: 1, kit: ev.kit.version, project: { directory: ev.project.directory, sidecar: project.state, version: project.version, selection: sel, integrity: 'unknown' }, capabilities },
@@ -135,7 +137,7 @@ export function permissionChecks(ev, meta, harnesses = ['codex', 'claude-code'])
 export function doctor(ev, meta, options = {}) {
   const checks = [];
   checks.push(check('runtime.node', ev.runtime.nodeMajor >= 22 ? 'pass' : 'fail', `Node.js ${ev.runtime.node}`, ev.runtime.nodeMajor >= 22 ? null : 'Select Node.js 22+'));
-  checks.push(check('runtime.python3', ev.runtime.python3 ? 'pass' : 'warn', ev.runtime.python3 ? 'python3 on PATH (legacy facade)' : 'python3 not on PATH; legacy facade unavailable', ev.runtime.python3 ? null : 'Use node cli/aee.mjs, or select Python 3.11+'));
+  checks.push(check('runtime.python3', 'pass', ev.runtime.python3 ? 'python3 on PATH (optional legacy facade available)' : 'python3 not on PATH: optional legacy facade unavailable; canonical commands do not need it', null));
   if (options.node !== undefined) checks.push(check('runtime.node-option', options.nodeExecutable ? 'pass' : 'fail', `--node ${options.nodeExecutable ? 'is executable' : 'is not executable'}; runtime capability probe not run by canonical doctor`, options.nodeExecutable ? null : 'Pass an absolute executable Node path'));
   checks.push(check('runtime.effect', 'unknown', 'SQLite/Effect runtime capability not probed (no subprocess in canonical diagnostics)', 'python3 aee doctor'));
   checks.push(check('kit.version', ev.kit.version ? 'pass' : 'fail', ev.kit.version ? `kit ${ev.kit.version}` : 'VERSION missing', ev.kit.version ? null : 'Reinstall from the reviewed distribution'));

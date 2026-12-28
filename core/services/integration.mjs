@@ -1,7 +1,7 @@
 // @ts-check
 // INT-09C.3 integration and project rollback services (cli-contract §2 `integration`,
 // `project rollback`). Integrations are configuration selections applied through the
-// rc.1 lifecycle (`scripts/aee.py update --config`), which keeps its own snapshot so
+// rc.1 lifecycle (`update --config`, core/services/lifecycle.mjs), which keeps its own snapshot so
 // `project rollback` restores the previous configuration. Nothing here installs,
 // loads or activates a package, hook or server: Paseo stays fail-closed, Effect needs
 // explicit `experimental`, RTK / Context Mode / AIDD record the owner's selection only.
@@ -137,7 +137,7 @@ export function planIntegrationChange({ directory, operation, name, experimental
  * `check` re-verifies the plan under the lock and returns a refusal or null.
  * @param {string} base @param {string[]} args @param {string} operation
  * @param {() => any} check
- * @param {{ timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} [exec]
+ * @param {{ signal?: AbortSignal }} [exec] (in process: see lifecycleChild for interruption points)
  */
 export async function lifecycle(base, args, operation, check, exec = {}) {
   const home = join(base, '.aee');
@@ -208,9 +208,9 @@ export async function writeConfiguration(base, after, operation, recheck, exec =
 /**
  * Plans the rc.1 project rollback (`rollback --dry-run`, the lifecycle's own plan).
  * The rc.1 dry run performs no writes. Restores the previous configuration and kit.
- * @param {{ directory: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
+ * @param {{ directory: string, signal?: AbortSignal }} input (runs in process: see lifecycleChild)
  */
-export async function planProjectRollback({ directory, timeoutMs = 60000, signal, onSpawn }) {
+export async function planProjectRollback({ directory, signal }) {
   const base = projectBase(directory);
   if (!base) return refused('directory-invalid', 'Invalid project directory');
   const installation = inspectInstallation(join(base, '.aee'));

@@ -1,7 +1,7 @@
 // @ts-check
 // INT-09C.3 rollback, recovery and snapshot retention over the C.2 transaction
 // journals (`.aee/transactions/<id>/`). Each journal is one rollback snapshot. The rc.1
-// Python lifecycle history (`.aee/history/`) is owned by scripts/aee.py and is never
+// lifecycle history (`.aee/history/`) is owned by core/services/lifecycle.mjs and is never
 // pruned here. Locks are never broken and interrupted transactions are never discarded
 // automatically: recovery is an explicit, confirmed outcome over verified state.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';

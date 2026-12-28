@@ -12,6 +12,7 @@ import { runCli } from '../cli/run.mjs';
 import { HANDLERS, createHandlers } from '../cli/handlers.mjs';
 import { CliError, envelope, fail, ok, redact, redactText, sensitiveKey } from '../cli/result.mjs';
 import { PINS } from '../services/diagnostics/inspect.mjs';
+import { PINS as LIFECYCLE_PINS } from '../core/services/lifecycle.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RAW = JSON.parse(readFileSync(path.join(ROOT, 'cli/registry.json'), 'utf8'));
@@ -230,7 +231,7 @@ test('D1.3 doctor reports pass/warn/fail/unknown with next actions and exit code
     assert.equal(byId['permissions.claude.git-push'].status, 'warn');
     assert.equal(byId['permissions.codex.sandbox'].status, 'fail');
     assert.equal(byId['project.integrity'].status, 'unknown');
-    assert.equal(byId['runtime.python3'].status, 'warn');
+    assert.equal(byId['runtime.python3'].status, 'pass'); // optional legacy facade (INT-09E.3.2)
     assert.ok(env.data.checks.filter(c => c.status !== 'pass').every(c => typeof c.next === 'string'));
     noSecrets(r.stdout + r.stderr, 'doctor');
     r = await run(['-C', w.project, 'doctor'], w);
@@ -314,9 +315,8 @@ test('D1.3 correction: unrecognized modes, unset sandbox and symlinked settings'
 });
 
 test('D1.3 diagnostics stay deterministic, local and read-only by construction', () => {
-  const py = readFileSync(path.join(ROOT, 'scripts/aee.py'), 'utf8');
-  assert.match(py, /'paseo': \{'@getpaseo\/client': '0\.22\.4'\}/);
-  assert.match(py, /'effect': \{'effect': '4\.2\.2', '@effect\/sql-sqlite-node': '4\.2\.2'\}/);
+  // INT-09E.3.2: the lifecycle (lifecycle.mjs) is the pin source; diagnostics keep a pure-import mirror.
+  assert.deepEqual(PINS, LIFECYCLE_PINS);
   assert.deepEqual(PINS, { paseo: { '@getpaseo/client': '0.22.4' }, effect: { effect: '4.2.2', '@effect/sql-sqlite-node': '4.2.2' } });
   for (const file of ['inspect.mjs', 'index.mjs']) {
     const text = readFileSync(path.join(ROOT, 'services/diagnostics', file), 'utf8');

@@ -6,7 +6,8 @@
 // `context.gate.satisfiedBy`, never from user options. Trusted in-process service
 // inputs (adapters, activity, sdkRoot, ownerAuthorized) are never set here. Children are
 // tracked with `context.track(child)` only, never in process-group mode.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { runStatusline } from '../../core/services/statusline.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,7 @@ import { quotaStatus, readClaudeQuota, readCodexQuota, validateManualObservation
 import { checkBudget, showBudget, validateBudget } from '../../core/services/budget.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const LIFECYCLE = path.join(KIT_ROOT, 'scripts/aee.py');
+const STATUSLINE = path.join(KIT_ROOT, 'scripts/statusline.mjs');
 
 /** Service error codes mapped to CLI error classes (contract §4.3). */
 const CONFLICT = new Set(['lifecycle-conflict', 'harness-mismatch', 'project-sidecar', 'global-sidecar', 'scope-unverified', 'root-sidecar-invalid', 'marker-failed', 'journal-unsafe', 'not-committed', 'snapshot-incompatible', 'collision', 'drifted', 'drift', 'managed-drift', 'stale-plan', 'snapshot-modified', 'snapshot-invalid', 'version-skew',
@@ -104,26 +105,24 @@ function parseValue(raw) {
  * @param {any} context @param {string[]} args @param {boolean} [inherit]
  */
 function legacyQuota(context, args, inherit = false) {
+  // INT-09E.3.2: status line configuration runs in Node (core/services/statusline.mjs); no python3.
   return new Promise(resolve => {
     if (context.signal.aborted) return resolve({ error: fail('interrupted', 'cancelled before start') });
     if (inherit) {
-      const child = spawn('python3', [LIFECYCLE, 'claude-quota', ...args], { cwd: context.cwd, stdio: 'inherit', shell: false });
+      // The interactive menu needs the terminal: same entry, tracked child, inherited stdio.
+      const child = spawn(process.execPath, [STATUSLINE, ...args], { cwd: context.cwd, stdio: 'inherit', shell: false });
       context.track(child);
-      child.on('error', () => resolve({ error: fail('unavailable', 'python3 is required for the status line menu') }));
+      child.on('error', () => resolve({ error: fail('unavailable', 'the status line menu could not start') }));
       child.on('exit', code => resolve(code === 0 ? { output: null } : { error: fail('failed', `status line menu exited ${code}`) }));
       return;
     }
-    const child = execFile('python3', [LIFECYCLE, 'claude-quota', ...args], { cwd: context.cwd, timeout: boundedTimeout(context.deadline, 60000), encoding: 'utf8', shell: false, maxBuffer: 1 << 20 },
-      (error, stdout, stderr) => {
-        if (error) {
-          // Status line configuration is the remaining Python responsibility (INT-09E.3): say so explicitly.
-          if (/** @type {any} */ (error).code === 'ENOENT') return resolve({ error: fail('unavailable', 'python3 is required for status line configuration (status, preview, enable, disable, decline); other commands do not need it') });
-          const line = String(stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || 'status line service failed';
-          return resolve({ error: fail(/consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed', line) });
-        }
-        try { resolve({ output: JSON.parse(stdout) }); } catch { resolve({ error: fail('failed', 'unexpected status line service output') }); }
-      });
-    context.track(child);
+    // Non-interactive actions are synchronous local reads/writes: in process, no child.
+    const run = runStatusline(args, { cwd: context.cwd, stdinFd: -1 });
+    if (run.code !== 0) {
+      const line = run.stderr.trim().split('\n').pop()?.replace(/^ERROR: /, '') || 'status line service failed';
+      return resolve({ error: fail(/consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed', line) });
+    }
+    try { resolve({ output: JSON.parse(run.stdout) }); } catch { resolve({ error: fail('failed', 'unexpected status line service output') }); }
   });
 }
 

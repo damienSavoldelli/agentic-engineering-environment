@@ -8,11 +8,11 @@ import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, rea
   statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_CONFIG, safePath, validateConfig } from './installation.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const DEFAULT = Object.freeze({ schemaVersion: 1, mode: 'direct', harness: 'both', methodology: 'none',
-  telemetry: false, rtk: false, contextMode: false });
-const PINS = { paseo: { '@getpaseo/client': '0.22.4' }, effect: { effect: '4.2.2', '@effect/sql-sqlite-node': '4.2.2' } };
+export const DEFAULT = DEFAULT_CONFIG; // single source of the default selection (installation.mjs)
+export const PINS = { paseo: { '@getpaseo/client': '0.22.4' }, effect: { effect: '4.2.2', '@effect/sql-sqlite-node': '4.2.2' } };
 export const COMMANDS = ['install', 'update', 'validate', 'status', 'config', 'uninstall', 'rollback'];
 const VALUE_OPTIONS = { '--project': null, '--global-harness': ['codex', 'claude-code'], '--global-root': null,
   '--migrate-from': null, '--dependencies': ['none', 'paseo', 'effect', 'both'], '--config': null };
@@ -47,19 +47,27 @@ const readJson = path => {
   const text = readFileSync(path, 'utf8');
   try { return JSON.parse(text); } catch (error) { throw new Refusal(`Invalid JSON: ${path}`); }
 };
-const isInt = v => typeof v === 'number' && Number.isInteger(v);
+/**
+ * Configuration reads keep the rc.1 integer contract for `schemaVersion` (Python refused `1.0` or `1e0`,
+ * `type(x) is not int`): the standard JSON.parse source-text reviver exposes the number lexeme, and a JSON
+ * number is an integer literal exactly when it has no fraction or exponent part. Such a value is kept as its
+ * lexeme string, so validation refuses it. Without source access (older runtimes) the value is unchanged.
+ * Manifests are read with plain readJson: rc.1 accepted `1.0` there (`!= 1` comparison).
+ */
+const readConfigJson = path => {
+  const text = readFileSync(path, 'utf8');
+  try {
+    return JSON.parse(text, (key, value, context) => {
+      const source = context?.source;
+      return key === 'schemaVersion' && typeof value === 'number' && typeof source === 'string' && /[.eE]/.test(source) ? source : value;
+    });
+  } catch (error) { throw new Refusal(`Invalid JSON: ${path}`); }
+};
 
-/** Configuration validation (identical rules to rc.1). */
+/** Configuration validation: the shared rc.1 rules of installation.mjs, first error refuses. */
 export function config(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) refuse('Configuration requires exactly: ' + Object.keys(DEFAULT).join(', '));
-  const keys = Object.keys(value).filter(k => k !== 'dependencies');
-  if (keys.length !== Object.keys(DEFAULT).length || !Object.keys(DEFAULT).every(k => keys.includes(k))) refuse('Configuration requires exactly: ' + Object.keys(DEFAULT).join(', '));
-  if (!isInt(value.schemaVersion) || value.schemaVersion !== 1) refuse('Unsupported configuration schema');
-  for (const [key, choices] of [['mode', ['direct', 'native', 'programmatic']], ['harness', ['codex', 'claude-code', 'both']], ['methodology', ['none', 'aidd']]]) {
-    if (!choices.includes(value[key])) refuse('Invalid ' + key);
-  }
-  for (const key of ['telemetry', 'rtk', 'contextMode']) if (typeof value[key] !== 'boolean') refuse('Expected boolean: ' + key);
-  if (!['none', 'paseo', 'effect', 'both'].includes(value.dependencies ?? 'none')) refuse('Invalid dependencies selection');
+  const errors = validateConfig(value);
+  if (errors.length) refuse(errors[0].code === 'config-shape' ? 'Configuration requires exactly: ' + Object.keys(DEFAULT).join(', ') : errors[0].message);
   return value;
 }
 
@@ -81,20 +89,12 @@ function resolveLoose(p) {
     current = parent;
   }
 }
-const within = (child, parent) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 
-/** Managed path under `base`: relative, no '..', no symbolic link from `base` down to the target. */
+/** Managed path under `base`: the shared safePath (relative, no '..', no symbolic link from `base` down to
+ * the target, no escape), plus the rc.1 refusal of an empty or '.'-only name that safePath alone allows. */
 export function safe(base, name) {
-  const parts = String(name).split('/').filter(p => p && p !== '.');
-  if (isAbsolute(String(name)) || parts.includes('..') || !parts.length) refuse('Unsafe managed path');
-  const target = join(base, ...parts);
-  for (let part = target; ; part = dirname(part)) {
-    if (part === dirname(base)) break;
-    if (isLink(part)) refuse('Symlink refused: ' + name);
-    if (dirname(part) === part) break;
-  }
-  if (!within(resolveLoose(target), resolveLoose(base))) refuse('Path escapes installation');
-  return target;
+  if (!String(name).split('/').some(p => p && p !== '.')) refuse('Unsafe managed path');
+  return safePath(base, String(name));
 }
 
 /** Installed manifest, or null when absent; refuses unmanaged or invalid installations. */
@@ -244,15 +244,15 @@ export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd =
     if (isLink(target)) refuse('Symlinked installation root refused');
     const home = join(resolveLoose(target), '.aee');
     const old = state(home);
-    if (args.globalHarness && old && old.version !== 'absent' && readJson(safe(home, 'config.json')).harness !== args.globalHarness) refuse('Global harness mismatch; use the matching root and scope');
+    if (args.globalHarness && old && old.version !== 'absent' && readConfigJson(safe(home, 'config.json')).harness !== args.globalHarness) refuse('Global harness mismatch; use the matching root and scope');
     if (['status', 'validate', 'config'].includes(args.command)) {
       if (!old) refuse('AEE is not installed');
       if (old.version === 'absent') { print('AEE uninstalled; private rollback history retained'); return { code: 0, stdout, stderr: '' }; }
-      config(readJson(safe(home, 'config.json')));
+      config(readConfigJson(safe(home, 'config.json')));
       const changed = conflicts(home, old);
       if (args.command !== 'config') print(pyDumps({ version: old.version, changed, nativeActivation: 'manual; not diagnosed', historyRetained: true }));
       if (changed.length) refuse('Managed files changed; preserve edits, restore from reviewed source, or use another project');
-      if (args.command === 'config') print(pyDumps(readJson(safe(home, 'config.json')), { indent: 2 }));
+      if (args.command === 'config') print(pyDumps(readConfigJson(safe(home, 'config.json')), { indent: 2 }));
       return { code: 0, stdout, stderr: '' };
     }
     const changed = conflicts(home, old);
@@ -261,13 +261,13 @@ export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd =
     let outVersion = version;
     if (['install', 'update'].includes(args.command)) {
       if (args.command === 'update' && (!old || old.version === 'absent')) refuse('Update requires installation');
-      let settings = args.config ? readJson(resolve(cwd, args.config))
-        : (old && old.version !== 'absent' ? readJson(join(home, 'config.json')) : { ...DEFAULT });
+      let settings = args.config ? readConfigJson(resolve(cwd, args.config))
+        : (old && old.version !== 'absent' ? readConfigJson(join(home, 'config.json')) : { ...DEFAULT });
       if (args.migrateFrom) {
         const source = resolve(cwd, args.migrateFrom);
         const prior = state(source);
         if (!prior || prior.version === 'absent' || conflicts(source, prior).length) refuse('Migration requires an intact installed AEE source');
-        settings = config(readJson(safe(source, 'config.json')));
+        settings = config(readConfigJson(safe(source, 'config.json')));
       }
       if (args.dependencies) settings.dependencies = args.dependencies;
       if (args.interactive) {
@@ -298,7 +298,7 @@ export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd =
       const prior = state(backup);
       if (prior === null) refuse('Missing rollback snapshot');
       if (conflicts(backup, prior).length) refuse('Corrupt rollback snapshot');
-      if (args.globalHarness && prior.version !== 'absent' && readJson(safe(backup, 'config.json')).harness !== args.globalHarness) refuse('Rollback harness mismatch');
+      if (args.globalHarness && prior.version !== 'absent' && readConfigJson(safe(backup, 'config.json')).harness !== args.globalHarness) refuse('Rollback harness mismatch');
       files = new Map(Object.keys(prior.files).map(n => [n, readFileSync(safe(backup, n))]));
       if (!files.has('.gitignore')) files.set('.gitignore', Buffer.from('*\n'));
       outVersion = prior.version;
@@ -320,6 +320,13 @@ export function runLifecycle(argv, { cwd = process.cwd(), root = ROOT, stdinFd =
 /**
  * In-process replacement for the former `python3 scripts/aee.py` child: resolves `{ stdout, stderr }`
  * or rejects with an error carrying `stderr`/`code`, exactly as `runChild` did.
+ *
+ * Interruption contract (INT-09E.3.2): the operation is synchronous, local and network-free, so it needs no
+ * timeout or child tracking. Interruption points are (1) before start: an aborted `signal` rejects with
+ * `aborted` and nothing is written (callers report `interrupted`); (2) after completion: a SIGINT/SIGTERM
+ * received meanwhile is delivered once the transaction (snapshot, writes, manifest, rollback pointer) has
+ * completed, so no write is ever cut in the middle. The former child could be killed mid-write; recovery from
+ * such historical partial states stays the lifecycle's own fail-closed status and rollback.
  * @param {string[]} args @param {{ signal?: AbortSignal }} [exec]
  */
 export async function lifecycleChild(args, exec = {}) {

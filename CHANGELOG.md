@@ -14,6 +14,10 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E.3.2: Claude status line configuration runs in Node (`core/services/statusline.mjs`);
+  Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths. The facade
+  forwards normalized options; configuration `schemaVersion: 1.0` is refused again (rc.1 contract);
+  defaults and pins have a single source; `doctor` treats a missing `python3` as optional.
 - INT-09E.3: project/harness lifecycle and configuration apply run in Node
   (`core/services/lifecycle.mjs`, `scripts/lifecycle.mjs`); no Python needed for them. Python
   remains required only for Claude status line configuration and legacy `python3 aee` forms.

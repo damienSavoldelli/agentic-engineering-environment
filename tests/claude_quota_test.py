@@ -33,63 +33,72 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
     def value(self):
         return json.loads(self.settings.read_text())
 
+    def service(self, script):
+        # INT-09E.3.2: the service lives in core/services/statusline.mjs (single implementation).
+        module = (ROOT / 'core/services/statusline.mjs').as_uri()
+        result = subprocess.run(['node', '--input-type=module', '-e',
+                                 f"import * as s from {json.dumps(module)}; const p = s.paths(process.argv[1]);"
+                                 f" const out = (() => {{ {script} }})(); process.stdout.write(JSON.stringify(out ?? null));",
+                                 str(self.dir)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def private_paths(self):
+        private = self.dir / 'aee-quota'
+        return private, private / 'claude.json', private / 'claude.json.activity'
+
     def test_store_status_reads_shared_claude_store_fixture(self):
-        sys.path.insert(0, str(ROOT / 'scripts'))
-        import claude_quota
-        paths = claude_quota.Paths(self.dir)
-        paths.private.mkdir(mode=0o700)
-        paths.store.write_bytes((ROOT / 'tests/fixtures/claude-quota-store.json').read_bytes())
-        os.chmod(paths.store, 0o600)
+        private, store, _ = self.private_paths()
+        private.mkdir(mode=0o700)
+        store.write_bytes((ROOT / 'tests/fixtures/claude-quota-store.json').read_bytes())
+        os.chmod(store, 0o600)
         now = datetime.fromisoformat('2026-12-26T20:00:30+00:00').timestamp()
-        self.assertEqual(claude_quota.store_status(paths, max_age_seconds=300, now=now), {
+        self.assertEqual(self.service(f'return s.storeStatus(p, 300, {now});'), {
             'available': True, 'capturedAt': '2026-12-26T20:00:00.000Z',
             'ageSeconds': 30, 'fresh': True, 'windows': ['fiveHour', 'weekly'],
             'freshness': 'fresh', 'source': 'native', 'changedAt': None, 'responseAt': None, 'lastObservation': None,
         })
 
     def test_store_status_distinguishes_stale_unavailable_and_provenance(self):
-        sys.path.insert(0, str(ROOT / 'scripts'))
-        import claude_quota
-        paths = claude_quota.Paths(self.dir)
-        missing = claude_quota.store_status(paths, max_age_seconds=300)
+        private, store, activity = self.private_paths()
+        missing = self.service('return s.storeStatus(p, 300);')
         self.assertEqual((missing['available'], missing['freshness']), (False, 'unavailable'))
         self.assertIn('manual observation', missing['next'])
-        paths.private.mkdir(mode=0o700)
-        paths.store.write_bytes((ROOT / 'tests/fixtures/claude-quota-store.json').read_bytes())
-        os.chmod(paths.store, 0o600)
-        paths.activity.write_text(json.dumps({'schemaVersion': 1, 'sessions': {}, 'changedAt': '2026-12-26T19:00:00.000Z',
+        private.mkdir(mode=0o700)
+        store.write_bytes((ROOT / 'tests/fixtures/claude-quota-store.json').read_bytes())
+        os.chmod(store, 0o600)
+        activity.write_text(json.dumps({'schemaVersion': 1, 'sessions': {}, 'changedAt': '2026-12-26T19:00:00.000Z',
                                               'responseAt': '2026-12-26T20:00:00.000Z', 'lastObservation': 'response-unchanged'}))
-        os.chmod(paths.activity, 0o600)
+        os.chmod(activity, 0o600)
         later = datetime.fromisoformat('2026-12-26T21:00:00+00:00').timestamp()
-        stale = claude_quota.store_status(paths, max_age_seconds=300, now=later)
+        stale = self.service(f'return s.storeStatus(p, 300, {later});')
         self.assertEqual((stale['fresh'], stale['freshness'], stale['changedAt'], stale['responseAt']),
                          (False, 'stale', '2026-12-26T19:00:00.000Z', '2026-12-26T20:00:00.000Z'))
         self.assertIn('response alone does not prove', stale['next'])
 
     def test_stable_kit_preferred_over_checkout_and_precedence_reported(self):
-        sys.path.insert(0, str(ROOT / 'scripts'))
-        import claude_quota
-        paths = claude_quota.Paths(self.dir)
-        checkout = ROOT / 'scripts/quota-snapshot.mjs'
-        self.assertEqual(claude_quota.capture_script(paths, checkout), (checkout, 'checkout'))
-        paths.kit_script.parent.mkdir(parents=True)
-        kit_core = paths.kit_script.parent.parent / 'core' / 'quota-snapshot.mjs'
+        checkout = str(ROOT / 'scripts/quota-snapshot.mjs')
+        kit_script = self.dir / '.aee' / 'kit' / 'scripts' / 'quota-snapshot.mjs'
+        capture = f'return s.captureScript(p, {json.dumps(checkout)});'
+        self.assertEqual(self.service(capture), [checkout, 'checkout'])
+        kit_script.parent.mkdir(parents=True)
+        kit_core = kit_script.parent.parent / 'core' / 'quota-snapshot.mjs'
         kit_core.parent.mkdir(parents=True)
-        paths.kit_script.write_text("const MODE = 'claude-capture';\n")
+        kit_script.write_text("const MODE = 'claude-capture';\n")
         kit_core.write_text('// pre-INT-08A core\n')
-        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'pre-INT-08A kit is not used')
-        paths.kit_script.write_text("const MODE = 'claude-capture'; import { claudeActivity } from '../core/quota-snapshot.mjs';\n")
-        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'kit core without the conservative rule is not used')
+        self.assertEqual(self.service(capture)[1], 'checkout', 'pre-INT-08A kit is not used')
+        kit_script.write_text("const MODE = 'claude-capture'; import { claudeActivity } from '../core/quota-snapshot.mjs';\n")
+        self.assertEqual(self.service(capture)[1], 'checkout', 'kit core without the conservative rule is not used')
         kit_core.write_text("const WRITTEN = ['refreshed-unchanged'];\n")
-        self.assertEqual(claude_quota.capture_script(paths, checkout)[1], 'checkout', 'kit core that re-dates on a response alone is not used')
+        self.assertEqual(self.service(capture)[1], 'checkout', 'kit core that re-dates on a response alone is not used')
         kit_core.write_text("// never written: 'response-unchanged'\n")
-        self.assertEqual(claude_quota.capture_script(paths, checkout), (paths.kit_script, 'installed-kit'))
+        self.assertEqual(self.service(capture), [str(self.dir / '.aee/kit/scripts/quota-snapshot.mjs'), 'installed-kit'])
         project = Path(self.temp.name) / 'project'
         (project / '.claude').mkdir(parents=True)
         (project / '.claude' / 'settings.local.json').write_text('{"statusLine": {"type": "command", "command": "x"}}')
-        info = claude_quota.inspect(paths, Path(NODE), checkout, project_dir=project, managed=[])
+        info = self.service(f'return s.inspect(p, {json.dumps(NODE)}, {json.dumps(checkout)}, 300, {json.dumps(str(project))}, []);')
         self.assertEqual(info['scriptSource'], 'installed-kit')
-        self.assertIn(str(paths.kit_script), info['desired']['command'])
+        self.assertIn(str(self.dir / '.aee/kit/scripts/quota-snapshot.mjs'), info['desired']['command'])
         self.assertEqual(info['overriddenBy'], [{'path': str(project / '.claude' / 'settings.local.json'), 'statusLine': 'defined'}])
 
     def test_enable_idempotent_disable_restores_and_preserves_unrelated_settings(self):
@@ -181,13 +190,12 @@ class ClaudeQuotaConfiguration(unittest.TestCase):
         self.assertIn('Skipped', out)
 
     def test_concurrent_native_write_is_refused(self):
-        sys.path.insert(0, str(ROOT / 'scripts'))
-        import claude_quota
-        paths = claude_quota.Paths(self.dir)
-        original, value = claude_quota.read_settings(paths)
-        self.settings.write_text('{"theme": "light"}')
-        with self.assertRaises(claude_quota.Conflict):
-            claude_quota._write_settings(paths, original, value)
+        outcome = self.service(
+            "const [original, value] = s.readSettings(p);"
+            " require_write: { const fs = process.getBuiltinModule('node:fs'); fs.writeFileSync(p.settings, '{\"theme\": \"light\"}'); }"
+            " try { s.writeSettings(p, original, value); return 'written'; }"
+            " catch (e) { return e instanceof s.Conflict ? 'conflict: ' + e.message : 'other: ' + e.message; }")
+        self.assertEqual(outcome, 'conflict: Claude settings changed during configuration; retry')
         self.assertEqual(self.value(), {'theme': 'light'})
 
 

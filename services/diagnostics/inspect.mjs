@@ -6,7 +6,7 @@ import { constants } from 'node:fs';
 import { access, lstat, open } from 'node:fs/promises';
 import path from 'node:path';
 
-/** Optional dependency pins; mirrors scripts/aee.py PINS (drift-tested). */
+/** Optional dependency pins; mirrors core/services/lifecycle.mjs PINS (drift-tested; pure-import rule). */
 export const PINS = Object.freeze({ paseo: { '@getpaseo/client': '0.22.4' }, effect: { effect: '4.2.2', '@effect/sql-sqlite-node': '4.2.2' } });
 const SELECTION = { mode: ['direct', 'native', 'programmatic'], harness: ['codex', 'claude-code', 'both'], methodology: ['none', 'aidd'] };
 const FLAGS = ['telemetry', 'rtk', 'contextMode'];

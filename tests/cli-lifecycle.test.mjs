@@ -12,6 +12,8 @@ import { createHandlers } from '../cli/handlers.mjs';
 import { loadRegistry } from '../cli/registry.mjs';
 import { runCli } from '../cli/run.mjs';
 import { createTempRoot } from './temp-root.mjs';
+import { lifecycleChild } from '../core/services/lifecycle.mjs';
+import { lifecycle as lockedLifecycle } from '../core/services/integration.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { root: BASE, cleanup } = createTempRoot('aee-int09c6d1-');
@@ -187,4 +189,21 @@ test('lifecycle code never enables process-group tracking (D1-12)', () => {
   for (const file of ['core/services/sidecar.mjs', 'services/adoption/index.mjs', 'services/orchestration/index.mjs']) {
     assert.doesNotMatch(readFileSync(join(ROOT, file), 'utf8'), /group\s*:\s*true/, file);
   }
+});
+
+test('INT-09E.3.2 R4: in-process lifecycle interruption points (before start refuses, nothing written)', async () => {
+  const project = join(BASE, 'r4 interrupted');
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(lifecycleChild(['install', '--project', project], { signal: controller.signal }), error => error.aborted === true);
+  assert.equal(existsSync(project), false);
+  // Not aborted: the transaction runs to completion in process (no child, no timeout needed).
+  const done = await lifecycleChild(['install', '--project', project]);
+  assert.equal(JSON.parse(done.stdout).command, 'install');
+  const manifest = readFileSync(join(project, '.aee', 'manifest.json'));
+  // Locked service path, aborted before start: refused as interrupted, nothing changed.
+  const run = await lockedLifecycle(project, ['update', '--project', project, '--dependencies', 'paseo'], 'project-update', () => null, { signal: controller.signal });
+  assert.equal(run.ok, false);
+  assert.equal(run.result.errors[0].code, 'interrupted');
+  assert.deepEqual(readFileSync(join(project, '.aee', 'manifest.json')), manifest);
 });

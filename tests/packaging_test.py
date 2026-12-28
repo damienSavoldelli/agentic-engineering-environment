@@ -479,12 +479,33 @@ class ReleaseArchive(unittest.TestCase):
         manifest = json.loads((root / '.aee/manifest.json').read_text())
         self.assertEqual(manifest['version'], 'absent')
         self.assertFalse((home / '.claude').exists() or (home / '.codex').exists())
-        # The remaining Python responsibility refuses explicitly.
-        line = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), 'quota', 'statusline', 'status', '--harness', 'claude-code',
-                               '--root', str(home / 'claude'), '--json', '--non-interactive'], cwd=project, env=env,
-                              capture_output=True, text=True)
-        self.assertEqual(line.returncode, 5, line.stdout + line.stderr)
-        self.assertIn('python3 is required for status line configuration', line.stdout)
+        # INT-09E.3.2: Claude status line configuration without Python, existing settings preserved.
+        claude = home / 'claude config'
+        claude.mkdir()
+        original = {'theme': 'dark', 'caf\u00e9': 'na\u00efve', 'permissions': {'allow': ['Bash(ls)']}}
+        (claude / 'settings.json').write_text(json.dumps(original, indent=2, ensure_ascii=False) + '\n')
+        before = (claude / 'settings.json').read_bytes()
+        def line(*argv, code=0):
+            run = subprocess.run([NODE, str(kit / 'cli/aee.mjs'), 'quota', 'statusline', *argv, '--harness', 'claude-code',
+                                  '--root', str(claude), '--json', '--non-interactive'], cwd=project, env=env,
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, code, argv + (run.stdout, run.stderr))
+            return json.loads(run.stdout)
+        self.assertEqual(line('status')['data']['result']['statusLine'], 'absent')
+        self.assertEqual(line('preview')['data']['result']['action'], 'enable')
+        refused = line('enable', code=3)  # consent required: nothing written
+        self.assertEqual(refused['error']['code'], 'refused')
+        self.assertEqual((claude / 'settings.json').read_bytes(), before)
+        enabled = line('enable', '--yes')['data']['result']
+        self.assertEqual(enabled['action'], 'enable')
+        value = json.loads((claude / 'settings.json').read_text())
+        self.assertEqual({k: v for k, v in value.items() if k != 'statusLine'}, original)
+        self.assertIn(str(kit / 'scripts/quota-snapshot.mjs'), value['statusLine']['command'])
+        self.assertEqual(line('enable', '--yes')['data']['result']['action'], 'none')  # idempotent
+        self.assertEqual(line('status')['data']['result']['statusLine'], 'aee')
+        self.assertEqual(line('disable', '--yes')['data']['result']['action'], 'restore')
+        self.assertEqual(json.loads((claude / 'settings.json').read_text()), original)
+        self.assertEqual(line('decline', '--yes')['data']['result']['action'], 'declined')
 
     # ---- INT-09E.2: user distribution profile ----
 
@@ -499,7 +520,7 @@ class ReleaseArchive(unittest.TestCase):
         # Repository checks need qualification records and only serve AEE development freezes.
         self.assertFalse([n for n in selected if n.startswith(('qualification/', 'scripts/check-'))])
         # Runtime references are kept even when they look like maintainer tooling.
-        for needed in ['scripts/aee.py', 'scripts/claude_quota.py', 'scripts/quota-snapshot.mjs',
+        for needed in ['scripts/aee.py', 'core/services/statusline.mjs', 'scripts/statusline.mjs', 'scripts/quota-snapshot.mjs',
                        'distribution/profiles.json', 'LICENSE', 'THIRD_PARTY.md',
                        'docs/fr/utilisation-quotidienne.md', 'templates/missions/native.md']:
             self.assertIn(needed, selected)

@@ -420,8 +420,23 @@ workstream uses its own worktree, branch and candidate.
 | E.1 / E.1-R1 | E.1 incomplete (history kept); R1 closed | Reproducible local release archive and strict verification ([contract](docs/distribution-strategy.md#release-archive-contract-int-09e1-e2)) |
 | E.2 / E.2-R1 | E.2 blocked (history kept); R1 closed | `user`/`source` profiles from one inventory, canonical byte-stream conformance, bounded verification |
 | **D/E convergence** | closed (`84903d3`) | INT-09D (D4.3, D4.4, D5) merged into E; D runtime (`core/services/telemetry.mjs`, `cli/completion.mjs`) in the `user` profile, D tests and qualification records source-only; `aee status` `qualified.recordScope`; `mission freeze` refuses as unavailable from a kit without repository checks, before any candidate record |
-| E.3 | lifecycle migrated (this increment) | Project and harness lifecycle and configuration apply ported once to Node (`core/services/lifecycle.mjs`), qualified differentially and by the Python suites as black-box tests, and from the `user` archive with no Python; remaining: Claude status line configuration (Python until ported) |
+| E.3 / E.3.2 | E.3 closed (`82518eb`); E.3.2 this increment | Project and harness lifecycle, configuration apply (E.3) and Claude status line configuration (E.3.2) ported once to Node (`core/services/lifecycle.mjs`, `core/services/statusline.mjs`), qualified differentially, by the Python suites as black-box tests and from the `user` archive with no Python: Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths |
 | E.4 | planned | Stable `aee` launcher on `PATH` ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2)) |
+
+**Quota acquisition incident, INT-09E.3.2 (2026-12-28).** The execution admission was refused
+(`stale snapshot`): the native Claude reading was unchanged for more than 15 minutes, so it was not
+re-dated (a new occurrence of the INT-09D freshness limit already in the INT-09Z registry). The owner
+resolved it with a dated `/usage` observation, an appended `snapshotSources` override and an
+`acquisition-strategy` change to `prefer-manual` (baseline, ceilings, reserves and
+`maxSnapshotAgeMs` unchanged). Findings and destinations (no corrective work in E.3.2):
+
+| Finding | Destination | Resolution criterion |
+| --- | --- | --- |
+| Recurrence: unchanged native Claude readings expire during long missions | INT-09Z (acquisition), with the existing freshness entry | Fresh admissible native evidence without owner action, or a documented bounded alternative |
+| `docs/guides/quota-admission.md` and `orchestration/native/README.md` recovery step 3 still say a begun mission's strategy cannot change, which INT-09D4.3 `strategy` superseded | INT-09D follow-up (documentation), before INT-09Z | Guide describes `strategy --to prefer-manual` as the recovery for begun missions |
+| Manual acquisition needs two owner operations (policy override, then strategy change), the first refused by the canonical CLI by design | INT-09Z (owner recovery UX) | One audited, owner-authorized recovery operation with the same guarantees |
+| Repeated owner interventions for quota freshness across consecutive missions | INT-09Z (operations) | Measured reduction of owner interventions in the final qualification |
+| Need for a simpler, safe and auditable recovery path | INT-09Z (owner recovery UX), with the two previous items | Recovery path documented, tested and journaled end to end |
 
 ## Shared Runtime & Framework Integration
 

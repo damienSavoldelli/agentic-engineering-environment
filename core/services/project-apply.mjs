@@ -23,13 +23,12 @@ const refused = (code, message) => ({ status: 'refused', errors: [{ code, messag
 /**
  * Registers a project by delegating to the rc.1 lifecycle (`install --project`),
  * which keeps its own preflight, snapshot and manifest semantics.
- * Asynchronous (INT-09C.6B): the lifecycle child is exposed through `onSpawn` for
- * supervisor tracking; `timeoutMs` keeps the existing 60 s bound.
- * @param {{ directory: string, expected: string, confirmed?: boolean,
- *   timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
+ * Runs in process since INT-09E.3 (no child to track, no timeout needed: local I/O only);
+ * `signal` refuses before start, and a signal during the run is handled after the transaction.
+ * @param {{ directory: string, expected: string, confirmed?: boolean, signal?: AbortSignal }} input
  *   expected: `precondition` from planProjectRegistration
  */
-export async function registerProject({ directory, expected, confirmed = false, timeoutMs = 60000, signal, onSpawn }) {
+export async function registerProject({ directory, expected, confirmed = false, signal }) {
   const plan = planProjectRegistration({ directory });
   if (plan.status === 'registered') return { status: 'unchanged', version: plan.installed, errors: [] };
   if (plan.status !== 'ready') return { status: 'refused', errors: plan.errors };

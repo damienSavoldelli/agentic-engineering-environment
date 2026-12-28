@@ -1,12 +1,12 @@
 // @ts-check
 // Read-only inspection of AEE sidecars (`.aee/`) written by the rc.1 lifecycle
-// (scripts/aee.py). Mirrors its configuration schema and manifest validation so
+// (core/services/lifecycle.mjs since INT-09E.3, which reuses these rules). Mirrors its configuration schema and manifest validation so
 // existing installations stay usable; never writes, prompts or spawns processes.
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-/** rc.1 defaults; parity with scripts/aee.py DEFAULT is tested. */
+/** rc.1 defaults: the single source, also used by the lifecycle (lifecycle.mjs DEFAULT). */
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: 1, mode: 'direct', harness: 'both', methodology: 'none',
   telemetry: false, rtk: false, contextMode: false,
@@ -29,7 +29,7 @@ export const sha256 = data => createHash('sha256').update(data).digest('hex');
  */
 
 /**
- * Validates a configuration value exactly as scripts/aee.py `config` does.
+ * Validates a configuration value with the rc.1 rules; the lifecycle refuses on the first error.
  * @param {unknown} value
  * @returns {Diagnostic[]} empty when valid
  */
@@ -62,7 +62,7 @@ function lstat(path) {
 }
 
 /**
- * Port of scripts/aee.py `safe`: relative, no `..`, no symlink between base and target,
+ * Port of the rc.1 `safe` (shared with lifecycle.mjs): relative, no `..`, no symlink between base and target,
  * resolution inside base. Returns the absolute path or throws.
  * @param {string} base
  * @param {string} name

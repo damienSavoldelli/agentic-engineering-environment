@@ -1,9 +1,9 @@
 // @ts-check
-// INT-09C.6D1 sidecar lifecycle services over the rc.1 lifecycle (scripts/aee.py):
+// INT-09C.6D1 sidecar lifecycle services over the rc.1 lifecycle (core/services/lifecycle.mjs):
 // project update/remove and global harness install/update/rollback/remove/status/
 // validate. No new installer: every plan is the lifecycle's own `--dry-run`, every apply
-// is the same lifecycle command run as a tracked, asynchronous child with its existing
-// 60 s bound, after the plan's precondition is re-verified.
+// is the same lifecycle command run in process (INT-09E.3), after the plan's precondition
+// is re-verified; interruption points are those of `lifecycleChild` (before start, after completion).
 //
 // Project removal (`uninstall`) deletes only manifest-listed AEE files; history, the
 // ownership ledger, transaction journals, rules backups and mission state stay. It is
@@ -56,7 +56,7 @@ function realDirectory(p) {
 
 /**
  * Runs the lifecycle `--dry-run` for `args` and returns its parsed plan.
- * @param {string[]} args @param {{ timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} exec
+ * @param {string[]} args @param {{ signal?: AbortSignal }} exec
  */
 async function dryRun(args, exec) {
   try {
@@ -71,7 +71,7 @@ async function dryRun(args, exec) {
 }
 
 /**
- * @typedef {{ timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} Exec
+ * @typedef {{ signal?: AbortSignal, timeoutMs?: number, onSpawn?: (child: any) => void }} Exec (timeoutMs/onSpawn: accepted from the CLI exec context, unused since INT-09E.3)
  */
 
 /** Lifecycle arguments for a project operation. @param {'update'|'remove'} operation @param {string} base @param {string|undefined} configFile */

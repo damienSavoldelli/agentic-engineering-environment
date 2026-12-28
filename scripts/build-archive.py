@@ -38,7 +38,7 @@ PROFILES = 'distribution/profiles.json'
 REQUIRED = {INVENTORY, 'VERSION', *EXECUTABLES}
 GZIP_OS_UNKNOWN = 255  # Python's gzip writer; part of the canonical header
 # Verification bounds, enforced while reading and inflating. 0.1.0-rc.1 source archive (INT-09E.3):
-# 0.75 MB compressed, 2.9 MB tar, 343 members, largest file 67 KB; margins about 12x to 120x.
+# 0.76 MB compressed, 2.9 MB tar, 344 members, largest file 67 KB; margins about 12x to 120x.
 LIMITS = {'compressed': 16 << 20, 'uncompressed': 64 << 20, 'members': 4096, 'member': 8 << 20}
 INFLATE_CHUNK = 1 << 16
 

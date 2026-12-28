@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Python compatibility facade: legacy forms, doctor and claude-quota; the lifecycle runs in Node (INT-09E.3)."""
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,29 +9,6 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT = dict(schemaVersion=1, mode="direct", harness="both", methodology="none",
-               telemetry=False, rtk=False, contextMode=False)
-PINS = {'paseo': {'@getpaseo/client': '0.22.4'},
-        'effect': {'effect': '4.2.2', '@effect/sql-sqlite-node': '4.2.2'}}
-
-
-def config(value):
-    # Reference validation kept for maintainer checks (check-distribution); the lifecycle validates in Node.
-    if not isinstance(value, dict) or set(value) - {'dependencies'} != set(DEFAULT):
-        raise ValueError("Configuration requires exactly: " + ", ".join(DEFAULT))
-    if type(value['schemaVersion']) is not int or value['schemaVersion'] != 1:
-        raise ValueError("Unsupported configuration schema")
-    for key, choices in [('mode', ['direct', 'native', 'programmatic']),
-                         ('harness', ['codex', 'claude-code', 'both']),
-                         ('methodology', ['none', 'aidd'])]:
-        if value[key] not in choices:
-            raise ValueError("Invalid " + key)
-    for key in ['telemetry', 'rtk', 'contextMode']:
-        if type(value[key]) is not bool:
-            raise ValueError("Expected boolean: " + key)
-    if value.get('dependencies', 'none') not in ['none', 'paseo', 'effect', 'both']:
-        raise ValueError("Invalid dependencies selection")
-    return value
 
 
 def read_json(path):
@@ -50,7 +26,13 @@ def doctor(node, sdk_root):
         raise ValueError("Runtime capability probe failed")
     report = json.loads(result.stdout)
     report['packages'] = {}
-    for pins in PINS.values():
+    # Exact optional pins have a single source: core/services/lifecycle.mjs (INT-09E.3.2).
+    module = (ROOT / 'core/services/lifecycle.mjs').as_uri()
+    pinned = subprocess.run([executable, '--input-type=module', '-e', f'import {{ PINS }} from {json.dumps(module)};'
+                             ' process.stdout.write(JSON.stringify(PINS));'], capture_output=True, text=True, timeout=15)
+    if pinned.returncode:
+        raise ValueError("Optional pin probe failed")
+    for pins in json.loads(pinned.stdout).values():
         for name, version in pins.items():
             metadata = sdk_root / 'node_modules' / name / 'package.json' if sdk_root else None
             found = read_json(metadata) if metadata and metadata.is_file() else {}
@@ -60,13 +42,6 @@ def doctor(node, sdk_root):
                                            matches=found.get('name') == name and found.get('version') == version)
     report['paseoEnabled'] = False
     print(json.dumps(report, indent=2))
-
-
-def quota_service():
-    spec = importlib.util.spec_from_file_location('claude_quota', ROOT / 'scripts/claude_quota.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 QUOTA_ACTIONS = ['status', 'preview', 'enable', 'disable', 'decline']
@@ -168,72 +143,32 @@ def route(argv):
     os.execv(node, [node, str(ROOT / script), *rest])
 
 
-def claude_quota(args):
-    """Parsing/presentation only; decisions belong to the claude_quota service."""
-    service = quota_service()
-    paths = service.Paths(args.claude_dir or service.default_claude_dir())
-    node = args.node or (Path(shutil.which('node')) if shutil.which('node') else None)
-    if not node or not node.is_absolute():
-        raise ValueError("Absolute Node executable required (--node)")
-    script = ROOT / 'scripts/quota-snapshot.mjs'
-    action = args.action or ('configure' if args.interactive else 'status')
-    if action == 'configure':
-        return quota_menu(service, paths, node, script, args)
-    if action in ['enable', 'disable', 'decline'] and not args.yes:
-        raise ValueError("Consent required: rerun with --yes to " + action + " (preview shows the change)")
-    if action == 'status':
-        result = service.inspect(paths, node, script, args.max_age_seconds, project_dir=Path.cwd())
-    elif action == 'preview':
-        result = service.plan_enable(paths, node, script, args.replace_existing)
-    elif action == 'enable':
-        result = service.enable(paths, node, script, args.replace_existing)
-    elif action == 'disable':
-        result = service.disable(paths)
-    else:
-        result = service.decline(paths)
-    print(json.dumps(result, indent=2))
+def normalized(args):
+    """Facade-parsed options re-emitted in canonical form (R1, INT-09E.3.2): abbreviations accepted by
+    argparse reach Node spelled out; options foreign to the command are dropped exactly as rc.1 ignored them."""
+    if args.command == 'claude-quota':
+        out = [args.action] if args.action else []
+        out += ['--claude-dir', str(args.claude_dir)] if args.claude_dir else []
+        out += ['--node', str(args.node)] if args.node else []
+        out += ['--max-age-seconds', str(args.max_age_seconds)]
+        out += [flag for flag, on in [('--yes', args.yes), ('--replace-existing', args.replace_existing),
+                                      ('--interactive', args.interactive)] if on]
+        return out
+    out = [args.command]
+    for flag, value in [('--project', args.project), ('--global-harness', args.global_harness),
+                        ('--global-root', args.global_root), ('--migrate-from', args.migrate_from),
+                        ('--dependencies', args.dependencies), ('--config', args.config)]:
+        if value is not None:
+            out += [flag, str(value)]
+    return out + [flag for flag, on in [('--interactive', args.interactive), ('--dry-run', args.dry_run)] if on]
 
 
-def quota_menu(service, paths, node, script, args):
-    info = service.inspect(paths, node, script, args.max_age_seconds, project_dir=Path.cwd())
-    print(f"Claude Code status line: {info['statusLine']}{' (AEE, up to date)' if info['upToDate'] else ''}"
-          f"{'; previously declined' if info['declined'] else ''}")
-    if info['hooksDisabled']:
-        print("Note: disableAllHooks is set; Claude Code will not run status line commands.")
-    while True:
-        choice = input('Quota monitoring: [e]nable, [p]review, [d]ecline, [s]kip: ').strip().lower()[:1]
-        if choice in ['p', 'e']:
-            try:
-                plan = service.plan_enable(paths, node, script, args.replace_existing)
-            except service.Conflict as conflict:
-                print('Conflict: ' + str(conflict))
-                continue
-        if choice == 'p':
-            print(json.dumps(dict(plan, settings=str(paths.settings), store=str(paths.store)), indent=2))
-        elif choice == 'e':
-            if input(f"Modify statusLine in {paths.settings} (backup kept)? Type yes: ").strip() != 'yes':
-                print('No change made.')
-                return
-            print(json.dumps(service.enable(paths, node, script, args.replace_existing), indent=2))
-            return
-        elif choice == 'd':
-            print(json.dumps(service.decline(paths), indent=2))
-            return
-        elif choice == 's':
-            print('Skipped; nothing recorded.')
-            return
-
-
-LIFECYCLE_COMMANDS = {'install', 'update', 'validate', 'status', 'config', 'uninstall', 'rollback'}
-
-
-def dispatch_lifecycle(argv):
-    # INT-09E.3: the lifecycle is implemented once, in Node (core/services/lifecycle.mjs).
+def dispatch_node(script, argv, what):
+    # INT-09E.3/E.3.2: lifecycle and status line configuration are implemented once, in Node.
     node = shutil.which('node')
     if not node:
-        raise ValueError('Node.js 22+ on PATH is required for the lifecycle (install, update, validate, status, '
-                         'config, uninstall, rollback)')
-    os.execv(node, [node, str(ROOT / 'scripts/lifecycle.mjs'), *argv])
+        raise ValueError('Node.js 22+ on PATH is required for ' + what)
+    os.execv(node, [node, str(ROOT / script), *argv])
 
 
 def main():
@@ -271,8 +206,7 @@ def main():
             raise ValueError("--max-age-seconds must be positive")
         if args.node and not args.node.is_absolute():
             raise ValueError("--node must be absolute")
-        claude_quota(args)
-        return
+        dispatch_node('scripts/statusline.mjs', normalized(args), 'status line configuration (claude-quota)')
     if quota_only:
         raise ValueError("Quota options require claude-quota")
     if bool(args.global_harness) != bool(args.global_root) or (args.global_harness and args.project):
@@ -288,7 +222,8 @@ def main():
         print((ROOT / 'VERSION').read_text().strip())
         return
     # Facade option checks above are unchanged; every lifecycle decision is taken in Node.
-    dispatch_lifecycle(sys.argv[1:])
+    dispatch_node('scripts/lifecycle.mjs', normalized(args), 'the lifecycle (install, update, validate, status, '
+                  'config, uninstall, rollback)')
 
 
 if __name__ == '__main__':
