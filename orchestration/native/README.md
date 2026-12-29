@@ -227,11 +227,12 @@ to refresh a reading.
    different or approximate reset time (for example one copied from `/usage`,
    or `…Z` versus `….000Z`), no lower-bound comparison happens. Copy reset
    times exactly. Broader comparison is an INT-09D4.3 requirement.
-3. If the mission was begun without `prefer-manual`, its acquisition strategy
-   cannot be changed (INT-09D4.3). Two options remain:
-   - wait for a changed reading during normal use;
-   - with owner authorization, begin a new mission whose snapshot command uses
-     `prefer-manual`.
+3. If the mission was begun without `prefer-manual`, the owner switches its
+   acquisition strategy instead of beginning a new mission (INT-09D4.3, see
+   **Strategy** below): `node orchestration/native/mission.mjs strategy --dir DIR
+   --to prefer-manual --manual-file M --reason TEXT --authorized-by owner`. The
+   begun `snapshotCommand` and policy stay unchanged; the manual reading is admitted
+   only if the policy accepts `manual` (step 2), then continue with steps 2.1–2.4.
 
 ## Acquisition reliability, strategy and window identity (INT-09D4.3)
 
@@ -289,8 +290,9 @@ node orchestration/native/mission.mjs admit --dir DIR --phase execution
 These are separate transitions. `renew` accepts only `--dir`: no new budget,
 baseline, source override or acquisition command. It acquires using the mission's
 existing `snapshotCommand`. A valid unchanged window retains its original anchor
-and consumed points; only a proven reset window receives a new anchor. No admitted
-mission can renew, even if a later decision refused. Every phase counts as admission.
+and consumed points; only a proven reset window receives a new anchor. Under the
+default renewal contract v1, no admitted mission can renew, even if a later decision
+refused. Every phase counts as admission. Contract v2 is described below.
 
 Eligibility requires a valid original mission and decision ledger, no successful
 admission, no closure/freeze/gate/validation-claim or unknown activity evidence,
@@ -308,6 +310,35 @@ Renewal also requires the ordinary execution gate's source, clock, deadline,
 budget and provider-capacity/reserve checks to pass against the proposed anchors.
 It records no successful admission: callers must still run `admit`. Neither quota
 unknowns nor receipt times are converted into zero usage or fresh measurements.
+
+### Renewal contract v2: reconciliation separated from authorization (INT-09Z-Q.2)
+
+`mission.json.renewalVersion` is explicit and immutable per mission: `1` (default,
+the contract above) or `2`. Any other value, or an event whose version or fields do
+not match the mission contract, refuses in every reader. Nothing selects v2 from the
+CLI yet; default adoption is a later, separately qualified step.
+
+- **Reconciliation** (`renew`) records a legitimate reset as evidence. It validates the
+  evidence only: accepted sources, freshness, provider, reset identity (prior reset
+  elapsed by capture, new reset later and in the future) and no regression against
+  decisions, observations or earlier renewals. It is allowed after successful
+  admissions and with candidates, gates and validation claims present (all preserved,
+  never rewritten); a closure or unknown mission evidence still refuses.
+- **Authorization** (`admit`) is unchanged and remains the only grant. Budget, hard
+  ceilings, reserves, provider capacity, deadlines and the correction allowance are
+  decided there. A renewal may therefore be recorded while admission stays refused;
+  only a dated owner override extends a ceiling.
+- **Accounting** is segmented: a renewal closes the window's current segment at its
+  observed high-water mark (an observed lower bound) and the new segment counts from
+  0. Admission compares the cumulative `carried + used − base` with the unchanged
+  threshold (`basis: consumed-since-baseline-segmented`). Unobserved intervals and
+  possible gaps are declared, never estimated. A segmented state whose `carried` differs
+  from the exact sum of well-formed, ordered closed segments is refused.
+- **Events** carry `version: 2` and a `segments` witness per renewed window
+  (`carried`, closed segment). Replay recomputes it; any difference refuses.
+- **Resumption** is deterministic: a repeated renewal of the same window is
+  `unchanged`; an interruption after a renewal and before admission grants nothing and
+  never counts a segment twice.
 
 ### Private event schema and accounting
 

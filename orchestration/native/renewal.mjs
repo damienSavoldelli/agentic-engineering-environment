@@ -1,12 +1,19 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { accountingSnapshot, admitDispatch, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, validateBudgetPolicy, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
+import { acceptedSources, accountingSnapshot, admitDispatch, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, SLIDE_MARGIN_MS, validateBudgetPolicy, validSegmentedWindow, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 export const digest = value => createHash('sha256').update(canonical(value)).digest('hex');
 // Shared by authoritative and advisory readers; presence is supplied by each I/O adapter.
-export const requiresDecisionHistory = (mission, renewalJournalPresent) => mission.renewalVersion === 1 || renewalJournalPresent;
+export const requiresDecisionHistory = (mission, renewalJournalPresent) => RENEWAL_VERSIONS.includes(mission.renewalVersion) || renewalJournalPresent;
+// INT-09Z-Q.2 renewal contract. v1: renewal only before any successful admission, eligibility through the
+// ordinary execution gate, per-anchor consumption. v2: reconciliation (a legitimate reset is recorded as
+// evidence) is separate from authorization (admission), so a renewal may be recorded while admission stays
+// refused; accounting is segmented (cumulative per window) and each event carries verifiable segments.
+export const RENEWAL_VERSIONS = [1, 2];
+export const renewalContract = mission => mission.renewalVersion ?? 1;
+export const segmentedContract = mission => renewalContract(mission) === 2;
 const refuse = message => { throw new Error(`renewal refused: ${message}`); };
 const missionIdentity = m => digest({ version: m.version, startedAt: m.startedAt, task: m.task, gates: m.gates,
   baseline: m.baseline, snapshotCommand: m.snapshotCommand, requireFreeze: m.requireFreeze });
@@ -19,7 +26,8 @@ export function checkHistory(mission, decisions, now) {
   if (mission.version !== 1 || !Number.isFinite(previous) || previous > now || !Array.isArray(mission.gates) || (mission.mode === 'analysis' ? mission.gates.length !== 0 : !mission.gates.length) ||
       new Set(mission.gates).size !== mission.gates.length || mission.gates.some(g => !['validator', 'reviewer'].includes(g)) ||
       mission.prerequisites?.budget !== 'ready' || mission.prerequisites?.snapshot !== 'ready' ||
-      Object.keys(mission).some(k => !fields.includes(k))) refuse('invalid or ambiguous mission identity or clock');
+      Object.keys(mission).some(k => !fields.includes(k)) ||
+      (mission.renewalVersion !== undefined && !RENEWAL_VERSIONS.includes(mission.renewalVersion))) refuse('invalid or ambiguous mission identity or clock');
   for (const row of decisions) {
     const d = row.decision;
     const at = Date.parse(d?.at);
@@ -29,7 +37,7 @@ export function checkHistory(mission, decisions, now) {
     for (const w of Object.values(d.windows)) {
       if (!w || !Number.isSafeInteger(w.used) || w.used < 0 || w.used > 100 || !Number.isFinite(Date.parse(w.resetsAt))) refuse('invalid recorded window evidence');
     }
-    if (d.admit) refuse('a historical admission succeeded; renewal is permanently forbidden');
+    if (d.admit && !segmentedContract(mission)) refuse('a historical admission succeeded; renewal is permanently forbidden');
     previous = at;
   }
 }
@@ -42,7 +50,14 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
   const taken = Date.parse(current.capturedAt);
   if (!Number.isFinite(now) || taken > now || taken < Date.parse(original.capturedAt) || now - taken > mission.policy.maxSnapshotAgeMs) refuse('stale or invalid snapshot clock');
   if (observations.some(s => Date.parse(s.capturedAt) > taken)) refuse('capture regressed against renewal evidence');
-  const retained = retainedAccounting(mission, decisions, events, readings);
+  const segmented = segmentedContract(mission);
+  if (segmented) {
+    // v2 reconciliation validates the evidence only (provenance, freshness, identity); authorization
+    // (budget, capacity, reserves, deadline, corrections) remains exclusively the admission's decision.
+    const accepted = acceptedSources(mission.policy, now);
+    if (accepted && (!accepted.includes(original.source) || !accepted.includes(current.source))) refuse(`snapshot source ${current.source} not accepted`);
+  }
+  const retained = retainedAccounting(mission, decisions, events, readings, { segmented });
   const next = { ...windowBaselines }, renewed = [];
   for (const name of Object.keys(mission.policy.windows)) {
     const anchor = normalizeSnapshot(windowBaselines[name] ?? mission.baseline);
@@ -70,20 +85,31 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
     next[name] = snapshot;
     renewed.push(name);
   }
-  // Use the ordinary gate to validate sources, deadline, capacity and all mandatory
-  // reserves. This is eligibility only: no admission decision is recorded or granted.
-  const decision = admitDispatch({ policy: mission.policy, phase: 'execution', baseline: mission.baseline,
-    current: snapshot, windowBaselines: next, now });
-  if (!decision.admit) refuse(decision.reasons.join('; '));
-  const continuity = accountingObservation(retained, current, renewed);
+  if (!segmented) {
+    // v1: use the ordinary gate to validate sources, deadline, capacity and all mandatory
+    // reserves. This is eligibility only: no admission decision is recorded or granted.
+    const decision = admitDispatch({ policy: mission.policy, phase: 'execution', baseline: mission.baseline,
+      current: snapshot, windowBaselines: next, now });
+    if (!decision.admit) refuse(decision.reasons.join('; '));
+  }
+  const continuity = accountingObservation(retained, current, renewed, undefined, 1, undefined, { segmented });
   if (continuity.conflicts.length) refuse(continuity.conflicts.join('; '));
-  return { renewed, windowBaselines: next };
+  if (!segmented) return { renewed, windowBaselines: next };
+  // Audit witness of each renewed window (recomputed and compared on replay; never a source of truth).
+  const segments = Object.fromEntries(renewed.map(name => {
+    const w = continuity.state[name];
+    if (!validSegmentedWindow(w)) refuse(`${name}: segmented accounting state invalid`);
+    return [name, { carried: w.carried, closed: w.closed.at(-1) }];
+  }));
+  return { renewed, windowBaselines: next, segments };
 }
 
-export function renewalEvent(mission, decisions, events, snapshot, renewed, now) {
-  const body = { type: 'quota-renewal', version: 1, sequence: events.length + 1, previous: events.at(-1)?.hash ?? null,
+export function renewalEvent(mission, decisions, events, snapshot, renewed, now, segments) {
+  const v2 = segmentedContract(mission);
+  if (v2 !== (segments !== undefined)) throw new Error('renewal segments must match the mission renewal contract');
+  const body = { type: 'quota-renewal', version: renewalContract(mission), sequence: events.length + 1, previous: events.at(-1)?.hash ?? null,
     mission: missionIdentity(mission), decisions: { count: decisions.length, hash: digest(decisions) },
-    policy: mission.policy, snapshot, renewed, at: new Date(now).toISOString() };
+    policy: mission.policy, snapshot, renewed, ...(v2 ? { segments } : {}), at: new Date(now).toISOString() };
   return { ...body, hash: digest(body) };
 }
 
@@ -97,13 +123,18 @@ const segmentOf = (used, observation) => ({ base: used, observedAt: observation.
 function closeSegment(name, before, current, after) {
   const reset = before.reset ?? before.projection;
   const lastObservedAt = before.segment.observedAt;
-  const unobserved = { from: lastObservedAt, to: new Date(Math.max(Date.parse(lastObservedAt), Date.parse(reset))).toISOString() };
+  // The unobserved interval ends at the closed reset, bounded by the renewal capture (an approximate reset
+  // may lie after it) and never before the last observation.
+  const end = Math.min(Date.parse(reset), Date.parse(current.capturedAt));
+  const unobserved = { from: lastObservedAt, to: new Date(Math.max(Date.parse(lastObservedAt), end)).toISOString() };
   // A renewed window that started after the closed reset leaves a gap where further provider windows may
-  // have existed; it is declared, never filled.
+  // have existed; it is declared, never filled. Timestamp rounding (or the approximate manual reset
+  // allowance) is not a gap.
+  const tolerance = before.approximate === true || approximateSources(before.anchor, current) ? APPROXIMATE_RESET_MS : SLIDE_MARGIN_MS;
   const start = Date.parse(after.resetsAt) - WINDOW_MS[name];
   const closed = { reset, base: before.segment.base, high: before.high, consumed: before.high - before.segment.base, lastObservedAt,
     measurement: before.segment.measured ? 'measured' : 'observed', renewedAt: current.capturedAt, unobserved,
-    ...(Number.isFinite(start) && start > Date.parse(reset) ? { gap: { from: reset, to: new Date(start).toISOString(), windows: 'possible' } } : {}) };
+    ...(Number.isFinite(start) && start > Date.parse(reset) + tolerance ? { gap: { from: reset, to: new Date(start).toISOString(), windows: 'possible' } } : {}) };
   return { carried: before.carried + closed.consumed, closed: [...before.closed, closed] };
 }
 
@@ -111,6 +142,7 @@ function closeSegment(name, before, current, after) {
 export function segmentedTotals(state) {
   return Object.fromEntries(Object.entries(state).map(([name, w]) => {
     if (!w.segment) throw new Error(`${name}: accounting state is not segmented`);
+    if (!validSegmentedWindow(w)) throw new Error(`${name}: segmented accounting state invalid`);
     const current = w.high - w.segment.base;
     const measured = w.segment.measured && w.closed.every(s => s.measurement === 'measured');
     return [name, { version: SEGMENTED_ACCOUNTING_VERSION, carried: w.carried, current, consumed: w.carried + current, segments: w.closed.length + 1,
@@ -220,7 +252,8 @@ export function resolveRenewals(mission, decisions, events, readings = []) {
   const observations = [];
   for (const [i, event] of events.entries()) {
     const { hash, ...body } = event;
-    if (event.type !== 'quota-renewal' || event.version !== 1 || event.sequence !== i + 1 || event.previous !== previous ||
+    if (event.type !== 'quota-renewal' || event.version !== renewalContract(mission) || Object.hasOwn(event, 'segments') !== segmentedContract(mission) ||
+        event.sequence !== i + 1 || event.previous !== previous ||
         event.mission !== missionIdentity(mission) || hash !== digest(body) || !Array.isArray(event.renewed) || !event.renewed.length ||
         !Number.isInteger(event.decisions?.count) || event.decisions.count < count || event.decisions.count > decisions.length ||
         Date.parse(event.at) < at || !Number.isFinite(Date.parse(event.at))) refuse('invalid renewal chain');
@@ -230,6 +263,7 @@ export function resolveRenewals(mission, decisions, events, readings = []) {
     const priorReadings = readings.filter(r => r.decisions.count <= prefix.length && r.renewals.count <= i);
     const plan = planRenewal({ ...mission, policy: event.policy }, prefix, windowBaselines, event.snapshot, Date.parse(event.at), observations, events.slice(0, i), priorReadings);
     if (canonical(plan.renewed) !== canonical(event.renewed)) refuse('renewed windows do not match evidence');
+    if (segmentedContract(mission) && canonical(plan.segments) !== canonical(event.segments)) refuse('renewal segments do not match evidence');
     windowBaselines = plan.windowBaselines;
     previous = hash; at = Date.parse(event.at); count = event.decisions.count;
     observations.push(event.snapshot);
@@ -239,7 +273,7 @@ export function resolveRenewals(mission, decisions, events, readings = []) {
 
 // Shared pure resolver for native operations and read-only canonical advisory checks.
 export function resolveAccounting(mission, decisions, events = [], readings = []) {
-  if ((mission.renewalVersion !== undefined && mission.renewalVersion !== 1) ||
+  if ((mission.renewalVersion !== undefined && !RENEWAL_VERSIONS.includes(mission.renewalVersion)) ||
       (mission.observationVersion !== undefined && mission.observationVersion !== 1)) throw new Error('unsupported accounting schema');
   for (const row of decisions) if (row.continuityVersion !== undefined && ![1, 2].includes(row.continuityVersion)) throw new Error('unsupported decision continuity contract');
   let previous = null, decisionCount = 0, renewalCount = 0;
@@ -258,7 +292,8 @@ export function resolveAccounting(mission, decisions, events = [], readings = []
     previous = fingerprint; decisionCount = row.decisions.count; renewalCount = row.renewals.count;
   }
   const resolved = resolveRenewals(mission, decisions, events, readings);
-  retainedAccounting(mission, decisions, events, readings);
+  const retained = retainedAccounting(mission, decisions, events, readings, { segmented: segmentedContract(mission) });
+  if (segmentedContract(mission) && !Object.values(retained).every(validSegmentedWindow)) throw new Error('inconsistent segmented accounting');
   resolved.readings = readings;
   for (const [index, row] of decisions.entries()) if (row.renewal !== undefined) {
     const event = resolved.events[row.renewal?.sequence - 1];
@@ -273,7 +308,7 @@ export function conservativeAccounting(mission, decisions, events, readings = []
   const state = retainedAccounting(mission, decisions, events, readings, options), conflicts = [];
   if (continuityVersion !== 2 || mission.baseline.provider !== 'codex' || !state.fiveHour) return { state, conflicts };
   const before = state.fiveHour, anchor = before.anchor.windows.fiveHour;
-  let high = anchor.used, captured = Date.parse(before.anchor.capturedAt);
+  let high = anchor.used, captured = Date.parse(before.anchor.capturedAt), observed = false;
   for (const row of readings) {
     let sample;
     try { sample = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at)); } catch { continue; }
@@ -286,17 +321,21 @@ export function conservativeAccounting(mission, decisions, events, readings = []
       conflicts.push('fiveHour: credible historical observation remains regressive or identity ambiguous');
       continue;
     }
-    captured = Date.parse(sample.capturedAt); high = Math.max(high, after.used);
+    captured = Date.parse(sample.capturedAt); high = Math.max(high, after.used); observed = true;
   }
-  state.fiveHour = { ...before, high: Math.max(before.high, high) };
+  // Segmented (Q.2): a credible native observation also advances the open segment's last observation, so
+  // its unobserved interval never starts before evidence that was counted.
+  state.fiveHour = { ...before, high: Math.max(before.high, high),
+    ...(before.segment && observed ? { segment: { ...before.segment, observedAt: new Date(Math.max(Date.parse(before.segment.observedAt), captured)).toISOString() } } : {}) };
   return { state, conflicts };
 }
 
 export function evaluateAccountingAdmission(mission, decisions, state, current, phase, now, continuityVersion = mission.continuityVersion ?? 1) {
   const correctionsUsed = decisions.filter(r => r.decision.phase === 'correction' && r.decision.admit).length;
-  const conservative = conservativeAccounting(mission, decisions, state.events, state.readings, continuityVersion);
+  const segmented = segmentedContract(mission);
+  const conservative = conservativeAccounting(mission, decisions, state.events, state.readings, continuityVersion, { segmented });
   const decision = admitDispatch({ policy: mission.policy, phase, baseline: mission.baseline, current, now,
-    correctionsUsed, windowBaselines: state.windowBaselines, continuityVersion, retainedWindows: conservative.state });
+    correctionsUsed, windowBaselines: state.windowBaselines, continuityVersion, retainedWindows: conservative.state, segmented });
   const conflicts = renewalConflicts(state.events, current, mission, decisions, state.readings, continuityVersion, now);
   if (conflicts.length) { decision.admit = false; decision.reasons.push(...conflicts); }
   return decision;

@@ -12,7 +12,7 @@ import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingObservation, conservativeAccounting, checkHistory, digest, evaluateAccountingAdmission, planRenewal, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
+import { accountingObservation, conservativeAccounting, checkHistory, digest, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -270,8 +270,8 @@ async function privateRecord(file, required = false) {
 
 async function readRenewals(dir, mission, decisions) {
   const f = files(dir);
-  if (mission.renewalVersion !== undefined && mission.renewalVersion !== 1) throw new Error('unsupported native renewal schema');
-  const ledger = await privateRecord(f.renewals, mission.renewalVersion === 1);
+  if (mission.renewalVersion !== undefined && !RENEWAL_VERSIONS.includes(mission.renewalVersion)) throw new Error('unsupported native renewal schema');
+  const ledger = await privateRecord(f.renewals, RENEWAL_VERSIONS.includes(mission.renewalVersion));
   if (requiresDecisionHistory(mission, Boolean(ledger))) await privateRecord(f.decisions, true);
   const events = await lines(f.renewals);
   if (mission.observationVersion !== undefined && mission.observationVersion !== 1) throw new Error('unsupported observation schema');
@@ -305,11 +305,15 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   validateBudgetFile(mission);
   const decisions = await lines(f.decisions);
   checkHistory(mission, decisions, options.now ?? Date.now());
-  // Even an incomplete closure/freeze or a failed gate is evidence of activity.
-  for (const file of [f.closure, f.candidates, f.gates]) {
+  // v2 (INT-09Z-Q.2): reconciliation records evidence during an active mission (admissions, candidates,
+  // gates and lifecycle events are preserved, never invalidated); only a closure (terminal, even incomplete)
+  // or unknown evidence refuses. v1: even an incomplete closure/freeze or a failed gate is evidence of activity.
+  const v2 = segmentedContract(mission);
+  for (const file of v2 ? [f.closure] : [f.closure, f.candidates, f.gates]) {
     if (await privateRecord(file)) throw new Error('renewal refused: closed, frozen or ambiguous mission evidence');
   }
   const instrumentation = await lifecycleEvents(dir, mission);
+  if (v2) for (const file of [f.candidates, f.gates]) await privateRecord(file);
   const { overrides = [], ...policyBase } = mission.policy;
   const policyHistory = new Set([digest(policyBase), digest({ ...policyBase, overrides: [] }), ...overrides.map((_, i) => digest({ ...policyBase, overrides: overrides.slice(0, i + 1) }))]);
   for (const row of instrumentation) {
@@ -318,9 +322,10 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
     const approval = row.kind === 'intervention' && row.data.kind === 'native-approval-request';
     const adoption = row.kind === 'continuity-policy' && row.data.version === 2 && row.data.authorizedBy === 'owner';
     const governance = row.kind === 'governance' && policyHistory.has(row.data.before);
-    if (!refusedEntry && !approval && !adoption && !governance) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
+    if (!v2 && !refusedEntry && !approval && !adoption && !governance) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
   }
-  if ((await readdir(dir)).some(name => !['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'events.jsonl', 'transition.lock'].includes(name))) {
+  const known = ['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'events.jsonl', 'transition.lock', ...(v2 ? ['candidates.jsonl', 'gates.jsonl'] : [])];
+  if ((await readdir(dir)).some(name => !known.includes(name) && !(v2 && /^validation-claim-(validator|reviewer)-[a-f0-9]{32}(-f[0-9]+)?$/.test(name)))) {
     throw new Error('renewal refused: active or unknown mission evidence');
   }
   let prior = await readRenewals(dir, mission, decisions);
@@ -335,7 +340,7 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   prior = await readRenewals(dir, mission, decisions);
   const plan = planRenewal(mission, decisions, prior.windowBaselines, snapshot, now, prior.events.map(e => e.snapshot), prior.events, prior.readings);
   if (!plan.renewed.length) return { status: 'unchanged', renewed: [], admission: false };
-  const event = renewalEvent(mission, decisions, prior.events, snapshot, plan.renewed, now);
+  const event = renewalEvent(mission, decisions, prior.events, snapshot, plan.renewed, now, plan.segments);
   await append(f.renewals, event);
   return { status: 'renewed', renewed: plan.renewed, sequence: event.sequence, hash: event.hash, admission: false };
 });
@@ -497,9 +502,12 @@ export async function readMission(dir) {
 }
 
 // Entry gate: validates the budget, acquires the baseline and records prerequisites. Refuses to restart.
-export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, continuityVersion = 1, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
+export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, continuityVersion = 1, renewalVersion = 1, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
   budget = validateBudgetFile(budget);
   if (![1, 2].includes(continuityVersion)) throw new Error('unsupported continuity contract');
+  // INT-09Z-Q.2: the renewal contract is explicit and immutable per mission; v1 stays the default until v2
+  // adoption is qualified (Q.3). No CLI selects v2 yet.
+  if (!RENEWAL_VERSIONS.includes(renewalVersion)) throw new Error('unsupported renewal contract');
   if (!['implementation', 'analysis'].includes(mode)) throw new Error('invalid mission mode');
   if (criteriaHash !== null && !/^[a-f0-9]{64}$/.test(criteriaHash)) throw new Error('invalid criteria hash');
   gates ??= mode === 'analysis' ? [] : ROLES;
@@ -519,7 +527,7 @@ export async function begin(dir, budget, { task = null, gates, mode = 'implement
   const record = { version: VERSION, mode, criteriaHash, continuityVersion, reliabilityVersion: 1, startedAt: new Date(now).toISOString(), task, gates, policy: budget.policy,
     snapshotCommand: budget.snapshotCommand, baseline, prerequisites,
     // Missions begun with this version accept a candidate only with passing freeze evidence.
-    requireFreeze: true, renewalVersion: 1, observationVersion: 1 };
+    requireFreeze: true, renewalVersion, observationVersion: 1 };
   for (const file of [f.decisions, f.renewals, f.observations, f.events]) { const handle = await open(file, 'wx', 0o600); await handle.close(); }
   await writeAtomic(f.mission, `${JSON.stringify(record, null, 2)}\n`);
   return record;

@@ -15,7 +15,7 @@ const sum = (reserve, phases) => phases.reduce((total, p) => total + reserve[p],
 // Provider window lengths: bound an idle-baseline reset-time slide and declare segment gaps (Q.1).
 export const WINDOW_MS = { fiveHour: 5 * 3600000, weekly: 7 * 86400000 };
 // Timestamp rounding allowance; it only narrows the accepted slide.
-const SLIDE_MARGIN_MS = 60000;
+export const SLIDE_MARGIN_MS = 60000;
 // Ceilings are increments since the mission baseline, never absolute provider usage.
 export const CEILING_BASIS = 'consumed-since-baseline';
 // INT-09Z-Q.1: cumulative consumption since the baseline across renewal segments (closed segments are
@@ -196,9 +196,28 @@ export function windowContinuity({ anchor, current, name, before, after, establi
 }
 
 // Accepted sources at `now`: the latest applied source exception, else the policy (absent means any).
-function acceptedSources(policy, now) {
+export function acceptedSources(policy, now) {
   const last = (policy.overrides ?? []).filter(o => o.snapshotSources && time(o.at) <= now).at(-1);
   return last ? last.snapshotSources : policy.snapshotSources;
+}
+
+// INT-09Z-Q.2 strict integrity of a segmented window state (P0 before activation): every closed segment is
+// well formed and ordered, `carried` equals the exact sum of closed consumption, and the open segment is
+// consistent with the retained high-water mark. Anything else is refused, never repaired.
+const instant = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+export function validSegmentedWindow(w) {
+  if (!object(w) || !points(w.high) || !object(w.segment) || !points(w.segment.base) || w.segment.base > w.high ||
+      typeof w.segment.measured !== 'boolean' || !instant(w.segment.observedAt) || !points(w.carried) || !Array.isArray(w.closed)) return false;
+  let total = 0, reset = -Infinity, renewed = -Infinity;
+  for (const s of w.closed) {
+    if (!object(s) || !points(s.base) || !points(s.high) || s.high < s.base || s.consumed !== s.high - s.base ||
+        ![s.reset, s.lastObservedAt, s.renewedAt].every(instant) || !['measured', 'observed'].includes(s.measurement) ||
+        !object(s.unobserved) || !instant(s.unobserved.from) || !instant(s.unobserved.to) ||
+        time(s.unobserved.from) > time(s.unobserved.to) || time(s.unobserved.to) > time(s.renewedAt) ||
+        !(time(s.reset) > reset) || time(s.renewedAt) < renewed || time(s.renewedAt) > time(w.segment.observedAt)) return false;
+    total += s.consumed; reset = time(s.reset); renewed = time(s.renewedAt);
+  }
+  return Number.isSafeInteger(total) && total === w.carried;
 }
 
 // Header/provenance and individual windows are separate validation domains.
@@ -291,8 +310,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       // Segmented (Q.1): closed segments carry their observed consumption; the current segment counts from
       // its own base. A missing or malformed segmented state fails closed instead of falling back.
       const segment = segmented ? retainedWindows[name] : null;
-      if (segmented && !(segment?.segment && points(segment.carried) && points(segment.segment.base) && Array.isArray(segment.closed) &&
-          segment.segment.base <= after.used)) { reasons.push(`${name}: segmented accounting state missing or invalid`); continue; }
+      if (segmented && !(validSegmentedWindow(segment) && segment.segment.base <= after.used)) { reasons.push(`${name}: segmented accounting state missing or invalid`); continue; }
       const base = segmented ? segment.segment.base : before.used, carried = segmented ? segment.carried : 0;
       const consumed = carried + after.used - base;
       // Strict comparison is unchanged; shared preflight exposes the same limit.
