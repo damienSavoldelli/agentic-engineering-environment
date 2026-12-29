@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { begin, admit, renew, close, status, freeze } from '../orchestration/native/mission.mjs';
 import { validateBudgetPolicy } from '../core/budget-gate.mjs';
 import { windowCompliance } from '../orchestration/native/renewal.mjs';
+import { planGovernanceChange } from '../core/services/governance.mjs';
 
 const T = Date.parse('2026-12-01T00:00:00Z');
 const MIN = 60000;
@@ -59,7 +60,9 @@ test('Q.5 T43: a closed segment is verified only by an observation after its las
   assert.deepEqual(view.compliance, { fiveHour: 'unverifiable', weekly: 'verified' });
   const closure = await close(open, { candidate: 'unfrozen', snapshot: snap(330, 600, 9), now: T + 331 * MIN });
   assert.deepEqual([closure.budgetCompliance.fiveHour.state, closure.budgetCompliance.fiveHour.coveredBy, closure.budgetCompliance.weekly.state], ['unverifiable', 'weekly', 'verified']);
-  assert.deepEqual(closure.budgetCompliance.fiveHour.closedSegments.map(s => [s.lastAdmissionAt, s.lastObservationAt, s.verified]), [[at(61), at(61), false]]);
+  // Observations are dated by their capture (minute 60), never by the decision clock (minute 61).
+  assert.deepEqual(closure.budgetCompliance.fiveHour.closedSegments.map(s => [s.lastAdmissionAt, s.lastObservationAt, s.verified]), [[at(61), at(60), false]]);
+  assert.equal(closure.measurementQuality.windows.fiveHour.unacceptedObservations, 0, 'the reading that established the renewal is not counted as uncertainty');
   // With a later closing observation of the first window (an explicit renew in the same window retains it): verified.
   const observed = await mission(t);
   await step(observed, 'execution', 60, 300, 20);
@@ -179,4 +182,35 @@ test('Q.5: the freeze validation admission reconciles a reset and reports ceilin
   assert.deepEqual([decision.decision.phase, decision.decision.admit, decision.reconciliation.status, decision.decision.windows.fiveHour.consumed,
     decision.decision.windows.fiveHour.ceilingCompliance], ['validation', true, 'renewed', 19, 'unverifiable']);
   assert.equal((await rows(dir, 'renewals.jsonl')).length, 1);
+});
+
+test('Q.5 correction: a decision reusing an older snapshot never verifies a segment; requireVerifiedCeiling still refuses', async t => {
+  const option = { ...base, deadline: null, schemaVersion: 3, budgetMode: 'strict', requireVerifiedCeiling: true,
+    correction: { maxCycles: 1 } };
+  // Validator reproduction: admitted at 61 and 62, then refused at 63 — all with the snapshot captured at 60.
+  const reused = await mission(t, option);
+  const s60 = snap(60, 300, 20);
+  assert.equal((await admit(reused, 'execution', { snapshot: s60, now: T + 61 * MIN })).admit, true);
+  assert.equal((await admit(reused, 'correction', { snapshot: s60, now: T + 62 * MIN })).admit, true);
+  assert.equal((await admit(reused, 'correction', { snapshot: s60, now: T + 63 * MIN })).admit, false);
+  assert.ok((await status(reused, { now: T + 64 * MIN })).segmentClosing.some(h => h.window === 'fiveHour'));
+  const refused = await step(reused, 'validation', 320, 600, 9);
+  assert.deepEqual([refused.admit, refused.windows.fiveHour.ceilingCompliance], [false, 'unverifiable']);
+  // Reviewer reproduction: a refused decision at 70 carrying a snapshot captured at 59.
+  const older = await mission(t, option);
+  await admit(older, 'execution', { snapshot: snap(60, 300, 20), now: T + 61 * MIN });
+  await admit(older, 'correction', { snapshot: snap(61, 300, 21), now: T + 62 * MIN });
+  assert.equal((await admit(older, 'correction', { snapshot: snap(59, 300, 21), now: T + 70 * MIN })).admit, false);
+  assert.equal((await step(older, 'validation', 320, 600, 9)).admit, false);
+  assert.equal((await status(older, { now: T + 322 * MIN })).compliance.fiveHour, 'unverifiable');
+});
+
+test('Q.5 correction: the owner can disable requireVerifiedCeiling by a dated governance override (schema 3 only)', () => {
+  const option = { ...base, deadline: null, schemaVersion: 3, budgetMode: 'strict', requireVerifiedCeiling: true };
+  const plan = planGovernanceChange({ policy: option, changes: { requireVerifiedCeiling: false }, reason: 'owner accepts unverifiable windows', now: T + MIN });
+  const policy = { ...option, overrides: plan.overrides };
+  validateBudgetPolicy(policy);
+  assert.equal((policy.overrides ?? []).at(-1).governance.schemaVersion, 3);
+  assert.equal((policy.overrides ?? []).at(-1).governance.requireVerifiedCeiling, false);
+  assert.throws(() => planGovernanceChange({ policy: { ...base, deadline: null, schemaVersion: 2, budgetMode: 'strict' }, changes: { requireVerifiedCeiling: true }, reason: 'needs schema 3', now: T + MIN }), /invalid/);
 });

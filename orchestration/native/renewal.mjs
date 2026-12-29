@@ -464,11 +464,11 @@ export function conservativeAccounting(mission, decisions, events, readings = []
 }
 
 // INT-09Z-Q.5 per-window ceiling compliance. Nothing is estimated: a closed segment is verified only when an
-// observation of that window lies strictly after its last granted admission (work admitted later is otherwise
-// unobserved); `exceeded-at-observation` compares the observed cumulative consumption with the mode's limit;
+// observation of that window was *captured* strictly after its last granted admission (work admitted later is
+// otherwise unobserved). Observations are the retained, accepted readings dated by their snapshot capture time;
+// decision clocks never date an observation (a decision may reuse an older snapshot); `exceeded-at-observation` compares the observed cumulative consumption with the mode's limit;
 // `not-applicable` only where no ceiling applies (advisory without a hard ceiling). Windows are independent:
 // a verified weekly window is reported as `coveredBy` for an unverifiable five-hour window, never as its proof.
-const skippedDecision = d => d.reasons.some(r => /source|provider changed|clock|stale|invalid.*snapshot/.test(r));
 function windowSegments(name, decisions, events, readings) {
   const closing = events.map((e, index) => ({ e, index })).filter(({ e }) => e.renewed.includes(name));
   const bounds = [{ decisions: 0, renewals: 0 }, ...closing.map(({ e, index }) => ({ decisions: e.decisions.count, renewals: index + 1, event: e }))];
@@ -477,11 +477,11 @@ function windowSegments(name, decisions, events, readings) {
     const rows = decisions.slice(start.decisions, end ? end.decisions : decisions.length);
     const admissions = rows.filter(r => r.decision.admit).map(r => Date.parse(r.decision.at));
     const lastAdmission = admissions.length ? Math.max(...admissions) : null;
-    const observed = [...rows.filter(r => !skippedDecision(r.decision) && r.decision.windows?.[name]).map(r => Date.parse(r.decision.at)),
-      ...readings.filter(r => r.renewals.count >= start.renewals && (!end || r.renewals.count < end.renewals) && r.accepted.includes(name))
-        .map(r => Date.parse(r.snapshot.capturedAt))];
-    const unaccepted = readings.filter(r => r.renewals.count >= start.renewals && (!end || r.renewals.count < end.renewals) &&
-      r.snapshot?.windows?.[name] && !r.accepted.includes(name)).length;
+    const inSegment = readings.filter(r => r.renewals.count >= start.renewals && (!end || r.renewals.count < end.renewals));
+    const observed = inSegment.filter(r => r.accepted.includes(name)).map(r => Date.parse(r.snapshot.capturedAt));
+    // The reading that established the closing renewal belongs to the next window, not to this segment's uncertainty.
+    const closingCapture = end ? end.event.snapshot.capturedAt : null;
+    const unaccepted = inSegment.filter(r => r.snapshot?.windows?.[name] && !r.accepted.includes(name) && r.snapshot.capturedAt !== closingCapture).length;
     const lastObservation = observed.length ? Math.max(...observed) : null;
     return { closed: Boolean(end), reset: end ? end.event.segments?.[name]?.closed.reset ?? null : null,
       lastAdmissionAt: lastAdmission === null ? null : new Date(lastAdmission).toISOString(),

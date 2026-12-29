@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { governed, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { accountingMission, accountingObservation, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
@@ -1055,7 +1055,7 @@ export async function status(dir, { now = Date.now() } = {}) {
   const governance = governanceAt(mission.policy, now);
   const remainingMs = governance.deadline === null ? null : Date.parse(governance.deadline) - now;
   return { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), task: mission.task, startedAt: mission.startedAt, deadline: governance.deadline,
-    ...([2, 3].includes(governance.schemaVersion) ? { governance, elapsedMs: Math.max(0, now - Date.parse(mission.startedAt)), timeTargets: Object.fromEntries(Object.entries(governance.timeTargetsMs).map(([phase, targetMs]) => [phase, { targetMs, elapsedMs: phase === 'mission' ? Math.max(0, now - Date.parse(mission.startedAt)) : null, basis: phase === 'mission' ? 'mission wall clock' : 'phase elapsed measurement unavailable' }])) } : {}),
+    ...(governed(governance.schemaVersion) ? { governance, elapsedMs: Math.max(0, now - Date.parse(mission.startedAt)), timeTargets: Object.fromEntries(Object.entries(governance.timeTargetsMs).map(([phase, targetMs]) => [phase, { targetMs, elapsedMs: phase === 'mission' ? Math.max(0, now - Date.parse(mission.startedAt)) : null, basis: phase === 'mission' ? 'mission wall clock' : 'phase elapsed measurement unavailable' }])) } : {}),
     remainingMs, admissions: decisions.length, contracts, ...(accounting ? { accounting, compliance: Object.fromEntries(Object.entries(compliance).map(([name, c]) => [name, c.state])),
       segmentClosing: segmentClosingHints(compliance, retainedState) } : {}),
     lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites,

@@ -56,7 +56,7 @@ export function defaultBudgetPolicy() {
 export function governanceAt(policy, now = Date.now()) {
   let g = { schemaVersion: policy.schemaVersion ?? 1, budgetMode: policy.budgetMode ?? 'strict', deadline: policy.deadline,
     phaseDeadlines: policy.phaseDeadlines ?? {}, timeTargetsMs: policy.timeTargetsMs ?? {}, userReserve: policy.userReserve ?? {},
-    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true, requireVerifiedCeiling: policy.requireVerifiedCeiling === true };
+    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true, ...(policy.requireVerifiedCeiling === true ? { requireVerifiedCeiling: true } : {}) };
   for (const o of policy.overrides ?? []) if (o.governance && time(o.at) <= now) g = { ...g, ...o.governance };
   return g;
 }

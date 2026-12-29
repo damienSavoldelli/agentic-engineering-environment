@@ -384,16 +384,19 @@ possible skipped windows, unaccepted readings, account-level scope). Unavailable
 
 - **Ceiling compliance** is computed per window, independently (`version: 1`):
   `verified`; `unverifiable` when a closed segment has no observation of that window
-  strictly after its last granted admission (work admitted later was not observed; nothing
-  is estimated) or no consumption was counted; `exceeded-at-observation` when the observed
+  captured strictly after its last granted admission (observations are retained, accepted
+  readings dated by their snapshot capture time, never by a decision clock; work admitted
+  later was not observed; nothing is estimated) or no consumption was counted; `exceeded-at-observation` when the observed
   cumulative consumption is above the mode's limit (strict: the effective ceiling;
   adaptive: the hard ceiling; advisory: the hard ceiling if any); `not-applicable` in
   advisory mode without a hard ceiling. A verified weekly window is reported as
   `coveredBy: weekly` on an unverifiable five-hour window, never as its proof. Admission
   decisions carry `ceilingCompliance` per window; existing mode semantics are unchanged.
 - **`requireVerifiedCeiling`** (governance `schemaVersion: 3`, strict only, default off):
-  an unverifiable window refuses admission (renewals are still recorded). Schema-3 policies
-  refuse governance overrides of a lower schema; unknown schemas refuse.
+  an unverifiable window refuses admission (renewals are still recorded). The owner may
+  enable or disable it through a dated governance override (`requireVerifiedCeiling`), which
+  is schema 3: a schema-2 policy may be raised to schema 3 that way (stricter only), while
+  schema-3 policies refuse governance overrides of a lower schema; unknown schemas refuse.
 - **Closure axes** stay independent: technical result (gates, candidate checks), lifecycle
   (`status`), `budgetCompliance` (per window, or `unavailable` with its reason) and
   `measurementQuality` (source, bound, unobserved intervals, unaccepted observations,
