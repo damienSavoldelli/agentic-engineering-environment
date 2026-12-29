@@ -161,12 +161,16 @@ test('empty instrumentation is renewable for both implementation and explicit an
   }
 });
 
-test('prospective adoption does not reinterpret an earlier decision clock', async t => {
+test('prospective adoption: a transition dated before the adoption is refused before any write and the mission stays readable (INT-09Z-Q.2)', async t => {
   const f = await fixture(t, 1); await begin(f.dir, f.budget, { continuityVersion: 1 });
   const originalNow = Date.now();
   await adoptContinuity(f.dir, { version: 2, authorizedBy: 'owner', reason: 'prospective only' });
-  const prior = await admit(f.dir, 'execution', { now: originalNow - 1, snapshot: sample(4, -1000, originalNow - 2) });
-  assert.equal(prior.admit, false);
+  const names = ['decisions.jsonl', 'observations.jsonl'];
+  const before = await Promise.all(names.map(n => readFile(path.join(f.dir, n), 'utf8')));
+  await assert.rejects(admit(f.dir, 'execution', { now: originalNow - 1, snapshot: sample(4, -1000, originalNow - 2) }), /ambiguous or retroactive/);
+  assert.deepEqual(await Promise.all(names.map(n => readFile(path.join(f.dir, n), 'utf8'))), before);
+  const later = await admit(f.dir, 'execution', { snapshot: sample(4, -1000, Date.now()) });
+  assert.equal(typeof later.admit, 'boolean', 'the mission remains readable after the refused backdated transition');
 });
 
 

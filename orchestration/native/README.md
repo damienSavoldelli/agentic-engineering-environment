@@ -345,7 +345,9 @@ CLI yet; default adoption is a later, separately qualified step.
   owner adoption whose recorded history counts precede the record. Dates must agree
   with positions, the adoption must still bind the exact history it sealed, and each
   declared `continuityVersion` must equal its applicable contract (absent only for
-  legacy contract-1 records and v1 renewal events). A rehashed record contradicting
+  legacy contract-1 records and v1 renewal events). Writers apply the same rule
+  before appending: a transition dated before an adoption, or an adoption earlier
+  than a record it seals, is refused without writing. A rehashed record contradicting
   its applicable contract is refused; a fully rewritable journal is not thereby
   authenticated.
 - **Resumption** is deterministic: a repeated renewal of the same window is

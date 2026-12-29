@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm, open } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { begin, admit, renew, override } from '../orchestration/native/mission.mjs';
+import { begin, admit, renew, override, adoptContinuity } from '../orchestration/native/mission.mjs';
 import { admitDispatch, normalizeSnapshot, validSegmentedWindow } from '../core/budget-gate.mjs';
 import { accountingObservation, conservativeAccounting, continuityContract, digest, planRenewal, renewalEvent, resolveRenewals, retainedAccounting, segmentedTotals, verifyContinuityContracts } from '../orchestration/native/renewal.mjs';
 
@@ -324,4 +324,20 @@ test('Q.2 episode 2: an authorized adoption applies prospectively only; retroact
   // Adoption bound to history that is no longer present, or out of order, is refused.
   assert.throws(() => verifyContinuityContracts(record, [], [], [o0], [a]), /history unavailable/);
   assert.throws(() => continuityContract(record, [a, adoption({ decisions: 0, observations: 1, renewals: 0 }, 25)]), /ambiguous continuity adoption history/);
+});
+
+test('Q.2 episode 2: an adoption earlier than a sealed record is refused and the mission stays readable', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-renewal-v2-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const R = Date.now(), m = n => new Date(R + n * MIN).toISOString();
+  const real = (minute, five) => ({ provider: 'codex', source: 'native', capturedAt: m(minute),
+    windows: { fiveHour: { usedPercent: five, resetsAt: m(300) }, weekly: { usedPercent: 3, resetsAt: m(WEEK) } } });
+  await begin(dir, { policy: { ...policy, deadline: m(50000) }, baseline: real(0, 10), snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] },
+    { now: R, task: 'synthetic', renewalVersion: 2, continuityVersion: 1 });
+  // A renewal attempt dated in the future retains its observation (same window: unchanged).
+  assert.equal((await renew(dir, { snapshot: real(2, 10), now: R + 2 * MIN + 1000 })).status, 'unchanged');
+  await assert.rejects(adoptContinuity(dir, { version: 2, authorizedBy: 'owner', reason: 'would precede recorded evidence' }), /precedes recorded evidence/);
+  assert.equal((await readFile(path.join(dir, 'events.jsonl'), 'utf8')), '');
+  const later = await admit(dir, 'execution', { snapshot: real(3, 11), now: R + 3 * MIN + 1000 });
+  assert.equal(later.admit, true, 'the mission remains readable and admissible');
 });

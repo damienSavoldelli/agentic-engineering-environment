@@ -216,16 +216,21 @@ export async function advance(dir, { phase, budget, beginOptions, candidate, bas
 
 // Owner continuity adoptions, in recorded order (validated lifecycle chain).
 const continuityAdoptions = async (dir, mission) => (await lifecycleEvents(dir, mission)).filter(r => r.kind === 'continuity-policy');
-// Contract of the next record written at `at`, through the common resolver (adoption history verified).
-export async function activeContinuityVersion(dir, mission, at = Date.now()) {
-  const adoptions = (await continuityAdoptions(dir, mission)).filter(r => Date.parse(r.at) <= at);
-  if (!adoptions.length) return mission.continuityVersion ?? 1;
+async function continuityHistory(dir) {
   const history = {};
   for (const [name, file] of [['decisions', files(dir).decisions], ['observations', files(dir).observations], ['renewals', files(dir).renewals]]) {
     await privateRecord(file);
     history[name] = await lines(file);
   }
-  return continuityContract(mission, adoptions, history).current();
+  return history;
+}
+// Contract of the next record written at `at`, through the common resolver (adoption history verified). It
+// applies replay's position/date rule before any write: a transition dated before an adoption is refused
+// instead of appending a record that every later read would refuse.
+export async function activeContinuityVersion(dir, mission, at = Date.now()) {
+  const adoptions = await continuityAdoptions(dir, mission);
+  if (!adoptions.length) return mission.continuityVersion ?? 1;
+  return continuityContract(mission, adoptions, await continuityHistory(dir)).writable(at);
 }
 export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => transition(dir, async () => {
   const mission = await readMission(dir);
@@ -238,6 +243,8 @@ export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => 
   const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, version);
   if (conservative.conflicts.length) throw new Error(conservative.conflicts.join('; '));
   if (await activeContinuityVersion(dir, mission) === version) return { status: 'unchanged', admission: false };
+  // The adoption must follow every record it seals (same resolver rule as replay).
+  continuityContract(mission, await continuityAdoptions(dir, mission), await continuityHistory(dir)).adoptable(Date.now());
   const record = await event(dir, 'continuity-policy', { version, authorizedBy, reason, previousVersion: mission.continuityVersion ?? 1,
     historicalEvidence: digest({ decisions, observations: prior.readings, renewals: prior.events }),
     historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: prior.events.length },

@@ -46,9 +46,22 @@ export function continuityContract(mission, adoptions = [], history = null) {
     previous = a;
   }
   const applicable = (kind, index) => adoptions.filter(a => a.data.historyCounts[kind] <= index).at(-1)?.data.version ?? base;
+  // Writers apply the same position/date rule as replay before appending, so no accepted write can make the
+  // mission unreadable: a new record follows every adoption, so its date may not precede any of them.
+  const writable = at => {
+    if (!Number.isFinite(at) || adoptions.some(a => at < Date.parse(a.at))) throw new Error('continuity contract ambiguous or retroactive: transition time precedes an owner adoption');
+    return adoptions.at(-1)?.data.version ?? base;
+  };
   return {
     /** Contract of the next record appended to any journal (adoptions precede it). */
     current: () => adoptions.at(-1)?.data.version ?? base,
+    writable,
+    /** An adoption at `at` must follow every record it seals (requires the history). */
+    adoptable(at) {
+      if (!history || !Number.isFinite(at)) throw new Error('continuity adoption history unavailable');
+      writable(at);
+      if (CONTINUITY_JOURNALS.some(kind => history[kind].some(row => !(recordAt(kind, row) <= at)))) throw new Error('continuity adoption precedes recorded evidence');
+    },
     applicable,
     /** Refuses a record whose position, date or declaration contradicts the applicable contract. */
     check(kind, index, row, declared, { absentAllowed = false } = {}) {
