@@ -2,17 +2,23 @@
 
 User-facing changes are recorded here. No release has been published.
 
-## 0.1.0-rc.1 — development candidate (unpublished)
+## 0.1.0-rc.1 — local release candidate (unpublished)
 
 ### Added
 
+- INT-09E.7: local daily-use release candidate for macOS arm64. Initial SBOM
+  (`distribution/sbom.cdx.json`, CycloneDX 1.5, shipped in both archives: Node.js prerequisite and
+  optional externals, no bundled third-party code); documented support scope and limits, reproducible
+  user and source archives from the release commit, install/update/rollback/removal procedures.
+  No tag, package or remote release.
 - INT-09E E-19-R4: sandboxed Codex missions run in private input-only copies; exact output bytes are
   received into protected receipts and published as protected Git generations (one reference updated
   by compare-and-swap, no commit, owner checkout never written) that later missions read pinned.
   Owner commands `workflow generations`, `workflow publish` and `workflow export` (binary Git patch for
   explicit owner application). A run refuses before launch if another writer published a generation
   since it built its data view; an accepted isolated run binds the project trust set. Real Codex
-  qualification from the user archive passed; independent gates and native closure pending.
+  qualification from the user archive passed; accepted with independent gates and native closure
+  (`2c7b4ca`).
 
 - INT-09E.1: reproducible local release archive (`scripts/build-archive.py`) and its
   [distribution contract](docs/distribution-strategy.md#release-archive-contract-int-09e1-e2).

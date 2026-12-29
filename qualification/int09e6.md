@@ -424,6 +424,11 @@ no native dependency or generation publication mode has been integrated.
 
 ### INT-09E E-19-R4 — isolated generations (resolution, mission `int09e19-r4-claude-1`)
 
+**Status: closed** — accepted candidate `int09e19-r4-claude-1-c2`, Validator and Reviewer PASS, native
+closure `c5e3a83f`, commit `2c7b4ca`. Final qualification evidence: user archive `sha256 bc56b3cc…4588`
+(layout `r4-claude-q4`), described in the correction-cycle paragraph below; the table records the same
+scenarios, first run on the first candidate.
+
 Claude provider episode opened with its own fresh quota acquisition and native admission; the refused
 Codex episode `int09e19-r4-2` is preserved unmodified and no Codex consumption was transferred. The
 owner-validated architecture is integrated without reopening it:
@@ -450,8 +455,10 @@ first publication and got `ENOENT`, which is correctly not accepted as a sandbox
 root not created yet is now probed through its nearest existing ancestor (regression test in
 `tests/permissions.test.mjs`); a missing path is never accepted as denied.
 
-**Real qualification (2026-12-29, macOS, Codex CLI 0.180.0, Node 22).** From the rebuilt user archive
-(`sha256 4a8023c0…a59b`, 181 files; rerun after the correction cycle below) and the stable launcher, on a Git fixture project containing an
+**Real qualification (2026-12-29, macOS, Codex CLI 0.180.0, Node 22).** First run on candidate c1 from the
+user archive `sha256 4a8023c0…a59b` (181 files, layout `r4-claude-q3`); the same scenarios passed again
+on the accepted candidate c2 from the final archive `sha256 bc56b3cc…4588` (layout `r4-claude-q4`), with
+the stable launcher, on a Git fixture project containing an
 owner `.codex/config.toml`:
 
 | Scenario | Result |
@@ -468,7 +475,8 @@ owner `.codex/config.toml`:
 
 The interruption verifier first expected the result under `data.status`, while the documented CLI
 SIGINT envelope carries it in `error` (exit 130); its verdict is preserved and the corrected predicate
-is recorded beside it. Provider consumption: Codex five-hour window 0 % → 1 %, weekly 21 % unchanged.
+is recorded beside it (first run only; the final q4 run passed with the corrected verifier directly).
+Provider consumption of the first run: Codex five-hour window 0 % → 1 %, weekly 21 % unchanged.
 
 R3 reserves carried to INT-09Z are unchanged; the R2 restriction on project configuration is resolved
 (sandboxed missions run in a private copy; configuration stays at source, verified unchanged by the real run).

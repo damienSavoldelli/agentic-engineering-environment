@@ -30,6 +30,12 @@ python3 scripts/build-archive.py verify ../aee-dist/aee-0.1.0-rc.1.tar.gz
 
 `build` writes `aee-<VERSION>.tar.gz` and `SHA256SUMS` into the new or empty directory; the archive is
 reproducible (same tree, same bytes). Copy both files to the machine that will run AEE.
+`--profile source` builds the complete reviewed tree (`aee-<VERSION>-source.tar.gz`) for audit. The
+modification time is the release commit time; to reproduce published checksums exactly, set
+`SOURCE_DATE_EPOCH` to the value recorded with the release candidate. The
+[SBOM](../../distribution/sbom.cdx.json), shipped in both archives, lists the separately installed
+prerequisites and optional externals; no third-party code is bundled. The release candidate's supported
+scope and limits are in the [compatibility matrix](../compatibility.md#release-candidate-support-scope-int-09e7).
 **Platforms**: qualified on macOS (Darwin arm64) with Node.js 22.14.0; Linux is configured in CI but
 not qualified, Windows is not supported yet.
 

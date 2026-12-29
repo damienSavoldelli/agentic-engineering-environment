@@ -1,7 +1,24 @@
 # Compatibility and qualification
 
-Initial development candidate: `0.1.0-rc.1` for the planned AEE v0.1.0 release.
-No production qualification or demonstrated subscription quota saving is claimed.
+Local release candidate: `0.1.0-rc.1` for the planned AEE v0.1.0 release (INT-09E.7, unpublished:
+no tag, package or remote release). No production qualification or demonstrated subscription quota
+saving is claimed.
+
+## Release candidate support scope (INT-09E.7)
+
+| Item | Supported in this candidate |
+| --- | --- |
+| Platform | macOS on Apple silicon (Darwin arm64). Linux is configured in CI but not qualified; Windows is not supported |
+| Runtime | Node.js 22+ (qualified with 22.14.0); no npm install; Python 3.11+ only for the optional legacy facade and maintainer tools |
+| Distribution | Local archives `aee-0.1.0-rc.1.tar.gz` (user) and `aee-0.1.0-rc.1-source.tar.gz` (source) with `SHA256SUMS`, reproducible from the release commit; [SBOM](../distribution/sbom.cdx.json) lists prerequisites and optional externals, none bundled |
+| Installation | Program directory plus owner-linked stable launcher `bin/aee`; project and harness lifecycles with dry-run, update, rollback and removal ([installation](guides/installation-configuration.md), [operations](guides/operations.md)) |
+| Native missions | Claude Code and Codex CLI installed and authenticated separately (subscriptions); host-project freeze, gates and closure (E-18); owner-authorized sandboxed Codex runner with protected generations, qualified with Codex CLI 0.180.0 (E-19) |
+| Optional integrations | Paseo, Effect, RTK and Context Mode stay disabled and external |
+
+Known limits of the candidate: E-13 stays open and belongs to INT-09F (outside this macOS arm64
+scope); the reserves transferred to INT-09Z in the [roadmap](../ROADMAP.md) apply, notably advisory
+quota admission, a provider-window reset inside an admitted mission, sequential sandboxed Codex
+missions only, unobserved `/tmp` writes and escaped descendants of a sandboxed run.
 
 | Surface | Requirement | Evidence/status |
 | --- | --- | --- |

@@ -72,8 +72,8 @@ effort, changes native settings, approves permissions, or starts a daemon.
 
 ## Owner-authorized Codex sandbox (INT-09E E-19)
 
-E-19 is not yet accepted (implemented; real Codex qualification from the user archive passed; the
-independent gates and native closure are pending). In the authorized sandbox mode each mission runs in a private copy containing only its
+E-19 is accepted (real Codex qualification from the user archive, both independent gates and native
+closure; commit `2c7b4ca`). In the authorized sandbox mode each mission runs in a private copy containing only its
 declared inputs (`integrations/harnesses/isolated-workspace.js`); the owner's project, HEAD, index and
 edits are never written. Exact output bytes are received into a protected receipt (`<journal>/receipts`)
 bound to contract, inputs, project and parent, then published as one protected generation

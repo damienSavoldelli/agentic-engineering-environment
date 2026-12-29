@@ -1,7 +1,7 @@
 {
   "mission": "INT-09E E-19-R4 isolated generations",
   "baseline": "14e0ddef995edca5e3b25cded55fa0fbfe3f83e7",
-  "status": "implemented; real Codex qualification from the user archive passed (2026-12-29); E-19 not accepted until independent Validator/Reviewer gates and native closure",
+  "status": "accepted: real Codex qualification from the user archive, independent Validator/Reviewer gates PASS and native closure (commit 2c7b4ca)",
   "scope": "Private input-only mission copies under the native sandbox, protected exact-byte receipts, protected Git generations published by one compare-and-swap reference (no commit, owner checkout never written), pinned consumption by later missions through a protected data view, owner patch export and deferred publication. Detailed rejection preserved; acceptance refused when it no longer owns its pending quarantine. Previous E-19 provenance remains unchanged.",
   "targets": [
     {

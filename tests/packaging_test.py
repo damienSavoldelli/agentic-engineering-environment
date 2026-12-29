@@ -69,6 +69,20 @@ class ReleaseArchive(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    def test_initial_sbom_matches_version_and_bundles_no_third_party(self):
+        sbom = json.loads((ROOT / 'distribution/sbom.cdx.json').read_text())
+        self.assertEqual((sbom['bomFormat'], sbom['specVersion']), ('CycloneDX', '1.5'))
+        self.assertEqual(sbom['metadata']['component']['version'], self.version)
+        self.assertIn('distribution/sbom.cdx.json', self.names)
+        props = {p['name']: p['value'] for p in sbom['metadata']['properties']}
+        self.assertEqual(props['aee:bundledThirdPartyComponents'], 'none')
+        self.assertTrue(all(c['scope'] in ('required', 'optional', 'excluded') for c in sbom['components']))
+        # No third-party package manifest, lockfile or module tree is distributed.
+        shipped = [n for n in self.names if n.endswith(('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock')) or '/node_modules/' in n]
+        self.assertEqual(shipped, [])
+        with tarfile.open(self.user_archive, 'r:gz') as tar:
+            self.assertIn(f'aee-{self.version}/distribution/sbom.cdx.json', tar.getnames())
+
     def test_reproducible_with_checksums(self):
         again = build_archive.build(self.base / 'out two', EPOCH, release=False, profile='source')
         second = self.base / 'out two' / again['archive']

@@ -94,7 +94,9 @@ managed; existing project instructions and native settings remain intact. Use
 `project update --config F` (or `config set`) for configuration. Defaults require no external framework and disable all optional
 integrations. See [lifecycle operations](docs/guides/operations.md),
 [compatibility](docs/compatibility.md) and [release checklist](docs/release-checklist.md).
-Version `0.1.0-rc.1` prepares the initial v0.1.0 development release; unpublished.
+Version `0.1.0-rc.1` is the local daily-use release candidate (INT-09E.7) for the initial v0.1.0
+release, supported on macOS arm64 ([scope and limits](docs/compatibility.md#release-candidate-support-scope-int-09e7));
+unpublished: no tag, package or remote release.
 
 From a source checkout (repository or source archive; the user archive omits these
 maintainer checks and tests), deterministic local integration checks without model calls:

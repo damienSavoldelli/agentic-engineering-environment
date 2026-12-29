@@ -63,8 +63,8 @@ modified. `aee help [domain]` lists the commands.
 | Record independent gates | `aee mission gate --dir .aee/mission --role validator --verdict pass --candidate SHA` | Record actual verdict; repeat for reviewer on the same frozen SHA, without sharing peer reports |
 | Native closure | `aee mission close --dir .aee/mission --candidate SHA --admit` | Exit 0 only when closed; inspect private `closure.json`, `candidates.jsonl`, `decisions.jsonl`, `gates.jsonl` |
 
-E-19 is implemented and its real Codex qualification from the user archive passed; it is not yet
-accepted until the independent Validator/Reviewer gates and native closure.
+E-19 is accepted: real Codex qualification from the user archive, both independent Validator/Reviewer
+gates and native closure (commit `2c7b4ca`).
 
 Without `--check`, native `freeze` checks the AEE helper's own worktree (an installed kit refuses
 as unavailable). With `--check FILE` (INT-09E E-18) it freezes the host project selected by `-C`

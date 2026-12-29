@@ -4,13 +4,18 @@
 version `0.1.0-rc.1`. AEE est un kit local, sans téléchargement automatique, serveur
 ni installation globale implicite. Node.js 22+ est le seul runtime requis par les commandes
 canoniques, installation et configuration comprises (INT-09E.3.2) ; Python 3.11+ ne sert qu'aux
-formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste
-théorique. Voir la [matrice](../compatibility.md).
+formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. Périmètre de la release candidate : macOS arm64 ; Linux est configuré en CI sans qualification,
+Windows n'est pas pris en charge. Voir la [matrice](../compatibility.md#release-candidate-support-scope-int-09e7).
 
 **Programme et lanceur stable.** Aucune release publique n'est encore publiée : l'archive
 `aee-<VERSION>.tar.gz` (profil user) et son `SHA256SUMS` se construisent depuis une copie source relue
 (étape mainteneur : Python 3.11+ et git, `python3 scripts/build-archive.py build --out ../aee-dist`),
-puis se copient sur la machine cible. Plateformes qualifiées : macOS (Darwin arm64) avec Node.js
+puis se copient sur la machine cible. L'archive est reproductible (même arbre, mêmes octets ; date =
+celle du commit de release, ou `SOURCE_DATE_EPOCH` enregistré avec la release candidate pour retrouver
+exactement les sommes publiées) ; `--profile source` produit l'arbre source complet
+(`aee-<VERSION>-source.tar.gz`). La [SBOM](../../distribution/sbom.cdx.json), incluse dans les deux
+archives, liste les prérequis installés séparément et les intégrations externes facultatives ; aucun
+code tiers n'est embarqué. Plateformes qualifiées : macOS (Darwin arm64) avec Node.js
 22.14.0 ; Linux configuré en CI sans qualification ; Windows non pris en charge. Statusline Claude :
 installer d'abord les ressources du harness (`aee harness install claude-code --root <répertoire
 absolu>`), puis l'activer ; le script enregistré est celui du kit du harness, indépendant des versions
@@ -20,7 +25,7 @@ vers son lanceur dans un répertoire déjà présent dans le `PATH`
 (`ln -sfn "$HOME/.local/share/aee/aee-<VERSION>/bin/aee" "$HOME/.local/bin/aee"`) ; AEE ne modifie
 jamais la configuration du shell. `aee --version --json` indique la version et `data.kit.root`.
 Mise à jour : extraire la nouvelle version à côté et repointer le lien ; retour arrière : repointer
-vers la précédente. Ces opérations ne touchent ni les ressources des harnesses, ni les projets, ni
+vers la précédente ; suppression : supprimer le lien, puis le répertoire de la version. Ces opérations ne touchent ni les ressources des harnesses, ni les projets, ni
 la configuration ; ensuite, `aee project init --dry-run` signale `version-skew` pour un projet
 installé par la version précédente et les changements de configuration ou d'intégration sont
 refusés (code 4) jusqu'à `aee project update`, qui reste une opération séparée. Sans lanceur, `aee …` équivaut à `node <kit>/cli/aee.mjs …`.

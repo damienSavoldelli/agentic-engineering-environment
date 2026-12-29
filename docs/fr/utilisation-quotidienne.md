@@ -234,8 +234,8 @@ La base vaut `main` par défaut (`--base REF` sinon). Une fois liée, une missio
 de ce projet et de ce contrôle (un gel sans `--check` est aussi refusé), revérifiés par les gates et la
 clôture. Sans `--check`, un kit installé refuse le gel.
 
-E-19 est implémentée et sa qualification Codex réelle depuis l'archive utilisateur est réussie ; elle
-n'est pas encore acceptée tant que les deux gates indépendantes et la clôture native manquent. En mode sandbox autorisé, chaque mission s'exécute dans
+E-19 est acceptée (qualification Codex réelle depuis l'archive utilisateur, deux gates indépendantes et
+clôture native ; commit `2c7b4ca`). En mode sandbox autorisé, chaque mission s'exécute dans
 une copie privée ne contenant que ses entrées déclarées ; votre projet, HEAD, l'index et vos éditions ne
 sont jamais écrits. Les octets exacts des sorties sont reçus dans un reçu protégé (`<journal>/receipts`),
 puis publiés comme une génération protégée : dépôt Git nu privé sous

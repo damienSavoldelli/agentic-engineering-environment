@@ -1,7 +1,22 @@
 # Maintainer and release checklist
 
-This prepares v0.1.0 as an initial development release candidate, `0.1.0-rc.1`.
-No tag, package, release, deployment or remote setting is created by KIT-01C.
+This prepares v0.1.0 with the local release candidate `0.1.0-rc.1` (INT-09E.7).
+No tag, package, release, deployment or remote setting is created by KIT-01C or INT-09E.7.
+
+Release candidate procedure (INT-09E.7, release engineering only):
+
+- Confirm dependencies from existing evidence (commit ancestry and qualification records); do not
+  rerun earlier qualifications unless a relevant change affects them.
+- Keep `VERSION`, `CHANGELOG.md`, the [SBOM](../distribution/sbom.cdx.json) and the
+  [support scope](compatibility.md#release-candidate-support-scope-int-09e7) consistent.
+- Freeze the candidate through the native mission (`aee mission freeze`), obtain independent Validator
+  and Reviewer verdicts on that frozen candidate, close natively, then commit exactly the validated
+  content (English Conventional Commit, no AI attribution) and leave a clean worktree.
+- From the clean commit, build both archives with a recorded `SOURCE_DATE_EPOCH`
+  (`build --out DIR` and `build --profile source --out DIR`), `verify` each, and record version, commit,
+  epoch, sizes and SHA-256 in the qualification record. Smoke-test the user archive installation with
+  only Node.js on `PATH`. Publication, tags and integration into `main` stay separate owner actions.
+
 
 Before proposing a release:
 

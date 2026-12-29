@@ -585,7 +585,7 @@
  },
  {
   "file": "docs/fr/installation-configuration.md",
-  "text": "formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. macOS arm64 a été testé ; Linux est prévu dans la CI, Windows reste",
+  "text": "formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. Périmètre de la release candidate : macOS arm64 ; Linux est configuré en CI sans qualification,",
   "category": "B",
   "reason": "explicitly qualified legacy facade (same line)",
   "count": 1
@@ -1081,6 +1081,13 @@
   "text": "if (legacy) return { error: usage(`${first} is a legacy form handled by the compatibility facade (python3 aee ${first}); canonical form: ${legacy.canonical}`, { legacy: first, canonical: legacy.canonical }) };",
   "category": "B",
   "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| Runtime | Node.js 22+ (qualified with 22.14.0); no npm install; Python 3.11+ only for the optional legacy facade and maintainer tools |",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade and maintainer tools (same line)",
   "count": 1
  }
 ]
