@@ -57,6 +57,10 @@
     "config": {
       "summary": "AEE configuration only",
       "stability": "stable"
+    },
+    "governance": {
+      "summary": "Owner budget, time and maintenance control",
+      "stability": "experimental"
     }
   },
   "options": {
@@ -272,6 +276,10 @@
       "summary": "Input file",
       "type": "path"
     },
+    "gate-view": {
+      "summary": "Omit the acceptance section (independent gate input: no peer verdicts or findings)",
+      "type": "boolean"
+    },
     "replace-existing": {
       "summary": "Back up and replace a foreign entry (never implied by --yes)",
       "type": "boolean"
@@ -319,6 +327,52 @@
     "from": {
       "summary": "Explicit measurement start (ISO 8601)",
       "type": "string"
+    },
+    "user-policy": {
+      "summary": "Explicit user-policy JSON file; no implicit global reads",
+      "type": "path"
+    },
+    "project-policy": {
+      "summary": "Explicit project-policy JSON file; no implicit global reads",
+      "type": "path"
+    },
+    "mission-policy": {
+      "summary": "Explicit mission-policy JSON file; no implicit global reads",
+      "type": "path"
+    },
+    "verification-plan": {
+      "summary": "G.3 gate-view verification plan file (workspace-relative)",
+      "type": "path"
+    },
+    "check": {
+      "summary": "Host-project structural check: a project-relative JavaScript file committed in the candidate, run by Node (selects the -C project root)",
+      "type": "string"
+    },
+    "journal-dir": {
+      "summary": "Runner journal directory (default .orchestration in the workspace); keep it outside a sandbox-writable workspace",
+      "type": "path"
+    },
+    "authorize-codex-sandbox": {
+      "summary": "Owner authorization of a Codex sandbox mode declared by plan missions, for this run only (workspace-write)",
+      "type": "string"
+    },
+    "why": {
+      "summary": "Reason recorded with an owner-attested release",
+      "type": "string"
+    },
+    "generation": {
+      "summary": "Accepted protected generation identifier (current if omitted)",
+      "type": "string"
+    },
+    "receipt": {
+      "summary": "Protected received-output directory",
+      "type": "path",
+      "absolute": true
+    },
+    "publication-authorization": {
+      "summary": "Protected owner batch authorization bound to received fingerprints",
+      "type": "path",
+      "absolute": true
     }
   },
   "commands": [
@@ -1011,6 +1065,7 @@
         "dir",
         "candidate",
         "base",
+        "check",
         "no-admit"
       ],
       "handler": "mission.freeze",
@@ -1121,7 +1176,10 @@
         "budget",
         "require-gates",
         "recover-abandoned",
-        "timeout"
+        "timeout",
+        "journal-dir",
+        "authorize-codex-sandbox",
+        "publication-authorization"
       ],
       "legacy": "run PLAN.json",
       "handler": "workflow.run"
@@ -1170,6 +1228,52 @@
     },
     {
       "path": [
+        "workflow",
+        "release"
+      ],
+      "summary": "Release a quarantined workspace after owner inspection (audited; AEE never deletes or restores files)",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "handler": "workflow.release",
+      "options": [
+        "dry-run",
+        "owner-attested",
+        "why"
+      ]
+    },
+    {
+      "path": [
+        "workflow",
+        "plan"
+      ],
+      "summary": "Plan delegation from a spec: execution mode, role missions, gates and runner projection from recorded G.4 admission, G.3 evidence and G.1 handoffs (planning only)",
+      "owner": "INT-09G.2",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "workflow.plan",
+      "options": [
+        "verification-plan",
+        "dir",
+        "phase",
+        "harness"
+      ],
+      "arguments": [
+        {
+          "name": "spec",
+          "summary": "SPEC.json (delegation task spec)",
+          "required": true,
+          "type": "path"
+        }
+      ]
+    },
+    {
+      "path": [
         "session",
         "list"
       ],
@@ -1192,7 +1296,10 @@
       "stability": "stable",
       "effect": "read",
       "provider": false,
-      "handler": "session.status"
+      "handler": "session.status",
+      "options": [
+        "journal-dir"
+      ]
     },
     {
       "path": [
@@ -1207,7 +1314,8 @@
       "provider": false,
       "options": [
         "timeout",
-        "timeout-ms"
+        "timeout-ms",
+        "journal-dir"
       ],
       "handler": "session.wait"
     },
@@ -1225,7 +1333,8 @@
       "gate": "none",
       "options": [
         "dry-run",
-        "stopped-confirmed"
+        "stopped-confirmed",
+        "journal-dir"
       ],
       "handler": "session.recover"
     },
@@ -1255,7 +1364,8 @@
         "failed",
         "owner-attested",
         "journaled",
-        "result"
+        "result",
+        "journal-dir"
       ],
       "handler": "session.reconcile"
     },
@@ -2248,6 +2358,23 @@
     },
     {
       "path": [
+        "evidence",
+        "plan"
+      ],
+      "summary": "Plan verification from a manifest: reusable, affected, missing and unknown evidence; required and avoided activities",
+      "owner": "INT-09G.3",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "handler": "evidence.plan",
+      "options": [
+        "file",
+        "gate-view"
+      ]
+    },
+    {
+      "path": [
         "telemetry",
         "status"
       ],
@@ -2792,6 +2919,136 @@
         }
       },
       "handler": "config.snapshots.unpin"
+    },
+    {
+      "path": [
+        "governance",
+        "policy"
+      ],
+      "summary": "Resolve versioned policy and provenance",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "user-policy",
+        "project-policy",
+        "mission-policy"
+      ],
+      "handler": "governance.policy"
+    },
+    {
+      "path": [
+        "governance",
+        "plan"
+      ],
+      "summary": "Prepare an auditable owner adjustment without mutation",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "dir",
+        "file"
+      ],
+      "handler": "governance.plan"
+    },
+    {
+      "path": [
+        "governance",
+        "apply"
+      ],
+      "summary": "Apply an exact owner-authorized or preauthorized adaptive adjustment",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "options": [
+        "dir",
+        "file",
+        "owner-attested",
+        "dry-run"
+      ],
+      "handler": "governance.apply",
+      "gate": "none"
+    },
+    {
+      "path": [
+        "governance",
+        "config"
+      ],
+      "summary": "Persist an explicit policy using the existing sidecar transaction",
+      "owner": "INT-09G.4.5",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "options": [
+        "dir",
+        "file",
+        "config",
+        "expected",
+        "owner-attested",
+        "dry-run"
+      ],
+      "handler": "governance.config",
+      "gate": "none"
+    },
+    {
+      "path": [
+        "workflow",
+        "generations"
+      ],
+      "summary": "Inspect the accepted protected generation and pending receipt",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [],
+      "handler": "workflow.generations"
+    },
+    {
+      "path": [
+        "workflow",
+        "export"
+      ],
+      "summary": "Export an accepted generation as a Git binary patch",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "generation",
+        "output"
+      ],
+      "handler": "workflow.export"
+    },
+    {
+      "path": [
+        "workflow",
+        "publish"
+      ],
+      "summary": "Publish a reviewed protected receipt without executing it",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "receipt",
+        "publication-authorization",
+        "owner-attested"
+      ],
+      "handler": "workflow.publish"
     }
   ],
   "legacy": [
@@ -2906,19 +3163,26 @@
       "-h"
     ],
     "mission": [
+      "--actor",
       "--admit",
       "--authorized-by",
       "--base",
       "--budget",
       "--candidate",
+      "--criteria-hash",
       "--dir",
+      "--evidence",
       "--gates",
+      "--into",
+      "--kind",
       "--manual-file",
       "--measurement",
+      "--mode",
       "--no-admit",
       "--no-quota",
       "--phase",
       "--policy",
+      "--preparation-ms",
       "--project",
       "--reason",
       "--role",
@@ -2927,7 +3191,8 @@
       "--telemetry",
       "--telemetry-reason",
       "--to",
-      "--verdict"
+      "--verdict",
+      "--version"
     ],
     "runner": [
       "--budget",

@@ -8,10 +8,11 @@ import { promisify } from 'node:util';
 import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { accountingSnapshot, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingObservation, checkHistory, digest, evaluateAccountingAdmission, planRenewal, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
+import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { accountingObservation, conservativeAccounting, checkHistory, digest, evaluateAccountingAdmission, planRenewal, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -25,7 +26,7 @@ const canonical = value => JSON.stringify(value, (_key, item) => item && typeof 
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const files = dir => ({ mission: path.join(dir, 'mission.json'), decisions: path.join(dir, 'decisions.jsonl'),
-  gates: path.join(dir, 'gates.jsonl'), candidates: path.join(dir, 'candidates.jsonl'), closure: path.join(dir, 'closure.json'), renewals: path.join(dir, 'renewals.jsonl'), observations: path.join(dir, 'observations.jsonl'), strategies: path.join(dir, 'strategies.jsonl') });
+  gates: path.join(dir, 'gates.jsonl'), candidates: path.join(dir, 'candidates.jsonl'), closure: path.join(dir, 'closure.json'), renewals: path.join(dir, 'renewals.jsonl'), observations: path.join(dir, 'observations.jsonl'), strategies: path.join(dir, 'strategies.jsonl'), events: path.join(dir, 'events.jsonl') });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const run = promisify(execFile);
 
@@ -45,6 +46,206 @@ export const override = (dir, ...args) => transition(dir, () => overrideLocked(d
 export const freeze = (dir, ...args) => transition(dir, () => freezeLocked(dir, ...args));
 export const recordGate = (dir, ...args) => transition(dir, () => recordGateLocked(dir, ...args));
 export const close = (dir, ...args) => transition(dir, () => closeLocked(dir, ...args));
+
+
+// Reliability extensions use the same mission directory, lock, budget evaluator and candidate binding.
+const TERMINAL = new Set(['closed', 'completed-analysis', 'abandoned']);
+async function assertActive(dir) {
+  await privateRecord(files(dir).closure);
+  const closure = await readFile(files(dir).closure, 'utf8').then(JSON.parse, e => { if (e.code === 'ENOENT') return null; throw e; });
+  if (TERMINAL.has(closure?.status)) throw new Error('mission already terminal');
+}
+
+// Explicit instrumentation only; counts describe recorded events, never complete human supervision.
+export async function lifecycleEvents(dir, mission) {
+  await privateRecord(files(dir).events, mission?.reliabilityVersion === 1);
+  return validateLifecycleEvents(await lines(files(dir).events));
+}
+export function validateLifecycleEvents(rows) {
+  let previous = null;
+  for (const [i, row] of rows.entries()) {
+    const { hash: fingerprint, ...body } = row;
+    if (row.type !== 'lifecycle-event' || row.version !== 1 || row.sequence !== i + 1 || row.previous !== previous ||
+        fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention', 'governance', 'continuity-policy'].includes(row.kind) ||
+        (row.kind === 'continuity-policy' && (row.data?.version !== 2 || row.data?.authorizedBy !== 'owner' || typeof row.data?.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || !/^[a-f0-9]{64}$/.test(row.data.historicalEvidence ?? '') || !row.data.historyCounts || ['decisions', 'observations', 'renewals'].some(k => !Number.isSafeInteger(row.data.historyCounts[k]) || row.data.historyCounts[k] < 0))) ||
+        !Number.isFinite(Date.parse(row.at)) || (row.actor !== null && !['owner', 'agent'].includes(row.actor)) ||
+        !row.data || typeof row.data !== 'object' || Array.isArray(row.data) ||
+        (row.data.preparationMs !== undefined && (!Number.isSafeInteger(row.data.preparationMs) || row.data.preparationMs < 0)) ||
+        (row.kind === 'governance' && (!['plan','before','after'].every(k => /^[a-f0-9]{64}$/.test(row.data[k] ?? '')) || !['owner','preauthorized-adaptive'].includes(row.data.authority) || typeof row.data.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || row.data.admission !== false || row.data.status !== 'authorized-intent')) ||
+        (row.kind === 'intervention' && !['native-approval-request', 'manual-terminal-intervention', 'recovery'].includes(row.data.kind))) throw new Error('invalid lifecycle event chain');
+    previous = fingerprint;
+  }
+  return rows;
+}
+async function event(dir, kind, data, actor = null) {
+  const rows = await lifecycleEvents(dir);
+  const body = { type: 'lifecycle-event', version: 1, sequence: rows.length + 1, previous: rows.at(-1)?.hash ?? null,
+    at: new Date().toISOString(), kind, actor, data };
+  const record = { ...body, hash: digest(body) };
+  await append(files(dir).events, record);
+  return record;
+}
+export const recordIntervention = (dir, { kind, actor, preparationMs } = {}) => transition(dir, async () => {
+  await readMission(dir);
+  if (!['native-approval-request', 'manual-terminal-intervention', 'recovery'].includes(kind) || !['owner', 'agent'].includes(actor) ||
+      (preparationMs !== undefined && (!Number.isSafeInteger(preparationMs) || preparationMs < 0))) throw new Error('invalid intervention measurement');
+  return event(dir, 'intervention', { kind, ...(preparationMs !== undefined ? { preparationMs, preparationBasis: 'declared' } : {}) }, actor);
+});
+
+async function evidenceReferences(refs) {
+  if (!Array.isArray(refs) || !refs.length) throw new Error('nonempty evidence references required');
+  for (const ref of refs) {
+    if (!path.isAbsolute(ref.path ?? '') || !/^[a-f0-9]{64}$/.test(ref.sha256 ?? '')) throw new Error('invalid evidence reference');
+    const info = await lstat(ref.path);
+    if (!info.isFile() || hash(await readFile(ref.path)) !== ref.sha256) throw new Error('evidence changed or unavailable');
+  }
+}
+export const completeAnalysis = (dir, { evidence, now } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  await assertActive(dir);
+  if (mission.mode !== 'analysis' || mission.gates.length) throw new Error('analysis completion requires an analysis-only mission');
+  await evidenceReferences(evidence);
+  const decisions = await lines(files(dir).decisions);
+  if (!decisions.some(r => r.decision.admit && r.decision.phase === 'execution')) throw new Error('analysis execution admission missing');
+  const decision = await admitLocked(dir, 'closure', { now });
+  if (!decision.admit) return { status: 'blocked', decision };
+  await evidenceReferences(evidence);
+  await event(dir, 'analysis', { evidence: evidence.map(({ path, sha256 }) => ({ path, sha256 })) });
+  const body = { version: 1, task: mission.task, status: 'completed-analysis', qualified: false,
+    evidence: evidence.map(({ path, sha256 }) => ({ path, sha256 })), closedAt: new Date(now ?? Date.now()).toISOString(),
+    limitations: ['Analysis completion is not implementation qualification; no implementation gates were attested.'] };
+  const closure = { ...body, fingerprint: digest(body) };
+  await writeAtomic(files(dir).closure, JSON.stringify(closure, null, 2) + '\n');
+  return closure;
+});
+export const abandon = (dir, { reason, authorizedBy } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  await assertActive(dir);
+  if (authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('owner authorization and bounded abandonment reason required');
+  const history = await recoveryEvidence(dir);
+  const record = await event(dir, 'abandon', { reason, authorizedBy, evidenceFingerprint: digest(history) }, 'owner');
+  const body = { version: 1, task: mission.task, status: 'abandoned', qualified: false, reason,
+    evidenceFingerprint: digest(history), event: record.hash, closedAt: record.at,
+    limitations: ['Administrative termination only; historical refusals and unresolved qualification obligations remain.'] };
+  const closure = { ...body, fingerprint: digest(body) };
+  await writeAtomic(files(dir).closure, JSON.stringify(closure, null, 2) + '\n');
+  return closure;
+});
+
+async function recoveryEvidence(dir) {
+  await privateDir(dir, false);
+  const result = {};
+  for (const name of ['mission', 'decisions', 'candidates', 'gates', 'closure', 'renewals', 'observations', 'strategies', 'events']) {
+    await privateRecord(files(dir)[name], name === 'mission');
+    result[name] = await readFile(files(dir)[name], 'utf8').then(text => {
+      if (name === 'mission' || name === 'closure') return JSON.parse(text);
+      if (text && !text.endsWith('\n')) throw new Error('truncated recovery evidence');
+      return text.split('\n').filter(Boolean).map(JSON.parse);
+    }, e => { if (e.code === 'ENOENT') return null; throw e; });
+  }
+  return result;
+}
+
+// New owner budget episode. The source remains untouched, and its complete accounting is sealed.
+export const recover = (dir, { into, budget, candidate, criteriaHash, reason, authorizedBy } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  if (!path.isAbsolute(into ?? '') || path.resolve(into) === path.resolve(dir) || authorizedBy !== 'owner' ||
+      typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit new directory, owner authorization and recovery reason required');
+  validateBudgetFile(budget);
+  if (budget.baseline !== undefined) throw new Error('recovery baseline must be freshly acquired through the selected strategy');
+  if (JSON.stringify(budget.snapshotCommand) !== JSON.stringify(await effectiveSnapshotCommand(dir, mission))) throw new Error('recovery acquisition strategy must be preserved');
+  const source = await recoveryEvidence(dir);
+  const last = source.decisions?.at(-1)?.decision;
+  if (TERMINAL.has(source.closure?.status) || !(source.closure?.status === 'blocked' || last?.admit === false)) throw new Error('recovery requires a blocked mission');
+  await readRenewals(dir, mission, source.decisions ?? []);
+  if (!mission.criteriaHash || criteriaHash !== mission.criteriaHash) throw new Error('criteria continuity unavailable or changed; gate reuse refused');
+  const checks = await candidateChecks(dir, candidate);
+  if (checks.status !== 'pass' || !['verified', 'commit'].includes(checks.binding?.status)) throw new Error('candidate evidence changed or unavailable; gate reuse refused');
+  const candidateRows = source.candidates.filter(c => c.candidate === candidate);
+  const frozen = candidateRows.at(-1);
+  const actualHooks = await hookFingerprint(path.resolve(dir, frozen.root ?? '.'));
+  if (digest(actualHooks) !== digest(frozen.provenance?.hooks)) throw new Error('hook evidence changed; gate reuse refused');
+  const gates = mission.gates.map(role => source.gates?.filter(g => g.role === role && g.candidate === candidate && g.freeze === checks.freezes).at(-1));
+  if (gates.some(g => g?.verdict !== 'pass')) throw new Error('applicable independent gates missing');
+  const record = await begin(into, budget, { task: mission.task, gates: mission.gates, criteriaHash, telemetry: mission.prerequisites.telemetry });
+  record.recovery = { source: path.resolve(dir), fingerprint: digest(source), candidate, reason, authorizedBy,
+    accounting: 'New authorized episode baseline; all prior consumption/refusals remain in the sealed source, never subtracted or claimed saved.' };
+  await writeAtomic(files(into).mission, JSON.stringify(record, null, 2) + '\n');
+  for (const c of candidateRows) await append(files(into).candidates, { ...c, root: path.relative(into, path.resolve(dir, c.root ?? '.')) });
+  for (const g of gates) await append(files(into).gates, g);
+  // Recheck after acquisition/import: an intervening source or candidate change fails closed.
+  if (digest(await recoveryEvidence(dir)) !== record.recovery.fingerprint) throw new Error('recovery source changed during acquisition');
+  const imported = await candidateChecks(into, candidate);
+  if (!['verified', 'commit'].includes(imported.binding?.status)) throw new Error('candidate changed during recovery');
+  await event(into, 'recovery', { sourceFingerprint: record.recovery.fingerprint, authorizedBy, reason, candidate }, 'owner');
+  return { status: 'prepared', admission: false, candidate, sourceFingerprint: record.recovery.fingerprint,
+    next: 'Fresh episode admission required; historical accounting remains in the immutable source reference.' };
+});
+
+// Deterministic assistance only: no dispatch, permissions, policy override or automatic recovery.
+export async function advance(dir, { phase, budget, beginOptions, candidate, base, actor, preparationMs } = {}) {
+  if (!PHASES.includes(phase) || (actor !== undefined && !['owner', 'agent'].includes(actor)) ||
+      (preparationMs !== undefined && (!Number.isSafeInteger(preparationMs) || preparationMs < 0))) throw new Error('invalid transition assistance request');
+  const started = performance.now();
+  if (phase === 'execution' && !(await lstat(files(dir).mission).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))) {
+    if (!budget) throw new Error('begin budget required');
+    await begin(dir, budget, beginOptions);
+  }
+  let result;
+  try {
+    if (phase === 'validation') result = await freeze(dir, { candidate, base });
+    else if (phase === 'closure') {
+      const m = await readMission(dir), checks = await candidateChecks(dir, candidate);
+      const gates = await lines(files(dir).gates);
+      if (checks.status !== 'pass' || !['verified', 'commit'].includes(checks.binding?.status) || m.gates.some(role =>
+          gates.filter(g => g.role === role && g.candidate === candidate && g.freeze === checks.freezes).at(-1)?.verdict !== 'pass')) {
+        throw new Error('closure prerequisites missing; no quota acquisition or optional work started');
+      }
+      result = await close(dir, { candidate, admitClosure: true });
+    } else result = await admit(dir, phase);
+    return result;
+  } finally {
+    await transition(dir, async () => {
+      await readMission(dir);
+      await event(dir, 'advance', { phase, outcome: result?.status ?? (result?.admit === false || result?.admission?.admit === false || result?.ready === false ? 'refused' : result ? 'recorded' : 'error'),
+        processDurationMs: Math.round(performance.now() - started),
+        ...(preparationMs !== undefined ? { preparationMs, preparationBasis: 'declared' } : {}) }, actor ?? null);
+    });
+  }
+}
+
+export async function activeContinuityVersion(dir, mission, at = Date.now()) {
+  const rows = await lifecycleEvents(dir, mission);
+  const adopted = rows.filter(r => r.kind === 'continuity-policy' && Date.parse(r.at) <= at).at(-1);
+  if (adopted) {
+    const history = {};
+    for (const [name, file] of [['decisions', files(dir).decisions], ['observations', files(dir).observations], ['renewals', files(dir).renewals]]) {
+      await privateRecord(file);
+      const records = await lines(file), count = adopted.data.historyCounts?.[name];
+      if (!Number.isSafeInteger(count) || count < 0 || count > records.length) throw new Error('continuity adoption history unavailable');
+      history[name] = records.slice(0, count);
+    }
+    if (digest(history) !== adopted.data.historicalEvidence) throw new Error('continuity adoption historical evidence changed');
+  }
+  return adopted?.data.version ?? mission.continuityVersion ?? 1;
+}
+export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  await assertActive(dir);
+  if (version !== 2 || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner continuity adoption required');
+  const decisions = await lines(files(dir).decisions);
+  checkHistory(mission, decisions, Date.now());
+  for (const file of [files(dir).closure, files(dir).candidates, files(dir).gates]) if (await privateRecord(file)) throw new Error('continuity adoption requires a never-admitted, unfrozen mission');
+  const prior = await readRenewals(dir, mission, decisions);
+  const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, version);
+  if (conservative.conflicts.length) throw new Error(conservative.conflicts.join('; '));
+  if (await activeContinuityVersion(dir, mission) === version) return { status: 'unchanged', admission: false };
+  const record = await event(dir, 'continuity-policy', { version, authorizedBy, reason, previousVersion: mission.continuityVersion ?? 1,
+    historicalEvidence: digest({ decisions, observations: prior.readings, renewals: prior.events }),
+    historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: prior.events.length },
+    conservativeHigh: conservative.state.fiveHour?.high ?? null }, 'owner');
+  return { status: 'adopted', version, admission: false, event: record.hash, next: 'Fresh native admission required; prior verdicts and raw observations are unchanged.' };
+});
 
 // Preserve same-process parallel hook classification: claim and admission are
 // serialized together. A conflicting external transition still refuses immediately.
@@ -84,9 +285,11 @@ async function readRenewals(dir, mission, decisions) {
 async function retainObservation(dir, mission, decisions, prior, snapshot, now, transitionName) {
   let current;
   try { current = accountingSnapshot(snapshot, mission.baseline, mission.policy, now); } catch { return; }
-  const result = accountingObservation(retainedAccounting(mission, decisions, prior.events, prior.readings), current);
+  const continuityVersion = await activeContinuityVersion(dir, mission, now);
+  const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, continuityVersion);
+  const result = accountingObservation(conservative.state, current, [], undefined, continuityVersion, now);
   const accepted = Object.keys(current.windows).filter(n => !result.conflicts.some(r => r.startsWith(`${n}:`)));
-  const body = { type: 'quota-observation', version: 1, sequence: prior.readings.length + 1, previous: prior.readings.at(-1)?.hash ?? null,
+  const body = { type: 'quota-observation', version: 1, continuityVersion, sequence: prior.readings.length + 1, previous: prior.readings.at(-1)?.hash ?? null,
     mission: digest({ baseline: mission.baseline, startedAt: mission.startedAt }),
     decisions: { count: decisions.length, hash: digest(decisions) }, renewals: { count: prior.events.length, hash: digest(prior.events) },
     transition: transitionName, at: new Date(now).toISOString(), snapshot, accepted };
@@ -106,7 +309,18 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   for (const file of [f.closure, f.candidates, f.gates]) {
     if (await privateRecord(file)) throw new Error('renewal refused: closed, frozen or ambiguous mission evidence');
   }
-  if ((await readdir(dir)).some(name => !['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'transition.lock'].includes(name))) {
+  const instrumentation = await lifecycleEvents(dir, mission);
+  const { overrides = [], ...policyBase } = mission.policy;
+  const policyHistory = new Set([digest(policyBase), digest({ ...policyBase, overrides: [] }), ...overrides.map((_, i) => digest({ ...policyBase, overrides: overrides.slice(0, i + 1) }))]);
+  for (const row of instrumentation) {
+    const refusedEntry = row.kind === 'advance' && row.data.phase === 'execution' && row.data.outcome === 'refused' &&
+      decisions.some(d => d.decision.phase === 'execution' && d.decision.admit === false);
+    const approval = row.kind === 'intervention' && row.data.kind === 'native-approval-request';
+    const adoption = row.kind === 'continuity-policy' && row.data.version === 2 && row.data.authorizedBy === 'owner';
+    const governance = row.kind === 'governance' && policyHistory.has(row.data.before);
+    if (!refusedEntry && !approval && !adoption && !governance) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
+  }
+  if ((await readdir(dir)).some(name => !['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'events.jsonl', 'transition.lock'].includes(name))) {
     throw new Error('renewal refused: active or unknown mission evidence');
   }
   let prior = await readRenewals(dir, mission, decisions);
@@ -204,7 +418,7 @@ const append = async (file, record) => { await lines(file); await appendFile(fil
 // Read-side validation: a truncated, malformed or mis-shaped record fails closed with its file and
 // line; valid records are preserved and nothing is repaired or skipped.
 const SHAPES = {
-  'decisions.jsonl': r => r.decision && typeof r.decision === 'object' && typeof r.decision.admit === 'boolean',
+  'decisions.jsonl': r => (r.continuityVersion === undefined || [1, 2].includes(r.continuityVersion)) && r.decision && typeof r.decision === 'object' && typeof r.decision.admit === 'boolean',
   'gates.jsonl': r => r.type === 'gate' && ROLES.includes(r.role) && VERDICTS.includes(r.verdict) && typeof r.candidate === 'string',
   'candidates.jsonl': r => r.type === 'candidate' && typeof r.candidate === 'string' && typeof r.structural?.status === 'string' && Array.isArray(r.circular),
 };
@@ -224,12 +438,12 @@ async function lines(file) {
 
 // Same budget file as the runner: { policy, snapshotCommand: [absolute executable, ...args], baseline? }.
 export function validateBudgetFile(budget) {
-  const { policy, snapshotCommand } = budget ?? {};
+  const { policy = defaultBudgetPolicy(), snapshotCommand } = budget ?? {};
   validateBudgetPolicy(policy);
   if (!Array.isArray(snapshotCommand) || !snapshotCommand.length || !snapshotCommand.every(a => typeof a === 'string') || !path.isAbsolute(snapshotCommand[0])) {
     throw new Error('budget snapshotCommand must be an argument array with an absolute executable');
   }
-  return budget;
+  return { ...budget, policy };
 }
 
 // Acquisition failure is not an error for admission: the gate refuses a missing snapshot.
@@ -262,13 +476,34 @@ export async function acquire(command, { timeout = 30000 } = {}) {
 
 export async function readMission(dir) {
   await privateDir(dir, false);
-  return JSON.parse(await readFile(files(dir).mission, 'utf8'));
+  await privateRecord(files(dir).mission, true);
+  const mission = JSON.parse(await readFile(files(dir).mission, 'utf8'));
+  if (mission.continuityVersion !== undefined && ![1, 2].includes(mission.continuityVersion)) throw new Error('unsupported continuity contract');
+  if (mission.mode !== undefined && !['implementation', 'analysis'].includes(mission.mode)) throw new Error('invalid mission mode');
+  await lifecycleEvents(dir, mission);
+  if (mission.recovery) {
+    const source = await recoveryEvidence(mission.recovery.source);
+    if (digest(source) !== mission.recovery.fingerprint) throw new Error('recovery source evidence changed; gate reuse refused');
+    const frozen = source.candidates?.filter(c => c.candidate === mission.recovery.candidate).at(-1);
+    if (!frozen || source.mission.criteriaHash !== mission.criteriaHash) throw new Error('recovery criteria continuity changed');
+    const root = path.resolve(mission.recovery.source, frozen.root ?? '.');
+    const binding = await verifyBinding(frozen.provenance?.binding, root, frozen.exclude ?? [],
+      { candidate: mission.recovery.candidate, baseline: frozen.provenance?.baseline });
+    if (!['verified', 'commit'].includes(binding.status) || digest(await hookFingerprint(root)) !== digest(frozen.provenance?.hooks)) {
+      throw new Error('recovery candidate or hook evidence changed; gate reuse refused');
+    }
+  }
+  return mission;
 }
 
 // Entry gate: validates the budget, acquires the baseline and records prerequisites. Refuses to restart.
-export async function begin(dir, budget, { task = null, gates = ROLES, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
-  validateBudgetFile(budget);
-  if (!gates.length || gates.some(g => !ROLES.includes(g)) || new Set(gates).size !== gates.length) throw new Error(`gates must be distinct values of ${ROLES.join(', ')}`);
+export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, continuityVersion = 1, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
+  budget = validateBudgetFile(budget);
+  if (![1, 2].includes(continuityVersion)) throw new Error('unsupported continuity contract');
+  if (!['implementation', 'analysis'].includes(mode)) throw new Error('invalid mission mode');
+  if (criteriaHash !== null && !/^[a-f0-9]{64}$/.test(criteriaHash)) throw new Error('invalid criteria hash');
+  gates ??= mode === 'analysis' ? [] : ROLES;
+  if ((mode === 'implementation' && !gates.length) || (mode === 'analysis' && gates.length) || gates.some(g => !ROLES.includes(g)) || new Set(gates).size !== gates.length) throw new Error(`gates must be distinct values of ${ROLES.join(', ')}`);
   if (!['declared', 'unavailable', 'not-authorized', 'unknown'].includes(telemetry.status)) throw new Error('invalid telemetry status');
   await privateDir(dir, true);
   const f = files(dir);
@@ -281,28 +516,53 @@ export async function begin(dir, budget, { task = null, gates = ROLES, telemetry
     baseline = snapshot;
   }
   normalizeSnapshot(baseline);
-  const record = { version: VERSION, startedAt: new Date(now).toISOString(), task, gates, policy: budget.policy,
+  const record = { version: VERSION, mode, criteriaHash, continuityVersion, reliabilityVersion: 1, startedAt: new Date(now).toISOString(), task, gates, policy: budget.policy,
     snapshotCommand: budget.snapshotCommand, baseline, prerequisites,
     // Missions begun with this version accept a candidate only with passing freeze evidence.
     requireFreeze: true, renewalVersion: 1, observationVersion: 1 };
-  for (const file of [f.decisions, f.renewals, f.observations]) { const handle = await open(file, 'wx', 0o600); await handle.close(); }
+  for (const file of [f.decisions, f.renewals, f.observations, f.events]) { const handle = await open(file, 'wx', 0o600); await handle.close(); }
   await writeAtomic(f.mission, `${JSON.stringify(record, null, 2)}\n`);
   return record;
 }
 
 // Owner overrides may only be appended (same rule as the runner journal).
-async function overrideLocked(dir, policy) {
+async function overrideLocked(dir, policy, { expectedPolicy, activeOnly = false } = {}) {
   const mission = await readMission(dir);
+  if (expectedPolicy !== undefined && expectedPolicy !== digest(mission.policy)) throw new Error('allocation policy changed before locked mutation');
+  if (activeOnly === true) await assertActive(dir);
   validateBudgetPolicy(policy);
   assertPolicyContinuation(mission.policy, policy);
   await writeAtomic(files(dir).mission, `${JSON.stringify({ ...mission, policy }, null, 2)}\n`);
   return policy;
 }
 
+// Owner control is a policy mutation, never an admission or an accounting reset.
+// It remains available for blocked/expired missions; successful terminal missions stay sealed.
+export const applyGovernanceOverride = (dir, { plan, ownerAuthorized = false, now = Date.now() } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  await assertActive(dir);
+  if (!Number.isFinite(now) || !plan || plan.precondition !== digest(mission.policy) || !Number.isFinite(Date.parse(plan.at)) || Date.parse(plan.at) > now) throw new Error('stale governance plan');
+  // Fixed trusted module, not a caller-supplied verifier or executable policy.
+  const { planGovernanceChange } = await import('../../core/services/governance.mjs');
+  const expected = planGovernanceChange({ policy: mission.policy, changes: plan.changes, reason: plan.reason, now: Date.parse(plan.at) });
+  if (digest(expected) !== digest(plan)) throw new Error('governance plan changed');
+  if (ownerAuthorized !== true && expected.authorization !== 'preauthorized-adaptive') throw new Error('explicit owner authorization required');
+  const overrides = expected.overrides.map(o => ({ ...o, at: new Date(now).toISOString() }));
+  const policy = { ...mission.policy, overrides: [...(mission.policy.overrides ?? []), ...overrides] };
+  // Write-ahead authorization: an audit failure cannot leave a changed policy.
+  // An intent never claims application or admission; the atomic policy fingerprint proves application.
+  const audit = await event(dir, 'governance', { plan: digest(plan), before: plan.precondition, after: digest(policy),
+    authority: expected.authorization === 'preauthorized-adaptive' && !ownerAuthorized ? 'preauthorized-adaptive' : 'owner', reason: plan.reason, admission: false, status: 'authorized-intent' }, ownerAuthorized ? 'owner' : 'agent');
+  await overrideLocked(dir, policy, { expectedPolicy: plan.precondition, activeOnly: true });
+  return { status: 'adjusted', policyFingerprint: digest(policy), event: audit.hash, admission: false,
+    next: 'Fresh admission remains mandatory; no source, freshness, accounting, security or qualification refusal is waived.' };
+});
+
 // One admission decision at a native boundary; every decision is recorded, including refusals.
-async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy } = {}) {
+async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy, capture } = {}) {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
   const mission = await readMission(dir);
+  await assertActive(dir);
   const prior = await lines(files(dir).decisions);
   let current = snapshot, acquisitionError = null, category = null;
   // Strategy provenance: resolved under this lock. A caller that acquired the snapshot itself passes the
@@ -315,14 +575,61 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   } else if (acquisitionStrategy) {
     acquisition = { ...acquisitionStrategy, acquiredBy: 'caller', ...(acquisitionStrategy.hash !== effective.hash ? { superseded: true } : {}) };
   } else acquisition = { strategy: 'unknown', acquiredBy: 'caller', reason: 'snapshot supplied without strategy provenance' };
+  if (capture) capture.snapshot = current ?? false;
   const renewal = await readRenewals(dir, mission, prior);
-  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, now ?? Date.now());
+  const continuityVersion = await activeContinuityVersion(dir, mission, now ?? Date.now());
+  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, now ?? Date.now(), continuityVersion);
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
   await retainObservation(dir, mission, prior, renewal, current, now ?? Date.now(), 'admit');
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
-  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition,
+  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition, continuityVersion,
     ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}), ...(observation ? { observation } : {}) });
   return decision;
+}
+
+// INT-09E E-18: validation of a host-project root and its declared structural check, before any Git
+// child, check execution or record. The check is a JavaScript file run by the current Node without a
+// shell; it runs with the caller's effective permissions (no sandbox is implied).
+const HOST_CHECK = /\.(mjs|cjs|js)$/;
+async function hostPreflight(root, declared) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('freeze refused: the project root must be an absolute directory; nothing recorded');
+  const real = await realpath(root).catch(() => null);
+  if (!real || !(await lstat(real)).isDirectory()) throw new Error('freeze refused: the project root is not an existing directory; nothing recorded');
+  const kit = await realpath(ROOT);
+  const inside = (a, b) => a === b || a.startsWith(b + path.sep);
+  if (inside(real, kit) || inside(kit, real)) throw new Error('freeze refused: the project root must be distinct from the AEE program root; nothing recorded');
+  if (typeof declared !== 'string' || !declared.trim() || path.isAbsolute(declared) || declared.includes('\\') || declared.includes('\0')) throw new Error('freeze refused: --check must be a project-relative path; nothing recorded');
+  const parts = declared.split('/');
+  if (parts.some(p => !p || p === '.' || p === '..')) throw new Error('freeze refused: --check must not contain empty, "." or ".." segments; nothing recorded');
+  if (!HOST_CHECK.test(declared)) throw new Error('freeze refused: --check must name a JavaScript file (.mjs, .cjs or .js) run by Node; nothing recorded');
+  // Every component, parents and leaf, is inspected without following symbolic links.
+  let current = real;
+  for (const [i, part] of parts.entries()) {
+    current = path.join(current, part);
+    const entry = await lstat(current).catch(() => null);
+    if (!entry) throw new Error('freeze refused: the declared check does not exist; nothing recorded');
+    if (entry.isSymbolicLink()) throw new Error('freeze refused: the declared check path contains a symbolic link (never followed); nothing recorded');
+    if (i < parts.length - 1 ? !entry.isDirectory() : !entry.isFile()) throw new Error('freeze refused: the declared check is not a regular file; nothing recorded');
+  }
+  // INT-09E E-19-R3: a quarantined host workspace (or a changed trust set) is never frozen by AEE.
+  await workspaceGuard(real);
+  return { root: real, check: parts.join('/'), checkFile: current, sha256: hash(await readFile(current)) };
+}
+
+// One mission, one host identity, in both directions: a host freeze needs every earlier record to be
+// the same project root and declared check; a freeze without a host check is refused once the mission
+// is bound to a host project (it would freeze another tree into that mission).
+async function assertHostIdentity(dir, host) {
+  for (const row of await lines(files(dir).candidates)) {
+    if (!host) {
+      if (row.provenance?.hostCheck) throw new Error('freeze refused: this mission is bound to a host project; freeze it with -C PROJECT --check FILE; nothing recorded');
+      continue;
+    }
+    const rowRoot = await realpath(path.resolve(dir, row.root ?? '.')).catch(() => path.resolve(dir, row.root ?? '.'));
+    if (rowRoot !== host.root || row.provenance?.hostCheck?.path !== host.check) {
+      throw new Error('freeze refused: this mission is bound to another project root or structural check; nothing recorded');
+    }
+  }
 }
 
 // Candidate boundary before independent checks: applicable structural checks (the existing
@@ -330,8 +637,30 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
 // A candidate must not reference this mission's own state (gates, closure): those records only
 // exist after the candidate is judged, so such a candidate would depend on its own closure.
 async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot, observation, acquisitionStrategy, exec, acquireValidation,
-  check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
-  await readMission(dir);
+  hostCheck, check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
+  const mission = await readMission(dir);
+  if (mission.mode === 'analysis') throw new Error('analysis missions do not freeze implementation candidates');
+  await assertActive(dir);
+  // INT-09E E-18: host-project path, selected only by an explicit structural check declared by the
+  // owner. The root and the check are validated before any Git child, check or record.
+  let host = null;
+  if (hostCheck !== undefined) {
+    host = await hostPreflight(root, hostCheck);
+    root = host.root;
+    check = [process.execPath, host.checkFile];
+  }
+  await assertHostIdentity(dir, host);
+  // A kit without the repository checks (user distribution profile) cannot freeze: refuse explicitly
+  // before any Git child, check or candidate record (INT-09E D/E convergence; kept by the E/G convergence
+  // after the G lifecycle guards, which only read mission state).
+  // The check script is executed, so it must be a regular file: a symbolic link is refused (the
+  // distribution inventory also refuses links), never followed (INT-09E.3).
+  const defaultCheck = path.join(root, 'scripts/check-applicable.py');
+  if (check[1] === defaultCheck) {
+    const entry = await lstat(defaultCheck).catch(() => null);
+    if (!entry) throw new Error('freeze unavailable: this AEE kit does not ship the repository checks (user distribution profile); freeze from an AEE source checkout; nothing recorded');
+    if (!entry.isFile()) throw new Error('freeze unavailable: scripts/check-applicable.py is not a regular file (symbolic links are refused, never followed); nothing recorded');
+  }
   // Optional direct-child tracking (INT-09C.6D3): each child is handed to the caller's supervisor
   // (`onSpawn`), bounded by its timeout and cancellable by its signal. Never process-group tracking.
   const spawn = (file, args, options) => {
@@ -339,7 +668,13 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
     if (exec?.onSpawn && pending.child) exec.onSpawn(pending.child);
     return pending;
   };
-  const git = async (...args) => (await spawn('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  // Locally configured fsmonitor commands never run during freeze (INT-09D3-R1 rule); paths are unquoted.
+  const git = async (...args) => (await spawn('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  if (host) {
+    // The host root must be exactly the Git top level: a subdirectory root is ambiguous.
+    const top = await git('rev-parse', '--show-toplevel').then(out => realpath(out.trim()), () => null).catch(() => null);
+    if (top !== root) throw new Error('freeze refused: the project root must be the top level of its Git worktree; nothing recorded');
+  }
   const head = (await git('rev-parse', 'HEAD').catch(() => {
     throw new Error('freeze requires a Git worktree with a commit at the candidate root (structural selection and content binding use Git)');
   })).trim();
@@ -354,13 +689,34 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   if (commit && (commit !== head || !clean)) throw new Error('a commit candidate must be the clean HEAD of the worktree');
   // Content binding of a non-commit candidate spawns untracked Git children: not offered in tracked mode.
   if (exec && !commit) throw new Error('tracked freeze supports a commit candidate (the clean HEAD) only; use the native helper for worktree-content candidates');
+  if (host) {
+    // The candidate must be a commit and the declared check must be the committed content of that candidate.
+    if (!commit) throw new Error('freeze refused: a host-project candidate must be the clean HEAD commit; nothing recorded');
+    if (!(await git('rev-parse', '--verify', '--quiet', `${base}^{commit}`).then(() => true, () => false))) {
+      throw new Error(`freeze refused: base reference "${base}" not found in the project; pass --base REF; nothing recorded`);
+    }
+    if (!(await git('merge-base', base, 'HEAD').then(out => Boolean(out.trim()), () => false))) {
+      throw new Error(`freeze refused: base reference "${base}" shares no history with the candidate; pass --base REF; nothing recorded`);
+    }
+    const tracked = (await git('ls-tree', '-z', commit, '--', host.check)).split('\0')[0];
+    const [meta = '', listed] = tracked.split('\t');
+    const [mode, type, blob] = meta.split(' ');
+    if (listed !== host.check) throw new Error('freeze refused: the declared check is not committed in the candidate; nothing recorded');
+    if (type !== 'blob' || !['100644', '100755'].includes(mode)) throw new Error('freeze refused: the declared check is not a regular file committed in the candidate; nothing recorded');
+    // The executed bytes must be the committed bytes: compared without Git filters or attributes
+    // (ident, eol, clean drivers), so a converted working copy is never taken for the candidate.
+    if ((await git('hash-object', '--no-filters', '--', host.check)).trim() !== blob) throw new Error('freeze refused: the declared check differs from the committed candidate bytes; nothing recorded');
+    host.blob = blob;
+  }
   const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
   const exclude = markers.filter(m => !path.isAbsolute(m));
   // A non-commit candidate is fingerprinted before and after the checks: content edited while the
   // checks ran was not checked, so the freeze fails instead of binding unchecked content.
   const before = commit ? null : await contentFingerprint(root, { exclude });
   let result;
-  try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
+  // A host check runs without inherited Node preload options (NODE_OPTIONS/NODE_PATH could inject unbound code).
+  const checkEnv = host ? Object.fromEntries(Object.entries(process.env).filter(([key]) => !['NODE_OPTIONS', 'NODE_PATH'].includes(key))) : undefined;
+  try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22, ...(checkEnv ? { env: checkEnv } : {}) })).stdout }; }
   catch (error) {
     result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}`,
       timedOut: error.killed === true && error.signal === 'SIGTERM' && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' };
@@ -371,9 +727,10 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   const after = commit ? null : await contentFingerprint(root, { exclude });
   // A commit candidate must still be the clean HEAD once the checks finish: output produced while the
   // worktree moved or was modified is not evidence for that commit.
-  const moved = commit
+  const moved = (commit
     ? (await git('rev-parse', 'HEAD')).trim() !== commit || Boolean((await git('status', '--porcelain')).trim())
-    : before.sha256 !== after.sha256;
+    : before.sha256 !== after.sha256)
+    || Boolean(host && hash(await readFile(host.checkFile).catch(() => Buffer.alloc(0))) !== host.sha256);
   // Persistent evidence keeps only status, exit code, a reason code and the output hash; the raw
   // output tail is returned to the caller for diagnosis and never written to mission state.
   const summary = moved ? 'candidate content changed during freeze checks' : result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
@@ -391,7 +748,8 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   // content (re-verified before a pass verdict and at closure); hooks and flags are hashes/values only.
   const binding = commit ? { kind: 'commit', commit } : { kind: 'worktree-content', ...before };
   const provenance = { baseline: { ref: base, mergeBase }, binding, hooks: await hookFingerprint(root),
-    flags: { admitValidation, check: check.length === 3 && check[1] === path.join(root, 'scripts/check-applicable.py') ? 'check-applicable' : 'custom' },
+    flags: { admitValidation, check: host ? 'host-declared' : check.length === 3 && check[1] === path.join(root, 'scripts/check-applicable.py') ? 'check-applicable' : 'custom' },
+    ...(host ? { hostCheck: { path: host.check, sha256: host.sha256, blob: host.blob, runtime: 'node' } } : {}),
     evidence: { structuralOutputSha256: structural.outputSha256 },
     scope: 'tracked and untracked non-ignored files at freeze; ignored files and the mission state excluded' };
   // The root is stored relative to the private mission directory, not as an absolute path.
@@ -410,7 +768,11 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
 async function candidateChecks(dir, candidate) {
   const rows = (await lines(files(dir).candidates)).filter(c => c.candidate === candidate);
   if (!rows.length) return { status: 'not-recorded' };
-  const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length);
+  // A host-bound mission only accepts candidates frozen with that host identity (defence in depth).
+  const all = await lines(files(dir).candidates);
+  const bound = all.find(c => c.provenance?.hostCheck);
+  const foreign = bound && rows.some(c => c.root !== bound.root || c.provenance?.hostCheck?.path !== bound.provenance.hostCheck.path);
+  const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length || foreign);
   const last = rows.at(-1);
   // Freezes recorded before binding capture stay `not-captured`; provenance is never backfilled.
   const binding = await verifyBinding(last.provenance?.binding, path.resolve(dir, last.root ?? '.'), last.exclude ?? [],
@@ -421,6 +783,7 @@ async function candidateChecks(dir, candidate) {
 
 async function recordGateLocked(dir, { role, verdict, candidate, now = Date.now() }) {
   const mission = await readMission(dir);
+  if (mission.mode === 'analysis') throw new Error('analysis missions do not accept implementation gates');
   if (!ROLES.includes(role) || !VERDICTS.includes(verdict) || typeof candidate !== 'string' || !candidate.trim()) {
     throw new Error(`gate requires role (${ROLES.join('|')}), verdict (${VERDICTS.join('|')}) and a candidate identifier`);
   }
@@ -484,8 +847,18 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
   const explicitNow = now, observationClock = () => explicitNow ?? Date.now();
   now = observationClock();
   const mission = await readMission(dir);
+  if (mission.mode === 'analysis') throw new Error('use complete-analysis for analysis missions');
+  const terminal = await readFile(files(dir).closure, 'utf8').then(JSON.parse, e => { if (e.code === 'ENOENT') return null; throw e; });
+  if (['abandoned', 'completed-analysis'].includes(terminal?.status)) throw new Error('unqualified terminal outcome cannot become implementation qualification');
   if (typeof candidate !== 'string' || !candidate.trim()) throw new Error('close requires the frozen candidate identifier');
-  if (admitClosure) await admitLocked(dir, 'closure', { now, snapshot: snapshot ?? undefined, ...(acquisitionStrategy ? { acquisitionStrategy } : {}) });
+  if (admitClosure) {
+    const capture = {};
+    await admitLocked(dir, 'closure', { now: explicitNow, snapshot: snapshot ?? undefined, capture,
+      ...(acquisitionStrategy ? { acquisitionStrategy } : {}) });
+    // Reuse the actual admission observation. No second acquisition consumes closure capacity.
+    if (snapshot !== null) snapshot = capture.snapshot;
+    now = observationClock();
+  }
   const decisions = await lines(files(dir).decisions);
   const gateRows = await lines(files(dir).gates);
   const reasons = new Set();
@@ -526,8 +899,10 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
       let renewal = await readRenewals(dir, mission, decisions);
       await retainObservation(dir, mission, decisions, renewal, current, observationClock(), 'close');
       renewal = await readRenewals(dir, mission, decisions);
-      const conflicts = renewalConflicts(renewal.events, current, mission, decisions, renewal.readings);
-      quota = quotaMovement(mission.baseline, current, renewal);
+      const continuityVersion = await activeContinuityVersion(dir, mission, observationClock());
+      const conflicts = renewalConflicts(renewal.events, current, mission, decisions, renewal.readings, continuityVersion, observationClock());
+      const retained = conservativeAccounting(mission, decisions, renewal.events, renewal.readings, continuityVersion);
+      quota = quotaMovement(mission.baseline, current, { ...renewal, continuityVersion, retainedWindows: retained.state });
       // A reported reset is unknown cross-window consumption, not a lower
       // effective total or an anchor advance. Preserve that legacy evidence.
       const unresolved = conflicts.filter(reason => quota.windows?.[reason.split(':')[0]]?.status !== 'reset');
@@ -546,7 +921,7 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
     limitations: ['Native admission is enforced only where a registered native hook calls it; otherwise it is advisory.',
       'Quota movement is account-level and includes concurrent sessions; it is not mission attribution.',
       'Gate verdicts are recorded by the coordinating session; independence relies on native fresh contexts.'] };
-  const closure = { ...body, fingerprint: hash(canonical(body)), closedAt: new Date(now).toISOString() };
+  const closure = { ...body, fingerprint: hash(canonical(body)), closedAt: new Date(observationClock()).toISOString() };
   closure.next = nextAction({ decisions, candidates: await lines(files(dir).candidates), gates: gateRows, declared: mission.gates, closure, remainingMs: Date.parse(mission.policy.deadline) - now });
   await writeAtomic(files(dir).closure, `${JSON.stringify(closure, null, 2)}\n`);
   return closure;
@@ -561,7 +936,7 @@ export async function missionEvidence(dir) {
   const decisions = await lines(f.decisions);
   // The strategy journal is reported only after the same hash-chain validation acquisition uses.
   await effectiveSnapshotCommand(dir, mission);
-  return { mission, decisions, gates: await lines(f.gates), candidates: await lines(f.candidates), strategies: await lines(f.strategies),
+  return { mission, events: await lifecycleEvents(dir, mission), decisions, gates: await lines(f.gates), candidates: await lines(f.candidates), strategies: await lines(f.strategies),
     renewals: (await lines(f.renewals)).length, closure: await readFile(f.closure, 'utf8').then(JSON.parse, () => null) };
 }
 
@@ -572,11 +947,13 @@ export async function status(dir, { now = Date.now() } = {}) {
   const gateRows = await lines(files(dir).gates);
   const candidates = await lines(files(dir).candidates);
   const closure = await readFile(files(dir).closure, 'utf8').then(JSON.parse, () => null);
-  const remainingMs = Date.parse(mission.policy.deadline) - now;
-  return { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), task: mission.task, startedAt: mission.startedAt, deadline: mission.policy.deadline,
+  const governance = governanceAt(mission.policy, now);
+  const remainingMs = governance.deadline === null ? null : Date.parse(governance.deadline) - now;
+  return { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), task: mission.task, startedAt: mission.startedAt, deadline: governance.deadline,
+    ...(governance.schemaVersion === 2 ? { governance, elapsedMs: Math.max(0, now - Date.parse(mission.startedAt)), timeTargets: Object.fromEntries(Object.entries(governance.timeTargetsMs).map(([phase, targetMs]) => [phase, { targetMs, elapsedMs: phase === 'mission' ? Math.max(0, now - Date.parse(mission.startedAt)) : null, basis: phase === 'mission' ? 'mission wall clock' : 'phase elapsed measurement unavailable' }])) } : {}),
     remainingMs, admissions: decisions.length,
     lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites,
-    closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs }) };
+    closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs: remainingMs ?? Infinity }) };
 }
 
 // Synchronous name-only view kept for callers: validation only for an exact gate profile name whose
@@ -620,7 +997,7 @@ async function hookLocked(dir, input, { now, projectDir = process.env.CLAUDE_PRO
   try {
     await privateDir(dir, false);
     const mission = await readMission(dir);
-    const closed = await readFile(files(dir).closure, 'utf8').then(text => JSON.parse(text).status === 'closed', () => false);
+    const closed = await readFile(files(dir).closure, 'utf8').then(text => TERMINAL.has(JSON.parse(text).status), () => false);
     if (closed) return { code: 0, message: '' };
     const frozen = await frozenCandidate(dir);
     // Earlier validation launches count against the current freeze; unstamped (older) rows always count.
@@ -661,9 +1038,15 @@ export async function doctor(dir, { projectDir, session = null, env = process.en
 }
 
 const USAGE = `usage: mission.mjs <command> --dir DIR [options]
+  advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
+  adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
+  intervention --kind native-approval-request|manual-terminal-intervention|recovery --actor owner|agent [--preparation-ms N]
+  complete-analysis --evidence FILE.json  (array of absolute path + sha256 references; closure admission required)
+  abandon  --reason TEXT --authorized-by owner  (unqualified terminal outcome)
+  recover  --into NEW_DIR --budget B.json --candidate ID --criteria-hash SHA256 --reason TEXT --authorized-by owner
   renew    (never-admitted missions only; fresh acquisition, no execution admission)
   strategy --to native|prefer-manual [--manual-file ABS] --reason TEXT --authorized-by owner   (appended; no policy change)
-  begin    --budget BUDGET.json [--task NAME] [--gates validator,reviewer] [--telemetry declared|unavailable|not-authorized|unknown --telemetry-reason TEXT]
+  begin    --budget BUDGET.json [--mode implementation|analysis --criteria-hash SHA256] [--task NAME] [--gates validator,reviewer] [--telemetry declared|unavailable|not-authorized|unknown --telemetry-reason TEXT]
   admit    --phase execution|correction|validation|closure     (exit 0 admitted, 3 refused)
   freeze   [--candidate ID (default: HEAD of a clean worktree)] [--base main] [--no-admit]
            structural + circular-evidence checks, then validation admission (exit 0 ready and admitted, 3 otherwise)
@@ -700,9 +1083,29 @@ async function main([command, ...rest]) {
   const json = async file => JSON.parse(await readFile(file, 'utf8'));
   const print = value => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
   if (command === 'begin') {
-    print(await begin(dir, await json(o.budget), { task: o.task ?? null, gates: o.gates ? o.gates.split(',') : ROLES,
+    print(await begin(dir, await json(o.budget), { task: o.task ?? null, gates: o.gates === undefined ? undefined : o.gates.split(','),
+      mode: o.mode ?? 'implementation', criteriaHash: o['criteria-hash'] ?? null, continuityVersion: o['continuity-version'] === undefined ? 1 : Number(o['continuity-version']),
       telemetry: { status: o.telemetry ?? 'unknown', reason: o['telemetry-reason'] ?? (o.telemetry ? '' : 'not supplied') } }));
     return 0;
+  }
+  if (command === 'advance') {
+    const r = await advance(dir, { phase: o.phase, budget: o.budget ? await json(o.budget) : undefined,
+      candidate: o.candidate, base: o.base ?? 'main', actor: o.actor,
+      preparationMs: o['preparation-ms'] === undefined ? undefined : Number(o['preparation-ms']),
+      beginOptions: { task: o.task ?? null, mode: o.mode ?? 'implementation', criteriaHash: o['criteria-hash'] ?? null } });
+    print(r); return r.admit === false || r.admission?.admit === false || r.ready === false || (r.status && r.status !== 'closed') ? 3 : 0;
+  }
+  if (command === 'adopt-continuity') { print(await adoptContinuity(dir, { version: Number(o.version), reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
+  if (command === 'intervention') {
+    print(await recordIntervention(dir, { kind: o.kind, actor: o.actor, preparationMs: o['preparation-ms'] === undefined ? undefined : Number(o['preparation-ms']) })); return 0;
+  }
+  if (command === 'complete-analysis') {
+    const r = await completeAnalysis(dir, { evidence: await json(o.evidence) }); print(r); return r.status === 'completed-analysis' ? 0 : 3;
+  }
+  if (command === 'abandon') { print(await abandon(dir, { reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
+  if (command === 'recover') {
+    print(await recover(dir, { into: o.into, budget: await json(o.budget), candidate: o.candidate,
+      criteriaHash: o['criteria-hash'], reason: o.reason, authorizedBy: o['authorized-by'] })); return 0;
   }
   if (command === 'renew') {
     if (Object.keys(o).some(key => key !== 'dir')) throw new Error('renew accepts only --dir DIR');

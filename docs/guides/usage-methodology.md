@@ -20,3 +20,5 @@ For framework-free work, declare methodology-independent prompts/criteria explic
 Prefer structured results and [one consolidated completion](../../templates/evidence/completion.md).
 Reuse evidence only for unchanged covered content. Changes renew affected independent
 gates; human-controlled Git actions remain separately authorized.
+`aee evidence plan` lists reusable, affected, missing and unknown evidence and the required
+activities; pass `--gate-view` output to independent gates (no peer verdicts).

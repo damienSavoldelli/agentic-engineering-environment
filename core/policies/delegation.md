@@ -21,6 +21,29 @@ Use inherited context for tightly coupled work when its benefit exceeds irreleva
 or sensitive context exposure. If the harness cannot isolate context or permissions,
 state that limitation instead of claiming isolation.
 
+### Execution mode — principal (INT-09G.2)
+
+Choose the mode explicitly and record its reasons; [delegation-plan.mjs](../delegation-plan.mjs)
+applies these rules deterministically when a task is declared as items.
+
+- Deterministic operations (checks, generation, inventories) stay with the principal; no
+  agent or model call. Small reasoning work and a single medium task run directly.
+- Delegate large work, or medium work only when the task has several substantial items.
+  Parallelize only items with no dependency path and non-overlapping scope and outputs,
+  including principal-direct work and operations running beside agents; otherwise
+  serialize with a recorded reason. Modes: direct, sequential, parallel or hybrid
+  (delegated work plus direct work or operations, or mixed dependency shapes).
+- One Explorer per distinct question, only for a delegated item whose evidence is missing;
+  qualified evidence is reused and partial evidence is read by the executor.
+- Each mission carries objective, scope, evidence references, dependencies, deliverables,
+  acceptance, stop conditions, inherited native permissions and its budget admission phase;
+  instructions are referenced, not embedded.
+- Conservative fallback: unknown budget admission → direct execution; constrained budget or
+  host concurrency 1 → no parallel delegation; refused → stop. Risk above low or declared
+  controls add independent Validator and Reviewer gates; no fallback removes them.
+- Recommendations about models or effort are advisory and never applied; tasks carrying
+  model, effort or routing fields are rejected.
+
 ## Instruction layers — all roles
 
 - Global: the owner's harness configuration, loaded by the harness itself. Never copy

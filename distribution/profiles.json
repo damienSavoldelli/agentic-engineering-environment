@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "profiles": {
+    "source": {
+      "reason": "Complete reviewed public tree (distribution/files.json), for audit and maintainers.",
+      "exclude": []
+    },
+    "user": {
+      "reason": "Installable program: runtime, CLI, embedded resources, templates, integrations, user documentation, licences. Excludes files with no user runtime path: tests, qualification records, CI and maintainer scripts. Repository checks are excluded too: they read qualification records and serve AEE development freezes only; a host project is frozen with its own declared check (aee mission freeze --check, docs/guides/daily-workflow.md).",
+      "exclude": [
+        ".github/",
+        "CONTRIBUTING.md",
+        "qualification/",
+        "scripts/build-archive.py",
+        "scripts/candidate.py",
+        "scripts/check-applicable.py",
+        "scripts/check-distribution.py",
+        "scripts/check-foundation.py",
+        "scripts/check-integration.py",
+        "scripts/measure-context.mjs",
+        "scripts/measure-contracts.mjs",
+        "scripts/measure-delegation.mjs",
+        "tests/"
+      ]
+    }
+  }
+}

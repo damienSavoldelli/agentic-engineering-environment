@@ -1,7 +1,7 @@
 // @ts-check
 // INT-09C.3 integration and project rollback services (cli-contract §2 `integration`,
 // `project rollback`). Integrations are configuration selections applied through the
-// rc.1 lifecycle (`scripts/aee.py update --config`), which keeps its own snapshot so
+// rc.1 lifecycle (`update --config`, core/services/lifecycle.mjs), which keeps its own snapshot so
 // `project rollback` restores the previous configuration. Nothing here installs,
 // loads or activates a package, hook or server: Paseo stays fail-closed, Effect needs
 // explicit `experimental`, RTK / Context Mode / AIDD record the owner's selection only.
@@ -12,10 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { inspectInstallation, safePath, sha256 } from './installation.mjs';
 import { planConfigChange } from './project.mjs';
 import { acquireLock, fileState, interruptedTransactions } from './transaction.mjs';
-import { runChild } from './child.mjs';
+import { lifecycleChild } from './lifecycle.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const LIFECYCLE = join(ROOT, 'scripts/aee.py');
 
 /** Dependency selections combine as sets: none ⊂ {paseo, effect} ⊂ both. */
 const DEPS = { none: [], paseo: ['paseo'], effect: ['effect'], both: ['paseo', 'effect'] };
@@ -136,11 +135,11 @@ export function planIntegrationChange({ directory, operation, name, experimental
 /**
  * Runs the rc.1 lifecycle under the AEE lock; refuses when locked or interrupted.
  * `check` re-verifies the plan under the lock and returns a refusal or null.
- * @param {string} base @param {string[]} args @param {string} python @param {string} operation
+ * @param {string} base @param {string[]} args @param {string} operation
  * @param {() => any} check
- * @param {{ timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} [exec]
+ * @param {{ signal?: AbortSignal }} [exec] (in process: see lifecycleChild for interruption points)
  */
-export async function lifecycle(base, args, python, operation, check, exec = {}) {
+export async function lifecycle(base, args, operation, check, exec = {}) {
   const home = join(base, '.aee');
   const lock = acquireLock(home, operation);
   if (!lock.ok) return { ok: false, result: lock.result };
@@ -148,7 +147,7 @@ export async function lifecycle(base, args, python, operation, check, exec = {})
     if (interruptedTransactions(home).length) return { ok: false, result: refused('interrupted-transaction', 'Interrupted transaction requires owner recovery') };
     const stale = await check();
     if (stale) return { ok: false, result: stale };
-    const { stdout } = await runChild(python, [LIFECYCLE, ...args], { timeoutMs: exec.timeoutMs ?? 60000, signal: exec.signal, onSpawn: exec.onSpawn });
+    const { stdout } = await lifecycleChild(args, { signal: exec.signal });
     return { ok: true, output: stdout };
   } catch (error) {
     const failure = /** @type {any} */ (error);
@@ -163,7 +162,7 @@ export async function lifecycle(base, args, python, operation, check, exec = {})
 /**
  * Applies a planned integration change through `update --config` (rc.1 snapshot kept).
  * @param {{ directory: string, operation: string, name: string, experimental?: boolean, expected: string,
- *   confirmed?: boolean, python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
+ *   confirmed?: boolean, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
  */
 export async function applyIntegrationChange(input) {
   const plan = planIntegrationChange(input);
@@ -183,7 +182,7 @@ export async function applyIntegrationChange(input) {
  * keeps its own history snapshot, so `project rollback` restores the previous state.
  * Returns null on success, otherwise a refusal/failure fragment.
  * @param {string} base @param {Record<string, unknown>} after @param {string} operation
- * @param {() => any} recheck @param {{ python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} exec
+ * @param {() => any} recheck @param {{ timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} exec
  */
 export async function writeConfiguration(base, after, operation, recheck, exec = {}) {
   const home = join(base, '.aee');
@@ -195,7 +194,7 @@ export async function writeConfiguration(base, after, operation, recheck, exec =
     return refused('write-failed', /** @type {Error} */ (error).message);
   }
   try {
-    const run = await lifecycle(base, ['update', '--project', base, '--config', pending], exec.python ?? 'python3', operation, recheck, exec);
+    const run = await lifecycle(base, ['update', '--project', base, '--config', pending], operation, recheck, exec);
     if (!run.ok) return run.result;
   } finally {
     try { unlinkSync(pending); } catch { /* already removed */ }
@@ -209,9 +208,9 @@ export async function writeConfiguration(base, after, operation, recheck, exec =
 /**
  * Plans the rc.1 project rollback (`rollback --dry-run`, the lifecycle's own plan).
  * The rc.1 dry run performs no writes. Restores the previous configuration and kit.
- * @param {{ directory: string, python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
+ * @param {{ directory: string, signal?: AbortSignal }} input (runs in process: see lifecycleChild)
  */
-export async function planProjectRollback({ directory, python = 'python3', timeoutMs = 60000, signal, onSpawn }) {
+export async function planProjectRollback({ directory, signal }) {
   const base = projectBase(directory);
   if (!base) return refused('directory-invalid', 'Invalid project directory');
   const installation = inspectInstallation(join(base, '.aee'));
@@ -220,7 +219,7 @@ export async function planProjectRollback({ directory, python = 'python3', timeo
   if (!pointer.ok || pointer.sha === 'absent') return refused('no-history', 'No rollback history');
   let output;
   try {
-    ({ stdout: output } = await runChild(python, [LIFECYCLE, 'rollback', '--project', base, '--dry-run'], { timeoutMs, signal, onSpawn }));
+    ({ stdout: output } = await lifecycleChild(['rollback', '--project', base, '--dry-run'], { signal }));
   } catch (error) {
     const failure = /** @type {any} */ (error);
     if (failure.aborted) return refused('interrupted', 'Rollback planning interrupted');
@@ -234,7 +233,7 @@ export async function planProjectRollback({ directory, python = 'python3', timeo
 
 /**
  * Applies the rc.1 project rollback after re-verifying the plan.
- * @param {{ directory: string, expected: string, confirmed?: boolean, python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
+ * @param {{ directory: string, expected: string, confirmed?: boolean, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} input
  */
 export async function applyProjectRollback(input) {
   const plan = await planProjectRollback(input);
@@ -242,7 +241,7 @@ export async function applyProjectRollback(input) {
   if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Installation changed since the plan; re-plan') };
   if (input.confirmed !== true) return { ...plan, ...refused('confirmation-required', 'Project rollback requires confirmation') };
   const base = /** @type {string} */ (projectBase(input.directory));
-  const run = await lifecycle(base, ['rollback', '--project', base], input.python ?? 'python3', 'project-rollback',
+  const run = await lifecycle(base, ['rollback', '--project', base], 'project-rollback',
     async () => ((await planProjectRollback(input)).precondition === plan.precondition ? null : refused('stale-plan', 'Installation changed since the plan; re-plan')), input);
   if (!run.ok) return { ...plan, ...run.result };
   return { ...plan, status: 'rolled-back', installation: inspectInstallation(join(base, '.aee')).status };

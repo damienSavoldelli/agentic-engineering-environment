@@ -8,10 +8,12 @@ evidence-driven, cost-aware and progressively adoptable.
 ## Daily use
 
 Start with the [Quick Start and daily workflow](docs/guides/daily-workflow.md) for
-Codex and Claude Code. `python3 aee help` discovers installation, configuration,
-mission admission, execution, recovery and evidence commands through one entry point.
-The installed `python3 .aee/kit/aee` resolves its own resources without a development
-checkout. Existing commands remain supported.
+Codex and Claude Code. Install the program and its stable `aee` launcher from the release archive
+([installation](docs/guides/installation-configuration.md#install-the-program-and-the-stable-launcher)).
+The canonical entry point `aee` / `node <kit>/cli/aee.mjs` (Node.js 22+ only)
+covers installation, configuration, mission admission, execution, recovery and evidence
+commands; `aee help` lists them. The installed kit resolves its own resources without a
+development checkout. The legacy `python3 aee` facade remains supported (optional).
 
 INT-08E targets operational use by January 4, 2027; [qualification and live gaps](qualification/int08e.md)
 remain explicit. INT-08A–D integration candidate `b9d211e` passed both independent gates
@@ -80,19 +82,24 @@ explicit harness/root selection; native global settings are preserved.
 Install from a reviewed source checkout into a new or existing project:
 
 ```sh
-python3 scripts/aee.py install --project ../demo --dry-run
-python3 scripts/aee.py install --project ../demo
-python3 scripts/aee.py validate --project ../demo
+mkdir -p ../demo
+node cli/aee.mjs -C ../demo project init --dry-run
+node cli/aee.mjs -C ../demo project init --yes
+node cli/aee.mjs -C ../demo project validate
 ```
 
-Python 3.11+ is required. Only `.aee/` is managed; existing project instructions
-and native settings remain intact. Add `--interactive` or supply `--config` for
-configuration. Defaults require no external framework and disable all optional
+These commands need only Node.js 22+. The legacy facade form `python3 scripts/aee.py install
+--project ../demo` (optional; Python 3.11+ and Node.js 22+) remains supported. Only `.aee/` is
+managed; existing project instructions and native settings remain intact. Use
+`project update --config F` (or `config set`) for configuration. Defaults require no external framework and disable all optional
 integrations. See [lifecycle operations](docs/guides/operations.md),
 [compatibility](docs/compatibility.md) and [release checklist](docs/release-checklist.md).
-Version `0.1.0-rc.1` prepares the initial v0.1.0 development release; unpublished.
+Version `0.1.0-rc.1` is the local daily-use release candidate (INT-09E.7) for the initial v0.1.0
+release, supported on macOS arm64 ([scope and limits](docs/compatibility.md#release-candidate-support-scope-int-09e7));
+unpublished: no tag, package or remote release.
 
-For deterministic local integration checks without model calls:
+From a source checkout (repository or source archive; the user archive omits these
+maintainer checks and tests), deterministic local integration checks without model calls:
 
 ```sh
 python3 scripts/check-foundation.py

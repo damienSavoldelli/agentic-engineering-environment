@@ -12,6 +12,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { canonical, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { readBounded } from '../diagnostics/inspect.mjs';
+import { acceptanceDecision, planVerification, requiredObservations, validateManifest } from '../../core/verification-plan.mjs';
 
 const run = promisify(execFile);
 const sha256 = data => createHash('sha256').update(data).digest('hex');
@@ -151,8 +152,11 @@ async function verifyCurated(root, record, all, cache) {
 // core.fsmonitor=false: inspection never runs a configured fsmonitor command (INT-09D3-R1). This removes
 // that execution path only; it is not a general guarantee for arbitrary hostile repositories.
 const SAFE_GIT = ['-c', 'core.fsmonitor=false'];
+async function gitRaw(root, args) {
+  return (await run('git', [...SAFE_GIT, ...args], { cwd: root, timeout: 10000, maxBuffer: 1 << 22 })).stdout;
+}
 async function git(root, args) {
-  return (await run('git', [...SAFE_GIT, ...args], { cwd: root, timeout: 10000, maxBuffer: 1 << 22 })).stdout.trim();
+  return (await gitRaw(root, args)).trim();
 }
 
 /**
@@ -166,6 +170,9 @@ export async function workingTreeState(root) {
     const staged = await differs(['diff-index', '--quiet', '--cached', 'HEAD', '--']);
     const unstaged = await differs(['diff-files', '--quiet']);
     const untracked = (await git(root, ['ls-files', '--others', '--exclude-standard', '-z'])).length > 0;
+    // Index flags can conceal worktree edits even when both diffs report clean.
+    const concealed = (await gitRaw(root, ['ls-files', '-v', '-z'])).split('\0').some(r => /^([a-z]|S) /.test(r));
+    if (concealed) return { state: 'unknown', staged, unstaged, untracked };
     return { state: staged || unstaged || untracked ? 'dirty' : 'clean', staged, unstaged, untracked };
   } catch {
     return { state: 'unknown', staged: null, unstaged: null, untracked: null };
@@ -287,4 +294,50 @@ export async function provenance(root, record) {
     return { path: t.path, chain: ordered.map(l => ({ record: l.record, sha256: l.sha256, current: l.record === record.id && l.sha256 === t.sha256 })), unlinked };
   });
   return { kind: 'aee.evidence.provenance', version: 1, id: record.id, type: record.type, mission: record.mission, baseline: record.baseline, chains };
+}
+
+/**
+ * Verification plan (INT-09G.3) over a mission-supplied manifest: resolves the declared input hashes
+ * (bounded, UTF-8 content as `verify`), change sets since each recorded commit (tracked changes plus
+ * untracked non-ignored files; any Git failure → unknown) and the observable runtime environment, then
+ * classifies deterministically. Read-only; nothing is executed or recorded. `gateView` omits the
+ * acceptance section so independent gates never see peer verdicts or principal findings.
+ */
+export async function plan(root, manifest, { gateView = false, now = Date.now() } = {}) {
+  validateManifest(manifest);
+  const need = requiredObservations(manifest);
+  const cache = new Map();
+  const files = new Map();
+  for (const p of need.paths) files.set(p, await targetState(root, { path: p }, cache));
+  const changes = new Map();
+  const split = text => text.split('\0').filter(Boolean);
+  let current = null;
+  for (const since of need.since) {
+    try {
+      // `since` is a validated full commit id (requiredObservations), never an option or revision expression.
+      await git(root, ['rev-parse', '--verify', '--quiet', `${since}^{commit}`]);
+      // NUL-separated and untrimmed: names are never quoted or altered. All paths are relative to root, like
+      // inputs and watch scopes (`--relative` for diff; ls-files and ls-tree are cwd-relative already).
+      current ??= {
+        untracked: split(await gitRaw(root, ['ls-files', '--others', '--exclude-standard', '-z'])),
+        tracked: split(await gitRaw(root, ['ls-files', '--cached', '-z'])),
+        // `ls-files -v`: lowercase tag = assume-unchanged, `S` = skip-worktree; both can hide worktree changes.
+        concealed: split(await gitRaw(root, ['ls-files', '-v', '-z'])).filter(r => /^([a-z]|S) /.test(r)).map(r => r.slice(2)),
+      };
+      // Keep both boundaries: a staged edit followed by a worktree restoration can cancel in
+      // `diff since` alone. Neither boundary may silently justify reuse of a watched scope.
+      const staged = split(await gitRaw(root, ['diff', '--cached', '--name-only', '--no-renames', '--relative', '-z', since, '--']));
+      const unstaged = split(await gitRaw(root, ['diff', '--name-only', '--no-renames', '--relative', '-z', '--']));
+      const changed = [...staged, ...unstaged];
+      const then = split(await gitRaw(root, ['ls-tree', '-r', '--name-only', '-z', since]));
+      changes.set(since, { changed: [...new Set([...changed, ...current.untracked])].sort(),
+        present: [...new Set([...then, ...current.tracked, ...current.untracked])].sort(), concealed: [...current.concealed].sort() });
+    } catch { changes.set(since, 'unknown'); }
+  }
+  const environment = { node: process.versions.node, platform: process.platform, arch: process.arch };
+  const result = planVerification(manifest, { files, changes, environment, now }, { gateView });
+  const acceptance = !gateView && isObject(manifest.acceptance)
+    ? acceptanceDecision({ ...manifest.acceptance, criteria: manifest.criteria, candidate: manifest.candidate }) : null;
+  return { ...result, environment, ...(acceptance ? { acceptance } : {}), gateView, mandatory: MANDATORY,
+    note: 'Reuse never replaces mandatory gates or structural checks; unknown applicability requires verification; nothing was executed.' };
 }

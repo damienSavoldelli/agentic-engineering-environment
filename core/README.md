@@ -1,5 +1,9 @@
 # Core
 
+The opt-in [context service](../docs/context-engineering.md) prepares explicit role
+context and bounded continuity handoffs using the existing mission/evidence contracts.
+It makes no lifecycle, admission or evidence-applicability decision.
+
 Status: Implemented policy, evidence helpers and reusable session ledger; no runtime engine.
 
 Core holds shared engineering principles and the proportional mission lifecycle.
@@ -37,6 +41,34 @@ input changes not explained by the mission's own recorded output evidence. `done
 containing `key`, `result` and `evidence`. Native key serialization is unchanged;
 execution identity remains supplied by the backend boundary. Undeclared inputs
 and native configuration are not newly fingerprinted.
+
+[Verification planning](verification-plan.mjs) (INT-09G.3) is pure: given resolved file
+hashes, change sets and the runtime environment, `planVerification(manifest, observed)`
+classifies evidence as reusable, affected or unknown, derives missing criteria, required
+and avoided activities and deterministic counts; `acceptanceDecision(input)` separates
+mandatory criteria, blocking defects, non-blocking observations, owner-accepted
+limitations and optional improvements: `accept`, `awaiting-gates`, a bounded `correct` or
+`blocked`, never an open-ended loop. Mandatory
+kinds (`structural`, `security`, `gate`) are never satisfied by reuse.
+
+[Delegation planning](delegation-plan.mjs) (INT-09G.2) is pure: `decideDelegation(task)`
+applies the [execution-mode rules](policies/delegation.md#execution-mode--principal-int-09g2)
+to declared items (kind, size, risk, dependencies, scope, outputs, evidence state, G.4
+admission state) and returns the mode with reasons, native operations, direct work, targeted
+role missions with stages, serialization reasons and retained gates. `toRunnerPlan` projects a
+fully delegated decision onto the existing runner plan; `measureDecision`/`compareDelegation`
+report simulated counts against a delegate-all comparator. No model, effort or routing input.
+
+[Delegation inputs](delegation-inputs.mjs) (INT-09G.6) are pure mappings onto that task contract,
+never re-evaluations: item `evidence` from a G.3 gate-view plan's criterion states (weakest wins;
+mandatory evidence never qualifies an item), `budget.admission` from recorded G.4 native decisions
+(`admitted`; `constrained` when the decision recorded an exhausted estimated phase budget or no whole
+point remains before its strict, hard or provider-capacity refusal limit; `unknown` when absent or older than the policy's
+snapshot freshness; `refused` when the latest decision refused), and G.1 handoffs verified on receipt
+as packet/handoff `{path, sha256}` inputs plus the evidence references the handoff carries (exact
+duplicates merged), so runner dispatch and reuse fingerprints cover them; `bindRunnerContext`
+attaches each binding to its projected runner mission for verification at every consumption (INT-09G.6.1). A runner plan may
+carry the same gate-view `verificationPlan`, delivered only to independent checks.
 
 [Mission closure](mission-closure.mjs) (INT-07) deterministically aggregates
 verified records, gate verdicts, budget decisions and journal usage receipts into a

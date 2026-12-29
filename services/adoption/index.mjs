@@ -6,7 +6,8 @@
 // `context.gate.satisfiedBy`, never from user options. Trusted in-process service
 // inputs (adapters, activity, sdkRoot, ownerAuthorized) are never set here. Children are
 // tracked with `context.track(child)` only, never in process-group mode.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { runStatusline } from '../../core/services/statusline.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,7 @@ import { quotaStatus, readClaudeQuota, readCodexQuota, validateManualObservation
 import { checkBudget, showBudget, validateBudget } from '../../core/services/budget.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const LIFECYCLE = path.join(KIT_ROOT, 'scripts/aee.py');
+const STATUSLINE = path.join(KIT_ROOT, 'scripts/statusline.mjs');
 
 /** Service error codes mapped to CLI error classes (contract §4.3). */
 const CONFLICT = new Set(['lifecycle-conflict', 'harness-mismatch', 'project-sidecar', 'global-sidecar', 'scope-unverified', 'root-sidecar-invalid', 'marker-failed', 'journal-unsafe', 'not-committed', 'snapshot-incompatible', 'collision', 'drifted', 'drift', 'managed-drift', 'stale-plan', 'snapshot-modified', 'snapshot-invalid', 'version-skew',
@@ -99,29 +100,33 @@ function parseValue(raw) {
 }
 
 /**
- * Runs one legacy `claude-quota` action as an asynchronous, tracked child (existing
- * Python status line service). Returns its JSON output or a failure.
+ * Runs one status line action: in process for non-interactive actions, or the interactive menu as a
+ * tracked child with the terminal (Node status line service, INT-09E.3.2). Returns its JSON output or a failure.
  * @param {any} context @param {string[]} args @param {boolean} [inherit]
  */
 function legacyQuota(context, args, inherit = false) {
+  // INT-09E.3.2: status line configuration runs in Node (core/services/statusline.mjs); no python3.
   return new Promise(resolve => {
     if (context.signal.aborted) return resolve({ error: fail('interrupted', 'cancelled before start') });
     if (inherit) {
-      const child = spawn('python3', [LIFECYCLE, 'claude-quota', ...args], { cwd: context.cwd, stdio: 'inherit', shell: false });
+      // The interactive menu needs the terminal: same entry, tracked child, inherited stdio.
+      const child = spawn(process.execPath, [STATUSLINE, ...args], { cwd: context.cwd, stdio: 'inherit', shell: false });
       context.track(child);
-      child.on('error', () => resolve({ error: fail('unavailable', 'python3 is required for the status line menu') }));
+      child.on('error', () => resolve({ error: fail('unavailable', 'the status line menu could not start') }));
       child.on('exit', code => resolve(code === 0 ? { output: null } : { error: fail('failed', `status line menu exited ${code}`) }));
       return;
     }
-    const child = execFile('python3', [LIFECYCLE, 'claude-quota', ...args], { cwd: context.cwd, timeout: boundedTimeout(context.deadline, 60000), encoding: 'utf8', shell: false, maxBuffer: 1 << 20 },
-      (error, stdout, stderr) => {
-        if (error) {
-          const line = String(stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || 'status line service failed';
-          return resolve({ error: fail(/consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed', line) });
-        }
-        try { resolve({ output: JSON.parse(stdout) }); } catch { resolve({ error: fail('failed', 'unexpected status line service output') }); }
-      });
-    context.track(child);
+    // Non-interactive actions are synchronous local reads/writes: in process, no child.
+    const run = runStatusline(args, { cwd: context.cwd, stdinFd: -1 });
+    if (run.code !== 0) {
+      const line = run.stderr.trim().split('\n').pop()?.replace(/^ERROR: /, '') || 'status line service failed';
+      // INT-09E.6.1 (E-14): a concurrent or owner change of the native settings is a conflict (exit 4, cli-contract
+      // §4.3 "conflict or integrity failure"); consent, custom entries and symbolic links stay refusals (exit 3).
+      const code = /changed during configuration|changed since AEE enabled it/i.test(line) ? 'conflict'
+        : /consent|replace-existing|custom|symbolic|refused|conflict/i.test(line) ? 'refused' : 'failed';
+      return resolve({ error: fail(code, line) });
+    }
+    try { resolve({ output: JSON.parse(run.stdout) }); } catch { resolve({ error: fail('failed', 'unexpected status line service output') }); }
   });
 }
 
@@ -518,7 +523,7 @@ export function createDailyHandlers({ home, env }) {
   }
   table['quota.statusline.configure'] = {
     // Owner decision (option A): explicit target and --yes (consent gate, enforced by the
-    // dispatcher) before the existing TTY-only Python menu opens.
+    // dispatcher) before the TTY-only status line menu (Node, scripts/statusline.mjs) opens.
     run: async (request, context) => {
       const wrong = claudeOnly(request);
       if (wrong) return wrong;

@@ -10,8 +10,10 @@
 // never mission attribution; provider-reported, estimated and not-computed metrics are labelled; no
 // second event store or deduplication (the measurement interface owns identities and duplicates).
 import { createRequire } from 'node:module';
+import { digest } from '../../orchestration/native/renewal.mjs';
 import { missionEvidence } from '../../orchestration/native/mission.mjs';
 import { sanitize } from './workflow.mjs';
+import { strictHeadroom, phaseWindowCapacity } from '../budget-gate.mjs';
 
 const require = createRequire(import.meta.url);
 const KIND = 'aee.telemetry.report';
@@ -30,6 +32,41 @@ function phases(decisions) {
   return out;
 }
 
+/** Latest recorded decision only; no clock, acquisition, policy replay or admission. @param {any[]} decisions @param {any} policy */
+function recordedBudget(decisions, policy) {
+  const decision = decisions.at(-1)?.decision;
+  if (!decision) return unavailable('no budget decision recorded');
+  const names = new Set([...Object.keys(policy?.windows ?? {}), ...Object.keys(decision.windows ?? {})]);
+  return {
+    status: 'recorded', scope: 'account-level', missionAttribution: 'not-inferred',
+    phase: decision.phase ?? null, admitted: decision.admit ?? null,
+    recordedAt: decision.at ?? null, source: decision.source ?? null,
+    observationCapturedAt: unavailable('measurement capture time is not retained in the decision record'),
+    deadline: decision.deadline ?? null,
+    ...(decision.governance ? { governance: decision.governance, warnings: decision.warnings ?? [] } : {}),
+    windows: Object.fromEntries([...names].map(name => {
+      const w = decision.windows?.[name];
+      return [name, w ? {
+        status: 'recorded', basis: w.basis ?? null,
+        baselineUsed: w.baselineUsed ?? null, used: w.used ?? null,
+        consumed: w.consumed ?? null, threshold: w.threshold ?? null,
+        stopAtUsed: w.stopAtUsed ?? null, ceiling: w.ceiling ?? null,
+        reserve: Object.fromEntries(['correction', 'validation', 'closure'].map(p => [p, w.reserve?.[p] ?? null])),
+        headroom: strictHeadroom(w.hardThreshold === undefined ? w.threshold : w.hardThreshold, w.consumed),
+        ...(w.thresholdMode ? { thresholdMode: w.thresholdMode, hardThreshold: w.hardThreshold, estimateMargin: Number.isSafeInteger(w.consumed) ? w.threshold - w.consumed : null } : {}),
+        correctionAfterValidation: decision.phase === 'validation' ? (() => {
+          const correction = phaseWindowCapacity({ ceiling: w.ceiling, reserve: w.reserve }, 'correction');
+          return correction ? { status: 'illustration', threshold: correction.threshold,
+            headroom: strictHeadroom(correction.threshold, w.consumed),
+            note: 'Same historical consumption only; validation admission does not guarantee fresh correction admission.' }
+            : unavailable('historical correction reserves unavailable');
+        })() : unavailable('latest decision is not validation'),
+      } : unavailable('window unavailable in the latest decision')];
+    })),
+    note: 'Historical decision only; recordedAt is decision time, not measurement freshness. This report grants no admission.',
+  };
+}
+
 /** Strategy provenance per decision; decisions recorded before INT-09D4.4 stay `unknown`. @param {any[]} decisions @param {any[]} strategies */
 function strategyTrace(decisions, strategies) {
   const counts = {};
@@ -46,7 +83,7 @@ function strategyTrace(decisions, strategies) {
  */
 export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, from, measure }) {
   const evidence = await missionEvidence(dir);
-  const { mission, decisions, gates, candidates, strategies, closure } = evidence;
+  const { mission, decisions, gates, candidates, strategies, closure, events } = evidence;
   const closedAt = closure?.closedAt ?? null;
   const freezes = candidates.length;
   const verdicts = gates.map(g => ({ role: g.role, verdict: g.verdict, freeze: g.freeze ?? null, at: g.at }));
@@ -68,6 +105,9 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
     }
   }
 
+  const { overrides: policyOverrides = [], ...policyBase } = mission.policy;
+  const policyHistory = new Set([digest(policyBase), ...policyOverrides.map((_, i) => digest({ ...policyBase, overrides: policyOverrides.slice(0, i + 1) }))]);
+  const appliedAdjustments = new Set(events.filter(e => e.kind === 'governance' && policyHistory.has(e.data.after)).map(e => e.data.after));
   const correctionsUsed = decisions.filter(r => r.decision.phase === 'correction' && r.decision.admit).length;
   const data = {
     task: mission.task,
@@ -78,6 +118,7 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
       humanSupervision: unavailable('not measured: no supervision-time instrument exists'),
     },
     phases: phases(decisions),
+    budget: recordedBudget(decisions, mission.policy),
     overhead: {
       freezes, gateVerdicts: verdicts, correctionsUsed,
       correctionAllowance: mission.policy?.correction?.maxCycles ?? null,
@@ -92,6 +133,19 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
     cost: { estimatedApiCost: 'not-computed', actualBilling: 'not-available', note: 'subscription quota is not billing; no estimate is produced' },
     acquisition: strategyTrace(decisions, strategies),
     evidence: { renewals: evidence.renewals, reuse: unavailable('reused versus newly acquired evidence is not recorded in mission state') },
+    lifecycle: {
+      coverage: 'explicit recorded events only; actor and preparation are declared, not independently authenticated',
+      nativeApprovalRequests: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'intervention' && e.data.kind === 'native-approval-request').length } : unavailable('no lifecycle instrumentation supplied'),
+      manualTerminalInterventions: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'intervention' && e.data.kind === 'manual-terminal-intervention').length } : unavailable('no lifecycle instrumentation supplied'),
+      governanceAuthorizations: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'governance').length, scope: 'authorization intents only; not completed changes or admission' } : unavailable('no lifecycle instrumentation supplied'),
+      ownerAdjustments: events.length ? { status: 'recorded-partial', count: appliedAdjustments.size, scope: 'distinct authorized policy fingerprints present in retained policy history' } : unavailable('no lifecycle instrumentation supplied'),
+      recoveries: events.length ? { status: 'recorded-partial', count: events.filter(e => e.kind === 'recovery').length } : unavailable('no lifecycle instrumentation supplied'),
+      preparation: events.some(e => e.data.preparationMs !== undefined)
+        ? { status: 'declared-partial', valueMs: events.reduce((n, e) => n + (e.data.preparationMs ?? 0), 0) }
+        : unavailable('preparation time not supplied'),
+      priorAccounting: mission.recovery ? { status: 'sealed-source', fingerprint: mission.recovery.fingerprint,
+        scope: 'earlier budget episode; excluded from current episode delta, never erased' } : unavailable('no recovery episode'),
+    },
     interventions: {
       permissionRequests: unavailable('not recorded by native mission state'),
       manualInterventions: unavailable('not recorded by native mission state'),
@@ -111,13 +165,23 @@ export function renderTelemetryReport(report) {
   const fmt = v => (v === null || v === undefined ? 'unknown' : String(v));
   const q = d.quota.windows ? Object.entries(d.quota.windows).map(([n, w]) => `${n} ${fmt(w.delta ?? null)}${w.status === 'measured' ? '' : ` (${w.status})`}`).join(', ') : `unavailable (${d.quota.status ?? 'unknown'}${d.quota.reason ? `: ${d.quota.reason}` : ''})`;
   const phaseLine = Object.entries(d.phases).map(([p, v]) => `${p} ${v.admitted}/${v.admitted + v.refused}`).join(', ') || 'none';
+  const b = d.budget;
+  const budgetLines = b?.status === 'recorded' ? [
+    `budget decision (historical, account-level, not mission-attributed; grants no admission): ${fmt(b.phase)} ${b.admitted === true ? 'admitted' : b.admitted === false ? 'refused' : 'unknown'}; recorded ${fmt(b.recordedAt)}; source ${fmt(b.source)}; measurement capture time unknown`,
+    ...Object.entries(b.windows).map(([name, w]) => w.status === 'recorded'
+      ? `  ${name}: consumed ${fmt(w.consumed)} / phase ${w.thresholdMode === 'estimate' ? 'estimate' : 'threshold'} ${fmt(w.threshold)} pp${w.thresholdMode ? `; hard threshold ${fmt(w.hardThreshold)} pp` : ''}; ceiling ${fmt(w.ceiling)} pp; reserves correction/validation/closure ${fmt(w.reserve.correction)}/${fmt(w.reserve.validation)}/${fmt(w.reserve.closure)} pp; basis ${fmt(w.basis)}; distance to refusal ${fmt(w.headroom?.distanceToRefusal)} pp; additional whole points before refusal ${fmt(w.headroom?.additionalWholePointsBeforeRefusal)}`
+      : `  ${name}: unavailable (${w.reason})`),
+  ] : [`budget decision: unavailable (${b?.reason ?? 'not recorded in this report'})`];
   return [
     `${d.task}: ${d.status}`,
     `duration: ${d.duration.execution.valueMs != null ? `${Math.round(d.duration.execution.valueMs / 1000)}s` : `unknown (${d.duration.execution.reason})`}; supervision: unknown`,
     `admissions (admitted/total): ${phaseLine}`,
+    ...budgetLines,
+    ...(b?.phase === 'validation' ? ['correction warning: validation admission does not guarantee subsequent correction; fresh admission and protected validation/closure reserves still apply.'] : []),
     `freezes ${d.overhead.freezes}, verdicts ${d.overhead.gateVerdicts.length}, corrections ${d.overhead.correctionsUsed}/${fmt(d.overhead.correctionAllowance)}`,
     `quota (account-level, not mission-attributed): ${q}`,
     `tokens: ${d.tokens.status}${d.tokens.reason ? ` (${d.tokens.reason})` : ''}`,
+    `friction (partial instrumentation): native approval requests ${fmt(d.lifecycle?.nativeApprovalRequests?.count)}; manual terminal interventions ${fmt(d.lifecycle?.manualTerminalInterventions?.count)}; preparation ${d.lifecycle?.preparation?.valueMs == null ? 'unknown' : `${d.lifecycle.preparation.valueMs}ms (declared)`}; owner adjustments ${fmt(d.lifecycle?.ownerAdjustments?.count)}`,
     `acquisition strategies: ${Object.entries(d.acquisition.decisions).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}; changes ${d.acquisition.changes.length}`,
     '',
   ].join('\n');

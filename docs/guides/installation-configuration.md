@@ -1,28 +1,111 @@
 # Installation and configuration
 
 AEE v0.1.0 release candidate is an offline project-local kit. Use a reviewed checkout
-or extracted source archive. Python 3.11+ is required for installation and checks;
-Node.js 22+ is required for mission/quota/session routes, the programmatic runner and its tests. There are
-no required Python/npm packages, global runtime, background server or network calls.
+or extracted archive. Node.js 22+ is the only runtime required by the canonical commands
+(`aee project|harness|config|quota statusline|mission|…`), including installation and configuration
+(INT-09E.3.2). Python 3.11+ is needed only for the optional legacy `python3 aee …` forms shown below
+and for maintainer checks. There are no required Python/npm packages, global runtime, background
+server or network calls.
 INT-06E adds explicitly selected global AEE sidecars and optional dependency manifests.
 See the [compatibility matrix](../compatibility.md) for measured platform scope.
 
-The [Quick Start and daily workflow](daily-workflow.md) uses `python3 aee` for all
-command families. Installed use is `python3 .aee/kit/aee`; resources resolve relative
-to that distribution, with no executable-bit or shell wrapper requirement. The legacy
-entry points below remain supported.
+The [Quick Start and daily workflow](daily-workflow.md) uses the canonical
+`node <kit>/cli/aee.mjs` (installed: `node .aee/kit/cli/aee.mjs`, Node.js only); resources
+resolve relative to that distribution, with no executable-bit or shell wrapper requirement.
+The legacy `python3 aee` entry points used in the references below remain supported (optional;
+Python 3.11+ and Node.js 22+).
+
+## Install the program and the stable launcher
+
+**Provenance.** No public release of AEE is published yet. The archive `aee-<VERSION>.tar.gz` (user
+profile) and its `SHA256SUMS` are built locally from a reviewed source checkout; that build is a
+maintainer step with its own prerequisites (Python 3.11+ for the maintainer tool and git; never
+needed by users of the archive):
+
+```sh
+git status --short                       # a release build refuses a modified working tree
+python3 scripts/build-archive.py build --out ../aee-dist
+python3 scripts/build-archive.py verify ../aee-dist/aee-0.1.0-rc.1.tar.gz
+```
+
+`build` writes `aee-<VERSION>.tar.gz` and `SHA256SUMS` into the new or empty directory; the archive is
+reproducible (same tree, same bytes). Copy both files to the machine that will run AEE.
+`--profile source` builds the complete reviewed tree (`aee-<VERSION>-source.tar.gz`) for audit. The
+modification time is the release commit time; to reproduce published checksums exactly, set
+`SOURCE_DATE_EPOCH` to the value recorded with the release candidate. The
+[SBOM](../../distribution/sbom.cdx.json), shipped in both archives, lists the separately installed
+prerequisites and optional externals; no third-party code is bundled. The release candidate's supported
+scope and limits are in the [compatibility matrix](../compatibility.md#release-candidate-support-scope-int-09e7).
+**Platforms**: qualified on macOS (Darwin arm64) with Node.js 22.14.0; Linux is configured in CI but
+not qualified, Windows is not supported yet.
+
+To install, put the program in a directory you own and link its launcher `bin/aee` into a directory
+that is already on your `PATH` (AEE never edits shell configuration). Users need only Node.js 22+:
+
+```sh
+VERSION=0.1.0-rc.1
+PREFIX="$HOME/.local/share/aee"   # program versions, side by side
+BIN="$HOME/.local/bin"            # a directory already on your PATH
+shasum -a 256 -c SHA256SUMS       # run where the archive and SHA256SUMS are
+mkdir -p "$PREFIX" "$BIN"
+tar -xzf "aee-$VERSION.tar.gz" -C "$PREFIX"
+command -v aee || true            # check you are not replacing another aee
+ln -sfn "$PREFIX/aee-$VERSION/bin/aee" "$BIN/aee"
+aee --version --json              # reports the version and data.kit.root
+```
+
+The launcher resolves its own real location through the link, runs the canonical CLI of that kit
+in the same process (no shell, no working-directory or environment change) and returns its output,
+signals and exit codes unchanged. It works from any directory, including paths with spaces.
+
+- **Update the program**: extract the new version next to the old one, then point the link to it
+  (`ln -sfn "$PREFIX/aee-<NEW>/bin/aee" "$BIN/aee"`). **Roll back**: point the link back to the previous
+  version. **Remove**: delete the link, then the version directory.
+- These program operations never touch harness resources, project installations, optional
+  integrations, configuration or history. After a program update, a project installed by the
+  previous version is reported as `version-skew` by `aee project init --dry-run`, and configuration
+  or integration changes refuse with `version-skew` (exit 4) until its resources are updated with the
+  separate `aee project update` (and `aee harness update` for global sidecars).
+- Completion: `source <(aee completion zsh)` (or `bash`); add that line to your shell configuration
+  yourself if you want it permanently.
+- **Claude status line**: install the Claude Code harness resources first
+  (`aee harness install claude-code --root "$CLAUDE_DIR" --dry-run`, then `--yes`, with the absolute Claude
+  Code directory), then `aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes`. The
+  registered capture script is the harness kit's (`$CLAUDE_DIR/.aee/kit/scripts/quota-snapshot.mjs`), run
+  with the absolute Node path, so it does not depend on Claude Code's `PATH` and survives program updates,
+  rollbacks and the removal of old program versions. From a program version directory, enabling without
+  those harness resources is refused (nothing changed). Removing or rolling back the harness resources
+  while the status line uses them is refused on every path (canonical `aee harness remove|rollback`, the
+  rc.1 lifecycle entry `node scripts/lifecycle.mjs … --global-harness`, and the legacy facade that runs it):
+  run `aee quota statusline disable --harness claude-code --root "$CLAUDE_DIR" --yes` first. `aee quota statusline status` reports a registered script or Node
+  executable that no longer exists (for example after a Node upgrade through a version manager, or a
+  historical activation) and the consented re-enable step (`enable --yes`, with `--node ABS` to choose Node).
+  When the root's `settings.json` is a symbolic link, AEE cannot inspect it safely and refuses to remove the
+  harness resources (`statusline-unknown`) until it is a regular file.
+- `SHA256SUMS` detects accidental corruption only; it does not authenticate the archive.
+
+Without the launcher, every `aee …` command below is also `node <kit>/cli/aee.mjs …`.
 
 ## Quick start: new or existing project
 
-Run from the AEE source directory; the project may be absent or already contain code:
+Run from the AEE directory (checkout or extracted archive) with Node.js 22+; the project
+may be new or already contain code:
 
 ```sh
-python3 scripts/aee.py version
-python3 scripts/aee.py install --project ../demo --dry-run
-python3 scripts/aee.py install --project ../demo
-python3 scripts/aee.py validate --project ../demo
-python3 scripts/aee.py status --project ../demo
+node cli/aee.mjs --version
+mkdir -p ../demo
+node cli/aee.mjs -C ../demo project init --dry-run
+node cli/aee.mjs -C ../demo project init --yes
+node cli/aee.mjs -C ../demo project validate
+node cli/aee.mjs -C ../demo project status
 ```
+
+Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+):
+`python3 scripts/aee.py install|validate|status --project ../demo`. A first installation with
+`--interactive` or `--config` exists only in that legacy form or in the Node lifecycle entry
+`node scripts/lifecycle.mjs install --project ../demo --config F`; canonically, run
+`project init`, then `project update --config F` (a relative `--config` path is resolved from
+the `-C` directory; prefer an absolute path).
 
 Omit `--interactive` for deterministic defaults: direct mode, both harness resource
 sets, no methodology and all optional integrations disabled. Every mutation prints
@@ -38,7 +121,8 @@ public version control, for example in the runner's ignored `.orchestration/` di
 
 ## Configuration reference
 
-Inspect the validated installed selection with `python3 aee config --project ../demo`.
+Inspect the validated installed selection with `aee config show` from the project (canonical,
+Node.js only), or the legacy `python3 aee config --project ../demo`.
 Use `--config requested.json` with install or update. The original seven keys are
 required; only the optional `dependencies` key may be added. Invalid keys/types/values
 are rejected before writes. Existing schema-1 configurations need no conversion:
@@ -104,18 +188,21 @@ See [operations](operations.md) for updates, rollback, recovery and removal.
 ## Optional global Codex and Claude Code configuration
 
 Global installation uses the same lifecycle in an isolated `.aee/` sidecar under an
-explicit harness configuration root. Both `--global-harness` and `--global-root` are
-required on every global command; `--project` cannot be combined with them. AEE never
-discovers or reads your actual home configuration automatically. Supply the actual
-root yourself only after reviewing a dry-run. For example, with disposable roots:
+explicit harness configuration root. Every global command names the harness and an explicit
+**absolute** root (`harness H --root ABS`; the rc.1 lifecycle form needs both `--global-harness`
+and `--global-root`, without `--project`). AEE never discovers or reads your actual home
+configuration automatically. Supply the actual root yourself only after reviewing a dry-run.
+For example, with disposable roots:
 
 ```sh
-python3 scripts/aee.py install --global-harness codex --global-root ../codex-config --dry-run
-python3 scripts/aee.py install --global-harness codex --global-root ../codex-config
-python3 scripts/aee.py install --global-harness claude-code --global-root ../claude-config --dry-run
-python3 scripts/aee.py install --global-harness claude-code --global-root ../claude-config
-python3 scripts/aee.py update --global-harness codex --global-root ../codex-config --dry-run
-python3 scripts/aee.py rollback --global-harness codex --global-root ../codex-config --dry-run
+CODEX_ROOT="$(cd .. && pwd)/codex-config"; CLAUDE_ROOT="$(cd .. && pwd)/claude-config"
+mkdir -p "$CODEX_ROOT" "$CLAUDE_ROOT"
+node cli/aee.mjs harness install codex --root "$CODEX_ROOT" --dry-run
+node cli/aee.mjs harness install codex --root "$CODEX_ROOT" --yes
+node cli/aee.mjs harness install claude-code --root "$CLAUDE_ROOT" --dry-run
+node cli/aee.mjs harness install claude-code --root "$CLAUDE_ROOT" --yes
+node cli/aee.mjs harness update codex --root "$CODEX_ROOT" --dry-run
+node cli/aee.mjs harness rollback codex --root "$CODEX_ROOT" --dry-run
 ```
 
 The sidecar contains AEE configuration, the reviewed distribution (including OPT-01
@@ -128,9 +215,12 @@ their mission/profile paths explicitly or manually add a reviewed reference in t
 native instructions. This is dormant global configuration distribution, not automatic
 harness activation. Global choices are never silently inherited by a project.
 
-Global sidecars created with these legacy commands carry no scope marker and cannot be
-told apart from a project sidecar. Keep managing them with the legacy commands above,
-and never run project-scope `aee` commands from a harness configuration root. New
+Global sidecars created with the legacy `--global-harness H --global-root R` lifecycle form
+(`python3 scripts/aee.py install --global-harness …`, legacy facade) carry no scope marker and
+cannot be told apart from a project sidecar. Keep managing them with that rc.1 lifecycle form,
+now Node-only through `node scripts/lifecycle.mjs install|update|rollback|uninstall
+--global-harness H --global-root R` (the legacy facade form remains valid), and never run
+project-scope `aee` commands from a harness configuration root. New
 global sidecars created with `aee harness install HARNESS --root ROOT` carry
 `.aee/global-scope.json`, and project commands refuse them. See the
 [restriction](../cli-contract.md#int-09c6e2-legacy-global-sidecars-operational-restriction).
@@ -140,11 +230,13 @@ Migrate a reviewed AEE selection from a project or another global sidecar using 
 it leaves the source, native settings, private history and runtime data untouched:
 
 ```sh
-python3 scripts/aee.py install --global-harness codex --global-root ../codex-config --migrate-from ../demo/.aee --dry-run
-python3 scripts/aee.py install --project ../work-project --migrate-from ../codex-config/.aee --dry-run
+node cli/aee.mjs harness install codex --root "$CODEX_ROOT" --migrate-from "$(cd ../demo && pwd)/.aee" --dry-run
+node scripts/lifecycle.mjs install --project ../work-project --migrate-from ../codex-config/.aee --dry-run
 ```
 
-Remove `--dry-run` to apply. Migration also works with `update`; it cannot be combined
+Project migration has no canonical `project init --migrate-from` in this version; the rc.1
+lifecycle entry above is Node-only (legacy facade equivalent: `python3 scripts/aee.py install
+--project … --migrate-from …`). Replace `--dry-run` with `--yes` (canonical) or drop it (lifecycle entry) to apply. Migration also works with `update`; it cannot be combined
 with `--config` or `--interactive`. Source hash conflicts block migration. The global
 target's explicit harness wins; other selections, including optional AIDD and dormant
 telemetry, are retained. For arbitrary existing native configurations, migration means
@@ -158,11 +250,15 @@ dependencies, explicitly select a manifest with install/update, or the configura
 key. Nothing is downloaded or started:
 
 ```sh
-python3 scripts/aee.py update --project ../demo --dependencies both --dry-run
-python3 scripts/aee.py update --project ../demo --dependencies both
-python3 scripts/aee.py doctor
-python3 scripts/aee.py doctor --node /path/to/selected/node --sdk-root ../demo/.aee/dependencies
+node cli/aee.mjs -C ../demo integration prepare both --dry-run
+node cli/aee.mjs -C ../demo integration prepare both --yes
+node cli/aee.mjs doctor
 ```
+
+`node cli/aee.mjs doctor --node /path/to/selected/node --sdk-root "$(cd ../demo && pwd)/.aee/dependencies"`
+checks the pinned package metadata; the SQLite/Effect runtime capability probe is the read-only Node
+script `node scripts/runtime-capabilities.mjs` (run it with the selected Node), which the legacy facade
+doctor (`python3 scripts/aee.py doctor --node … --sdk-root …`) also uses.
 
 | Selection | Exact dependencies | Activation boundary |
 | --- | --- | --- |

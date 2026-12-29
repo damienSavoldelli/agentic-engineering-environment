@@ -137,7 +137,8 @@ command against a fake app-server driving a runner refusal. No provider is conta
 It also covers the Claude store update rule and the status line capture/read modes
 (private atomic writes, identity removal, no re-dating, staleness and permission refusal).
 
-`python3 -m unittest discover -s tests -p claude_quota_test.py` covers `aee.py claude-quota`
+`python3 -m unittest discover -s tests -p claude_quota_test.py` covers `aee.py claude-quota` (black box
+of the Node service `core/services/statusline.mjs` since INT-09E.3.2)
 on temporary Claude directories: consent, preview, idempotent enable, exact restoration,
 unrelated-setting preservation, custom/owner-changed conflicts, interactive choices,
 decline, symlink/invalid settings refusal and concurrent native writes.
@@ -309,3 +310,13 @@ tracked child, and preserved legitimate cases.
 transition invariant with a 360-case table-driven matrix (previous state ×
 incoming state × counts × boundary) against an independent oracle, plus coverage
 and end-to-end reconciliation cases. Runs in memory.
+
+`node --test tests/delegation-plan.test.mjs` checks INT-09G.2 execution-mode decisions on
+[synthetic scenarios](fixtures/delegation/scenarios.json) (simple, dependent, independent,
+higher-risk, hybrid), conservative fallback, gate preservation, owner-field rejection and
+real runner dispatch with in-process stub adapters. No model call.
+
+`node --test tests/final-convergence.test.mjs` checks INT-09G.6 delegation inputs: G.3 planner
+states, recorded G.4 decisions (real native begin/admit over a synthetic Claude store), verified
+G.1 handoffs, the runner `verificationPlan` contract and `workflow plan` scenarios, and INT-09G.6.1
+runtime context bindings (valid, modified, expired, wrong-role and foreign handoffs at dispatch and reuse). No model call.

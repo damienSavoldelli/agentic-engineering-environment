@@ -9,14 +9,17 @@ import { fileURLToPath } from 'node:url';
 import { helpModel, renderHelp } from './help.mjs';
 import { COMPLETION_DEFERRED, completionScript } from './completion.mjs';
 import { fail, ok } from './result.mjs';
-import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS } from '../services/diagnostics/inspect.mjs';
+import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS, readBounded } from '../services/diagnostics/inspect.mjs';
 import * as session from '../services/session/index.mjs';
+// INT-09E E-19: explicit runner journal directory (absolute or -C relative), shared with `workflow run --journal-dir`.
+const journal = (request, context) => request.options['journal-dir'] ? { journalDir: path.resolve(context.cwd, request.options['journal-dir']) } : {};
 import * as evidenceRecords from '../services/evidence/index.mjs';
 import { remaining } from '../services/execution/index.mjs';
 import { doctor, permissionChecks, permissionsDiff, permissionsExplain, permissionsShow, status, summarize } from '../services/diagnostics/index.mjs';
 // INT-09C.6B: daily-adoption adapters (project, harness, config, rules, integration, quota, budget).
 import { createDailyHandlers } from '../services/adoption/index.mjs';
 // INT-09C.6C: agent, workflow and mission adapters.
+import { createGovernanceHandlers } from '../services/governance/index.mjs';
 import { createOrchestrationHandlers } from '../services/orchestration/index.mjs';
 
 const VERSION_FILE = fileURLToPath(new URL('../VERSION', import.meta.url));
@@ -69,6 +72,7 @@ export function createHandlers(deps = {}) {
     ...BUILTIN,
     ...createDailyHandlers({ home, env: { CLAUDE_CONFIG_DIR: source.CLAUDE_CONFIG_DIR } }),
     ...createOrchestrationHandlers(),
+    ...createGovernanceHandlers(),
     status: {
       run: async (_request, context) => {
         const total = context.registry.commands.filter(c => c.stability !== 'hidden').length;
@@ -118,8 +122,8 @@ export function createHandlers(deps = {}) {
       render: renderJson,
     },
     'session.status': {
-      run: async (_request, context) => {
-        const s = await session.status({ cwd: context.cwd });
+      run: async (request, context) => {
+        const s = await session.status({ cwd: context.cwd, ...journal(request, context) });
         return ok({ kind: 'aee.session.status', version: 1, ...session.describe(s) }, { next: session.nextFor(s) });
       },
       render: renderJson,
@@ -127,10 +131,10 @@ export function createHandlers(deps = {}) {
     'session.wait': {
       // The wait deadline is a result (exit 3), not an interruption; the dispatcher only keeps a backstop.
       ownsDeadline: true,
-      run: async (_request, context) => {
+      run: async (request, context) => {
         // Without --timeout the legacy default of one hour applies; an expired deadline still answers once.
         const timeoutMs = context.deadline == null ? 3600000 : Math.max(1, remaining(context.deadline));
-        const s = await session.wait({ cwd: context.cwd, timeoutMs, signal: context.signal });
+        const s = await session.wait({ cwd: context.cwd, timeoutMs, signal: context.signal, ...journal(request, context) });
         const data = { kind: 'aee.session.wait', version: 1, waited: s.waited, ...session.describe(s) };
         if (s.waited === 'timeout') return fail('refused', 'session still active at the wait deadline', { reason: 'wait-deadline' }, session.nextFor(s), [], data);
         if (s.state === 'idle') return fail('failed', 'no recorded session to wait for', {}, [], [], data);
@@ -141,7 +145,7 @@ export function createHandlers(deps = {}) {
     },
     'session.recover': {
       run: async (request, context) => {
-        const r = await session.recover({ cwd: context.cwd, stoppedConfirmed: request.options['stopped-confirmed'] === true, dryRun: context.dryRun });
+        const r = await session.recover({ cwd: context.cwd, stoppedConfirmed: request.options['stopped-confirmed'] === true, dryRun: context.dryRun, ...journal(request, context) });
         const { recovered, dryRun, reason, wouldRecover, wouldMarkUnknown, markedUnknown, ...s } = r;
         const data = { kind: 'aee.session.recover', version: 1, recovered, dryRun: Boolean(dryRun), ...(reason ? { reason } : {}),
           ...(wouldRecover ? { wouldRecover, wouldMarkUnknown } : {}), ...(markedUnknown !== undefined ? { markedUnknown } : {}), ...session.describe(s) };
@@ -157,7 +161,7 @@ export function createHandlers(deps = {}) {
         if (chosen.length !== 1) return fail('usage', 'session reconcile requires exactly one of --failed, --journaled or --result FILE');
         if (o['owner-attested'] && chosen[0] !== 'failed') return fail('usage', '--owner-attested applies only to --failed');
         if (!o.mission) return fail('usage', 'session reconcile requires --mission ID');
-        const r = await session.reconcile({ cwd: context.cwd, planFile: request.arguments.plan, missionId: o.mission, outcome: chosen[0], resultFile: o.result,
+        const r = await session.reconcile({ cwd: context.cwd, ...journal(request, context), planFile: request.arguments.plan, missionId: o.mission, outcome: chosen[0], resultFile: o.result,
           ownerAttested: o['owner-attested'] === true, dryRun: context.dryRun });
         const data = { kind: 'aee.session.reconcile', version: 1, ...r, dryRun: Boolean(r.dryRun) };
         if (r.reconciled || r.wouldAttempt) return ok(data);
@@ -211,6 +215,26 @@ export function createHandlers(deps = {}) {
       },
       render: renderJson,
     },
+    'evidence.plan': {
+      run: async (request, context) => {
+        if (!request.options.file) return fail('usage', 'evidence plan requires --file MANIFEST (aee.verification.manifest)');
+        const read = await readBounded(path.resolve(context.cwd, request.options.file));
+        if (read.state !== 'present') return fail('usage', `manifest is ${read.state}`);
+        let manifest;
+        try { manifest = JSON.parse(read.text ?? ''); } catch { return fail('usage', 'manifest is not JSON'); }
+        try { return ok(await evidenceRecords.plan(context.cwd, manifest, { gateView: request.options['gate-view'] === true })); }
+        catch (error) { return fail('usage', `invalid manifest: ${error instanceof Error ? error.message : String(error)}`); }
+      },
+      render: data => {
+        const m = data.measurement;
+        return [`evidence: ${m.available}  reused: ${m.reused}  invalidated: ${m.invalidated}  unknown: ${m.unknown}  missing criteria: ${m.missingCriteria}`,
+          `activities required: ${m.requiredActivities}  avoided (planned): ${m.avoidedActivities}  pending: ${data.execution.pending.length}${m.actualDurationMs === null ? '' : `  actual duration: ${m.actualDurationMs} ms`}`,
+          ...data.activities.required.map(a => `required ${a.activity}: ${a.reasons.join('; ')}`),
+          ...data.activities.avoided.map(a => `avoided ${a.activity}: ${a.reason}`),
+          ...(data.acceptance ? [`decision: ${data.acceptance.decision} (${data.acceptance.next})`] : []),
+          ...data.mandatory.map(x => `mandatory: ${x}`), ''].join('\n');
+      },
+    },
     'permissions.explain': {
       run: (request, context) => {
         const r = permissionsExplain(request.arguments.action, { commands: commandsMeta(context.registry) });
@@ -247,6 +271,8 @@ const BUILTIN = Object.freeze({
       program: { name: 'aee', version: readFileSync(VERSION_FILE, 'utf8').trim() },
       contract: 'aee.cli/v1', registry: 'aee.cli.registry/v1', resourceSchema: 1,
       runtime: { node: process.versions.node },
+      // INT-09E.4: the kit this program runs from (additive; the stable launcher resolves symbolic links).
+      kit: { root: path.resolve(KIT_ROOT) },
     }),
     render: data => `${data.program.version}\n`, // same human output as legacy `aee version`
   },

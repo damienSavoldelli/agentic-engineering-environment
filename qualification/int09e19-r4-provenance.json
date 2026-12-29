@@ -1,0 +1,18 @@
+{
+  "mission": "INT-09E E-19-R4 isolated generations",
+  "baseline": "14e0ddef995edca5e3b25cded55fa0fbfe3f83e7",
+  "status": "accepted: real Codex qualification from the user archive, independent Validator/Reviewer gates PASS and native closure (commit 2c7b4ca)",
+  "scope": "Private input-only mission copies under the native sandbox, protected exact-byte receipts, protected Git generations published by one compare-and-swap reference (no commit, owner checkout never written), pinned consumption by later missions through a protected data view, owner patch export and deferred publication. Detailed rejection preserved; acceptance refused when it no longer owns its pending quarantine. Previous E-19 provenance remains unchanged.",
+  "targets": [
+    {
+      "path": "integrations/harnesses/native-adapters.js",
+      "previousSha256": "df925703dcd967dc8ac6b4d0a8bcb0809c1c761de662099a40825c037e1c7a5b",
+      "sha256": "27bda940be49ffd86daedbc22a884f0ad500bcd3e7203854b8d730ac0d3d3b3d"
+    },
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "601aa43259d51ce5cbd1926385f62e3f5e7fa4d01117542c1c7a1cb6a88e6220",
+      "sha256": "ff970827fc4a58b35f6566d4ea999abe9353b120f93e8f862ae1acc2190a68d8"
+    }
+  ]
+}

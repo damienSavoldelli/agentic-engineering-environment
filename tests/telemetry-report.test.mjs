@@ -7,7 +7,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { admit, begin, changeStrategy, close } from '../orchestration/native/mission.mjs';
+import { admit, begin, changeStrategy, close, recordIntervention } from '../orchestration/native/mission.mjs';
 import { missionAdmit } from '../core/services/mission.mjs';
 import { telemetryReport, renderTelemetryReport } from '../core/services/telemetry.mjs';
 
@@ -136,4 +136,131 @@ test('correction: report errors carry no absolute path; tampered strategy journa
   const row = JSON.parse(await readFile(file, 'utf8'));
   await writeFile(file, `${JSON.stringify({ ...row, to: 'native', authorizedBy: 'someone' })}\n`, { mode: 0o600 });
   await assert.rejects(telemetryReport({ dir }), /invalid acquisition strategy record 1/);
+});
+
+test('budget visibility projects the recorded decision and reserves without measurement or writes', async t => {
+  const { dir } = await nativeMission(t);
+  const decision = await admit(dir, 'execution', { snapshot: snapshot(12) });
+  const before = await tree(dir);
+  const report = await telemetryReport({ dir, measure: () => { throw new Error('unexpected measurement'); } });
+  assert.deepEqual(await tree(dir), before);
+  const b = report.data.budget;
+  assert.deepEqual([b.status, b.phase, b.admitted, b.source], ['recorded', 'execution', true, 'native']);
+  assert.equal(b.recordedAt, decision.at);
+  assert.equal(b.deadline, decision.deadline);
+  assert.equal(b.observationCapturedAt.status, 'unavailable');
+  assert.equal(b.observationCapturedAt.value, null);
+  assert.deepEqual([b.scope, b.missionAttribution], ['account-level', 'not-inferred']);
+  const w = b.windows.fiveHour;
+  for (const field of ['basis', 'baselineUsed', 'used', 'consumed', 'threshold', 'stopAtUsed', 'ceiling', 'reserve']) {
+    assert.deepEqual(w[field], decision.windows.fiveHour[field], field);
+  }
+  assert.equal(w.consumed, 2);
+  assert.equal(w.threshold, 25);
+  assert.deepEqual([report.data.overhead.correctionsUsed, report.data.overhead.correctionAllowance], [0, 1]);
+  const human = renderTelemetryReport(report);
+  assert.match(human, /historical, account-level, not mission-attributed; grants no admission/);
+  assert.match(human, /measurement capture time unknown/);
+  assert.match(human, /consumed 2 \/ phase threshold 25 pp/);
+  assert.match(human, /reserves correction\/validation\/closure 2\/2\/1 pp/);
+});
+
+test('budget visibility keeps a latest refusal and preserves genuine zero consumption', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'execution', { snapshot: snapshot(10) });
+  assert.equal((await telemetryReport({ dir })).data.budget.windows.fiveHour.consumed, 0);
+  const refused = await admit(dir, 'execution', { snapshot: snapshot(35) });
+  assert.equal(refused.admit, false);
+  const report = await telemetryReport({ dir });
+  assert.equal(report.data.budget.admitted, false);
+  assert.equal(report.data.budget.windows.fiveHour.consumed, 25);
+  assert.match(renderTelemetryReport(report), /execution refused/);
+  // An acquisition refusal has no window data: never fall back to the earlier successful decision.
+  await admit(dir, 'validation', { snapshot: false });
+  const missing = (await telemetryReport({ dir })).data.budget;
+  assert.equal(missing.phase, 'validation');
+  assert.equal(missing.admitted, false);
+  assert.equal(missing.windows.fiveHour.status, 'unavailable');
+  assert.equal(missing.windows.fiveHour.value, null);
+});
+
+test('legacy budget fields stay unknown without reconstructing from current policy', async t => {
+  const { dir } = await nativeMission(t);
+  const empty = await telemetryReport({ dir });
+  assert.equal(empty.data.budget.status, 'unavailable');
+  assert.equal(empty.data.budget.value, null);
+  assert.match(renderTelemetryReport(empty), /budget decision: unavailable/);
+  await admit(dir, 'execution', { snapshot: snapshot(12) });
+  const recorded = await rows(dir);
+  delete recorded[0].decision.source;
+  for (const key of ['basis', 'threshold', 'reserve']) delete recorded[0].decision.windows.fiveHour[key];
+  const file = path.join(dir, 'decisions.jsonl');
+  await writeFile(file, `${JSON.stringify(recorded[0])}\n`);
+  const report = await telemetryReport({ dir });
+  assert.equal(report.data.budget.source, null);
+  const w = report.data.budget.windows.fiveHour;
+  assert.equal(w.basis, null);
+  assert.equal(w.threshold, null);
+  assert.deepEqual(w.reserve, { correction: null, validation: null, closure: null });
+  assert.match(renderTelemetryReport(report), /phase threshold unknown/);
+  assert.match(renderTelemetryReport(report), /reserves correction\/validation\/closure unknown\/unknown\/unknown/);
+});
+
+
+test('successor CLI report combines historical budget and partial friction in JSON and human output without writes', async t => {
+  const { root, dir } = await nativeMission(t);
+  await admit(dir, 'execution', { snapshot: snapshot(12) });
+  await recordIntervention(dir, { kind: 'native-approval-request', actor: 'agent' });
+  const { runCli } = await import('../cli/run.mjs');
+  const { loadRegistry } = await import('../cli/registry.mjs');
+  const { createHandlers } = await import('../cli/handlers.mjs');
+  const handlers = createHandlers(), registry = loadRegistry({ handlers });
+  const before = await tree(dir);
+  let json = '', human = '', errors = '';
+  const context = { registry, handlers, env: {}, cwd: root };
+  const capture = append => ({ stdout: append, stderr: s => { errors += s; }, stdinIsTTY: false, stderrIsTTY: false });
+  assert.equal(await runCli(['--json', 'telemetry', 'report', '--dir', dir], { ...context, io: capture(s => { json += s; }) }), 0);
+  const envelope = JSON.parse(json);
+  assert.equal(envelope.ok, true);
+  const d = envelope.data;
+  assert.equal(d.kind, 'aee.telemetry.report');
+  assert.equal(d.budget.phase, 'execution');
+  assert.equal(d.budget.windows.fiveHour.consumed, 2);
+  assert.equal(d.budget.observationCapturedAt.status, 'unavailable');
+  assert.equal(d.budget.missionAttribution, 'not-inferred');
+  assert.equal(d.lifecycle.nativeApprovalRequests.count, 1);
+  assert.equal(d.lifecycle.manualTerminalInterventions.count, 0);
+  assert.equal(d.lifecycle.preparation.status, 'unavailable');
+  assert.equal(d.duration.humanSupervision.status, 'unavailable');
+  assert.equal(d.tokens.status, 'not-supplied');
+  assert.equal(await runCli(['telemetry', 'report', '--dir', dir], { ...context, io: capture(s => { human += s; }) }), 0);
+  assert.match(human, /historical, account-level, not mission-attributed; grants no admission/);
+  assert.match(human, /consumed 2 \/ phase threshold 25 pp/);
+  assert.match(human, /native approval requests 1; manual terminal interventions 0; preparation unknown/);
+  assert.equal(errors, '');
+  assert.deepEqual(await tree(dir), before);
+});
+
+
+test('historical budget headroom exposes integer margin and validation correction risk alongside friction', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'validation', { snapshot: snapshot(35) });
+  const report = await telemetryReport({ dir });
+  const w = report.data.budget.windows.fiveHour;
+  assert.equal(report.data.budget.admitted, true);
+  assert.equal(w.threshold, 29);
+  assert.equal(w.headroom.distanceToRefusal, 4);
+  assert.equal(w.headroom.additionalWholePointsBeforeRefusal, 3);
+  assert.equal(w.correctionAfterValidation.threshold, 27);
+  assert.match(w.correctionAfterValidation.note, /does not guarantee/);
+  assert.match(renderTelemetryReport(report), /correction warning: validation admission does not guarantee/);
+  assert.match(renderTelemetryReport(report), /distance to refusal 4 pp/);
+  assert.equal(report.data.lifecycle.preparation.status, 'unavailable');
+  const rows = JSON.parse((await readFile(path.join(dir, 'decisions.jsonl'), 'utf8')).trim());
+  delete rows.decision.windows.fiveHour.threshold;
+  delete rows.decision.windows.fiveHour.reserve;
+  await writeFile(path.join(dir, 'decisions.jsonl'), JSON.stringify(rows) + '\n');
+  const legacy = (await telemetryReport({ dir })).data.budget.windows.fiveHour;
+  assert.equal(legacy.headroom.status, 'unavailable');
+  assert.equal(legacy.correctionAfterValidation.status, 'unavailable');
 });

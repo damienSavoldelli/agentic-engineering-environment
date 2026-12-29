@@ -1,0 +1,1093 @@
+[
+ {
+  "file": "CHANGELOG.md",
+  "text": "per-segment private exclusion and name policy. Python remains a user prerequisite.",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "facade checks Python 3.11+; integrated test reinforced (rollback, identifiable capture, semantic settings",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "Node-only documentation aligned, with a guard against stale Python claims.",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "defaults and pins have a single source; `doctor` treats a missing `python3` as optional.",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "(`core/services/lifecycle.mjs`, `scripts/lifecycle.mjs`); no Python needed for them. Python",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "remains required only for Claude status line configuration and legacy `python3 aee` forms.",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "`python3 aee` to `node cli/aee.mjs`. Only `help` and `version` are implemented;",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "- INT-08E: portable `python3 aee` entry point, deterministic routing for mission,",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "closure delegation pending, outside this scope); `claude-quota` prefers",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "- INT-07: `aee.py claude-quota` configures Claude Code quota capture through the",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "README.md",
+  "text": "development checkout. The legacy `python3 aee` facade remains supported (optional).",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "README.md",
+  "text": "These commands need only Node.js 22+. The legacy facade form `python3 scripts/aee.py install",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "README.md",
+  "text": "--project ../demo` (optional; Python 3.11+ and Node.js 22+) remains supported. Only `.aee/` is",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "These commands need only Node.js 22+. The legacy facade form `python3 scripts/aee.py install"
+ },
+ {
+  "file": "README.md",
+  "text": "python3 scripts/check-foundation.py",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "README.md",
+  "text": "python3 scripts/check-integration.py",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "ROADMAP.md",
+  "text": "- Acceptance: existing Python lifecycle and CLI suites pass unchanged; service-level",
+  "category": "D",
+  "reason": "INT-09C contract (historical plan)",
+  "count": 1
+ },
+ {
+  "file": "ROADMAP.md",
+  "text": "| E.3 / E.3.2 | E.3 closed (`82518eb`); E.3.2 closed (`7d924fe`, after R1/R2) | Project and harness lifecycle, configuration apply (E.3) and Claude status line configuration (E.3.2) ported once to Node (`core/services/lifecycle.mjs`, `core/services/statusline.mjs`), qualified differentially, by the Python suites as black-box tests and from the `user` archive with no Python: Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths |",
+  "category": "E",
+  "reason": "milestone status describing the Node port",
+  "count": 1
+ },
+ {
+  "file": "ROADMAP.md",
+  "text": "| E.4 | closed (`a533255`) | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |",
+  "category": "E",
+  "reason": "milestone row; anchor text only",
+  "count": 1
+ },
+ {
+  "file": "ROADMAP.md",
+  "text": "| E-19-R2 conservative restriction (sandbox profile only): the budget snapshot command must be the trusted node plus one absolute script | INT-09Z | Daily adoption: custom snapshot tools (shell, Python) are excluded from sandboxed runs. Resolution: a declared, fingerprinted snapshot executable contract (any interpreter, protected cwd and environment) |",
+  "category": "D",
+  "reason": "INT-09Z registry row (dated restriction)",
+  "count": 1
+ },
+ {
+  "file": "ROADMAP.md",
+  "text": "Deferred research direction: explore a shared, versioned AEE installation serving",
+  "category": "E",
+  "reason": "\"AEE installation\" prose, not a command",
+  "count": 1
+ },
+ {
+  "file": "ROADMAP.md",
+  "text": "Validator PASS, native closed, 77 Python and 146 Node tests PASS; no remote operation,",
+  "category": "D",
+  "reason": "dated INT-09G record of the E checkpoint (test counts)",
+  "count": 1
+ },
+ {
+  "file": "agents/validator.md",
+  "text": "In an AEE source checkout (repository or source archive), run `python3 scripts/check-applicable.py`",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "cli/README.md",
+  "text": "stay on the Python facade (`python3 aee`). The facade sends only two kinds of",
+  "category": "B",
+  "reason": "legacy facade routing description",
+  "count": 1,
+  "qualifier": "(Node.js 22+, JavaScript with `// @ts-check` JSDoc, no dependencies). Legacy forms"
+ },
+ {
+  "file": "core/services/README.md",
+  "text": "in process through `lifecycle.mjs` (INT-09E.3; no `python3`).",
+  "category": "E",
+  "reason": "states that no python3 is used",
+  "count": 1
+ },
+ {
+  "file": "core/services/README.md",
+  "text": "| `installation.mjs` | `inspectInstallation`, `validateConfig`, `safePath` | Read-only port of the rc.1 manifest/config validation in `scripts/aee.py`; per-file drift (`unchanged`/`modified`/`missing`) |",
+  "category": "D",
+  "reason": "rc.1 provenance of the read-side port",
+  "count": 1
+ },
+ {
+  "file": "core/services/README.md",
+  "text": "`schemaVersion` of `1.0` (rejected by Python, never written by rc.1) is accepted.",
+  "category": "E",
+  "reason": "documented rc.1 parity difference",
+  "count": 1
+ },
+ {
+  "file": "core/services/README.md",
+  "text": "`statusline.mjs` (INT-09E.3.2; the former Python menu was removed). Native permissions are",
+  "category": "D",
+  "reason": "explicitly dated passage",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "- **Facade** `aee` → `scripts/aee.py` (Python 3.11+ standard library, ~450 lines):",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "version/doctor), `claude-quota` presentation over `scripts/claude_quota.py`, and",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "- **Python-only deterministic tooling**: distribution/foundation/integration",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "only Python; mission/session/quota/run need Node); four argv parsers with diverging",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "| 1. Keep hybrid as is | None | Python + Node | Windows `execv` gap persists | Four parsers drift; contract enforced by convention only | Python + Node on delegated routes | Full |",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "| 3. Converge progressively on Node.js, keep JavaScript | Low–medium: port ~800 Python runtime lines (lifecycle, Claude statusline service) | Node 22+ only at runtime | Good; enables npm and single-file executables | One registry, one parser; Python suites reused as black-box tests | Node only | Legacy argv kept by registry aliases and a Python shim |",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "| 4. Python as permanent CLI shell over Node | Low | Python + Node permanently | Two runtimes for every channel | Registry possible, cross-language services | Python + Node | Full |",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "reference docs and legacy-alias mapping. The Python facade consumes it first,",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "exit codes. Existing modules already follow this split in places (`claude_quota.py`,",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "Python lifecycle and statusline service are ported behind the existing Python",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "test suites run as black-box tests against both entry points. `python3 aee`",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "5. **Python stays for maintainer tooling** (repository checks, candidate freeze)",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "- Installation will need Node instead of Python after INT-09E; standalone",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/adr/0005-cli-and-runtime-architecture.md",
+  "text": "- Python 3.11+ is not required by new v1.0 installations; it remains needed only",
+  "category": "D",
+  "reason": "dated history (changelog/ADR)",
+  "count": 1
+ },
+ {
+  "file": "docs/architecture.md",
+  "text": "KIT-01C distribution: `scripts/aee.py` copies the explicit `distribution/files.json`",
+  "category": "D",
+  "reason": "dated KIT-01C description",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "`next` list (generalizing `mission status` and `claude-quota status`).",
+  "category": "D",
+  "reason": "INT-09B design history",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "compatibility facade (`python3 aee`, `python3 scripts/aee.py`; INT-09B baseline); in the right",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "| `claude-quota status\\|preview\\|enable\\|disable\\|decline [--yes]` | `aee quota statusline <same> --harness claude-code [--yes]` |",
+  "category": "E",
+  "reason": "legacy-to-canonical mapping table",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "| `claude-quota --interactive` | `aee quota statusline configure` (TTY only) |",
+  "category": "E",
+  "reason": "legacy-to-canonical mapping table",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "`quota statusline` actions. Legacy `claude-quota` default-directory consent is",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "3. **Retention** is read and set through `aee config` (`config get|set retention.keep`).",
+  "category": "E",
+  "reason": "canonical config domain",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "[distribution strategy](distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)):",
+  "category": "E",
+  "reason": "link anchor text only",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "- historically, the Python lifecycle (`scripts/aee.py` install, update and rollback), now in process;",
+  "category": "D",
+  "reason": "explicitly dated passage",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "- historically, the Python `claude-quota` status line service; now only the interactive",
+  "category": "D",
+  "reason": "explicitly dated passage",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "Wired through the rc.1 lifecycle (`scripts/aee.py` at the time; `core/services/lifecycle.mjs`",
+  "category": "D",
+  "reason": "explicitly dated passage",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "- the scope appears only in the lifecycle's printed output (`scripts/aee.py`, `payload`,",
+  "category": "D",
+  "reason": "INT-09C.6E restriction analysis (historical)",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "legacy global sidecar. Manage it only with the legacy form: `python3 scripts/aee.py",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-contract.md",
+  "text": "since INT-09E.3 without Python, `node scripts/lifecycle.mjs` with the same arguments; both check",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "legacy global sidecar. Manage it only with the legacy form: `python3 scripts/aee.py"
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| Canonical user paths (INT-09E.3.2, current) | Node.js 22+ only; Python 3.11+ optional (legacy `python3 aee` facade, maintainer checks) | Extracted `user` archive with only `node` on `PATH`, isolated HOME: lifecycles, configuration, Claude status line, status/doctor; Darwin arm64, Node 22.14.0 |",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| Installer and deterministic checks (KIT-01C, historical) | Python 3.11+ standard library (historical; now maintainer checks only) | KIT-01C synthetic lifecycle suite on Darwin arm64, Python 3.14.0 |",
+  "category": "D",
+  "reason": "dated KIT-01C qualification row, marked historical",
+  "count": 1
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| INT-08E CLI / portability (historical) | Python 3.11+; PATH Node 22+ for delegated routes (historical requirement) | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |",
+  "category": "D",
+  "reason": "dated INT-08E qualification row",
+  "count": 1
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| INT-06E lifecycle (historical) | Python 3.11+; Node only for explicit `doctor` probe (historical requirement) | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |",
+  "category": "D",
+  "reason": "dated INT-06E qualification row",
+  "count": 1
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| Linux (KIT-01C, historical) | Python 3.11+, Node 22 for tests (historical requirement) | CI configured on Ubuntu; remote execution not observed during KIT-01C |",
+  "category": "D",
+  "reason": "KIT-01C platform evidence, marked historical",
+  "count": 1
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| Windows (KIT-01C, historical) | Python 3.11+, filesystem support (historical requirement) | Theoretical compatibility only; no Windows qualification |",
+  "category": "D",
+  "reason": "KIT-01C platform evidence, marked historical",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "(minimum one) through `aee config`. Pruning removes the oldest unpinned snapshot",
+  "category": "E",
+  "reason": "canonical config domain",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| PyPI via pipx / uv | Only sensible while Python is the entry point; would ship Node code in a wheel | **Defer**; reconsider only if convergence is not accepted |",
+  "category": "E",
+  "reason": "channel assessment",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "- [I] **Build**: `python3 scripts/build-archive.py build --out DIR [--profile user|source]`",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "by the entry and CI) and `aee` (Python compatibility facade). **Node.js 22+ is the only AEE",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "qualified from the extracted `user` archive with no Python reachable. Python 3 is needed only",
+  "category": "E",
+  "reason": "current Node-only prerequisite statement",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "for the voluntary legacy `python3 aee …` facade and for maintainer tools; `aee doctor` reports",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "### Python responsibilities and Node consolidation (INT-09E.2, E.3)",
+  "category": "E",
+  "reason": "section heading",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Project init/update/rollback/remove, validate/status | **Migrated (E.3)**: `core/services/lifecycle.mjs`, called in process by `sidecar.mjs`, `integration.mjs`, `project-apply.mjs` | — | None | Critical path | Done; the Python suites run as black-box tests through the facade |",
+  "category": "E",
+  "reason": "migration matrix row",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Legacy forms (`install`, `status`, `claude-quota`, …) | `aee` → `scripts/aee.py` facade: argparse option checks, then the **normalized** options run `scripts/lifecycle.mjs` or `scripts/statusline.mjs` (Node) | Canonical commands | Registry aliases (D) | Low | Voluntary optional shim through 1.x |",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| `aee doctor` legacy flags (optional integration pins) | `scripts/aee.py doctor` (pins read from `lifecycle.mjs`) | `services/diagnostics` | None | Low | Canonical doctor already Node; legacy kept for optional SDK probes |",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Repository checks, candidate, archive builder | `scripts/check-*.py`, `candidate.py`, `build-archive.py` | — | `mission freeze` runs `check-applicable.py` on the AEE checkout (D contract) | Maintainer | Stay Python (ADR 0005 §5); source profile only |",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "with no second active implementation (`claude_quota.py` and the Python lifecycle were removed;",
+  "category": "D",
+  "reason": "explicitly dated passage",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "differential runs recorded by the INT-09E.3 and E.3.2 gates, and the Python lifecycle, CLI and",
+  "category": "E",
+  "reason": "parity scope description",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "versus Python's decoder message); the exit code (1) and the absence of writes are the same.",
+  "category": "E",
+  "reason": "documented difference",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "- The status line `capturedAt` diagnostic is parsed with `Date.parse`, more lenient than Python",
+  "category": "E",
+  "reason": "documented difference",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "Qualified on macOS (Darwin arm64, Node 22.14.0) from the extracted user archive with no Python",
+  "category": "E",
+  "reason": "launcher qualification scope (no Python reachable)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Legacy facade (optional) | Python 3.11+ | `python3 aee …` forms only | the owner |",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Maintainer tools | Python 3.11+, git | repository checks, `candidate.py`, the archive builder | the maintainer |",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "| Build | Python 3.11+ standard library (tarfile, gzip), git (epoch, clean-tree check) | `scripts/build-archive.py` | the maintainer |",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "re-registers it with consent. The legacy facade checks its Python 3.11+ minimum and points to the Node CLI.",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/distribution-strategy.md",
+  "text": "- CI matrix: macOS, Linux, Windows × Node 22 LTS and current LTS; Python 3.11+",
+  "category": "E",
+  "reason": "CI runtimes; Python for facade and maintainer tooling only",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/installation-configuration.md",
+  "text": "canoniques, installation et configuration comprises (INT-09E.3.2) ; Python 3.11+ ne sert qu'aux",
+  "category": "E",
+  "reason": "current Node-only prerequisite statement",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/installation-configuration.md",
+  "text": "formes historiques facultatives `python3 aee …` et aux contrôles mainteneurs. Périmètre de la release candidate : macOS arm64 ; Linux est configuré en CI sans qualification,",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/installation-configuration.md",
+  "text": "(étape mainteneur : Python 3.11+ et git, `python3 scripts/build-archive.py build --out ../aee-dist`),",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/installation-configuration.md",
+  "text": "facultative : `python3 scripts/aee.py install --project ../demo --config demande.json` ou",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "un chemin relatif est résolu depuis le répertoire `-C` ; forme historique"
+ },
+ {
+  "file": "docs/fr/installation-configuration.md",
+  "text": "<racine-absolue> --dry-run`, puis `--yes` (forme rc.1 du cycle de vie, sans Python :",
+  "category": "E",
+  "reason": "states the Node-only rc.1 lifecycle form",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/installation-configuration.md",
+  "text": "forme historique facultative : `python3 scripts/aee.py` avec les mêmes options), sans `--project`. Aucun chemin personnel n'est",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/operations.md",
+  "text": "Formes historiques facultatives (Python 3.11+ et Node.js 22+) :",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/operations.md",
+  "text": "`python3 scripts/aee.py update|rollback|uninstall --project ../demo [--dry-run]`.",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "Formes historiques facultatives (Python 3.11+ et Node.js 22+) :"
+ },
+ {
+  "file": "docs/fr/utilisation-quotidienne.md",
+  "text": "- Python 3.11+ seulement pour les formes historiques facultatives (`python3 aee …`).",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/utilisation-quotidienne.md",
+  "text": "La façade historique facultative `python3 aee` conserve le sens rc.1 des premiers mots `install`, `status`,",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/utilisation-quotidienne.md",
+  "text": "`python3 aee install --global-harness H --global-root R` n'a pas de marqueur et ne peut",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "**Restriction : side-cars globaux historiques.** Un side-car créé par l'ancienne forme"
+ },
+ {
+  "file": "docs/fr/utilisation-quotidienne.md",
+  "text": "historique facultatif `python3 scripts/aee.py …`).",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/fr/utilisation-quotidienne.md",
+  "text": "`python3 aee quota manual --file …`, `python3 aee quota prefer-manual …`). Une",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "(`aee quota record --file …` en forme canonique Node ; formes historiques facultatives"
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "Later examples abbreviate it as `aee` (defined further down). The optional legacy `python3 aee help` facade and",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "`python3 scripts/aee.py` remain supported for existing scripts. The facade routes",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "Later examples abbreviate it as `aee` (defined further down). The optional legacy `python3 aee help` facade and"
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "The legacy equivalent `python3 aee install --project ../demo` (Python 3.11+ and Node.js 22+)",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "invoke that entry point by its quoted path. The optional legacy facade `python3 .aee/kit/aee …`",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "(Python 3.11+ and Node.js 22+) keeps the rc.1 first words. No PATH or global installation is",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "invoke that entry point by its quoted path. The optional legacy facade `python3 .aee/kit/aee …`"
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "`python3 .aee/kit/aee claude-quota status`) diagnoses Claude capture, Node/script availability,",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "`aee quota statusline status --harness claude-code` (legacy facade:"
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "Node-only. Legacy facade: `python3 .aee/kit/aee quota manual|prefer-manual …`.)",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "A legacy array starting with an absolute Python executable and the installed `aee` facade also",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "The optional legacy facade `python3 aee` keeps its rc.1 meaning for `install`, `status`,",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/daily-workflow.md",
+  "text": "equivalent `python3 scripts/aee.py …`). There is no",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "install|update|rollback|uninstall --global-harness H --global-root R` (Node only; legacy facade"
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "(INT-09E.3.2). Python 3.11+ is needed only for the optional legacy `python3 aee …` forms shown below",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "and for maintainer checks. There are no required Python/npm packages, global runtime, background",
+  "category": "E",
+  "reason": "current prerequisite statement",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "The legacy `python3 aee` entry points used in the references below remain supported (optional;",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "Python 3.11+ and Node.js 22+).",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "The legacy `python3 aee` entry points used in the references below remain supported (optional;"
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "maintainer step with its own prerequisites (Python 3.11+ for the maintainer tool and git; never",
+  "category": "C",
+  "reason": "maintainer build prerequisites, never needed by users",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "python3 scripts/build-archive.py build --out ../aee-dist",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "python3 scripts/build-archive.py verify ../aee-dist/aee-0.1.0-rc.1.tar.gz",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+):",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "`python3 scripts/aee.py install|validate|status --project ../demo`. A first installation with",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+):"
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "Node.js only), or the legacy `python3 aee config --project ../demo`.",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "(`python3 scripts/aee.py install --global-harness …`, legacy facade) carry no scope marker and",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "lifecycle entry above is Node-only (legacy facade equivalent: `python3 scripts/aee.py install",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/installation-configuration.md",
+  "text": "doctor (`python3 scripts/aee.py doctor --node … --sdk-root …`) also uses.",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "script `node scripts/runtime-capabilities.mjs` (run it with the selected Node), which the legacy facade"
+ },
+ {
+  "file": "docs/guides/native-adoption.md",
+  "text": "Sidecars created by the legacy `python3 scripts/aee.py install --global-harness …` form (optional",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/native-adoption.md",
+  "text": "entry above needs Node.js only (legacy facade equivalent: `python3 scripts/aee.py install …`).",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/operations.md",
+  "text": "equivalent optional legacy facade form (`python3 aee`, installed `python3 ../demo/.aee/kit/aee`;",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/operations.md",
+  "text": "Python 3.11+ and Node.js 22+) where one is shown. No development checkout is needed for",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "equivalent optional legacy facade form (`python3 aee`, installed `python3 ../demo/.aee/kit/aee`;"
+ },
+ {
+  "file": "docs/guides/operations.md",
+  "text": "Legacy facade equivalents (optional; Python 3.11+ and Node.js 22+):",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/operations.md",
+  "text": "`python3 scripts/aee.py status|validate|update|rollback|uninstall --project ../demo [--dry-run]`.",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "Legacy facade equivalents (optional; Python 3.11+ and Node.js 22+):"
+ },
+ {
+  "file": "docs/guides/operations.md",
+  "text": "(legacy facade: `python3 scripts/aee.py` with the same options).",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/operations.md",
+  "text": "Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+): the same steps with",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/operations.md",
+  "text": "`python3 aee install|validate|update|rollback --project \"$scratch/demo\" [--dry-run]`.",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "Legacy facade equivalent (optional; Python 3.11+ and Node.js 22+): the same steps with"
+ },
+ {
+  "file": "docs/guides/quota-admission.md",
+  "text": "or the optional legacy `python3 aee quota …` (installed: `python3 .aee/kit/aee quota …`), as the",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/guides/quota-admission.md",
+  "text": "`python3 scripts/aee.py claude-quota status`) reports `capture.freshness`",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "`aee quota statusline status --harness claude-code` (Node; legacy facade:"
+ },
+ {
+  "file": "docs/guides/quota-admission.md",
+  "text": "`aee quota statusline enable --harness claude-code --root \"$CLAUDE_DIR\" --yes` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/release-checklist.md",
+  "text": "- Run `python3 scripts/check-distribution.py`, `python3 scripts/check-foundation.py`,",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/release-checklist.md",
+  "text": "`python3 scripts/check-integration.py`, `python3 -m unittest discover -s tests -p '*_test.py'`",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "docs/release-checklist.md",
+  "text": "- Freeze the candidate with `python3 scripts/candidate.py freeze`; obtain independent",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "governance/README.md",
+  "text": "`contents: read`, commit-pinned checkout/setup-node actions, runner Python and Node 22.",
+  "category": "E",
+  "reason": "CI runner runtimes",
+  "count": 1
+ },
+ {
+  "file": "orchestration/effect/README.md",
+  "text": "installed or activated by AEE installation or native execution.",
+  "category": "E",
+  "reason": "\"AEE installation\" prose, not a command",
+  "count": 1
+ },
+ {
+  "file": "orchestration/native/README.md",
+  "text": "`python3 aee claude-quota status`).",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "1. Diagnose with `aee doctor` (or `aee quota statusline status --harness claude-code`; legacy facade:"
+ },
+ {
+  "file": "orchestration/programmatic/README.md",
+  "text": "`python3 scripts/aee.py claude-quota enable --yes`) registers the",
+  "category": "B",
+  "reason": "qualified legacy facade (qualifier on a preceding line)",
+  "count": 1,
+  "qualifier": "--root \"$CLAUDE_DIR\" --yes` needs a terminal and is refused without one; legacy facade:"
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "only). The optional legacy facade `python3 aee help` (installed: `python3 .aee/kit/aee`; Python 3.11+ and",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/aee.py install|update|validate|status|version|uninstall|rollback` (legacy facade,",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/aee.py doctor [--node <executable>] [--sdk-root <directory>]` (legacy facade,",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/check-distribution.py`: exact public inventory and release metadata.",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/build-archive.py build --out DIR [--profile user|source] [--dev] | verify ARCHIVE`: reproducible local",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/check-applicable.py [base-ref]`: runs the distribution check whenever",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/check-foundation.py`: read-only KIT-01A structural contract,",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "original license and concise agent entry points. Python 3.8+ standard library.",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/check-integration.py [--changed PATH... --deleted PATH...]`: read-only local",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "opt-in/configuration invariants (always). Python 3.11+.",
+  "category": "C",
+  "reason": "maintainer check requirement",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/candidate.py freeze|verify`: Git-aware file/hash manifest for",
+  "category": "C",
+  "reason": "maintainer tool",
+  "count": 1
+ },
+ {
+  "file": "scripts/README.md",
+  "text": "- `python3 scripts/aee.py claude-quota [status|preview|enable|disable|decline]` (legacy facade) and",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "cli/help.mjs",
+  "text": "'', 'Planned commands report \"unavailable\" (exit 5) until implemented; legacy forms (install, status, claude-quota, run, ...)',",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "cli/help.mjs",
+  "text": "'remain available through the compatibility facade: python3 aee help.', 'Use aee <domain> -h or aee help <domain> [action].',",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "cli/parse.mjs",
+  "text": "if (legacy) return { error: usage(`${first} is a legacy form handled by the compatibility facade (python3 aee ${first}); canonical form: ${legacy.canonical}`, { legacy: first, canonical: legacy.canonical }) };",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/compatibility.md",
+  "text": "| Runtime | Node.js 22+ (qualified with 22.14.0); no npm install; Python 3.11+ only for the optional legacy facade and maintainer tools |",
+  "category": "B",
+  "reason": "explicitly qualified legacy facade and maintainer tools (same line)",
+  "count": 1
+ }
+]

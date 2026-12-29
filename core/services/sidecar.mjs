@@ -1,9 +1,9 @@
 // @ts-check
-// INT-09C.6D1 sidecar lifecycle services over the rc.1 lifecycle (scripts/aee.py):
+// INT-09C.6D1 sidecar lifecycle services over the rc.1 lifecycle (core/services/lifecycle.mjs):
 // project update/remove and global harness install/update/rollback/remove/status/
 // validate. No new installer: every plan is the lifecycle's own `--dry-run`, every apply
-// is the same lifecycle command run as a tracked, asynchronous child with its existing
-// 60 s bound, after the plan's precondition is re-verified.
+// is the same lifecycle command run in process (INT-09E.3), after the plan's precondition
+// is re-verified; interruption points are those of `lifecycleChild` (before start, after completion).
 //
 // Project removal (`uninstall`) deletes only manifest-listed AEE files; history, the
 // ownership ledger, transaction journals, rules backups and mission state stay. It is
@@ -12,9 +12,9 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { inspectInstallation, sha256 } from './installation.mjs';
-import { LIFECYCLE, lifecycle } from './integration.mjs';
+import { lifecycle } from './integration.mjs';
+import { lifecycleChild } from './lifecycle.mjs';
 import { discoverHarnessInstallations, readLedger } from './project.mjs';
-import { runChild } from './child.mjs';
 import { atomicWrite } from './transaction.mjs';
 
 /** Scope marker written by canonical `harness install` into a global sidecar (INT-09C.6D2). */
@@ -56,22 +56,25 @@ function realDirectory(p) {
 
 /**
  * Runs the lifecycle `--dry-run` for `args` and returns its parsed plan.
- * @param {string[]} args @param {{ python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} exec
+ * @param {string[]} args @param {{ signal?: AbortSignal }} exec
  */
 async function dryRun(args, exec) {
   try {
-    const { stdout } = await runChild(exec.python ?? 'python3', [LIFECYCLE, ...args, '--dry-run'], { timeoutMs: exec.timeoutMs ?? 60000, signal: exec.signal, onSpawn: exec.onSpawn });
+    const { stdout } = await lifecycleChild([...args, '--dry-run'], { signal: exec.signal });
     return { plan: JSON.parse(stdout) };
   } catch (error) {
     const failure = /** @type {any} */ (error);
     if (failure.aborted) return { error: diag('interrupted', 'Planning interrupted') };
     const line = String(failure.stderr || '').trim().split('\n').pop()?.replace(/^ERROR: /, '') || (failure.killed ? 'Lifecycle timed out' : 'Lifecycle refused');
+    // INT-09E.5: the shared lifecycle guard keeps its own code (a refusal, not a conflict).
+    if (line.startsWith('statusline-active:')) return { error: diag('statusline-active', line) };
+    if (line.startsWith('statusline-unknown:')) return { error: diag('statusline-unknown', line) };
     return { error: diag(/drift|changed|conflict|unmanaged|mismatch|symlink/i.test(line) ? 'lifecycle-conflict' : 'lifecycle-refused', line) };
   }
 }
 
 /**
- * @typedef {{ python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void }} Exec
+ * @typedef {{ signal?: AbortSignal, timeoutMs?: number, onSpawn?: (child: any) => void }} Exec (timeoutMs/onSpawn: accepted from the CLI exec context, unused since INT-09E.3)
  */
 
 /** Lifecycle arguments for a project operation. @param {'update'|'remove'} operation @param {string} base @param {string|undefined} configFile */
@@ -119,7 +122,7 @@ export async function applyProjectLifecycle(input) {
   if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Installation changed since the plan; re-plan') };
   if (input.confirmed !== true) return { ...plan, ...refused('confirmation-required', `Project ${input.operation} requires confirmation`) };
   const base = /** @type {string} */ (realDirectory(input.directory));
-  const run = await lifecycle(base, projectArgs(input.operation, base, input.configFile), exec.python ?? 'python3', `project-${input.operation}`,
+  const run = await lifecycle(base, projectArgs(input.operation, base, input.configFile), `project-${input.operation}`,
     async () => ((await planProjectLifecycle(input)).precondition === plan.precondition ? null : refused('stale-plan', 'Installation changed since the plan; re-plan')), exec);
   if (!run.ok) return { ...plan, ...run.result };
   const after = inspectInstallation(join(base, '.aee'));
@@ -201,7 +204,7 @@ export async function applyGlobalHarness(input) {
   const base = /** @type {string} */ (realDirectory(input.root));
   if (input.consent?.harness !== input.harness || input.consent?.root !== base) return { ...plan, ...refused('consent-required', 'Global changes require consent naming the explicit harness and root') };
   try {
-    await runChild(exec.python ?? 'python3', [LIFECYCLE, ...globalArgs(input.operation, input.harness, base, input)], { timeoutMs: exec.timeoutMs ?? 60000, signal: exec.signal, onSpawn: exec.onSpawn });
+    await lifecycleChild(globalArgs(input.operation, input.harness, base, input), { signal: exec.signal });
   } catch (error) {
     const failure = /** @type {any} */ (error);
     // The child started and rc.1 apply is not atomic: this is a failure, not a refusal.

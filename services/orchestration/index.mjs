@@ -14,16 +14,17 @@ import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
-import { prepareWorkflow, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { planDelegation, prepareWorkflow, releaseQuarantine, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
+import { inspectGeneration, exportProjectGeneration, publishProjectReceipt } from '../../core/services/generation.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
 import { renderTelemetryReport, telemetryReport } from '../../core/services/telemetry.mjs';
 
 const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
-const USAGE = new Set(['role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
-const CONFLICT = new Set(['global-sidecar', 'plan-unsafe', 'collision', 'drifted', 'duplicate', 'invalid', 'stale-plan', 'decisions-invalid', 'mission-invalid', 'mission-unsafe', 'policy-invalid']);
-const UNAVAILABLE = new Set(['plan-missing', 'plan-unreadable', 'not-installed', 'missing', 'mission-failed']);
+const USAGE = new Set(['delegation-invalid', 'context-invalid', 'input-path-invalid', 'input-json', 'harness-invalid', 'role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
+const CONFLICT = new Set(['input-unsafe', 'global-sidecar', 'plan-unsafe', 'collision', 'drifted', 'duplicate', 'invalid', 'stale-plan', 'decisions-invalid', 'mission-invalid', 'mission-unsafe', 'policy-invalid']);
+const UNAVAILABLE = new Set(['input-unreadable', 'plan-missing', 'plan-unreadable', 'not-installed', 'missing', 'mission-failed']);
 
 /** Service fields first, then `kind`/`version`. @param {string} kind @param {any} result */
 function envelopeData(kind, result) {
@@ -74,6 +75,11 @@ function runResult(result) {
 export function createOrchestrationHandlers({ freezeRoot } = {}) {
   /** @type {Record<string, { run: Function, render?: Function }>} */
   const table = {
+    'workflow.generations': { run: async (request, context) => respond('aee.workflow.generations', await inspectGeneration({ cwd: context.cwd }), ['published', 'empty']), render: renderJson },
+    'workflow.export': { run: async (request, context) => respond('aee.workflow.export', await exportProjectGeneration({ cwd: context.cwd,
+      generation: request.options.generation, outputFile: request.options.output, dryRun: context.dryRun === true }), ['exported', 'would-export']), render: renderJson },
+    'workflow.publish': { run: async (request, context) => respond('aee.workflow.publish', await publishProjectReceipt({ cwd: context.cwd,
+      receiptDir: request.options.receipt, authorizationFile: request.options['publication-authorization'], ownerAttested: request.options['owner-attested'] === true, dryRun: context.dryRun === true }), ['published', 'would-publish']), render: renderJson },
     'agent.list': { run: () => respond('aee.agent.list', listAgents(), ['ok']), render: renderJson },
     'agent.show': { run: request => respond('aee.agent.show', showAgent({ role: roleOf(request.arguments.profile) }), ['ok']), render: renderJson },
     'agent.validate': { run: () => respond('aee.agent.validate', validateAgents(), ['ok']), render: renderJson },
@@ -97,6 +103,30 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
       render: renderJson,
     },
     'workflow.validate': { run: (request, context) => respond('aee.workflow.validate', validateWorkflow({ planFile: path.resolve(context.cwd, request.arguments.plan) }), ['valid']), render: renderJson },
+    // INT-09G.6: read-only delegation planning; a stopped (refused-admission) decision exits 3 with its data.
+    'workflow.release': {
+      run: async (request, context) => {
+        const r = await releaseQuarantine({ cwd: context.cwd, ownerAttested: request.options['owner-attested'] === true, reason: request.options.why, dryRun: context.dryRun });
+        if (r.status === 'refused' || r.status === 'invalid') return fail(r.status === 'invalid' ? 'usage' : 'refused', r.errors[0].message, { code: r.errors[0].code });
+        return respond('aee.workflow.release', r, ['released', 'unchanged', 'quarantined']);
+      },
+      render: renderJson,
+    },
+    'workflow.plan': {
+      run: async (request, context) => {
+        const harness = oneHarness(request);
+        if (Array.isArray(request.options.harness) && harness === null) return fail('usage', 'workflow plan accepts one --harness');
+        const result = await planDelegation({ specFile: path.resolve(context.cwd, request.arguments.spec), cwd: context.cwd,
+          verificationPlanFile: request.options['verification-plan'], missionDir: request.options.dir, phase: request.options.phase ?? 'execution',
+          ...(harness ? { harness } : {}) });
+        return result.status === 'refused' ? fail('refused', result.decision.reasons[0], { code: 'admission-refused' }, [], [], envelopeData('aee.workflow.plan', result))
+          : respond('aee.workflow.plan', result, ['planned']);
+      },
+      render: data => [`mode: ${data.decision.mode}  budget: ${data.decision.budget} (${data.budgetSource})  missions: ${data.decision.missions.length}  direct: ${data.decision.direct.length}  operations: ${data.decision.operations.length}`,
+        ...data.decision.reasons.map(r => `reason: ${r}`), ...data.decision.fallback.map(r => `fallback: ${r}`),
+        ...data.decision.gates.map(g => `gate: ${g.role} (${g.status ?? 'independent, fresh context, frozen candidate'})`),
+        `runner: ${data.runner.projectable ? `projectable (${data.runner.adapter})` : `not projectable: ${data.runner.reason}`}`, `execution: ${data.execution}`, ''].join('\n'),
+    },
     'workflow.show': {
       run: async (request, context) => respond('aee.workflow.show', await showWorkflow({ planFile: path.resolve(context.cwd, request.arguments.plan), cwd: context.cwd }), ['valid']),
       render: renderJson,
@@ -105,8 +135,11 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
     'workflow.run': {
       run: async (request, context) => {
         const input = { planFile: path.resolve(context.cwd, request.arguments.plan), cwd: context.cwd, engine: 'programmatic',
-          requireGates: request.options['require-gates'] === true, ...(request.options.budget ? { budgetFile: path.resolve(context.cwd, request.options.budget) } : {}) };
-        if (context.dryRun) return respond('aee.workflow.run', { ...(await prepareWorkflow(input)), dryRun: true }, ['ready']);
+          requireGates: request.options['require-gates'] === true, ...(request.options.budget ? { budgetFile: path.resolve(context.cwd, request.options.budget) } : {}),
+          ...(request.options['journal-dir'] ? { journalDir: path.resolve(context.cwd, request.options['journal-dir']) } : {}),
+          ...(request.options['authorize-codex-sandbox'] !== undefined ? { codexSandbox: request.options['authorize-codex-sandbox'] } : {}) };
+        if (request.options['publication-authorization']) input.publicationAuthorization = request.options['publication-authorization'];
+        if (context.dryRun) return respond('aee.workflow.run', { ...(await prepareWorkflow(input)), dryRun: true }, ['ready']);  // input carries journalDir and codexSandbox
         // Runner-managed native sessions are outside the dispatcher's observation: their
         // descendants stay unobserved and an interrupted run requires reconciliation.
         report(context, { descendants: { state: 'unobserved', boundary: 'programmatic runner native sessions',
@@ -126,8 +159,11 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
         report(context, { descendants: { state: 'unobserved', boundary: 'mission freeze checks and snapshot acquisition',
           reason: 'Only direct children are tracked; their descendants are not observed' },
         reconcile: { required: true, command: `aee mission status --dir ${dir}`, reason: 'Check whether a candidate record or validation admission was written' } });
+        // INT-09E E-18: `--check` selects the host-project path on the -C project root (default: the
+        // current directory); without it the AEE kit root is used as before (fail-closed in a user kit).
+        const host = request.options.check !== undefined ? { root: path.resolve(context.cwd), hostCheck: request.options.check } : {};
         const r = await missionFreeze({ dir, ...(request.options.candidate ? { candidate: request.options.candidate } : {}), ...(request.options.base ? { base: request.options.base } : {}),
-          ...(freezeRoot ? { root: freezeRoot } : {}), admitValidation: request.options['no-admit'] !== true, exec: exec(context, 600000) });
+          ...(freezeRoot && !host.root ? { root: freezeRoot } : {}), ...host, admitValidation: request.options['no-admit'] !== true, exec: exec(context, 600000) });
         if (r.status === 'refused' && r.ready === false) return fail('refused', 'Candidate not frozen: structural or circular-evidence checks failed (recorded)', { code: 'freeze-failed' }, [], [], envelopeData('aee.mission.freeze', r));
         if (r.status === 'frozen-admission-refused') return fail('refused', 'Candidate frozen; validation admission refused (recorded and mandatory)', { code: 'admission-refused', reasons: r.admission?.reasons ?? [] }, [], [], envelopeData('aee.mission.freeze', r));
         return respond('aee.mission.freeze', r, ['frozen']);

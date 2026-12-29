@@ -1,17 +1,21 @@
 # Maintenance et dépannage
 
 Équivalent utilisateur de la [source anglaise](../guides/operations.md),
-version `0.1.0-rc.1`. Conserver une copie source relue pendant la désinstallation.
+version `0.1.0-rc.1`. Conserver une copie source relue pendant la désinstallation. Les commandes
+canoniques n'exigent que Node.js 22+ :
 
 ```sh
-python3 scripts/aee.py version
-python3 scripts/aee.py update --project ../demo --dry-run
-python3 scripts/aee.py update --project ../demo
-python3 scripts/aee.py rollback --project ../demo --dry-run
-python3 scripts/aee.py rollback --project ../demo
-python3 scripts/aee.py uninstall --project ../demo --dry-run
-python3 scripts/aee.py uninstall --project ../demo
+node cli/aee.mjs --version
+node cli/aee.mjs -C ../demo project update --dry-run
+node cli/aee.mjs -C ../demo project update --yes
+node cli/aee.mjs -C ../demo project rollback --dry-run
+node cli/aee.mjs -C ../demo project rollback --yes
+node cli/aee.mjs -C ../demo project remove --dry-run
+node cli/aee.mjs -C ../demo project remove --yes
 ```
+
+Formes historiques facultatives (Python 3.11+ et Node.js 22+) :
+`python3 scripts/aee.py update|rollback|uninstall --project ../demo [--dry-run]`.
 
 La mise à jour prend les fichiers et la version de la copie qui exécute la commande ;
 obtenir et relire la nouvelle distribution séparément. La configuration installée est

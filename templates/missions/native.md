@@ -21,6 +21,8 @@
 - Outcome and authorized scope:
 - Harness selected explicitly by owner; model/effort remain owner-controlled:
 - Role: direct / Explorer / Executor / Validator / Reviewer:
+- Execution mode (direct / sequential / parallel / hybrid) and reasons, per the
+  [execution-mode rules](../../core/policies/delegation.md#execution-mode--principal-int-09g2):
 - Essential inputs and current fingerprints:
 - Context: fresh or inherited, with reason and host limitations:
 - Acceptance criteria and mandatory independent controls:
@@ -39,3 +41,11 @@ Independent checks receive the same frozen candidate and no peer report.
 Entry checks do not replace applicable independent Validator/Reviewer gates. Reuse
 native AIDD entry/workflow instructions when selected; record their outcome here
 instead of duplicating them or starting a second orchestration/telemetry mechanism.
+
+## Autonomous execution within native controls
+
+Prefer authorized execution within existing permissions. When a known sandbox restriction blocks an authorized operation, proactively use the supported native approval mechanism when available; request only the necessary approval rather than asking the owner to run the command. Use owner terminal execution only when no supported authorized execution mechanism is available. Apply this across the full mission lifecycle. Never bypass security restrictions, automatically expand permissions, treat technical approval as business authorization, or repeat a known failing execution path. Distinguish native approval requests from manual terminal interventions.
+
+## Budget and time decisions
+
+Use the [existing governance plan/apply path](../../docs/budget-owner-control.md) for owner-authorized budget, reserve and deadline changes. Report estimates separately from explicit hard limits and account availability. Never infer authorization from a technical approval or apply candidate governance to its own mission. Reuse an exact approved plan; obtain fresh admission afterward. Keep historical refusals and protected reserves.

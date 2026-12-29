@@ -175,6 +175,9 @@ environment-variable equivalent.
   NDJSON events (`schema: "aee.cli.event/v1"`) and finish with one envelope.
 - [T] Legacy command forms keep their current raw JSON shapes unchanged; their
   deprecation notices go to stderr only.
+- [I] `aee status` capability `qualified.record` paths are relative to the AEE source
+  repository; `qualified.recordScope` (`source-repository` or `null`) states it, since a
+  `user` distribution kit does not ship qualification records (additive, INT-09E D/E convergence).
 
 ### 4.3 Exit codes
 
@@ -241,8 +244,10 @@ until removed (section 7).
 
 ## 5. Mapping from implemented commands
 
-All legacy forms remain supported (section 7). `aee` below is the installed or
-checkout entry point (`python3 aee`, `python3 scripts/aee.py`).
+All legacy forms remain supported (section 7). In the left column, `aee` is the legacy
+compatibility facade (`python3 aee`, `python3 scripts/aee.py`; INT-09B baseline); in the right
+column it is the canonical Node CLI (the stable `aee` launcher since INT-09E.4, or
+`node <kit>/cli/aee.mjs`).
 
 | Implemented [I] | Canonical target [T] |
 | --- | --- |
@@ -503,6 +508,32 @@ Confirmation, technical consent and business authorization remain separate.
 - **Reuse rule.** Evidence reuse never satisfies the mandatory independent gates
   or the applicable structural checks.
 
+### INT-09G.6 additions
+
+- **Implemented.** `workflow plan SPEC.json [--dir MISSION] [--phase P]
+  [--verification-plan PLAN.json] [--harness claude-code|codex]` (read-only, planning only):
+  the INT-09G.2 decision (mode, reasons, role missions, gates, serialization) and its simulated
+  measurement, with `budget` from the mission's recorded G.4 decisions (without `--dir`, a budget
+  declared in the spec is accepted and reported as `budgetSource: declared in spec`, not derived), item `evidence` from
+  `criteria` in a G.3 gate-view plan and inputs from verified G.1 `context` handoffs. With a
+  harness, a fully delegated decision is projected to a `workflow run` plan (with each verified
+  handoff's `context` binding, re-verified by the runner at consumption); direct and hybrid
+  decisions report why they run natively. It dispatches, acquires and admits nothing. Registered under
+  the planner's owner `INT-09G.2`; exposed by INT-09G.6.
+- **Exit codes.** Invalid spec, derivation or tampered/expired handoff exit 2; a refused or
+  unreadable admission record yields `stopped` and exits 3 with the decision.
+
+### INT-09G.3 additions
+
+- **Implemented.** `evidence plan --file MANIFEST [--gate-view]` (read-only):
+  deterministic reusable/affected/missing/unknown evidence, required and avoided
+  verification activities, planned versus executed activities and, outside the gate
+  view, the acceptance decision ([services](../services/README.md#verification-planning-int-09g3)).
+- **Exit codes.** Missing `--file`, unreadable or symbolic-link manifest, invalid JSON
+  or schema exit 2 (`usage`). Classification results exit 0.
+- **Reuse rule.** Unchanged: reuse never satisfies the mandatory independent gates or
+  structural checks.
+
 ### INT-09D2.1 additions
 
 - **Interruption envelope.** Structured interruption evidence (`handler`,
@@ -540,7 +571,7 @@ Owner decisions:
 
 1. **`quota statusline configure`** (option A): the explicit target (`--root` or
    `--claude-dir`) and `--yes` satisfy the registry `consent` gate before the existing
-   TTY-only Python `claude-quota --interactive` menu opens. The menu's own prompts only
+   TTY-only status line menu (`scripts/statusline.mjs`, Node since INT-09E.3.2) opens. The menu's own prompts only
    confirm further, and §8 is unchanged. Without a TTY the command is refused (exit 3).
    Under `--json` the parser rejects it as a usage error (exit 2).
 2. **Prune preconditions** are enforced in the service, not only by CLI handlers.
@@ -619,11 +650,14 @@ Other reconciled rules:
     [workflow deadline and cancellation contract](../cli/README.md) until a corrected
     termination contract is accepted.
   - The C services spawn non-detached child processes asynchronously, each with its
-    existing timeout:
-    - the Python lifecycle (`scripts/aee.py` install, update and rollback);
+    existing timeout (as of INT-09E.3.2, the lifecycle and the non-interactive status line
+    actions run in process instead, see the
+    [distribution strategy](distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)):
+    - historically, the Python lifecycle (`scripts/aee.py` install, update and rollback), now in process;
     - the quota snapshot command `quota-snapshot.mjs codex`, which starts the Codex
       app-server;
-    - the legacy `claude-quota` status line service;
+    - historically, the Python `claude-quota` status line service; now only the interactive
+      menu (`scripts/statusline.mjs`) is a tracked child;
     - since C.6C, the owner's budget snapshot command for `mission begin|admit|close`
       (acquired by the C service, then passed to the native helper, which spawns nothing
       for it) and for the workflow runner budget.
@@ -658,8 +692,9 @@ Other reconciled rules:
 
 ### INT-09C.6D1 additions (multi-harness and project lifecycle)
 
-Wired through the rc.1 lifecycle (`scripts/aee.py`). Each plan is the lifecycle's own
-`--dry-run`, and each apply is the same command run as a tracked, asynchronous child:
+Wired through the rc.1 lifecycle (`scripts/aee.py` at the time; `core/services/lifecycle.mjs`
+in process since INT-09E.3). Each plan is the lifecycle's own `--dry-run`, and each apply is the
+same command (originally run as a tracked, asynchronous child):
 - `project update|remove`;
 - `harness install|update|rollback|remove|status|validate HARNESS --root ROOT`.
 
@@ -809,6 +844,10 @@ execution, consent, recovery or orchestration mechanism is duplicated.
     `mission admit`, only after a ready candidate record (legacy order): a refused or
     failed freeze never runs the snapshot command. A failed acquisition is recorded as a
     refusal with its observation.
+  - **Host projects (INT-09E E-18).** `--check FILE` selects the `-C` project root (the Git top
+    level, distinct from the AEE program) and runs the declared, committed JavaScript check with
+    the current Node; refusals (root, path, symbolic link, untracked or changed check, dirty
+    candidate, other project or check for the mission) exit 3 before any record.
   - **Commit candidates only.** Tracked mode binds commit candidates (the clean HEAD) only,
     because the content binding of a worktree candidate spawns untracked children. That
     form stays with the legacy helper.
@@ -869,8 +908,9 @@ execution, consent, recovery or orchestration mechanism is duplicated.
   adoption operation (a new ownership contract: owner decision, not implemented).
 - **Restriction**, the supported daily procedure:
   1. A sidecar under a harness configuration root without `.aee/global-scope.json` is a
-     legacy global sidecar. Manage it only with the legacy form, `python3 scripts/aee.py
-     install|update|rollback|uninstall --global-harness H --global-root ROOT`, which checks
+     legacy global sidecar. Manage it only with the legacy form: `python3 scripts/aee.py
+     install|update|rollback|uninstall --global-harness H --global-root ROOT` (optional facade) or,
+     since INT-09E.3 without Python, `node scripts/lifecycle.mjs` with the same arguments; both check
      the stored harness.
   2. Never run project-scope `aee` commands (`project`, `config`, `rules`, `integration`,
      `harness hook`, `agent profile`, `workflow`) with the working directory or `-C` at a
@@ -881,3 +921,7 @@ execution, consent, recovery or orchestration mechanism is duplicated.
      legacy `rollback --global-harness H --global-root ROOT`, after a `--dry-run`. C state
      files left in it (for example `transactions/`) keep the canonical global commands
      refused (`project-sidecar`).
+
+## G.4.5 exact-plan owner control
+
+The experimental `governance policy|plan|apply|config` routes share the existing budget gate, native mission lock and configuration transaction. `governance apply` requires either explicit owner attestation of the exact bound plan or prior bounded adaptive authority; `--yes` and technical execution approval do not supply it. This reviewed service-level owner path does not change the generic authorization gate or other commands. See [policy, time and maintenance semantics](budget-owner-control.md).

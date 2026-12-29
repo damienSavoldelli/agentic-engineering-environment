@@ -1,17 +1,35 @@
 # Compatibility and qualification
 
-Initial development candidate: `0.1.0-rc.1` for the planned AEE v0.1.0 release.
-No production qualification or demonstrated subscription quota saving is claimed.
+Local release candidate: `0.1.0-rc.1` for the planned AEE v0.1.0 release (INT-09E.7, unpublished:
+no tag, package or remote release). No production qualification or demonstrated subscription quota
+saving is claimed.
+
+## Release candidate support scope (INT-09E.7)
+
+| Item | Supported in this candidate |
+| --- | --- |
+| Platform | macOS on Apple silicon (Darwin arm64). Linux is configured in CI but not qualified; Windows is not supported |
+| Runtime | Node.js 22+ (qualified with 22.14.0); no npm install; Python 3.11+ only for the optional legacy facade and maintainer tools |
+| Distribution | Local archives `aee-0.1.0-rc.1.tar.gz` (user) and `aee-0.1.0-rc.1-source.tar.gz` (source) with `SHA256SUMS`, reproducible from the release commit; [SBOM](../distribution/sbom.cdx.json) lists prerequisites and optional externals, none bundled |
+| Installation | Program directory plus owner-linked stable launcher `bin/aee`; project and harness lifecycles with dry-run, update, rollback and removal ([installation](guides/installation-configuration.md), [operations](guides/operations.md)) |
+| Native missions | Claude Code and Codex CLI installed and authenticated separately (subscriptions); host-project freeze, gates and closure (E-18); owner-authorized sandboxed Codex runner with protected generations, qualified with Codex CLI 0.180.0 (E-19) |
+| Optional integrations | Paseo, Effect, RTK and Context Mode stay disabled and external |
+
+Known limits of the candidate: E-13 stays open and belongs to INT-09F (outside this macOS arm64
+scope); the reserves transferred to INT-09Z in the [roadmap](../ROADMAP.md) apply, notably advisory
+quota admission, a provider-window reset inside an admitted mission, sequential sandboxed Codex
+missions only, unobserved `/tmp` writes and escaped descendants of a sandboxed run.
 
 | Surface | Requirement | Evidence/status |
 | --- | --- | --- |
-| Installer and deterministic checks | Python 3.11+ standard library | KIT-01C synthetic lifecycle suite on Darwin arm64, Python 3.14.0 |
-| INT-08E CLI / portability | Python 3.11+; PATH Node 22+ for delegated routes | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |
-| INT-06E lifecycle | Python 3.11+; Node only for explicit `doctor` probe | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |
+| Canonical user paths (INT-09E.3.2, current) | Node.js 22+ only; Python 3.11+ optional (legacy `python3 aee` facade, maintainer checks) | Extracted `user` archive with only `node` on `PATH`, isolated HOME: lifecycles, configuration, Claude status line, status/doctor; Darwin arm64, Node 22.14.0 |
+| Installer and deterministic checks (KIT-01C, historical) | Python 3.11+ standard library (historical; now maintainer checks only) | KIT-01C synthetic lifecycle suite on Darwin arm64, Python 3.14.0 |
+| INT-08E CLI / portability (historical) | Python 3.11+; PATH Node 22+ for delegated routes (historical requirement) | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |
+| INT-06E lifecycle (historical) | Python 3.11+; Node only for explicit `doctor` probe (historical requirement) | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |
 | Effect runtime detection | Explicit Node with `node:sqlite.DatabaseSync` and `backup` | Capability detection only; Node 22.14.0 lacks backup; prior INT-06D synthetic runtime success on 22.22.0 remains separate |
-| First real-world adoption | AEE `0.1.0-rc.1`; reported Codex `0.180.0`, GPT-6.1 Sol, medium | KIT-02A installation/dry-run/validation/status succeeded; KIT-02B behavioral qualification partial; native configurations preserved |
-| Linux | Python 3.11+, Node 22 for tests | CI configured on Ubuntu; remote execution not observed during KIT-01C |
-| Windows | Python 3.11+, filesystem support | Theoretical compatibility only; no Windows qualification |
+| First real-world adoption (KIT-02, historical) | AEE `0.1.0-rc.1`; reported Codex `0.180.0`, GPT-6.1 Sol, medium | KIT-02A installation/dry-run/validation/status succeeded; KIT-02B behavioral qualification partial; native configurations preserved |
+| Linux (KIT-01C, historical) | Python 3.11+, Node 22 for tests (historical requirement) | CI configured on Ubuntu; remote execution not observed during KIT-01C |
+| Windows (KIT-01C, historical) | Python 3.11+, filesystem support (historical requirement) | Theoretical compatibility only; no Windows qualification |
 | Programmatic runner | Node.js 22+, no npm install | Existing integration checks; historical ORCH evidence reused |
 | Codex / Claude Code | Separately installed authenticated subscription CLIs | Historical read-only native success/resume only; current versions not requalified |
 | Native profiles | Supported project-local CLI configuration | Dormant templates; registration and enforcement incomplete |

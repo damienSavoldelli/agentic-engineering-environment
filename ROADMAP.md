@@ -413,6 +413,113 @@ and services for its domains. C services and their tests proceed in parallel wit
 D0; C canonical wiring and pair tests follow D0; the rest of C and D run in parallel. Each
 workstream uses its own worktree, branch and candidate.
 
+### INT-09E milestones — Packaging & release engineering
+
+| Milestone | Status | Scope |
+| --- | --- | --- |
+| E.1 / E.1-R1 | E.1 incomplete (history kept); R1 closed | Reproducible local release archive and strict verification ([contract](docs/distribution-strategy.md#release-archive-contract-int-09e1-e2)) |
+| E.2 / E.2-R1 | E.2 blocked (history kept); R1 closed | `user`/`source` profiles from one inventory, canonical byte-stream conformance, bounded verification |
+| **D/E convergence** | closed (`84903d3`) | INT-09D (D4.3, D4.4, D5) merged into E; D runtime (`core/services/telemetry.mjs`, `cli/completion.mjs`) in the `user` profile, D tests and qualification records source-only; `aee status` `qualified.recordScope`; `mission freeze` refuses as unavailable from a kit without repository checks, before any candidate record |
+| E.3 / E.3.2 | E.3 closed (`82518eb`); E.3.2 closed (`7d924fe`, after R1/R2) | Project and harness lifecycle, configuration apply (E.3) and Claude status line configuration (E.3.2) ported once to Node (`core/services/lifecycle.mjs`, `core/services/statusline.mjs`), qualified differentially, by the Python suites as black-box tests and from the `user` archive with no Python: Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths |
+| E.4 | closed (`a533255`) | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |
+| E.5 | closed (`42f6ee4`) | Dependencies by category; status line capture bound to the harness kit (survives program versions); archive provenance documented; no channel beyond the local archive |
+| E.6 | closed (`e27aae7`) | Integrated qualification of the distributed archive on macOS ([record](qualification/int09e6.md)); consolidated register of E reserves |
+| E.6.1 | closed (`86a9140`) | Remediation & stabilization: E-08…E-12, E-14…E-17, E-20 resolved (E-12 by a real owner session, 2026-12-28); E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified ([register](qualification/int09e6.md)) |
+| E/G convergence | closed (`e65fa53`, native closure `6c12a6a1`) | Qualified INT-09G foundation (`0714084`) merged into the E branch: both freeze guards kept (G lifecycle guards, E user-kit refusal before any Git child or record), two-parent provenance record for `agents/validator.md` ([record](qualification/int09eg-convergence-provenance.json)), G runtime modules shipped in the `user` profile, G measurement scripts kept in the source distribution only. E-13, E-18 and E-19 unchanged and out of scope |
+| E-18 | closed (`14e0dde`, native closure `1f40fb86`) | Host-project native lifecycle from the user kit: `aee -C PROJECT mission freeze --check FILE` (Git top-level root distinct from the program, declared committed JavaScript check run by Node, recorded identity, candidate and check re-verified), qualified begin → admit → freeze → gates → `closed` ([register](qualification/int09e6.md)). E-19, E-13, E.7 unchanged |
+| E-19 | closed (`2c7b4ca`, native closure `c5e3a83f`; R4: isolated private copies, protected receipts and Git generations; real Codex qualification passed) | Real Codex runner from the user archive and stable launcher with an owner-authorized per-run `workspace-write` sandbox (`--authorize-codex-sandbox`, `--journal-dir`), preventive protection of critical state, native probe and declared-output acceptance; R4: missions run in private copies, accepted outputs become protected Git generations consumed by dependent missions, owner routes `workflow generations`/`publish`/`export` ([register](qualification/int09e6.md)); E-18 reserves addressed. E-13, E.7 unchanged |
+| E.7 | this increment | Local daily-use Release Candidate `0.1.0-rc.1`, macOS arm64 scope ([support scope](docs/compatibility.md#release-candidate-support-scope-int-09e7), [record](qualification/int09e7.md)): dependencies confirmed from existing evidence, initial SBOM, reproducible user and source archives from the release commit, install/update/rollback/removal documentation, INT-09Z capitalization. Release engineering only; no tag, package or remote release. E-13 stays open (INT-09F) |
+
+**Dependency status at E.7 (2026-12-29, verified by commit ancestry).** G.4.4 (`f33d980`, integrated
+through the G.4.4/G.4.5 convergence `035b6cf`), G.1 (`fb4ce76`), G.1/G.3 convergence (`609fce4`),
+G.6/G.6.1 (`0714084`), E/G convergence (`e65fa53`), E-12 (`12669c2`), E-18 (`14e0dde`) and E-19
+(`2c7b4ca`) are qualified and reachable from the E.7 candidate. The unresolved-dependency statements in
+the transmission and checkpoint paragraphs below are historical.
+
+**INT-09E.6.1 transmission to INT-09G (owner-validated, 2026-12-28).** Reference: [register](qualification/int09e6.md), candidate `86a9140`.
+
+- **E-18 — host-project mission lifecycle: P0 dependency on INT-09G**, on the INT-09D native mission
+  contract (`orchestration/native/mission.mjs`, `services/orchestration`, `mission freeze` registry option).
+  Blocks INT-09E.7 as a daily-use Release Candidate. Cause: `freeze` defaults its root to the kit and the
+  canonical CLI never sets another (`freezeRoot` is test-only); the check it runs is the kit's
+  `scripts/check-applicable.py`; `requireFreeze` blocks `gate pass` and `close`. From a user kit the refusal is
+  already explicit and writes nothing (`freeze unavailable`, exit 3); G adds the host-project path, reusing the
+  native mechanisms (no second mission engine). **Acceptance criterion:** from the extracted user archive with
+  the stable launcher, on a host project that is a Git worktree, `mission begin` → `admit` → `freeze` (candidate
+  root = the host project, a project-declared structural check recorded with the freeze, content binding
+  verified) → independent `gate pass` → `close` ends with native status `closed`, candidate integrity and gate
+  independence preserved; extend journey C of `tests/integrated_test.py` to assert it.
+- **E-19 — distributed workflow:** deterministic part qualified from the user archive (`workflow validate`,
+  `workflow run --dry-run`); the real Claude Code run is covered by INT-09C.6E. **Remaining real
+  qualification: the Codex runner** (one real `aee workflow run` with the Codex adapter from the distributed
+  launcher after convergence); a real Claude Code run from the launcher stays optional.
+- **E-20 — window identity: fixture defect, product behaviour conforming.** The E.6 test recomputed `resetsAt`
+  at every simulated observation; the native window-identity check correctly refused an unproven reset. The
+  test now keeps one window identity and asserts a real budget refusal. For INT-09G.4.4: keep stable window
+  identities in fixtures; no common product cause is implied.
+- Priorities unchanged: finish G.4.4, unblock G.1, integrate Budget Governance & Owner Control, place E-18
+  before the daily-use Release Candidate, then complete E-19 evidence. Not transferred to INT-09Z.
+
+**RETEX for INT-10 (recorded during INT-09E.3.2-R1, not opened).** A technically advanced migration
+needed several validations because of data-preservation defects (lossy settings decoding and number
+rewriting) and residual documentation contradictions. Improve deterministic candidate preparation,
+acceptance-criteria coverage (data preservation, affected claims in shipped documentation) and
+verification of the statements a change makes stale, without adding sub-agents or gates by default.
+
+**Quota acquisition incident, INT-09E.3.2 (2026-12-28).** The execution admission was refused
+(`stale snapshot`): the native Claude reading was unchanged for more than 15 minutes, so it was not
+re-dated (a new occurrence of the INT-09D freshness limit already in the INT-09Z registry). The owner
+resolved it with a dated `/usage` observation, an appended `snapshotSources` override and an
+`acquisition-strategy` change to `prefer-manual` (baseline, ceilings, reserves and
+`maxSnapshotAgeMs` unchanged). Findings and destinations (no corrective work in E.3.2):
+
+| Finding | Destination | Resolution criterion |
+| --- | --- | --- |
+| Recurrence: unchanged native Claude readings expire during long missions | INT-09Z (acquisition), with the existing freshness entry | Fresh admissible native evidence without owner action, or a documented bounded alternative |
+| `docs/guides/quota-admission.md` and `orchestration/native/README.md` recovery step 3 still say a begun mission's strategy cannot change, which INT-09D4.3 `strategy` superseded | INT-09D follow-up (documentation), before INT-09Z | Guide describes `strategy --to prefer-manual` as the recovery for begun missions |
+| Manual acquisition needs two owner operations (policy override, then strategy change), the first refused by the canonical CLI by design | INT-09Z (owner recovery UX) | One audited, owner-authorized recovery operation with the same guarantees |
+| E-19: the low-level runner CLI (`orchestration/programmatic/src/cli.js`) refuses an unauthorized sandboxed mission inside the adapter after the `start` event (no Codex call, no bypass), leaving a run to reconcile | INT-09Z | The low-level CLI applies the same `sandboxGate` (authorization, protected state) before the runner starts; a test proves no `start` event is written |
+| E-19: writes by a sandboxed Codex mission to `/tmp` and `$TMPDIR` are allowed natively and not observable by AEE | INT-09Z | A native per-session option removing `/tmp`/`$TMPDIR` from writable roots, or a private per-run TMPDIR verified in the trace, with a real qualification |
+| E-19: processes started by a sandboxed mission that outlive Codex are not observed after the post-run check | INT-09Z | The adapter verifies no descendant survives (process-group or native signal) before accepting the result |
+| E-19-R3 conservative restriction (sandbox profile only): concurrency > 1 is refused (concurrent sandboxed missions could reach each other's privileged calls through workspace configuration and would see each other's outputs as undeclared) | INT-09Z | Daily adoption: sandboxed Codex plans run sequentially. Resolution: per-mission isolated workspaces or per-mission attribution plus configuration binding, qualified with a real concurrent run |
+| E-19-R3: a rejected, interrupted or failed sandboxed run quarantines the workspace until an owner-attested release; owner inspection is manual | INT-09Z | Daily adoption: a manual inspection step after a failed sandboxed mission. Resolution: an AEE-assisted inspection report (undeclared paths with fingerprints, configuration and Git diffs) supporting the owner decision, without automatic deletion or restoration |
+| E-19-R3: after an accepted sandboxed run, the workspace trust set (`.codex`, `.claude`, `.mcp.json`, `.agents`, Git configuration/hooks) is bound; any later change, legitimate or not, quarantines the workspace for every AEE run | INT-09Z | Daily adoption: an owner editing project configuration after a sandboxed run must release the workspace. Resolution: an owner-attested rebind command with a diff of the trust set, or per-file provenance distinguishing owner edits |
+| E-19-R3: the quarantine is keyed by the workspace real path within one `AEE_STATE_DIR`; moving the workspace or changing the state directory starts from a clean state; `audit.jsonl` is append-only but not hash-chained | INT-09Z | A workspace identity independent of its path (e.g. a protected marker bound to the Git root) and a hash-chained, tamper-evident audit |
+| E-19: `session reconcile --result` cannot reuse a sandboxed mission result (its key includes the adapter identity) | INT-09Z | Reconciliation recomputes the key with the recorded adapter identity; test with a sandboxed journal |
+| E-19: Codex 0.180 marks `-c` deprecated; the profile depends on `-c` settings | INT-09Z | Dedicated flags or a session permission profile replace `-c`; the anchored and trace checks stay mandatory |
+| E-18: same-privilege TOCTOU between the host check verification and its execution; local Git filters apply to `git status` | INT-09Z | Execute the verified bytes (e.g. from a private copy bound to the blob) and run status without local filter drivers, with tests |
+| E-18: four unexplained transient `not ok` in `tests/mission-closure.test.mjs` under a full parallel run | INT-09Z | Cause identified and fixed, or reproduction shown impossible with evidence |
+| E-19-R2: a descendant of a sandboxed run that leaves its process group (`setsid`, daemonization) survives the post-run group termination | INT-09Z | Native containment of all descendants (Codex process tree or OS job), verified by a real escape attempt |
+| E-19-R2/R3: Codex protects `.git`/`.codex`/`.agents` only when present (`missing_path_behavior: skip`); AEE refuses `.codex`/`.claude`/`.mcp.json` at the gate and before each call, watches an absent `.git` (refused before the next call, undeclared change of the run) and quarantines the workspace, but cannot prevent their creation during a run | INT-09Z | Native per-session protection of absent project-configuration and Git paths, verified in a real run |
+| E-19-R2: environment cleaning combines a name deny-list and value checks; unknown variables that load code without an absolute path value would pass | INT-09Z | An allowlisted environment for unsandboxed children, qualified with Codex, node and the snapshot script |
+| E-19-R2: the restrictive profile depends on Codex 0.180.0 flag semantics measured once | INT-09Z | A version-pinned capability check (render and trace) re-run when Codex changes, refusing unknown versions |
+| E-19-R2/R3 conservative restriction (sandbox profile only): an authorized run refuses plans mixing declared sandboxed codex missions with claude, Paseo or undeclared missions | INT-09Z | Daily adoption: multi-harness workflows cannot use the sandboxed Codex profile yet. Resolution: per-mission workspaces or post-mission verification and restoration of project configuration, so claude and undeclared missions can follow sandboxed ones safely, qualified on a real mixed plan |
+| E-19-R2 conservative restriction (sandbox profile only): the workspace must not contain `.codex`, `.claude` or `.mcp.json` — resolved by E-19-R4: sandboxed missions run in a private copy that never contains configuration; owner configuration stays at source, verified unchanged by the real run | resolved (E-19-R4) | Daily adoption: already configured real projects cannot use the sandboxed profile without moving legitimate configuration. Resolution: bind the existing configuration (fingerprint at the gate, read-only for the sandbox or verified unchanged before each unsandboxed launch) instead of requiring its absence, qualified on a configured project |
+| E-19-R2 conservative restriction (sandbox profile only): the budget snapshot command must be the trusted node plus one absolute script | INT-09Z | Daily adoption: custom snapshot tools (shell, Python) are excluded from sandboxed runs. Resolution: a declared, fingerprinted snapshot executable contract (any interpreter, protected cwd and environment) |
+| E-19-R2 conservative restriction (sandbox profile only): hard-linked executables are refused | INT-09Z | Daily adoption: package managers using hard-linked stores (e.g. pnpm) may provide refused codex/node binaries. Resolution: accept a hard link when every other link of the inode is proven outside writable roots (inode-wide check) |
+| Repeated owner interventions for quota freshness across consecutive missions | INT-09Z (operations) | Measured reduction of owner interventions in the final qualification |
+| E-19-R4: a normal provider-window reset blocks an already admitted mission; native renewal refuses admitted missions, forcing an artificial episode closure and owner-authorized fresh baseline | INT-09Z (governance correction required after E-19 acceptance; do not implement during E-19) | Implement and qualify in-mission per-window accounting continuity: retain historical consumption and refusals, audit each new window anchor and renewed admission, preserve reserves and fail closed on ambiguous identity; ordinary proven resets require neither artificial closure nor systematic owner intervention |
+| Need for a simpler, safe and auditable recovery path | INT-09Z (owner recovery UX), with the two previous items | Recovery path documented, tested and journaled end to end |
+| E.7: provider-window renewal inside one mission (recurrence of the E-19-R4 entry above): E.7 could not start on the remaining 75 % of an expiring five-hour window without risking an artificial closure, and waited for the reset | INT-09Z (governance) | Same resolution as the E-19-R4 entry; a mission started late in a window completes without owner supervision of the reset |
+| Continuity and cost of transitions between harnesses (Codex episode refused on capacity, resumed as a Claude episode with a hand-off, re-reading and fresh admission) | INT-09Z (operations) | A documented, audited cross-harness resume reusing preserved evidence with bounded re-reading cost, measured on a real transition |
+| Static per-provider reserves: correction, validation and closure reserves are fixed per mission instead of adapting to the remaining provider capacity and phase | INT-09Z (governance) | Dynamic reserves per provider and window, recomputed at each admission, qualified with real readings |
+| Native quota acquisition still needs owner interventions (unchanged Claude readings are never re-dated; screenshots used to confirm Codex resets) | INT-09Z (acquisition), with the freshness entries above | Fresh admissible native evidence for both providers without owner action in ordinary missions |
+| Context and gate consumption: long missions consume much of the context window, and each independent gate re-reads the change scope (about 140 k to 210 k tokens per gate in E-19) | INT-09Z (operations) | Measured context budget per phase and gate briefs bounded to the change scope and hashed evidence, without weakening independence |
+| E-19: the private generation store only grows (packs refused, `gc.auto=0`, `guard()` walks all loose objects and refuses beyond 80,000 entries; an interrupted `update-ref` leaves `current.lock`); `readGenerationFile` revalidates the whole generation per file | INT-09Z | Bounded growth (owner-controlled pruning or verified packing), a documented lock recovery, and per-run validation cost measured on a large generation |
+| E-19: private copies, receipt directories and per-copy quarantine records accumulate in the isolation root and `AEE_STATE_DIR` (setup also runs when a journaled result is reused); a rejected private-copy record is never released by the project release | INT-09Z | Owner-visible inventory and audited cleanup of residues, no setup work for reused results |
+| E-19: control-name and configuration comparisons in generations and private copies are case-sensitive (`agents.md`, `.Codex/` on case-insensitive APFS); generation manifests sort with `localeCompare` | INT-09Z | Case-folded comparisons on case-insensitive volumes and binary ordering, with tests |
+| E-19 gate observations: the probe message reports a writable root for any non-denied result (`error:*` included) and the raw native probe is not kept; a deferred `workflow publish` is not reconciled with the journal (rerun redispatches the upstream mission); a relative `--publication-authorization` is refused only at publication after a Codex run; the guard accepts an isolated binding without `trustSet` (current writers always add it); a programmatic sandboxed adapter without `viewGeneration` has no pinning; publication happens before the orchestrator's second drift/key check | INT-09Z | Each addressed or explicitly accepted, with tests where behaviour changes |
+
+**Methodological lessons (E-19, capitalized for INT-09Z).** (1) Fix a vulnerability class at its common
+cause (here: environment-controlled resolution and final-target-only checks) instead of each reproduced
+instance: three successive partial corrections were refused before the class was named. (2) For every
+security option, verify availability, then effect on the real session (render and trace); an accepted
+flag proved nothing (`--disable multi_agent`). (3) Read security declarations structurally from the
+producer's own records, never by scanning text the model can influence. (4) Prefer allowlists for anything
+executed outside a sandbox; deny-lists of flags were bypassed twice. (5) Make regression tests
+deterministic and host-independent; conditional tests hide gaps. (6) Name every unsandboxed process of a
+sandboxed run before designing the boundary.
+
 ## Shared Runtime & Framework Integration
 
 Deferred research direction: explore a shared, versioned AEE installation serving
@@ -424,3 +531,38 @@ Objectives are to avoid component duplication, simplify updates and preserve
 reproducibility, security and project independence. This is not an approved
 implementation architecture or authorization for research or implementation.
 The existing project-local installation remains the implemented model.
+
+
+### INT-09G priority and E dependency checkpoint
+
+G.4.5 — Budget, Time & Owner Control is P0 before daily adoption. It extends the existing
+G.4.2/G.4.3 mechanisms; qualification is scoped to its final bound candidate and private
+mission evidence. G.4.4 remains blocked and unchanged until a separately qualified
+controller and explicit owner-authorized maintenance permit continuation. Its frozen
+candidate, unaffected tests and independent reports remain reusable only where applicable;
+the two changed paths require targeted regressions and renewed gates.
+
+Owner-reported E checkpoint: E.1–E.6.1 qualified at `86a9140`, documentation `46eabf1`,
+Validator PASS, native closed, 77 Python and 146 Node tests PASS; no remote operation,
+E.7 not started. The evidence reference is `qualification/int09e6.md` on
+`feat/int09e-packaging-release`; that worktree has not been inspected or changed here.
+E-20 corrected a fixture that regenerated reset identity, not a demonstrated product
+defect or explanation of the G.4.4 provider observation.
+
+Sequence: qualify G.4.5; complete G.4.4 using preserved evidence; prepare controlled
+E/G integration; resolve E-18 host-project lifecycle; resume G.1 and subsequent G work;
+finish E-19 actual distributed Codex runner qualification; prepare E.7 after dependencies.
+E-18 must qualify host-root freeze, declared structural checks, binding, independent
+gates and closure through the extracted stable launcher. E-19 reuses unaffected Claude
+qualification. Neither is implemented by G.4.5.
+
+Integration proposal, requiring separate owner authorization: create a local convergence
+branch from the chosen qualified E checkpoint, apply qualified G commits in dependency
+order, and reconcile shared lifecycle/CLI contracts explicitly. Regenerate the distribution
+inventory from the combined file set; retain E launcher and extracted-archive behavior.
+Review structural-check/root selection and documentation together, then run only affected
+regressions plus E-18/E-19 acceptance scenarios and independent gates on one combined
+candidate. Extend `integrated_test.py` scenario C there. Do not copy runtime mission
+records, claim unchanged gates cover changed code, modify original worktrees or merge
+without owner control. Z-13/14 receive the final policy/measurement contracts; known
+functional defects remain with their responsible G/E work package.

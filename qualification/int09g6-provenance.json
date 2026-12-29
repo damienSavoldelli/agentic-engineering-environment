@@ -1,0 +1,12 @@
+{
+ "mission": "INT-09G.6 final convergence and operational qualification",
+ "baseline": "609fce4e4b7360c4176734ded0b941dbf6f308bb",
+ "scope": "The runner delivers an optional plan-level gate-view verification plan reference (INT-09G.3) to independent check envelopes only, through the existing buildMissionEnvelope field, and refuses dispatch when the referenced input's dispatch fingerprint differs from the planned one. Scheduling, admission, correction, journaling and result validation are unchanged; no external implementation imported.",
+ "targets": [
+  {
+   "path": "orchestration/programmatic/src/orchestrator.js",
+   "previousSha256": "8e850e459f3676c2951a2916f56d6c6750a9d6efe69c769f169aada808a53731",
+   "sha256": "b9940d78b392e28f166eff92d1c469da3421ea40e52f36a89772f7e4b459b98e"
+  }
+ ]
+}

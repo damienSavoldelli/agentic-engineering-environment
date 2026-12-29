@@ -5,7 +5,8 @@ Normal operating path for subscription quota observations used by the
 a counter, and no observation is a provider quota guarantee: admission is a
 deterministic decision on the latest available reading.
 
-Use `python3 aee quota …` (installed: `python3 .aee/kit/aee quota …`) as the
+Use the canonical `aee quota read|record|status` (`node <kit>/cli/aee.mjs quota …`, Node.js only),
+or the optional legacy `python3 aee quota …` (installed: `python3 .aee/kit/aee quota …`), as the
 single-entry equivalent of `node scripts/quota-snapshot.mjs …`. See the
 [daily workflow](daily-workflow.md#quota-observation-owner-path) for refusal actions.
 
@@ -20,7 +21,8 @@ single-entry equivalent of `node scripts/quota-snapshot.mjs …`. See the
 | Manual | Explicit owner reading, always `source: "manual"` | evaluated only if the policy accepts `manual` |
 | Reset / discontinuity | Window reset time changed (other than an idle Codex slide), usage decreased, or the reset time passed | admission refused; eligible never-admitted missions may use native renewal below |
 
-`python3 scripts/aee.py claude-quota status` reports `capture.freshness`
+`aee quota statusline status --harness claude-code` (Node; legacy facade:
+`python3 scripts/aee.py claude-quota status`) reports `capture.freshness`
 (`fresh`/`stale`/`unavailable`), `changedAt` (last new reading, the only re-dating),
 `responseAt` (last provider response seen with an unchanged reading; diagnostic only),
 `lastObservation` and a `next` action. When usage is flat, the operational path is the
@@ -31,7 +33,7 @@ and never stored: the process still shows pre-reset state.
 ## Normal admission path
 
 1. Native: `snapshotCommand` `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "claude", "--store", "$STORE"]`
-   or `[... "codex"]`. Claude captures require the AEE status line (`claude-quota enable --yes`).
+   or `[... "codex"]`. Claude captures require the AEE status line (`aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes`, with the absolute Claude Code directory, for example `~/.claude`).
 2. To keep an owner fallback available without changing the lifecycle, use instead
    `["$NODE", "$AEE/scripts/quota-snapshot.mjs", "prefer-manual", "--file", "$MANUAL", "--", "claude", "--store", "$STORE"]`.
    With no `$MANUAL` file it is exactly the native command.
@@ -87,10 +89,12 @@ deadline or strategy override is implied. See the [event and concurrency contrac
 
 ## Claude status line path
 
-`claude-quota enable` registers the capture from the installed global kit
-(`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`) when it supports capture, and
-from the running checkout otherwise; `status` reports `scriptSource`
-(`installed-kit`/`checkout`). An existing activation pointing at a checkout shows
+`aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit
+(`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`, installed by `aee harness install claude-code`) when it
+supports capture. From a program version directory (an extracted archive) without that kit, enabling is
+refused (INT-09E.5: the version directory disappears when that version is removed); only a development
+checkout keeps the checkout fallback. `status` reports `scriptSource` (`installed-kit`/`checkout`),
+`scriptStable`, and `currentScript`/`currentScriptAvailable` for the registered command. An existing activation pointing at a checkout shows
 `upToDate: false`; after updating the kit, `enable --yes` moves it (consent required).
 `status` also lists managed or project settings files that define `statusLine`
 (`overriddenBy`), which take precedence and prevent captures.
@@ -99,3 +103,52 @@ Relative `--claude-dir` inputs are made absolute before registration. `status` a
 `nodeAvailable`, `scriptAvailable` and a prioritized `next` action: overrides, missing
 runtime/resources, registration, then observation/admission. A moved installation
 requires preview and explicit `enable --yes` to register the new absolute paths.
+
+## Proportional sizing and allocation preflight (INT-09G.4.2)
+
+Ceilings are maximum allowances, never consumption targets. Size a mission using declared
+complexity, risk, remaining work, mandatory independent gates and explicitly selected comparable
+evidence. The deterministic `recommendBudget` service returns heuristic guidance with reserve
+and integer-observation margins; it does not create provider capacity, change a policy or waive
+gates. Historical account-level movements include concurrent sessions and every mission phase;
+neither exclusive attribution nor savings are inferred. Context-only evidence does not set a floor.
+
+`budget show` now exposes effective limits for each phase. Existing `budget check` adds a
+read-only `preflight` around the same admission decision and observation. No extra acquisition
+or accounting engine is involved. Limits come from the same pure helper used by native admission.
+Headroom is `threshold - consumed`; the additional whole observed points before strict refusal
+are `max(0, threshold - consumed - 1)`. Equality refuses. Missing observations remain unavailable.
+This is neither guaranteed executable work nor protection from usage between observations.
+Provider availability (`100 - used`) is distinct from incremental mission headroom. A deadline
+crossing an observed reset is flagged; a new observation/admission remains necessary at boundaries.
+
+### Reserve releases and returning to correction
+
+Existing rules are unchanged: execution protects correction, validation and closure; correction
+protects validation and closure; validation protects closure; closure protects no later phase.
+Consequently, a passing validation admission does **not** guarantee that a subsequent correction
+will be admissible. Returning to correction protects validation/closure again and also checks the
+correction allowance, current observation, deadlines and provider capacity. Preflight illustrates
+all phase limits at the same observation without simulating admissions. Historical telemetry
+derives margins only from retained decision fields and never fills gaps with the current policy.
+
+### Guarded owner allocation proposals
+
+`planAllocationAdjustment` produces a pure, reasoned proposal bound to the entire current policy.
+The original policy's correction, validation and closure reserves are minimum floors. An owner
+may redistribute additional capacity from prior reserve overrides, or add protection from execution
+headroom, while preserving the effective global ceiling and original floors. No account movement
+is interpreted as unused mission consumption. Unchanged allocations need no override; the existing
+phase release often suffices. No automatic global increase or mandatory-reserve reduction exists.
+
+Trusted owner code may pass a proposal to `missionApplyAllocation` with explicit `ownerAuthorized`.
+Technical tool approval, `--yes`, a prompt or a CLI flag never supplies this business authorization.
+The service rejects altered/stale proposals and terminal missions, and applies one dated existing
+native reserve override. Policy-precondition and active-state checks run under the same native
+transition lock as the write, so a closure/abandonment winning after preflight prevents mutation. Native continuation checks reject concurrent policy changes. Original
+accounting/refusals remain intact; applying an override confers no phase admission. A fresh native
+admission is still required. No new canonical CLI command, collector or telemetry activation is added.
+
+These are Z-13/14 budget/observability contracts. Existing resource paths and registry remain
+unchanged for E packaging. Native approval is preferred over manual terminal execution under the
+existing autonomous execution policy. Stop on refusal rather than beginning another preparation loop.

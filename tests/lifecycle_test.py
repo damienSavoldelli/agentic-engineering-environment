@@ -1,5 +1,4 @@
 """Synthetic offline lifecycle regressions; no native CLI execution."""
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,9 +8,15 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('aee', ROOT / 'scripts/aee.py')
-aee = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(aee)
+# INT-09E.3.2: the default selection has a single source, core/services/installation.mjs (Node).
+DEFAULT = json.loads(subprocess.run(
+    ['node', '--input-type=module', '-e', 'import { DEFAULT_CONFIG } from '
+     + json.dumps((ROOT / 'core/services/installation.mjs').as_uri()) + '; process.stdout.write(JSON.stringify(DEFAULT_CONFIG));'],
+    capture_output=True, text=True, check=True).stdout)
+PINS = json.loads(subprocess.run(
+    ['node', '--input-type=module', '-e', 'import { PINS } from '
+     + json.dumps((ROOT / 'core/services/lifecycle.mjs').as_uri()) + '; process.stdout.write(JSON.stringify(PINS));'],
+    capture_output=True, text=True, check=True).stdout)
 
 
 class Lifecycle(unittest.TestCase):
@@ -35,12 +40,35 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(self.project.exists())
         self.run_cli('install')
         settings = json.loads((self.home / 'config.json').read_text())
-        self.assertEqual(settings, aee.DEFAULT)
+        self.assertEqual(settings, DEFAULT)
         before = (self.home / 'previous').read_bytes()
         self.run_cli('install')
         self.assertEqual(before, (self.home / 'previous').read_bytes())
         self.run_cli('validate')
         self.run_cli('status')
+
+    def test_facade_forwards_normalized_arguments(self):
+        # R1 (INT-09E.3.2): abbreviations accepted by argparse and options foreign to the command behave as rc.1.
+        facade = [sys.executable, str(ROOT / 'scripts/aee.py')]
+        missing = subprocess.run([*facade, 'status', '--proj', str(self.project)], capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 1, missing.stderr)
+        self.assertIn('AEE is not installed', missing.stderr)
+        foreign = subprocess.run([*facade, 'install', '--max-age-seconds', '5', '--project', str(self.project)],
+                                 capture_output=True, text=True)
+        self.assertEqual(foreign.returncode, 0, foreign.stderr)
+        self.assertTrue((self.home / 'manifest.json').is_file())
+        before = (self.home / 'manifest.json').read_bytes()
+        ambiguous = subprocess.run([*facade, 'update', '--d', 'paseo', '--project', str(self.project)],
+                                   capture_output=True, text=True)
+        self.assertEqual(ambiguous.returncode, 2, ambiguous.stderr)  # ambiguous option refused by the facade
+        self.assertIn('ambiguous option', ambiguous.stderr)
+        self.assertEqual((self.home / 'manifest.json').read_bytes(), before)
+        abbreviated = subprocess.run([*facade, 'update', '--dep', 'paseo', '--proj', str(self.project), '--dry'],
+                                     capture_output=True, text=True)
+        self.assertEqual(abbreviated.returncode, 0, abbreviated.stderr)
+        self.assertTrue(json.loads(abbreviated.stdout)['dryRun'])
+        self.assertIn('dependencies/package.json', json.loads(abbreviated.stdout)['write'])
+        self.assertEqual((self.home / 'manifest.json').read_bytes(), before)
 
     def test_existing_project_preserved(self):
         self.project.mkdir()
@@ -70,7 +98,7 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse((self.home / 'config.json').exists())
         self.run_cli('install')
         self.run_cli('validate')
-        self.assertEqual(json.loads((self.home / 'config.json').read_text()), aee.DEFAULT)
+        self.assertEqual(json.loads((self.home / 'config.json').read_text()), DEFAULT)
         self.run_cli('rollback')
         self.run_cli('status')
         self.assertFalse((self.home / 'config.json').exists())
@@ -101,21 +129,21 @@ class Lifecycle(unittest.TestCase):
 
     def test_config_update_rollback(self):
         self.run_cli('install')
-        settings = dict(aee.DEFAULT, mode='native', harness='codex', methodology='aidd', rtk=True)
+        settings = dict(DEFAULT, mode='native', harness='codex', methodology='aidd', rtk=True)
         path = self.project / 'requested.json'
         path.write_text(json.dumps(settings))
         self.run_cli('update', '--config', path, '--dry-run')
-        self.assertEqual(json.loads((self.home / 'config.json').read_text()), aee.DEFAULT)
+        self.assertEqual(json.loads((self.home / 'config.json').read_text()), DEFAULT)
         self.run_cli('update', '--config', path)
         self.assertEqual(json.loads((self.home / 'config.json').read_text()), settings)
         self.assertFalse((self.project / '.codex').exists())
         self.run_cli('rollback')
-        self.assertEqual(json.loads((self.home / 'config.json').read_text()), aee.DEFAULT)
+        self.assertEqual(json.loads((self.home / 'config.json').read_text()), DEFAULT)
 
     def test_invalid_configuration(self):
         for patch in [dict(mode='wrong'), dict(telemetry='false'), dict(schemaVersion=True), dict(unknown=1)]:
             path = Path(self.temp.name) / 'invalid.json'
-            path.write_text(json.dumps(dict(aee.DEFAULT, **patch)))
+            path.write_text(json.dumps(dict(DEFAULT, **patch)))
             self.run_cli('install', '--config', path, ok=False)
             self.assertFalse(self.home.exists())
 
@@ -127,7 +155,7 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for mode in ['direct', 'native', 'programmatic']:
             request = self.project / 'request.json'
-            request.write_text(json.dumps(dict(aee.DEFAULT, mode=mode)))
+            request.write_text(json.dumps(dict(DEFAULT, mode=mode)))
             self.run_cli('update', '--config', request)
             self.run_cli('validate')
         self.assertFalse((self.project / '.codex').exists())
@@ -145,18 +173,31 @@ class Lifecycle(unittest.TestCase):
         self.run_cli('rollback', ok=False)
         self.assertEqual((self.home / '.gitignore').read_text(), '*\n')
 
+    def lifecycle_module(self, script):
+        # INT-09E.3: the lifecycle functions live in core/services/lifecycle.mjs (single implementation).
+        module = (ROOT / 'core/services/lifecycle.mjs').as_uri()
+        return subprocess.run(['node', '--input-type=module', '-e',
+                               f"import * as l from {json.dumps(module)}; const home = process.argv[1]; {script}",
+                               str(self.home)], capture_output=True, text=True)
+
     def test_version_change_and_unmanaged_destination(self):
         self.run_cli('install')
-        old = aee.state(self.home)
-        files = aee.payload(aee.DEFAULT.copy())
-        files['kit/VERSION'] = b'0.1.0-test\n'
-        aee.apply(self.home, old, files, '0.1.0-test')
+        changed = self.lifecycle_module(
+            "const files = l.payload({ ...l.DEFAULT }); files.set('kit/VERSION', Buffer.from('0.1.0-test\\n'));"
+            " l.apply(home, l.state(home), files, '0.1.0-test');")
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertEqual(json.loads((self.home / 'manifest.json').read_text())['version'], '0.1.0-test')
         self.run_cli('rollback')
-        self.assertEqual(aee.state(self.home)['version'], (ROOT / 'VERSION').read_text().strip())
+        self.assertEqual(json.loads((self.home / 'manifest.json').read_text())['version'],
+                         (ROOT / 'VERSION').read_text().strip())
         extra = self.home / 'kit/extra'
         extra.write_text('mine')
-        with self.assertRaises(ValueError):
-            aee.apply(self.home, aee.state(self.home), dict(files, **{'kit/extra': b'replace'}), 'test')
+        refused = self.lifecycle_module(
+            "const files = l.payload({ ...l.DEFAULT }); files.set('kit/extra', Buffer.from('replace'));"
+            " try { l.apply(home, l.state(home), files, 'test'); process.exit(0); }"
+            " catch (e) { console.error(e.message); process.exit(3); }")
+        self.assertEqual(refused.returncode, 3, refused.stdout + refused.stderr)
+        self.assertIn('Unmanaged destination conflict: kit/extra', refused.stderr)
         self.assertEqual(extra.read_text(), 'mine')
 
     def global_cli(self, command, root, harness, *args, ok=True):
@@ -205,7 +246,7 @@ class Lifecycle(unittest.TestCase):
 
     def test_migration_selection_only_and_source_conflict(self):
         request = Path(self.temp.name) / 'request.json'
-        request.write_text(json.dumps(dict(aee.DEFAULT, methodology='aidd', telemetry=True)))
+        request.write_text(json.dumps(dict(DEFAULT, methodology='aidd', telemetry=True)))
         self.run_cli('install', '--config', request)
         before = (self.home / 'manifest.json').read_bytes()
         root = Path(self.temp.name) / 'global'
@@ -242,7 +283,7 @@ class Lifecycle(unittest.TestCase):
             self.run_cli('update', '--dependencies', selection)
             package = json.loads((self.home / 'dependencies/package.json').read_text())
             expected = {}
-            for kind, pins in aee.PINS.items():
+            for kind, pins in PINS.items():
                 if selection in [kind, 'both']:
                     expected.update(pins)
             self.assertEqual(package['dependencies'], expected)
@@ -275,7 +316,7 @@ class Lifecycle(unittest.TestCase):
     @unittest.skipUnless(__import__('shutil').which('node'), 'Node not installed')
     def test_runtime_probe_synthetic_metadata_no_import(self):
         sdk = Path(self.temp.name) / 'sdk'
-        for pins in aee.PINS.values():
+        for pins in PINS.values():
             for name, version in pins.items():
                 package = sdk / 'node_modules' / name
                 package.mkdir(parents=True)

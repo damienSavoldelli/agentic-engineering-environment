@@ -18,7 +18,9 @@ const QUALIFICATION = {
 };
 const SCOPE_ORDER = ['managed', 'local', 'project', 'user']; // Claude Code precedence, highest first
 export const QUOTA_MAX_AGE_MS = 900000; // diagnostic default (15 min), not a mission policy
-const LEGACY = { install: 'python3 aee install --project DIR', validate: 'python3 aee validate', missionDoctor: 'python3 aee mission doctor --project DIR' };
+// Next actions use the canonical Node commands (INT-09E.3.2: no Python on supported user paths); the mission
+// doctor stays the native helper, which the legacy facade only forwarded to.
+const LEGACY = { install: 'aee project init', validate: 'aee project validate', missionDoctor: 'node <kit>/orchestration/native/mission.mjs doctor --project DIR' };
 
 const yn = (v, evidence) => ({ value: v === null || v === undefined ? 'unknown' : v === 'n/a' ? 'n/a' : v ? 'yes' : 'no', evidence });
 const selected = (sel, test) => (sel ? test(sel) : null);
@@ -44,7 +46,13 @@ export function status(ev, cli) {
   const sel = ev.project.config.selection;
   const project = ev.project.sidecar;
   const reg = claudeRegistration(ev);
-  const cap = (name, category, fields) => ({ name, category, ...fields, qualified: QUALIFICATION[name] ?? { status: 'not-recorded', record: null } });
+  // `record` paths are relative to the AEE source repository (source archive); a user-profile kit does not
+  // ship them, so `recordScope` says where to resolve them (additive field, INT-09E D/E convergence).
+  const qualified = name => {
+    const q = QUALIFICATION[name] ?? { status: 'not-recorded', record: null };
+    return { ...q, recordScope: q.record ? 'source-repository' : null };
+  };
+  const cap = (name, category, fields) => ({ name, category, ...fields, qualified: qualified(name) });
   const capabilities = [
     cap('cli', 'runtime', { installed: yn(true, `${cli.implemented} of ${cli.total} canonical commands implemented; others report unavailable`), configured: yn('n/a'), registered: yn('n/a'), enabled: yn(true, 'canonical entry') }),
     cap('project-sidecar', 'project', { installed: yn(project.state === 'installed' ? true : ['not-installed', 'uninstalled'].includes(project.state) ? false : null, project.state), configured: yn(ev.project.config.valid ? true : project.state === 'installed' ? false : null, ev.project.config.valid ? 'valid selection' : ev.project.config.problems.join('; ') || 'no installation'), registered: yn('n/a'), enabled: yn('n/a') }),
@@ -68,7 +76,7 @@ export function status(ev, cli) {
     cap('context-mode', 'extension', { installed: yn(null, 'external; not inspected'), configured: yn(selected(sel, s => s.contextMode), 'selection flag (requests resources only)'), registered: yn('n/a'), enabled: yn(null, 'not observable locally') }),
   ];
   const next = [];
-  if (project.state === 'not-installed') next.push({ command: LEGACY.install, reason: 'No project sidecar (canonical project init is planned)' });
+  if (project.state === 'not-installed') next.push({ command: LEGACY.install, reason: 'No project sidecar' });
   else if (project.state === 'installed') next.push({ command: LEGACY.validate, reason: 'Managed-file integrity is not checked by status' });
   return {
     data: { kind: 'aee.status', version: 1, kit: ev.kit.version, project: { directory: ev.project.directory, sidecar: project.state, version: project.version, selection: sel, integrity: 'unknown' }, capabilities },
@@ -129,9 +137,9 @@ export function permissionChecks(ev, meta, harnesses = ['codex', 'claude-code'])
 export function doctor(ev, meta, options = {}) {
   const checks = [];
   checks.push(check('runtime.node', ev.runtime.nodeMajor >= 22 ? 'pass' : 'fail', `Node.js ${ev.runtime.node}`, ev.runtime.nodeMajor >= 22 ? null : 'Select Node.js 22+'));
-  checks.push(check('runtime.python3', ev.runtime.python3 ? 'pass' : 'warn', ev.runtime.python3 ? 'python3 on PATH (legacy facade)' : 'python3 not on PATH; legacy facade unavailable', ev.runtime.python3 ? null : 'Use node cli/aee.mjs, or select Python 3.11+'));
+  checks.push(check('runtime.python3', 'pass', ev.runtime.python3 ? 'python3 on PATH (optional legacy facade available)' : 'python3 not on PATH: optional legacy facade unavailable; canonical commands do not need it', null));
   if (options.node !== undefined) checks.push(check('runtime.node-option', options.nodeExecutable ? 'pass' : 'fail', `--node ${options.nodeExecutable ? 'is executable' : 'is not executable'}; runtime capability probe not run by canonical doctor`, options.nodeExecutable ? null : 'Pass an absolute executable Node path'));
-  checks.push(check('runtime.effect', 'unknown', 'SQLite/Effect runtime capability not probed (no subprocess in canonical diagnostics)', 'python3 aee doctor'));
+  checks.push(check('runtime.effect', 'unknown', 'SQLite/Effect runtime capability not probed (no subprocess in canonical diagnostics)', 'node <kit>/scripts/runtime-capabilities.mjs (read-only Node probe)'));
   checks.push(check('kit.version', ev.kit.version ? 'pass' : 'fail', ev.kit.version ? `kit ${ev.kit.version}` : 'VERSION missing', ev.kit.version ? null : 'Reinstall from the reviewed distribution'));
   checks.push(check('kit.registry', 'pass', `${meta.commands.length} registry commands validated`));
   const p = ev.project.sidecar;
@@ -160,7 +168,7 @@ export function doctor(ev, meta, options = {}) {
     const status = { fresh: 'pass', missing: 'unknown', invalid: 'fail' }[f.state] ?? 'warn';
     const detail = f.measuredAt ? `; value established ${f.measuredAt}${f.receivedAt ? `, last received ${f.receivedAt}` : ''}` : '';
     checks.push(check('quota.claude.freshness', status, `native Claude quota capture ${f.state}${detail} (provider measurement time unavailable)`,
-      f.state === 'fresh' ? null : (f.next ?? 'Inspect with aee claude-quota status')));
+      f.state === 'fresh' ? null : (f.next ?? 'Inspect with aee quota statusline status')));
   }
   const sel = ev.project.config.selection;
   checks.push(check('telemetry', sel?.telemetry ? 'unknown' : 'pass', sel?.telemetry ? 'telemetry requested; consent and ingestion not verified by doctor' : 'telemetry not requested'));

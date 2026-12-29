@@ -1,13 +1,18 @@
 # AEE application services (INT-09C.1–C.5)
 
+G.1 adds the opt-in [context service](../../docs/context-engineering.md): explicit
+fingerprinted inventory, role packets, bounded mission-contract handoffs, verified
+retrieval and deterministic byte measurements. It does not activate integrations or
+change existing rule, mission, evidence, telemetry or governance interfaces.
+
 Status: implemented application services with service-level tests; not yet wired
 to the CLI. Registration with the command registry, `--json` envelopes, gates and
 exit codes belong to the INT-09D0 foundation ([CLI contract](../../docs/cli-contract.md)).
 
 All functions take explicit absolute paths and return structured results
 (`status`, data, `errors`/`diagnostics` with stable `code`s). The read-only modules
-never read the environment or the home directory. `registerProject` runs the rc.1
-lifecycle with an explicit or `PATH`-resolved `python3` and the inherited environment.
+never read the environment or the home directory. `registerProject` runs the lifecycle
+in process through `lifecycle.mjs` (INT-09E.3; no `python3`).
 
 | Module | Functions | Effects |
 | --- | --- | --- |
@@ -27,7 +32,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   project whose `config.json` is missing or unreadable is refused, not defaulted.
 - **rc.1 parity limits**: JSON numbers cannot distinguish `1` from `1.0`, so a
   `schemaVersion` of `1.0` (rejected by Python, never written by rc.1) is accepted.
-- **Registration**: `registerProject` delegates to `scripts/aee.py install --project`.
+- **Registration**: `registerProject` runs the lifecycle `install --project` (`lifecycle.mjs`).
   An unmanaged `.aee`, managed drift or invalid state refuses; a registered project is
   `unchanged`.
 - **Native registrations** (Claude Code, project scope): `aee-<role>` agent profiles in
@@ -116,7 +121,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 | `integration.mjs` | `applyIntegrationChange`, `applyProjectRollback` | `confirmation`; delegated to rc.1 `update --config` / `rollback` |
 
 - **Snapshots** are the C.2 transaction journals. The rc.1 `.aee/history/` snapshots stay
-  owned by `scripts/aee.py` and are never pruned here; rules backups are explicit user
+  owned by the lifecycle (`core/services/lifecycle.mjs` since INT-09E.3) and are never pruned here; rules backups are explicit user
   backups and are never pruned automatically.
 - **Rollback** selects one committed transaction explicitly. Every target must still hold
   the bytes the transaction wrote, and every backup must match its recorded hash;
@@ -166,7 +171,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 | --- | --- | --- |
 | `quota.mjs` | `readClaudeQuota`, `quotaStatus`, `validateManualObservation` | Read-only; no provider contact |
 | `quota.mjs` | `readCodexQuota` | Explicit provider contact: starts the native Codex app-server through `scripts/quota-snapshot.mjs codex` |
-| `budget.mjs` | `validateBudget`, `showBudget`, `checkBudget`, `admissionMode` | Read-only; `checkBudget` records nothing |
+| `budget.mjs` | `validateBudget`, `showBudget`, `checkBudget`, `admissionMode`, `delegationAdmission` | Read-only; `checkBudget` and `delegationAdmission` record nothing |
 
 - **Reuse**: conversion, store validation and Codex acquisition are the existing
   `core/quota-snapshot.mjs` and `scripts/quota-snapshot.mjs`; policy validation and
@@ -174,7 +179,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
   `orchestration/native/mission.mjs`. Recorded admission stays `mission admit`; telemetry
   (consent, ingestion, deduplication) is untouched and belongs to INT-09D.
 - **Claude store**: `<claude dir>/aee-quota/claude.json` (written only by the AEE status
-  line capture, `scripts/claude_quota.py`). The Claude directory is always explicit; the
+  line capture configured by `core/services/statusline.mjs`). The Claude directory is always explicit; the
   services never read `$HOME` or `CLAUDE_CONFIG_DIR` themselves. States: `fresh`,
   `stale` (never re-dated), `missing`, `invalid` (shape, future time) and `unavailable`
   (link, non-file or non-private store). Each window reports `current` or `reset-passed`.
@@ -202,9 +207,10 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 - **Codex errors** relay only the acquisition script's own diagnostics; argv, paths and
   other output become a fixed message (`timed out`, `failed (exit N)`).
 - **`quota statusline configure` (owner decision, option A; wired in C.6B)**: the
-  explicit target and `--yes` satisfy the `consent` gate before the existing TTY-only
-  Python `claude-quota --interactive` menu opens. Native permissions are unchanged. It is
-  refused without a TTY and is a usage error under `--json`. No Node port exists.
+  explicit target and `--yes` satisfy the `consent` gate before the TTY-only status line
+  menu opens: `scripts/statusline.mjs`, a tracked child over the Node service
+  `statusline.mjs` (INT-09E.3.2; the former Python menu was removed). Native permissions are
+  unchanged. It is refused without a TTY and is a usage error under `--json`.
 - **Diagnostic correction (C.1–C.3)**: the C.1–C.3 reports stated the Claude quota as
   unavailable because the wrong path (`~/.claude/aee/claude.json`) was queried. The existing
   store (`<claude dir>/aee-quota/claude.json`) was available. Those earlier statements are
@@ -222,7 +228,7 @@ lifecycle with an explicit or `PATH`-resolved `python3` and the inherited enviro
 | Module | Functions | Effects |
 | --- | --- | --- |
 | `agent.mjs` | `listAgents`, `showAgent`, `validateAgents` | Read-only over `agents/*.md` and the dormant harness templates |
-| `workflow.mjs` | `validateWorkflow`, `showWorkflow`, `prepareWorkflow` | Read-only; no provider contact |
+| `workflow.mjs` | `validateWorkflow`, `showWorkflow`, `prepareWorkflow`, `planDelegation` | Read-only; no provider contact |
 | `workflow.mjs` | `runWorkflow`, `resumeWorkflow` | Launch native harness sessions through the existing runner (provider contact) |
 | `mission.mjs` | `missionStatus` (read-only), `missionBegin`, `missionAdmit`, `missionFreeze`, `missionGate`, `missionOverride`, `missionClose` | Structured wrappers over `orchestration/native/mission.mjs` |
 
@@ -335,8 +341,8 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `integration prepare\|enable\|disable` | `integration.planIntegrationChange` / `applyIntegrationChange` | confirmation (`enable paseo`: refused) | implemented | `--experimental` required for Effect |
 | `quota read` | `quota.readClaudeQuota`, `quota.readCodexQuota` | read (Codex: provider contact) | implemented | `--store` or default Claude dir; Codex needs `--codex-bin`; `--prefer-manual` → 5 |
 | `quota record`, `quota status` | `quota.validateManualObservation`, `quota.quotaStatus` | read | implemented | — |
-| `quota statusline status\|preview\|enable\|disable\|decline` | legacy Python `claude-quota` (tracked async child) | read / consent | implemented | `--dry-run` never writes |
-| `quota statusline configure` | legacy `claude-quota --interactive` (option A) | consent, TTY only | implemented | refused without TTY; usage error under `--json` |
+| `quota statusline status\|preview\|enable\|disable\|decline` | `statusline.runStatusline` (Node, in process; INT-09E.3.2) | read / consent | implemented | `--dry-run` never writes; unpreservable settings → `failed` (1), safety refusals → `refused` (3) |
+| `quota statusline configure` | `scripts/statusline.mjs --interactive` (Node menu, tracked child; option A) | consent, TTY only | implemented | refused without TTY; usage error under `--json` |
 | `quota statusline-hook`, `quota capture` (hidden) | `scripts/quota-snapshot.mjs claude-statusline`, `claude-capture` | none | planned | registered argv paths unchanged |
 | `budget show\|validate\|check` | `budget.showBudget`, `validateBudget`, `checkBudget` | read | implemented | `check` refusal → 3 |
 | `agent list\|show\|validate` | `agent.listAgents`, `showAgent`, `validateAgents` | read | implemented (C.6C) | profile `validator` or `aee-validator` |
@@ -348,3 +354,21 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
 | *(no registry entry)* | `recovery.planRecovery` / `applyRecovery`, `setPin` (unpin) | — | not exposed | consent target model for unpin and recovery forms: owner decision (cli-contract §9) |
 | *(adoption)* | `harness.planHarnessChange` (`adopt`) | consent | implemented (C.6D1) | `register --adopt`; `project-apply.adoptRegistrations` stays the programmatic form |
+
+## Native reliability service additions (INT-09G.4.3)
+
+`missionAdvance`, `missionCompleteAnalysis`, `missionAbandon`, `missionRecover` and
+`missionRecordIntervention` are wrappers over the existing native lifecycle. Native helper
+commands are documented in the [native guide](../../orchestration/native/README.md#native-reliability-operations-int-09g43).
+No additional canonical CLI route is registered. Host execution approval remains a native host
+operation; no wrapper expands permissions or substitutes technical approval for authorization.
+Refused admission remains refused in the structured wrapper result.
+
+## Proportional budget services (INT-09G.4.2)
+
+`budgetPreflight`, `recommendBudget`, `planAllocationAdjustment` and `verifyAllocationPlan` are
+pure/read-only budget projections and owner guidance. Existing show/check/report routes expose
+phase limits and margins without provider acquisition. `missionApplyAllocation` requires explicit
+owner authorization and revalidates the policy-bound proposal before the existing native override;
+it never increases the effective ceiling, lowers original reserve floors or grants admission.
+See the [quota guide](../../docs/guides/quota-admission.md#proportional-sizing-and-allocation-preflight-int-09g42).

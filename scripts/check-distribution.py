@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Deterministic public packaging and release metadata checks; no network."""
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -25,11 +24,14 @@ def main():
     version = (ROOT / 'VERSION').read_text().strip()
     if version != '0.1.0-rc.1' or version not in (ROOT / 'CHANGELOG.md').read_text():
         raise ValueError('Release metadata mismatch')
-    spec = importlib.util.spec_from_file_location('aee', ROOT / 'scripts/aee.py')
-    aee = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(aee)
-    aee.config(aee.DEFAULT)
-    if any(aee.DEFAULT[k] for k in ['telemetry', 'rtk', 'contextMode']):
+    # The default selection lives once, in Node (core/services/installation.mjs); validate and inspect it there.
+    module = (ROOT / 'core/services/installation.mjs').as_uri()
+    probe = subprocess.run(['node', '--input-type=module', '-e',
+                            f'import {{ DEFAULT_CONFIG, validateConfig }} from {json.dumps(module)};'
+                            ' process.stdout.write(JSON.stringify({ errors: validateConfig({ ...DEFAULT_CONFIG }),'
+                            ' defaults: DEFAULT_CONFIG }));'], capture_output=True, text=True, check=True)
+    default = json.loads(probe.stdout)
+    if default['errors'] or any(default['defaults'][k] for k in ['telemetry', 'rtk', 'contextMode']):
         raise ValueError('Optional resources must default off')
     # Ensure link targets in the distributed documentation are packaged as well.
     import re

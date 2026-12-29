@@ -1,0 +1,21 @@
+{
+ "mission": "INT-09E/G controlled convergence",
+ "baseline": "0714084ff6cedd57bfd52aca2486f0a9dda8a177",
+ "scope": "Owner-authorized convergence of two independently qualified evolutions of the Validator role from the same historical hash: INT-09E.3 (check-applicable.py named as a source-checkout tool) and INT-09G.3 (gate-view verification plan, scoped review, finding classes). The merged role keeps both changes; role rules, independence and return contract unchanged. Both historical records remain unchanged.",
+ "targets": [
+  {
+   "path": "agents/validator.md",
+   "parents": [
+    {
+     "record": "int09e3-provenance.json",
+     "sha256": "5c780a3c5391a4d212604dbe3c316624063f024ae32abe5a19d7daabc4f40e27"
+    },
+    {
+     "record": "int09g3-provenance.json",
+     "sha256": "158174425d2f1440b49932936f5ed8856e0b7e92b19080d9113e29d06c20b9a5"
+    }
+   ],
+   "sha256": "bd2eef2ba8a5f850295895ea2611b688349a012eedc458ba22af7c74b4a0ff81"
+  }
+ ]
+}

@@ -20,14 +20,14 @@ import { execFile } from 'node:child_process';
  * @param {{ timeoutMs?: number, cwd?: string, signal?: AbortSignal, onSpawn?: (child: import('node:child_process').ChildProcess) => void, maxBuffer?: number }} [options]
  * @returns {Promise<ChildOutput>}
  */
-export function runChild(file, args, { timeoutMs = 60000, cwd, signal, onSpawn, maxBuffer = 1 << 22 } = {}) {
+export function runChild(file, args, { timeoutMs = 60000, cwd, signal, onSpawn, maxBuffer = 1 << 22, env } = {}) {
   if (signal?.aborted) {
     const error = /** @type {ChildError} */ (new Error('cancelled before start'));
     error.aborted = true;
     return Promise.reject(error);
   }
   return new Promise((resolve, reject) => {
-    const child = execFile(file, args, { timeout: timeoutMs, cwd, maxBuffer, encoding: 'utf8', shell: false, windowsHide: true }, (error, stdout, stderr) => {
+    const child = execFile(file, args, { timeout: timeoutMs, cwd, maxBuffer, encoding: 'utf8', shell: false, windowsHide: true, ...(env ? { env } : {}) }, (error, stdout, stderr) => {
       if (error) {
         const failure = /** @type {ChildError} */ (error);
         failure.stdout = String(stdout ?? '');

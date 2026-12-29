@@ -66,8 +66,121 @@ A Paseo mission additionally requires `executionConfig` containing exactly `url`
 and `agentId`. The URL must explicitly name `ws://127.0.0.1:<port>/ws` without
 credentials. `agentId` binds an existing owner-provisioned idle agent; each mission
 must use a distinct agent. Keep actual bindings in private plans. Native missions
-reject `executionConfig`. The integration never creates agents, chooses models or
+reject `executionConfig`, except a native `codex` mission declaring exactly
+`{"sandbox": "workspace-write"}` (below). The integration never creates agents, chooses models or
 effort, changes native settings, approves permissions, or starts a daemon.
+
+## Owner-authorized Codex sandbox (INT-09E E-19)
+
+E-19 is accepted (real Codex qualification from the user archive, both independent gates and native
+closure; commit `2c7b4ca`). In the authorized sandbox mode each mission runs in a private copy containing only its
+declared inputs (`integrations/harnesses/isolated-workspace.js`); the owner's project, HEAD, index and
+edits are never written. Exact output bytes are received into a protected receipt (`<journal>/receipts`)
+bound to contract, inputs, project and parent, then published as one protected generation
+(`integrations/harnesses/generation-store.js`): a private bare store under
+`AEE_STATE_DIR/generations/<projectKey>.git`, trees and manifest without commits, and one reference
+`refs/aee/generations/current` updated by compare-and-swap on its expected old value. Ordinary outputs
+need a per-output attestation (`executionConfig.promotion.ordinaryOutputs`:
+`{path, rationale, notLoadedByPrivilegedProcesses: true}`); sensitive outputs need an owner batch
+authorization bound to the receipt fingerprint (`--publication-authorization`). Publication never
+authorizes execution outside the sandbox. Later missions read the pinned generation automatically: the
+parent of each publication is the generation of the run's data view, advanced only by the run's own
+publications, so a generation published meanwhile by another writer refuses the next mission before
+launch (rerun the plan). An accepted isolated run binds the project trust set.
+Owner commands: `workflow generations` (inspect), `workflow publish --receipt DIR --owner-attested`
+(deferred publication, `--dry-run` supported) and `workflow export --output ABS.patch [--generation OID]`
+(binary Git patch of an accepted generation or its ancestry, never overwriting a file). The owner inspects
+and applies it explicitly (`git apply --check --index`, then `git apply --index`); `git apply` does not
+carry the atomic guarantees of generation publication, so stop concurrent checkout edits first.
+On macOS the multiply linked `/usr/bin/git` shim is never trusted; when the cleaned `PATH` yields no
+trusted Git, only the fixed Command Line Tools or Xcode Git locations are tried, under the same checks.
+
+By default the Codex adapter keeps the owner's native Codex settings (`codex exec` without a sandbox
+flag; usually read-only, which cannot write declared outputs). A native `codex` mission may declare
+`executionConfig: {"sandbox": "workspace-write"}`; it runs only when the owner authorizes that mode for
+the run: `aee -C PROJECT workflow run PLAN.json --journal-dir ABS --authorize-codex-sandbox workspace-write`.
+Without the authorization the run is refused before the runner starts; the authorization never applies
+to undeclared missions and never changes the global Codex configuration.
+
+- Native scope (measured on Codex 0.180.0, `codex sandbox -P :workspace` and the `codex exec` session
+  `permission_profile`): writes to the workspace, `/tmp` and `$TMPDIR`; `.git`, `.agents`, `.codex`
+  and `.aws` of the workspace read-only when present; home and other paths read-only; network restricted for
+  sandboxed commands. Codex's own provider traffic (the ChatGPT subscription) is not a sandboxed command.
+- Restrictive session for that mode only (session flags; the owner's Codex configuration, model, effort
+  and login are unchanged): `approval_policy="never"` (no escalation or approval reviewer),
+  `--ignore-rules` (no user or project exec-policy rule can run a command outside the sandbox),
+  `--web-search disabled` and `web_search="disabled"`, `notify=[]`, `agents.enabled=false` (no
+  subagents), `sandbox_workspace_write.writable_roots=[]`, features `apps`, `plugins`, `remote_plugin`,
+  `hooks`, `browser_use*`, `in_app_browser`, `computer_use`, `image_generation` and
+  `skill_mcp_dependency_install` disabled, every enabled MCP server (`codex mcp list --json`) disabled.
+  Undeclared missions keep the owner's native settings.
+- Trust boundary for every process AEE runs outside the sandbox in an authorized run (codex calls, the
+  budget snapshot command, claude missions), one mechanism (`integrations/harnesses/trusted-exec.js`):
+  a cleaned environment (`PATH` limited to absolute directories none of whose traversed locations is
+  sandbox-writable; code-loading variables such as `NODE_OPTIONS`, `PYTHONPATH`, `DYLD_*`, `LD_PRELOAD`,
+  `BASH_ENV` removed); one trusted resolution of `codex`, `node` and `claude` whose returned path is the
+  one executed; a path is trusted only if no location traversed while resolving it (every lexical prefix,
+  every symbolic-link hop, recursively, and `#!` interpreters, including `env` shebangs resolved in the
+  cleaned `PATH`, and the `env` interpreter itself) lies inside the workspace, `/tmp` or `$TMPDIR`, also
+  after canonicalization (case, `..`); hard-linked executables and shebang path arguments are refused;
+  environment values naming a sandbox-writable location are not passed on.
+- Plan and workspace (conservative restrictions of this profile only, see INT-09Z): every mission of an
+  authorized run, whatever its backend (Paseo included), must be a native codex mission declaring the
+  sandbox; concurrency must be 1; the private mission copy must not contain project configuration loaded
+  by unsandboxed processes (`.codex`, `.claude`, `.mcp.json`): the owner's configuration stays in the
+  project and is never copied (a declared configuration input is refused). Before every privileged call of a sandboxed
+  mission (authentication included) this is re-checked, together with Git metadata: if `.git` was absent
+  at the gate, its appearance refuses the next call and is an undeclared change of the run. The process
+  group of a sandboxed run is terminated after it.
+- Workspace guard (one mechanism for every AEE entry that may start privileged processes in a workspace:
+  `aee workflow run`/`--dry-run`, the low-level runner CLI and programmatic `runMission`, the host path of
+  `aee mission freeze`, and before every privileged call of a sandboxed mission, `identity` included):
+  an active quarantine refuses; a trust set (`.codex`, `.claude`, `.mcp.json`, `.agents`, and Git
+  configuration, hooks, attributes and indirections) changed since the last accepted sandboxed run is
+  quarantined and refuses; in a sandboxed run, project configuration or Git metadata appearing after the
+  gate is quarantined and refuses. A `.git` file's `gitdir`/`commondir` targets must be trusted.
+- Quarantine lifecycle: an exclusive pending record (with a run identifier) is written in the AEE state
+  directory (`AEE_STATE_DIR`, absolute, default `~/.local/state/aee`, protected) before every sandboxed
+  exec; any failure from the exec on (exec, final message, checks, trace) records it as rejected with its
+  reason; only a verified acceptance of that same run clears it and binds the trust set. The owner
+  inspects the workspace, then runs `aee -C WORKSPACE workflow release --owner-attested [--why TEXT]`
+  (`--dry-run` shows the record; audited in `quarantine/audit.jsonl`; the binding is cleared too). AEE
+  never deletes or restores owner files. The quarantine is keyed by the workspace real path within one
+  state directory.
+- Preventive protection, by the same trust rule: the program root, the journal (`--journal-dir`) with
+  the runner temporary directory (`JOURNAL/tmp`: schemas and final messages), `CODEX_HOME` (configuration,
+  rules, login, session traces; never swapped), the budget file and its `snapshotCommand`, which must be
+  the trusted `node` followed by one absolute trusted `.mjs`/`.cjs`/`.js` script (allowlist), with absolute
+  trusted path arguments, no inline code, module, preload or env-file indirection, a codex snapshot mode
+  bound by `--codex-bin` to the trusted codex, and the journal as working directory; otherwise the run
+  (and `--dry-run`) is refused before anything is written. Keep mission
+  state and controllers outside those roots as well.
+- Session declarations are read structurally, never from content the model may read: tool declarations
+  (`additional_tools`), developer messages (`<permissions instructions>`, `<tools>`), turn contexts and
+  world state; user messages and tool outputs are ignored. Before generation, `codex debug prompt-input`
+  with the same session settings must declare exactly one complete `<permissions instructions>` item
+  (`sandbox_mode` `workspace-write`, restricted network, approval `never`, writable roots limited to the
+  workspace, `/tmp` and `$TMPDIR`) and no MCP, connector, web, image, browser, computer or subagent tool
+  (the render shows neither code-mode nested tools nor exec-policy rules, hence the trace check); then a
+  native probe (`codex sandbox -P :workspace`) must show the workspace writable and the network, home
+  and protected roots denied (`EPERM`/`EACCES` only; any other error refuses). The exec run uses
+  `-s workspace-write -c sandbox_workspace_write.network_access=false`, the same session flags and
+  `-C PRIVATE_COPY` (never the owner's project), plus `--ignore-rules --web-search disabled`.
+- After the run the adapter reads the real Codex session trace (`CODEX_HOME/sessions`, identified by its
+  `cwd` and start time; it must be unique) and rejects the result unless its declarations show the same
+  profile and every turn context has approval `never`, workspace-write without network, a permission
+  profile with network `restricted` and write entries limited to the workspace, `/tmp` and `$TMPDIR`, and
+  the world state proves `approved_command_prefixes` present and empty.
+- After the run (exit recorded first) only declared outputs may have changed in the workspace and
+  reported evidence must have changed during that run (rewriting identical content does not count);
+  FIFOs and other special files are recorded, never opened.
+- Limits: writes to `/tmp` or `$TMPDIR` are not observable by AEE; a process that outlives Codex is not
+  observed after the check; run one sandboxed mission at a time per workspace (concurrent missions see
+  each other's outputs as undeclared); `session reconcile --result` cannot reuse a sandboxed mission result
+  (its key includes the adapter identity), use `--failed`; the low-level runner CLI
+  (`orchestration/programmatic/src/cli.js`) has no early refusal: the adapter refuses after the `start`
+  event, which then needs reconciliation.
+- `session status|wait|recover|reconcile --journal-dir ABS` read the same journal.
 
 Programmatic callers may supply `paseo: { sdkRoot, verifySubscription }` to
 `orchestrate`. `sdkRoot` is the directory containing the explicitly installed local
@@ -136,6 +249,19 @@ Each receives identical `candidateEvidence` paths/hashes, `inputEvidence` and it
 mission. Checks must inspect the actual candidate, never peer reports. Native
 fresh sessions and prompt boundaries do not enforce filesystem isolation.
 
+An optional plan-level `verificationPlan` `{path, sha256}` (INT-09G.6) references one
+G.3 gate-view verification plan. It requires `correction`, every check must list the path
+in `inputs` and no other mission may write it. Only check envelopes receive it; a changed
+file at check dispatch fails the run before any check starts. It never replaces a check.
+
+A mission may carry a `context` binding `{packet, handoff}` (INT-09G.6.1), each `{path, sha256}`, both
+declared inputs written by no mission. Every dispatch and every reuse of a completed result first
+re-verifies it through the G.1 [context service](../../docs/context-engineering.md) at that instant
+(fingerprints, Executor role for this mission, expiry, carried evidence); a failure refuses the mission
+before provider identity, admission or reservation, so changed or expired context is never consumed
+through input re-fingerprinting. A bound mission must not write evidence its handoff carries.
+Missions without a binding are unchanged.
+
 Only blocked check results allow bounded corrections after all named checks finish.
 Deliver gets all check feedback; it and its descendants are invalidated, then both
 checks run against the new candidate. Frame and unrelated valid work remain reusable.
@@ -201,7 +327,12 @@ of that input (fractions rounded up) with the file's modification time as `captu
 so an unrefreshed copy goes stale; AEE registers nothing and writes no such file. The Agent SDK usage request is
 marked experimental and is not used; no programmatic Claude acquisition is supported.
 
-`python3 scripts/aee.py claude-quota enable --yes` (or `--interactive`) registers the
+With the canonical CLI (`aee` = the stable launcher installed per the
+[installation guide](../../docs/guides/installation-configuration.md#install-the-program-and-the-stable-launcher),
+or `node <kit>/cli/aee.mjs`), `aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes`
+(absolute Claude Code directory; the interactive `aee quota statusline configure --harness claude-code
+--root "$CLAUDE_DIR" --yes` needs a terminal and is refused without one; legacy facade:
+`python3 scripts/aee.py claude-quota enable --yes`) registers the
 AEE capture command as the owner's Claude Code `statusLine`, after preview and consent;
 it refuses an existing custom status line unless `--replace-existing`, backs up the
 settings file privately and `disable --yes` restores the previous value. The capture

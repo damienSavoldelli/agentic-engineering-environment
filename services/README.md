@@ -46,7 +46,8 @@ What the diagnostics never do:
   `claudeFreshness` (diagnostic default 15 min; missions apply their own policy).
   It never generates activity;
 - probe the runtime. The SQLite/Effect capability is reported `unknown`; the
-  legacy `python3 aee doctor` probes it;
+  read-only Node probe `node <kit>/scripts/runtime-capabilities.mjs` reports it (the legacy facade
+  doctor runs the same probe);
 - verify managed-file integrity. It is reported `unknown`; that is `project validate`,
   owned by INT-09C.
 
@@ -161,3 +162,51 @@ Notes:
   historical-only records, plus the mandatory controls, which reuse never
   replaces.
 - Nothing is executed.
+
+### Verification planning (INT-09G.3)
+
+`plan(root, manifest, {gateView})` (CLI `aee evidence plan --file M.json [--gate-view]`)
+classifies mission-supplied evidence with the pure
+[verification planner](../core/verification-plan.mjs). The manifest
+(`aee.verification.manifest` v1) declares `criteria` (`mandatory` or `optional`) and
+`evidence` items: `kind`, `activity`, `covers`, `result`, plus applicability conditions:
+`inputs` (path + SHA-256), `watch` (`since` commit + path scopes for source and
+dependency changes), `environment` (`node`, `platform`, `arch`), `expiresAt` and
+`scope: candidate`. Optional `risks`, `executed` (actual runs) and `acceptance`.
+
+| Status | Rule |
+| --- | --- |
+| `reusable` | every declared condition holds and the recorded result passed |
+| `affected` | changed or missing input, dependency change in a watched scope (committed, staged, unstaged or untracked), environment differs, expired, bound to another candidate, recorded failure, or an identified risk |
+| `unknown` | no applicability declared, unreadable input, unresolvable baseline, a watch scope matching no path at `since` or now, assume-unchanged/skip-worktree index flags under a watched scope, unobservable environment key, malformed item (including a `since` that is not a full commit id) or undeclared criterion; always verified, never reusable |
+| `mandatory` | `structural`, `security` and `gate` kinds: always required, never reusable or avoidable; `applicability` keeps the underlying classification (INT-09G.3.6) |
+
+A criterion is `reusable` only when all covering evidence is reusable, `missing` when no
+evidence covers it (an `establish:` activity). Activities are `required` (affected,
+unknown, missing or mandatory) or `avoided` (planned, not a measured saving).
+`structural`, `security` and `gate` kinds are always required and counted as `mandatory`,
+never as reused; gate verdicts are never echoed. `measurement` counts available, mandatory,
+reused, invalidated and unknown evidence,
+missing criteria, required and avoided activities; `actualDurationMs` sums only supplied
+executions. Paths must be canonical Git paths (directory scopes may end with `/`); `.`, `./x`, empty
+segments, backslashes and globs are malformed, hence `unknown`.
+`acceptance` returns the principal's stopping decision (`accept`,
+`awaiting-gates`, `correct`, `blocked`): only unmet mandatory criteria, blocking
+findings and non-passing gates on the same candidate block (Validator and Reviewer are always
+required; any recorded refusal on the candidate decides at once and a later pass does not
+replace it; unassessed criteria are awaited until the gates report); observations and
+improvements never trigger correction; an owner-accepted limitation needs a reference
+and cannot waive a mandatory criterion or security finding. `--gate-view` omits that
+section, never reuses `review` evidence, replaces recorded-result reasons with `recorded
+result not reusable` and drops `executed` results, so independent gates get the plan without peer verdicts or principal
+findings. Paths are relative to the directory it runs from (`diff --relative`, NUL-separated).
+Watched changes preserve both commit-to-index and index-to-worktree differences; a staged edit
+cannot disappear from the plan merely because the worktree was restored to the baseline.
+Commit-evidence inspection reports a worktree with concealment flags as `unknown`.
+Explicit input hashes still cover only the declared file content; use `watch` for index and
+dependency coverage. Hashes and freshness establish integrity/applicability, never that a test
+ran or succeeded. Results and coverage are caller-supplied historical assertions; the planner
+does not authenticate them or retroactively create verification. Context handoff receipt likewise
+confers no native freeze, verdict or admission.
+Read-only: subprocesses are bounded Git queries (`rev-parse`, `diff`, `ls-files`, `ls-tree`).
+It reports; native freeze, gates and closure remain authoritative.

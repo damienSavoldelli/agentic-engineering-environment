@@ -50,7 +50,7 @@ export function planConfigSet({ directory, changes }) {
 /**
  * Applies a planned configuration change through the shared rc.1 writer.
  * @param {{ directory: string, changes: Record<string, unknown>, expected: string, confirmed?: boolean,
- *   exec?: { python?: string, timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void } }} input
+ *   exec?: { timeoutMs?: number, signal?: AbortSignal, onSpawn?: (child: any) => void } }} input
  */
 export async function applyConfigSet(input) {
   const plan = planConfigSet(input);
@@ -94,7 +94,7 @@ function integrityOf(snapshot) {
 
 /**
  * rc.1 lifecycle history snapshots (`.aee/history/snapshot-*`), read-only. They are
- * owned by scripts/aee.py and are never pinned or pruned here.
+ * owned by core/services/lifecycle.mjs and are never pinned or pruned here.
  * @param {string} home
  */
 function lifecycleHistory(home) {

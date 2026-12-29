@@ -22,13 +22,14 @@ n'est **pas** une garantie de compatibilité universelle.
 
 ## 1. Prérequis et point d'entrée
 
-- Python 3.11+ pour le cycle de vie rc.1 (`python3 aee …`, formes historiques).
-- Node.js 22+ pour les commandes canoniques.
+- Node.js 22+ : seul runtime requis par les commandes canoniques, cycle de vie, configuration
+  et statusline Claude compris (INT-09E.3.2).
+- Python 3.11+ seulement pour les formes historiques facultatives (`python3 aee …`).
 - Claude Code et/ou Codex déjà installés et authentifiés **par abonnement**
   (`claude auth status`, `codex login status`). Aucune clé API, aucun changement
   automatique de modèle ou d'effort de raisonnement.
 
-`python3 aee` conserve le sens historique des premiers mots `install`, `status`,
+La façade historique facultative `python3 aee` conserve le sens rc.1 des premiers mots `install`, `status`,
 `config`, `doctor`, `mission`, etc. Pour les formes canoniques de ce guide,
 utiliser explicitement le CLI Node :
 
@@ -45,7 +46,8 @@ Chaque écriture propose `--dry-run` ; l'appliquer d'abord, puis confirmer avec
 ## 2. Installation globale par harness (facultative)
 
 **Implémenté.** Le side-car global est une copie dormante de la distribution, sous
-une racine de configuration explicite :
+une racine de configuration explicite et **absolue** (`$RACINE_CODEX`, chemin absolu choisi par
+le propriétaire ; un chemin relatif est refusé) :
 
 ```sh
 aee harness install codex --root "$RACINE_CODEX" --dry-run
@@ -60,8 +62,9 @@ commande projet dans cette racine.
 **Restriction : side-cars globaux historiques.** Un side-car créé par l'ancienne forme
 `python3 aee install --global-harness H --global-root R` n'a pas de marqueur et ne peut
 pas être distingué d'un projet.
-- Le gérer uniquement avec `python3 scripts/aee.py install|update|rollback|uninstall
-  --global-harness H --global-root R`.
+- Le gérer uniquement avec la forme rc.1 du cycle de vie, `node scripts/lifecycle.mjs
+  install|update|rollback|uninstall --global-harness H --global-root R` (Node seul ; équivalent
+  historique facultatif `python3 scripts/aee.py …`).
 - Aucune migration automatique n'existe.
 - Ne **jamais** lancer de commande projet (`project`, `config`, `rules`, `integration`,
   `harness hook`, `agent profile`, `workflow`) depuis une racine de configuration de
@@ -186,7 +189,8 @@ Règles :
   jetons ni des économies.
 - Observation indisponible ou périmée : suivre le
   [parcours d'observation manuelle](../guides/daily-workflow.md#quota-observation-owner-path)
-  (`python3 aee quota manual --file …`, `python3 aee quota prefer-manual …`). Une
+  (`aee quota record --file …` en forme canonique Node ; formes historiques facultatives
+  `python3 aee quota manual --file …`, `python3 aee quota prefer-manual …`). Une
   observation manuelle n'établit jamais une consommation mesurée.
 
 ## 9. Préparer, valider et exécuter un workflow
@@ -211,11 +215,79 @@ toute relance. Effect reste expérimental et Paseo désactivé (refus explicite)
 ```sh
 aee mission status --dir .aee/missions/ma-mission
 aee mission freeze --dir .aee/missions/ma-mission     # candidat commit propre uniquement
+# Projet hôte (INT-09E E-18) : racine Git du projet, contrôle JavaScript déclaré et commité dans le candidat
+aee -C ~/mon-projet mission freeze --dir ~/mon-projet/.aee/missions/ma-mission --check checks/structure.mjs
 aee mission gate --dir .aee/missions/ma-mission --role validator --verdict pass --candidate SHA
 aee mission close --dir .aee/missions/ma-mission --candidate SHA --admit
 aee evidence list
 aee evidence verify
 ```
+
+Avec `--check`, le gel porte sur le projet désigné par `-C` (par défaut le répertoire courant ;
+racine de son worktree Git, distincte du programme AEE) : le candidat est son commit HEAD propre et
+le contrôle est un fichier `.mjs`, `.cjs` ou `.js` relatif au projet, commité dans le candidat, sans
+`..` ni lien symbolique, exécuté par Node sans shell, dans le délai et la limite de sortie du gel, avec
+vos permissions effectives (ce n'est pas un bac à sable). Ses octets doivent être ceux du blob commité,
+sans filtres ni attributs Git ; son chemin, son SHA-256 et son blob sont enregistrés. Seul le fichier
+déclaré est lié : les modules importés depuis des chemins ignorés ou extérieurs au projet ne le sont pas.
+La base vaut `main` par défaut (`--base REF` sinon). Une fois liée, une mission n'accepte que des gels
+de ce projet et de ce contrôle (un gel sans `--check` est aussi refusé), revérifiés par les gates et la
+clôture. Sans `--check`, un kit installé refuse le gel.
+
+E-19 est acceptée (qualification Codex réelle depuis l'archive utilisateur, deux gates indépendantes et
+clôture native ; commit `2c7b4ca`). En mode sandbox autorisé, chaque mission s'exécute dans
+une copie privée ne contenant que ses entrées déclarées ; votre projet, HEAD, l'index et vos éditions ne
+sont jamais écrits. Les octets exacts des sorties sont reçus dans un reçu protégé (`<journal>/receipts`),
+puis publiés comme une génération protégée : dépôt Git nu privé sous
+`AEE_STATE_DIR/generations/<clé-projet>.git`, sans commit, et une seule référence
+`refs/aee/generations/current` mise à jour par comparaison avec son ancienne valeur attendue. Les sorties
+ordinaires exigent une attestation par sortie (`executionConfig.promotion.ordinaryOutputs`) ; les
+sorties sensibles, une autorisation groupée liée à l'empreinte du reçu (`--publication-authorization`).
+Publier n'autorise jamais l'exécution hors sandbox. Les missions suivantes lisent automatiquement la
+génération épinglée ; si quelqu'un d'autre (run concurrent, publication différée) a publié une génération
+depuis la construction de la vue du run, la mission suivante est refusée avant lancement : relancez le plan. Commandes : `aee -C ~/mon-projet workflow generations` (inspection),
+`workflow publish --receipt DIR --owner-attested` (publication différée, `--dry-run` possible) et
+`workflow export --output /chemin/absolu.patch [--generation OID]` (patch Git binaire d'une génération
+acceptée ou de son ascendance, sans jamais écraser un fichier). Vous l'inspectez et l'appliquez vous-même
+(`git apply --check --index`, puis `git apply --index`) après avoir interrompu les éditions du checkout :
+`git apply` n'a pas les garanties atomiques de la publication d'une génération.
+
+Mission Codex qui écrit ses sorties (INT-09E E-19) : la mission déclare
+`executionConfig: {"sandbox": "workspace-write"}` et vous autorisez ce mode pour ce run seulement :
+`aee -C ~/mon-projet workflow run PLAN.json --journal-dir ~/aee-journal --authorize-codex-sandbox workspace-write`.
+Sans autorisation, le run est refusé ; la configuration Codex globale n'est jamais modifiée. Le sandbox
+natif autorise l'écriture dans la copie privée, `/tmp` et `$TMPDIR` (jamais dans votre projet) et refuse
+le réseau aux commandes exécutées : le journal (avec son répertoire temporaire), le programme, le budget, sa commande de
+snapshot et les exécutables `codex` et `node` doivent donc être hors de ces racines (sinon refus, y
+compris en `--dry-run` ; chemins de snapshot obligatoirement absolus). Pour ce mode seulement, la
+session est restrictive (approbation `never`, règles exec-policy ignorées, recherche web, notify,
+sous-agents, racines d'écriture supplémentaires, connecteurs, plugins, hooks, navigateur, computer use,
+génération d'images et serveurs MCP actifs désactivés par options de session, sans toucher votre
+configuration), vérifiée structurellement avant génération (`codex debug prompt-input`) puis dans la
+trace de session réelle, où l'absence de règles exec-policy est prouvée. Tout processus lancé hors
+sandbox par AEE (appels `codex`, commande de snapshot, `claude`) reçoit un environnement nettoyé
+(`PATH` de confiance, sans `NODE_OPTIONS`, `DYLD_*`…) et un exécutable résolu une seule fois, dont aucun
+emplacement traversé (préfixes, liens, interpréteurs dont `env`, après canonicalisation) n'est
+accessible en écriture au sandbox ; `CODEX_HOME` est protégé de la même façon. Dans ce mode, toutes les
+missions natives du plan doivent être des missions Codex déclarées ; votre configuration de projet
+(`.codex`, `.claude`, `.mcp.json`) reste en place mais n'est jamais copiée dans la copie privée (une entrée
+déclarée de ce type est refusée), où ces fichiers sont interdits ; la commande de snapshot se limite au `node` de confiance suivi
+d'un script absolu de confiance, exécuté depuis le journal. Toutes les missions, quel que soit le backend
+(Paseo compris), doivent être des missions Codex natives déclarées, et la concurrence vaut 1.
+
+Quarantaine de l'espace de travail : avant chaque exécution sandboxée, AEE écrit une quarantaine « en
+attente » dans son état protégé (`AEE_STATE_DIR`, par défaut `~/.local/state/aee`) et ne la lève qu'après
+acceptation vérifiée. Après un run rejeté, interrompu ou en échec, tout `aee workflow run` dans ce projet
+est refusé, y compris en mode normal, jusqu'à votre inspection puis
+`aee -C ~/mon-projet workflow release --owner-attested --why "inspecté"` (journalisé dans
+`AEE_STATE_DIR/quarantine/audit.jsonl` ; `--dry-run` affiche l'état). AEE ne supprime ni ne restaure
+jamais vos fichiers. La même garde s'applique à tout point d'entrée AEE (CLI runner bas niveau, gel hôte
+de `mission freeze`, avant chaque appel privilégié) : après un run sandboxé accepté, l'empreinte de
+l'ensemble de confiance (`.codex`, `.claude`, `.mcp.json`, `.agents`, configuration et hooks Git) est
+enregistrée, et toute modification ultérieure met le projet en quarantaine. Un `.git` absent au départ
+est surveillé, et le groupe de processus d'un run sandboxé est terminé à la fin.
+Seules les sorties déclarées peuvent changer ; les écritures dans `/tmp` ne sont pas observables par AEE ;
+une seule mission sandboxée à la fois par projet.
 
 Trois notions sont distinctes :
 - la **clôture du runner** (closure `closed` d'un workflow) ;

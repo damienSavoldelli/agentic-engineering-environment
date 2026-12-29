@@ -2,10 +2,82 @@
 
 User-facing changes are recorded here. No release has been published.
 
-## 0.1.0-rc.1 — development candidate (unpublished)
+## 0.1.0-rc.1 — local release candidate (unpublished)
 
 ### Added
 
+- INT-09E.7: local daily-use release candidate for macOS arm64. Initial SBOM
+  (`distribution/sbom.cdx.json`, CycloneDX 1.5, shipped in both archives: Node.js prerequisite and
+  optional externals, no bundled third-party code); documented support scope and limits, reproducible
+  user and source archives from the release commit, install/update/rollback/removal procedures.
+  No tag, package or remote release.
+- INT-09E E-19-R4: sandboxed Codex missions run in private input-only copies; exact output bytes are
+  received into protected receipts and published as protected Git generations (one reference updated
+  by compare-and-swap, no commit, owner checkout never written) that later missions read pinned.
+  Owner commands `workflow generations`, `workflow publish` and `workflow export` (binary Git patch for
+  explicit owner application). A run refuses before launch if another writer published a generation
+  since it built its data view; an accepted isolated run binds the project trust set. Real Codex
+  qualification from the user archive passed; accepted with independent gates and native closure
+  (`2c7b4ca`).
+
+- INT-09E.1: reproducible local release archive (`scripts/build-archive.py`) and its
+  [distribution contract](docs/distribution-strategy.md#release-archive-contract-int-09e1-e2).
+  Nothing is published.
+- INT-09E.1-R1: strict archive verification (mandatory embedded inventory, exact
+  layout, uniform metadata) and release builds refused from a modified working tree.
+- INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
+  inventory, byte-stream conformance by canonical reconstruction, staged publication,
+  per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E E-19: a native Codex mission may declare `executionConfig: {"sandbox":"workspace-write"}`, run only
+  with `workflow run --authorize-codex-sandbox workspace-write` and a `--journal-dir` outside the project;
+  critical state writable by the sandbox is refused, the native sandbox is probed before generation and only
+  declared outputs produced by the run are accepted. Host structural checks no longer inherit `NODE_OPTIONS`;
+  bases without shared history are refused before the check.
+- INT-09E E-18: `aee -C PROJECT mission freeze --check FILE` freezes a host Git project from the
+  installed program with the project's own declared, committed JavaScript check (run by Node, identity
+  recorded, candidate and check re-verified); gates and native closure then complete normally.
+- INT-09E/G convergence: the qualified INT-09G foundation (context packets, delegation and evidence planning,
+  budget governance and owner control) ships in the user archive; maintainer measurement scripts stay in the
+  source distribution; the provenance check accepts a fork of two qualified evolutions only when an explicit
+  convergence record names both parents.
+- INT-09E.6.1: status line removal guard limited to global Claude Code roots and conservative on symbolic-link
+  settings; missing or moved Node reported with an explicit re-enable step; program identity from the embedded
+  inventory; native-settings conflicts exit 4; configuration `schemaVersion: 1.0` refused on the read side too;
+  facade checks Python 3.11+; integrated test reinforced (rollback, identifiable capture, semantic settings
+  restoration, budget refusal) and covers the distributed facade.
+- INT-09E.6: integrated qualification of the distributed user archive on macOS (installation, harness
+  adoption, operations, maintenance, Claude status line) in `tests/integrated_test.py`; consolidated register
+  of INT-09E reserves in [qualification/int09e6.md](qualification/int09e6.md).
+- INT-09E.5: the Claude status line capture is always the harness kit's (`<claude-dir>/.aee/kit`), never a
+  program version directory: enabling from an extracted program without the Claude Code harness resources
+  is refused, removing or rolling back those resources while the status line uses them is refused, and
+  `status` reports a registered script that no longer exists. Dependencies are documented by category;
+  the installation guide states the archive's local provenance, maintainer prerequisites and qualified
+  platforms.
+- INT-09E.4: stable `aee` launcher (`bin/aee`, linked into a `PATH` directory by the owner; same-process
+  canonical CLI, real kit resolved through the link, `aee --version --json` reports `data.kit.root`);
+  user archive ships it executable; program update and rollback are link operations that leave
+  project and harness resources untouched; doctor points the Effect probe to the Node script;
+  documentation guard accepts only explicit legacy markers.
+- INT-09E.3.2-R1: underflow and negative float zero refused in Claude settings; strict UTF-8 for
+  higher-precedence settings; facade entries defer signals until the write completes (exit 130/143);
+  Node-only documentation aligned, with a guard against stale Python claims.
+- INT-09E.3.2: Claude status line configuration runs in Node (`core/services/statusline.mjs`);
+  Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths. The facade
+  forwards normalized options; configuration `schemaVersion: 1.0` is refused again (rc.1 contract);
+  defaults and pins have a single source; `doctor` treats a missing `python3` as optional.
+  Claude settings that cannot be preserved exactly (invalid UTF-8, unrepresentable numbers) are
+  refused without writing.
+- INT-09E.3: project/harness lifecycle and configuration apply run in Node
+  (`core/services/lifecycle.mjs`, `scripts/lifecycle.mjs`); no Python needed for them. Python
+  remains required only for Claude status line configuration and legacy `python3 aee` forms.
+  Build cleanup covers partial creation and `mkdtemp` failures; bidi/invisible format
+  characters and lone surrogates refused in names; `freeze` refuses a symlinked check script.
+- INT-09E D/E convergence: INT-09D merged; D runtime in the `user` profile;
+  `aee status` `qualified.recordScope`; `mission freeze` refuses as unavailable from a kit
+  without repository checks, before any candidate record.
+- INT-09E.2-R1: Unicode `Cc` names refused, bounded verification inflate, cleanup limited
+  to directories the build created, shipped maintainer references classified.
 - INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
   [qualification record](qualification/int09c6e.md).
   - Live-qualified: Claude Code profile and hook registration, discovery, invocation

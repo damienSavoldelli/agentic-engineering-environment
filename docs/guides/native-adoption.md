@@ -22,17 +22,22 @@ a project override cannot weaken native controls or expand business authorizatio
 
 ## Install reusable global resources
 
-From a reviewed AEE checkout, choose each harness configuration root explicitly.
-The following variables represent owner-selected paths, not automatic discovery:
+From a reviewed AEE checkout or extracted archive (Node.js 22+ only), choose each harness
+configuration root explicitly. The following variables represent owner-selected absolute paths, not
+automatic discovery:
 
 ```sh
-python3 scripts/aee.py install --global-harness codex --global-root "$CODEX_CONFIG_ROOT" --dry-run
-python3 scripts/aee.py install --global-harness codex --global-root "$CODEX_CONFIG_ROOT"
-python3 scripts/aee.py validate --global-harness codex --global-root "$CODEX_CONFIG_ROOT"
-python3 scripts/aee.py install --global-harness claude-code --global-root "$CLAUDE_CONFIG_ROOT" --dry-run
-python3 scripts/aee.py install --global-harness claude-code --global-root "$CLAUDE_CONFIG_ROOT"
-python3 scripts/aee.py validate --global-harness claude-code --global-root "$CLAUDE_CONFIG_ROOT"
+node cli/aee.mjs harness install codex --root "$CODEX_CONFIG_ROOT" --dry-run
+node cli/aee.mjs harness install codex --root "$CODEX_CONFIG_ROOT" --yes
+node cli/aee.mjs harness validate codex --root "$CODEX_CONFIG_ROOT"
+node cli/aee.mjs harness install claude-code --root "$CLAUDE_CONFIG_ROOT" --dry-run
+node cli/aee.mjs harness install claude-code --root "$CLAUDE_CONFIG_ROOT" --yes
+node cli/aee.mjs harness validate claude-code --root "$CLAUDE_CONFIG_ROOT"
 ```
+
+Sidecars created by the legacy `python3 scripts/aee.py install --global-harness …` form (optional
+facade) carry no scope marker; manage those with the rc.1 lifecycle form (`node scripts/lifecycle.mjs
+… --global-harness H --global-root R`), as [installation](installation-configuration.md) explains.
 
 Review dry-run before applying. Each command writes only `<selected-root>/.aee/`.
 Native instructions, settings, hooks and AIDD installations are preserved. No new
@@ -65,9 +70,12 @@ selection explicitly, copy it with the existing migration operation; the global
 source remains intact:
 
 ```sh
-python3 scripts/aee.py install --project "$PROJECT" --migrate-from "$CODEX_CONFIG_ROOT/.aee" --dry-run
-python3 scripts/aee.py install --project "$PROJECT" --migrate-from "$CODEX_CONFIG_ROOT/.aee"
+node scripts/lifecycle.mjs install --project "$PROJECT" --migrate-from "$CODEX_CONFIG_ROOT/.aee" --dry-run
+node scripts/lifecycle.mjs install --project "$PROJECT" --migrate-from "$CODEX_CONFIG_ROOT/.aee"
 ```
+
+Project migration has no canonical `project init --migrate-from` in this version; the rc.1 lifecycle
+entry above needs Node.js only (legacy facade equivalent: `python3 scripts/aee.py install …`).
 
 For Claude Code, substitute `$CLAUDE_CONFIG_ROOT/.aee`. Alternatively install the
 project with its own `--config` directly. A project can select `harness: "both"`.
@@ -90,10 +98,10 @@ Use `"claude-code"` for a Claude-only selection. `"methodology": "none"` require
 no AIDD. These are full selections, not merged partial override files:
 
 ```sh
-python3 scripts/aee.py update --project "$PROJECT" --config "$PROJECT_SELECTION" --dry-run
-python3 scripts/aee.py update --project "$PROJECT" --config "$PROJECT_SELECTION"
-python3 scripts/aee.py validate --project "$PROJECT"
-python3 scripts/aee.py status --project "$PROJECT"
+node cli/aee.mjs -C "$PROJECT" project update --config "$PROJECT_SELECTION" --dry-run
+node cli/aee.mjs -C "$PROJECT" project update --config "$PROJECT_SELECTION" --yes
+node cli/aee.mjs -C "$PROJECT" project validate
+node cli/aee.mjs -C "$PROJECT" project status
 ```
 
 For project activation, supply `.aee/kit/templates/missions/native.md` explicitly,
@@ -113,21 +121,21 @@ external installation/activation; do not switch harness or method silently.
 ## Update, deactivate and rollback
 
 Obtain a reviewed distribution separately. From that checkout, run `update` with
-the same explicit scope flags, first with `--dry-run`, then without. Validate and
+the same explicit scope flags, first with `--dry-run`, then with `--yes`. Validate and
 record the new kit revision. Update global and project sidecars separately; an
 update never propagates into other installations. An unchanged update is a no-op.
 Do not hand-edit managed kit/configuration files; hash conflicts intentionally block.
 
 ```sh
-python3 scripts/aee.py update --global-harness codex --global-root "$CODEX_CONFIG_ROOT" --dry-run
-python3 scripts/aee.py update --global-harness codex --global-root "$CODEX_CONFIG_ROOT"
-python3 scripts/aee.py rollback --global-harness codex --global-root "$CODEX_CONFIG_ROOT" --dry-run
-python3 scripts/aee.py rollback --global-harness codex --global-root "$CODEX_CONFIG_ROOT"
-python3 scripts/aee.py rollback --project "$PROJECT" --dry-run
-python3 scripts/aee.py rollback --project "$PROJECT"
+node cli/aee.mjs harness update codex --root "$CODEX_CONFIG_ROOT" --dry-run
+node cli/aee.mjs harness update codex --root "$CODEX_CONFIG_ROOT" --yes
+node cli/aee.mjs harness rollback codex --root "$CODEX_CONFIG_ROOT" --dry-run
+node cli/aee.mjs harness rollback codex --root "$CODEX_CONFIG_ROOT" --yes
+node cli/aee.mjs -C "$PROJECT" project rollback --dry-run
+node cli/aee.mjs -C "$PROJECT" project rollback --yes
 ```
 
-For Claude Code global operations use `--global-harness claude-code` and its root.
+For Claude Code global operations use `harness … claude-code` and its root.
 Rollback restores the preceding managed snapshot, including configuration; it
 does not undo manual native references, packages, hooks, logs or runtime databases.
 Before a later mission, reconcile native references with the restored kit. To

@@ -14,16 +14,21 @@ const verdict = ({ id, result }) => ({ id, status: result.status, summary: resul
  * @param candidateId   deliver id when this mission is an independent check
  * @param correctionFeedback [{ id, result }] check verdicts for the deliver mission
  * @param resultSchema  embedded only when the backend cannot enforce it natively
+ * @param verificationPlan { path, sha256 } gate-view verification plan (INT-09G.3), check missions only:
+ *   a reference to required/reusable evidence, never peer verdicts; it does not replace the check itself
  */
-export function buildMissionEnvelope({ mission, inputEvidence, dependencies = [], candidateId, correctionFeedback = [], resultSchema }) {
+export function buildMissionEnvelope({ mission, inputEvidence, dependencies = [], candidateId, correctionFeedback = [], resultSchema, verificationPlan }) {
   const candidate = candidateId === undefined ? undefined : dependencies.find(d => d.id === candidateId);
   if (candidateId !== undefined && !candidate) throw new Error('check mission must depend on its candidate');
+  if (verificationPlan !== undefined && (candidateId === undefined || !verificationPlan || Object.keys(verificationPlan).length !== 2 ||
+      typeof verificationPlan.path !== 'string' || !verificationPlan.path.trim() || !/^[a-f0-9]{64}$/.test(verificationPlan.sha256 ?? ''))) throw new Error('verificationPlan must be { path, sha256 } on a check mission');
   // inputs/dependsOn are carried by inputEvidence/dependencyResults; harness fields stay out of the prompt.
   return {
     contract: CONTRACT_VERSION,
     mission: { id: mission.id, prompt: mission.prompt, acceptance: mission.acceptance, outputs: mission.outputs },
     inputEvidence,
     ...(candidate ? { candidateEvidence: candidate.evidence } : {}),
+    ...(verificationPlan ? { verificationPlan } : {}),
     // Evidence paths equal result.evidence (journal invariant), so only fingerprints are sent.
     // A check sees the candidate by evidence only: the author's summary is self-report, not proof.
     dependencyResults: dependencies.map(d => d.id === candidateId
