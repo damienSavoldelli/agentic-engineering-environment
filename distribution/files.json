@@ -330,6 +330,7 @@
   "tests/quota-snapshot.test.mjs",
   "tests/recovery-integration-services.test.mjs",
   "tests/renewal-q3.test.mjs",
+  "tests/renewal-q5.test.mjs",
   "tests/renewal-v2.test.mjs",
   "tests/runner-reconciliation.test.mjs",
   "tests/runner-recovery.test.mjs",

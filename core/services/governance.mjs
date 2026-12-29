@@ -82,9 +82,9 @@ export function planGovernanceChange({ policy, changes, reason, now = Date.now()
   if (!object(changes) || !Object.keys(changes).length || Object.keys(changes).some(k => !KEYS.includes(k)) || typeof reason !== 'string' || !reason.trim() || reason.length > 500 || !Number.isFinite(now)) throw new Error('invalid governance adjustment');
   const at = new Date(now).toISOString(), overrides = [];
   const effective = governanceAt(policy, now);
-  const governance = { schemaVersion: 2 };
+  const governance = { schemaVersion: policy.schemaVersion === 3 ? 3 : 2 };
   for (const key of KEYS.filter(k => !['windows', 'snapshotSources'].includes(k))) if (Object.hasOwn(changes, key)) governance[key] = ['phaseDeadlines', 'timeTargetsMs', 'userReserve'].includes(key) ? { ...effective[key], ...clone(changes[key]) } : clone(changes[key]);
-  if (Object.keys(governance).length > 1 || policy.schemaVersion !== 2) overrides.push({ at, governance, authorizedBy: 'owner', reason: reason.trim() });
+  if (Object.keys(governance).length > 1 || ![2, 3].includes(policy.schemaVersion)) overrides.push({ at, governance, authorizedBy: 'owner', reason: reason.trim() });
   if (changes.snapshotSources) overrides.push({ at, snapshotSources: clone(changes.snapshotSources), reason: reason.trim() });
   const current = phaseCapacity(policy, 'closure', now);
   for (const [window, patch] of Object.entries(changes.windows ?? {})) {

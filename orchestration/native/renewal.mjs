@@ -1,6 +1,6 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { acceptedSources, accountingSnapshot, admitDispatch, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, SLIDE_MARGIN_MS, validateBudgetPolicy, validSegmentedWindow, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
+import { acceptedSources, accountingSnapshot, admitDispatch, governanceAt, nextActions, phaseCapacity, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, SLIDE_MARGIN_MS, validateBudgetPolicy, validSegmentedWindow, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -129,20 +129,29 @@ export function checkHistory(mission, decisions, now) {
       mission.prerequisites?.budget !== 'ready' || mission.prerequisites?.snapshot !== 'ready' ||
       Object.keys(mission).some(k => !fields.includes(k)) ||
       (mission.renewalVersion !== undefined && !RENEWAL_VERSIONS.includes(mission.renewalVersion))) refuse('invalid or ambiguous mission identity or clock');
+  // INT-09Z-Q.5: journal corruption (a structurally invalid row) is distinguished from temporal order (rows
+  // recorded out of order by callers with explicit clocks, which the API accepts). v1 refuses both; v2 records
+  // evidence despite out-of-order clocks (counted for audit), never rewriting or dropping a row.
+  let outOfOrder = 0;
   for (const row of decisions) {
     const d = row.decision;
     const at = Date.parse(d?.at);
     if (row.type !== 'budget' || typeof d?.admit !== 'boolean' || !['execution', 'validation', 'correction', 'closure'].includes(d.phase) ||
         !Array.isArray(d.reasons) || (!d.admit && !d.reasons.length) || !d.windows || Array.isArray(d.windows) ||
-        !Number.isFinite(at) || at < previous) refuse('inconsistent admission history');
+        !Number.isFinite(at)) refuse('corrupt admission history');
+    if (at < previous) {
+      if (!segmentedContract(mission)) refuse('admission history out of order');
+      outOfOrder += 1;
+    }
     // A decision dated after the transition clock is a clock regression of the caller, not a corrupt history.
     if (at > now) refuse('admission history is later than the transition clock');
     for (const w of Object.values(d.windows)) {
       if (!w || !Number.isSafeInteger(w.used) || w.used < 0 || w.used > 100 || !Number.isFinite(Date.parse(w.resetsAt))) refuse('invalid recorded window evidence');
     }
     if (d.admit && !segmentedContract(mission)) refuse('a historical admission succeeded; renewal is permanently forbidden');
-    previous = at;
+    previous = Math.max(previous, at);
   }
+  return { outOfOrder };
 }
 
 export function planRenewal(mission, decisions, windowBaselines, snapshot, now, observations = [], events = [], readings = [], continuityVersion = mission.continuityVersion ?? 1) {
@@ -454,6 +463,60 @@ export function conservativeAccounting(mission, decisions, events, readings = []
   return { state, conflicts };
 }
 
+// INT-09Z-Q.5 per-window ceiling compliance. Nothing is estimated: a closed segment is verified only when an
+// observation of that window lies strictly after its last granted admission (work admitted later is otherwise
+// unobserved); `exceeded-at-observation` compares the observed cumulative consumption with the mode's limit;
+// `not-applicable` only where no ceiling applies (advisory without a hard ceiling). Windows are independent:
+// a verified weekly window is reported as `coveredBy` for an unverifiable five-hour window, never as its proof.
+const skippedDecision = d => d.reasons.some(r => /source|provider changed|clock|stale|invalid.*snapshot/.test(r));
+function windowSegments(name, decisions, events, readings) {
+  const closing = events.map((e, index) => ({ e, index })).filter(({ e }) => e.renewed.includes(name));
+  const bounds = [{ decisions: 0, renewals: 0 }, ...closing.map(({ e, index }) => ({ decisions: e.decisions.count, renewals: index + 1, event: e }))];
+  return bounds.map((start, i) => {
+    const end = bounds[i + 1];
+    const rows = decisions.slice(start.decisions, end ? end.decisions : decisions.length);
+    const admissions = rows.filter(r => r.decision.admit).map(r => Date.parse(r.decision.at));
+    const lastAdmission = admissions.length ? Math.max(...admissions) : null;
+    const observed = [...rows.filter(r => !skippedDecision(r.decision) && r.decision.windows?.[name]).map(r => Date.parse(r.decision.at)),
+      ...readings.filter(r => r.renewals.count >= start.renewals && (!end || r.renewals.count < end.renewals) && r.accepted.includes(name))
+        .map(r => Date.parse(r.snapshot.capturedAt))];
+    const unaccepted = readings.filter(r => r.renewals.count >= start.renewals && (!end || r.renewals.count < end.renewals) &&
+      r.snapshot?.windows?.[name] && !r.accepted.includes(name)).length;
+    const lastObservation = observed.length ? Math.max(...observed) : null;
+    return { closed: Boolean(end), reset: end ? end.event.segments?.[name]?.closed.reset ?? null : null,
+      lastAdmissionAt: lastAdmission === null ? null : new Date(lastAdmission).toISOString(),
+      lastObservationAt: lastObservation === null ? null : new Date(lastObservation).toISOString(),
+      verified: lastAdmission === null || observed.some(at => at > lastAdmission), unaccepted };
+  });
+}
+export const COMPLIANCE_VERSION = 1;
+export function windowCompliance({ mission, decisions, events = [], readings = [], consumed = {}, now }) {
+  const governance = governanceAt(mission.policy, now);
+  const limits = phaseCapacity(mission.policy, 'closure', now).windows;
+  const result = {};
+  for (const name of Object.keys(mission.policy.windows)) {
+    const limit = limits[name].limit;
+    const applicable = governance.budgetMode === 'strict' ? limit.ceiling : limit.hardCeiling ?? null;
+    const segments = windowSegments(name, decisions, events, readings);
+    const closed = segments.filter(s => s.closed);
+    const value = consumed[name];
+    const state = applicable === null ? 'not-applicable' : !Number.isSafeInteger(value) ? 'unverifiable'
+      : value > applicable ? 'exceeded-at-observation' : closed.every(s => s.verified) ? 'verified' : 'unverifiable';
+    result[name] = { version: COMPLIANCE_VERSION, state, mode: governance.budgetMode, limit: applicable, consumed: Number.isSafeInteger(value) ? value : null,
+      ...(Number.isSafeInteger(value) ? {} : { reason: 'no counted consumption at this observation' }),
+      closedSegments: closed.map(({ closed: _, unaccepted: __, ...s }) => s), open: segments.at(-1),
+      unacceptedObservations: segments.reduce((n, s) => n + s.unaccepted, 0) };
+  }
+  if (result.fiveHour?.state === 'unverifiable' && result.weekly?.state === 'verified' && !result.weekly.closedSegments.length) result.fiveHour.coveredBy = 'weekly';
+  return result;
+}
+/** Read-only: windows whose open segment holds a granted admission without a later observation. */
+export function segmentClosingHints(compliance, state) {
+  return Object.entries(compliance).filter(([, c]) => c.open && !c.open.verified)
+    .map(([name, c]) => ({ window: name, before: state[name]?.reset ?? state[name]?.projection ?? null, lastAdmissionAt: c.open.lastAdmissionAt,
+      action: 'take a native closing observation of this window before its reset (no extra acquisition is performed automatically)' }));
+}
+
 export function evaluateAccountingAdmission(mission, decisions, state, current, phase, now, continuityVersion = mission.continuityVersion ?? 1) {
   const correctionsUsed = decisions.filter(r => r.decision.phase === 'correction' && r.decision.admit).length;
   const segmented = segmentedContract(mission);
@@ -462,5 +525,16 @@ export function evaluateAccountingAdmission(mission, decisions, state, current, 
     correctionsUsed, windowBaselines: state.windowBaselines, continuityVersion, retainedWindows: conservative.state, segmented });
   const conflicts = renewalConflicts(state.events, current, mission, decisions, state.readings, continuityVersion, now);
   if (conflicts.length) { decision.admit = false; decision.reasons.push(...conflicts); }
+  if (segmented) {
+    // INT-09Z-Q.5: ceiling compliance per window; with the explicit strict option, an unverifiable window refuses.
+    const compliance = windowCompliance({ mission, decisions, events: state.events, readings: state.readings,
+      consumed: Object.fromEntries(Object.entries(decision.windows).map(([name, w]) => [name, w.consumed])), now });
+    const governance = governanceAt(mission.policy, now);
+    for (const [name, c] of Object.entries(compliance)) {
+      if (decision.windows[name]) decision.windows[name].ceilingCompliance = c.state;
+      if (governance.requireVerifiedCeiling && c.state === 'unverifiable') { decision.admit = false; decision.reasons.push(`${name}: ceiling compliance unverifiable (requireVerifiedCeiling)`); }
+    }
+    if (decision.reasons.length) decision.next = nextActions(decision.reasons, { segmented });
+  }
   return decision;
 }

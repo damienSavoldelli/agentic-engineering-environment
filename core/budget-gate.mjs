@@ -28,12 +28,16 @@ function validReserve(reserve) {
 }
 
 const MODES = ['strict', 'adaptive', 'advisory'];
-const GOV_KEYS = ['schemaVersion', 'budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation'];
+const GOV_KEYS = ['schemaVersion', 'budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling'];
+// INT-09Z-Q.5 governance schema 3 = schema 2 + the explicit strict-only `requireVerifiedCeiling` (default off).
+export const GOVERNANCE_VERSIONS = [2, 3];
+export const governed = version => GOVERNANCE_VERSIONS.includes(version);
 function validDeadlines(value) {
   return object(value) && Object.keys(value).every(k => PHASES.includes(k) && (value[k] === null || Number.isFinite(time(value[k]))));
 }
 function validGovernance(g, partial = false) {
-  if (!object(g) || Object.keys(g).some(k => !GOV_KEYS.includes(k)) || g.schemaVersion !== 2) return false;
+  if (!object(g) || Object.keys(g).some(k => !GOV_KEYS.includes(k)) || !governed(g.schemaVersion)) return false;
+  if (g.requireVerifiedCeiling !== undefined && (g.schemaVersion !== 3 || typeof g.requireVerifiedCeiling !== 'boolean')) return false;
   if (g.budgetMode !== undefined && !MODES.includes(g.budgetMode)) return false;
   if (!partial && !MODES.includes(g.budgetMode)) return false;
   if (g.deadline !== undefined && g.deadline !== null && !Number.isFinite(time(g.deadline))) return false;
@@ -52,7 +56,7 @@ export function defaultBudgetPolicy() {
 export function governanceAt(policy, now = Date.now()) {
   let g = { schemaVersion: policy.schemaVersion ?? 1, budgetMode: policy.budgetMode ?? 'strict', deadline: policy.deadline,
     phaseDeadlines: policy.phaseDeadlines ?? {}, timeTargetsMs: policy.timeTargetsMs ?? {}, userReserve: policy.userReserve ?? {},
-    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true };
+    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true, requireVerifiedCeiling: policy.requireVerifiedCeiling === true };
   for (const o of policy.overrides ?? []) if (o.governance && time(o.at) <= now) g = { ...g, ...o.governance };
   return g;
 }
@@ -60,12 +64,12 @@ export function governanceAt(policy, now = Date.now()) {
 export function validateBudgetPolicy(policy) {
   if (!exact(policy, ['deadline', 'timeReserveMs', 'maxSnapshotAgeMs', 'correction', 'windows'], ['overrides', 'snapshotSources', ...GOV_KEYS.filter(k => k !== 'deadline')]) ||
       (policy.snapshotSources !== undefined && !sources(policy.snapshotSources)) ||
-      !((policy.schemaVersion === 2 && policy.deadline === null) || Number.isFinite(time(policy.deadline))) || !exact(policy.timeReserveMs, RESERVED) ||
+      !((governed(policy.schemaVersion) && policy.deadline === null) || Number.isFinite(time(policy.deadline))) || !exact(policy.timeReserveMs, RESERVED) ||
       !RESERVED.every(p => points(policy.timeReserveMs[p])) || !Number.isSafeInteger(policy.maxSnapshotAgeMs) || policy.maxSnapshotAgeMs <= 0 ||
       !exact(policy.correction, ['maxCycles']) || !points(policy.correction.maxCycles) ||
       !exact(policy.windows, Object.keys(policy.windows)) || !Object.keys(policy.windows).length ||
       Object.keys(policy.windows).some(w => !WINDOWS.includes(w))) throw new Error('invalid budget policy');
-  if (policy.schemaVersion !== undefined && (policy.schemaVersion !== 2 || !validGovernance(Object.fromEntries(GOV_KEYS.filter(k => Object.hasOwn(policy, k)).map(k => [k, policy[k]]))))) throw new Error('invalid governance policy');
+  if (policy.schemaVersion !== undefined && (!governed(policy.schemaVersion) || !validGovernance(Object.fromEntries(GOV_KEYS.filter(k => Object.hasOwn(policy, k)).map(k => [k, policy[k]]))))) throw new Error('invalid governance policy');
   if (policy.schemaVersion === undefined && GOV_KEYS.filter(k => k !== 'deadline').some(k => Object.hasOwn(policy, k))) throw new Error('versioned governance fields require schemaVersion 2');
   for (const window of Object.values(policy.windows)) {
     if (window?.basis !== undefined && window.basis !== CEILING_BASIS) {
@@ -79,7 +83,8 @@ export function validateBudgetPolicy(policy) {
   const reserves = Object.fromEntries(Object.entries(policy.windows).map(([name, w]) => [name, w.reserve]));
   for (const o of policy.overrides ?? []) {
     if (exact(o, ['at', 'governance', 'reason', 'authorizedBy'])) {
-      if (!validGovernance(o.governance, true) || o.authorizedBy !== 'owner' || typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous)) throw new Error('invalid owner governance override');
+      // A governance override never lowers the policy's governance schema.
+      if (!validGovernance(o.governance, true) || (policy.schemaVersion === 3 && o.governance.schemaVersion !== 3) || o.authorizedBy !== 'owner' || typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous)) throw new Error('invalid owner governance override');
       previous = time(o.at); continue;
     }
     // Source exceptions (for example an explicit manual fallback) are appended owner records too.
@@ -104,6 +109,7 @@ export function validateBudgetPolicy(policy) {
     const g = governanceAt(policy, point);
     if (Object.keys(policy.windows).some(n => { const w = effective(policy, n, point); return w.hardCeiling !== undefined && w.hardCeiling < w.ceiling; })) throw new Error('allocation exceeds hard ceiling');
     if (g.budgetMode === 'adaptive' && Object.keys(policy.windows).some(n => effective(policy, n, point).hardCeiling === undefined)) throw new Error('adaptive policy requires explicit hard ceilings');
+    if (g.requireVerifiedCeiling && g.budgetMode !== 'strict') throw new Error('requireVerifiedCeiling requires the strict budget mode');
   }
   return policy;
 }
@@ -261,7 +267,7 @@ export function phaseCapacity(policy, phase, now = Date.now()) {
     deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null,
     windows: Object.fromEntries(Object.keys(policy.windows).map(name => {
       const w = phaseWindowCapacity(effective(policy, name, now), phase);
-      return [name, governance.schemaVersion === 2 ? { ...w, thresholdMode: governance.budgetMode === 'strict' ? 'hard' : 'estimate',
+      return [name, governed(governance.schemaVersion) ? { ...w, thresholdMode: governance.budgetMode === 'strict' ? 'hard' : 'estimate',
         hardThreshold: governance.budgetMode === 'strict' ? w.threshold : w.limit.hardCeiling === undefined ? null : w.limit.hardCeiling - w.protectedPoints,
         userReservedPoints: governance.userReserve[name] ?? 0,
         providerUsedExclusiveLimit: w.providerUsedExclusiveLimit - (governance.userReserve[name] ?? 0) } : w];
@@ -316,7 +322,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       const consumed = carried + after.used - base;
       // Strict comparison is unchanged; shared preflight exposes the same limit.
       // basis: ceiling/threshold/consumed are points since the baseline; used/baselineUsed/stopAtUsed are absolute.
-      windows[name] = { ...(capacity.governance.schemaVersion === 2 ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: segmented ? SEGMENTED_CEILING_BASIS : CEILING_BASIS, baselineUsed: base, used: after.used, consumed, threshold,
+      windows[name] = { ...(governed(capacity.governance.schemaVersion) ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: segmented ? SEGMENTED_CEILING_BASIS : CEILING_BASIS, baselineUsed: base, used: after.used, consumed, threshold,
         stopAtUsed: Math.max(base, base + threshold - carried), resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}),
         ...(segmented ? { carried, segments: segment.closed.length + 1, measurementBound: segment.closed.length ? 'lower-bound' : 'exact-at-observation' } : {}), ...limit };
       if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
@@ -331,7 +337,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
   const deadline = capacity.deadline === null ? Infinity : time(capacity.deadline);
   if (!(now < deadline)) reasons.push(`${phase} deadline expired`);
   if (phase === 'correction' && !(correctionsUsed < policy.correction.maxCycles)) reasons.push('correction allowance exhausted');
-  return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null, ...(capacity.governance.schemaVersion === 2 ? { governance: { schemaVersion: 2, budgetMode: capacity.governance.budgetMode }, warnings } : {}), at: new Date(now).toISOString(),
+  return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null, ...(governed(capacity.governance.schemaVersion) ? { governance: { schemaVersion: capacity.governance.schemaVersion, budgetMode: capacity.governance.budgetMode, ...(capacity.governance.requireVerifiedCeiling ? { requireVerifiedCeiling: true } : {}) }, warnings } : {}), at: new Date(now).toISOString(),
     ...(reasons.length ? { next: nextActions(reasons, { segmented }) } : {}) };
 }
 
@@ -347,6 +353,7 @@ const NEXT = [
   [/budget exhausted/, 'stop, or append a dated owner ceiling override with a reason (reserves stay mandatory)'],
   [/deadline expired/, 'stop; prepare an explicit owner-authorized governance deadline adjustment, then obtain fresh admission (historical refusals remain)'],
   [/correction allowance exhausted/, 'owner review: corrections beyond the policy allowance are not admitted'],
+  [/ceiling compliance unverifiable/, 'strict requireVerifiedCeiling: a closed segment lacks an observation after its last admission; nothing is estimated — the owner may record a dated governance override disabling the option, or stop'],
 ];
 // INT-09Z-Q.3: under the segmented renewal contract v2 an unexpected reset is reconciled automatically at the
 // next admission once its evidence is valid; no new mission or baseline is needed.

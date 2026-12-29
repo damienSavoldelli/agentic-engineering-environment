@@ -73,7 +73,7 @@ export function showBudget({ file, now = Date.now() }) {
       reserve: applied.reduce((r, o) => o.reserve ?? r, /** @type {any} */ (w).reserve), overrides: applied.length }];
   }));
   const sources = overrides.filter(o => o.snapshotSources).at(-1)?.snapshotSources ?? policy.snapshotSources ?? 'any';
-  return { status: 'valid', kind: 'budget', deadline: governanceAt(policy, now).deadline, ...(governanceAt(policy, now).schemaVersion === 2 ? { governance: governanceAt(policy, now) } : {}), maxSnapshotAgeMs: policy.maxSnapshotAgeMs, timeReserveMs: policy.timeReserveMs,
+  return { status: 'valid', kind: 'budget', deadline: governanceAt(policy, now).deadline, ...([2, 3].includes(governanceAt(policy, now).schemaVersion) ? { governance: governanceAt(policy, now) } : {}), maxSnapshotAgeMs: policy.maxSnapshotAgeMs, timeReserveMs: policy.timeReserveMs,
     phases: Object.fromEntries(PHASES.map(phase => [phase, capacityView(phaseCapacity(policy, phase, now))])),
     correction: policy.correction, acceptedSources: sources, windows, snapshotCommand: commandKind(budget.snapshotCommand),
     baseline: budget.baseline === undefined ? 'acquired at mission begin' : 'supplied', errors: [] };

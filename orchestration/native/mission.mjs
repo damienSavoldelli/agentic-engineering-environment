@@ -12,7 +12,7 @@ import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingMission, accountingObservation, segmentedTotals, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
+import { accountingMission, accountingObservation, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -334,7 +334,7 @@ async function retainObservation(dir, mission, decisions, prior, snapshot, now, 
 // Reconciliation eligibility shared by explicit `renew` and the automatic reconciliation of admissions.
 async function reconciliationEligibility(dir, mission, decisions, now) {
   const f = files(dir);
-  checkHistory(mission, decisions, now);
+  const history = checkHistory(mission, decisions, now);
   // v2 (INT-09Z-Q.2): reconciliation records evidence during an active mission (admissions, candidates,
   // gates and lifecycle events are preserved, never invalidated); only a closure (terminal, even incomplete)
   // or unknown evidence refuses. v1: even an incomplete closure/freeze or a failed gate is evidence of activity.
@@ -359,6 +359,7 @@ async function reconciliationEligibility(dir, mission, decisions, now) {
   if ((await readdir(dir)).some(name => !known.includes(name) && !(v2 && /^validation-claim-(validator|reviewer)-[a-f0-9]{32}(-f[0-9]+)?$/.test(name)))) {
     throw new Error('renewal refused: active or unknown mission evidence');
   }
+  return history;
 }
 // Plans from the already retained observation and appends the event when a reset is established.
 async function recordReconciliation(dir, mission, decisions, prior, snapshot, now) {
@@ -644,13 +645,15 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
     await retainObservation(dir, mission, prior, renewal, current, at, 'admit');
     renewal = await readRenewals(dir, mission, prior);
     try {
-      await reconciliationEligibility(dir, mission, prior, at);
+      const history = await reconciliationEligibility(dir, mission, prior, at);
       reconciliation = await recordReconciliation(dir, mission, prior, renewal, current, at);
+      // Audit: v2 reconciles despite decision clocks recorded out of order (INT-09Z-Q.5), never rewriting them.
+      if (history.outOfOrder) reconciliation.historyOrder = { status: 'out-of-order', decisions: history.outOfOrder };
     } catch (error) {
       // Eligibility, evidence and decision-clock order refusals (callers may legitimately pass explicit
       // clocks) become `reconciliation: refused`; mission identity, window evidence and chain integrity abort.
       const message = String(error?.message);
-      if (!message.startsWith('renewal refused: ') || /invalid or ambiguous mission identity|invalid recorded window evidence|invalid renewal chain|inconsistent (observation|retained|segmented)/.test(message)) throw error;
+      if (!message.startsWith('renewal refused: ') || /corrupt admission history|invalid or ambiguous mission identity|invalid recorded window evidence|invalid renewal chain|inconsistent (observation|retained|segmented)/.test(message)) throw error;
       reconciliation = { status: 'refused', renewed: [], reason: error.message.slice('renewal refused: '.length) };
     }
     if (reconciliation.status === 'renewed') renewal = await readRenewals(dir, mission, prior);
@@ -966,7 +969,7 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
   // Role metadata of hook launches is advisory: counted by classification, never treated as identity.
   const roles = {};
   for (const d of decisions) if (d.via === 'hook' && d.observation?.role) roles[d.observation.role.classification] = (roles[d.observation.role.classification] ?? 0) + 1;
-  let quota = { status: 'not-requested' };
+  let quota = { status: 'not-requested' }, compliance = null, quality = null;
   if (snapshot !== null) {
     let current = snapshot;
     if (current === undefined) current = (await acquire(await effectiveSnapshotCommand(dir, mission))).snapshot;
@@ -982,6 +985,16 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
       const segmented = segmentedContract(mission);
       const retained = conservativeAccounting(mission, decisions, renewal.events, renewal.readings, continuityVersion, { segmented });
       quota = quotaMovement(mission.baseline, current, { ...renewal, continuityVersion, retainedWindows: retained.state, segmented });
+      if (segmented) {
+        // INT-09Z-Q.5: budget compliance and measurement quality are separate axes; neither changes the
+        // technical result or the lifecycle status.
+        const totals = segmentedTotals(retained.state);
+        compliance = windowCompliance({ mission, decisions: await lines(files(dir).decisions), events: renewal.events, readings: renewal.readings,
+          consumed: Object.fromEntries(Object.entries(totals).map(([name, w]) => [name, w.consumed])), now: observationClock() });
+        quality = { source: quota.status, scope: 'account-level', missionAttribution: 'not-inferred',
+          windows: Object.fromEntries(Object.entries(totals).map(([name, w]) => [name, { bound: w.measurement.bound, unobserved: w.measurement.unobserved,
+            unacceptedObservations: compliance[name].unacceptedObservations }])) };
+      }
       // A reported reset is unknown cross-window consumption, not a lower
       // effective total or an anchor advance. Preserve that legacy evidence.
       const unresolved = conflicts.filter(reason => quota.windows?.[reason.split(':')[0]]?.status !== 'reset');
@@ -996,7 +1009,11 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
   const body = { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), version: VERSION, task: mission.task, status, reasons: [...reasons].sort(), candidate, gates: verdicts, candidateChecks: checks,
     // Recorded decisions are not proof of enforcement: only transcript-verified hook observations count.
     budget: { ...budget, enforced: false, enforcement: hooks.verified ? 'hook-subagent-launch-only' : 'advisory', hookObservations: hooks, ...(Object.keys(roles).length ? { roleClassification: roles } : {}), correctionsUsed: decisions.filter(d => d.decision.phase === 'correction' && d.decision.admit).length },
-    quota, measurement: measured, prerequisites: mission.prerequisites,
+    quota, ...(!compliance && segmentedContract(mission) ? { budgetCompliance: { status: 'unavailable', reason: `quota ${quota.status}` }, measurementQuality: { source: quota.status } } : {}),
+    ...(compliance ? { budgetCompliance: Object.fromEntries(Object.entries(compliance).map(([name, c]) => [name, { version: c.version, state: c.state, mode: c.mode, limit: c.limit, consumed: c.consumed,
+      closedSegments: c.closedSegments, ...(c.coveredBy ? { coveredBy: c.coveredBy } : {}), ...(c.reason ? { reason: c.reason } : {}) }])),
+      measurementQuality: quality } : {}),
+    measurement: measured, prerequisites: mission.prerequisites,
     limitations: ['Native admission is enforced only where a registered native hook calls it; otherwise it is advisory.',
       'Quota movement is account-level and includes concurrent sessions; it is not mission attribution.',
       'Gate verdicts are recorded by the coordinating session; independence relies on native fresh contexts.'] };
@@ -1027,15 +1044,20 @@ export async function status(dir, { now = Date.now() } = {}) {
   // acquisition, reconciliation or authorization happens here.
   const segmented = segmentedContract(mission);
   const contracts = { renewal: mission.renewalVersion ?? 1, continuity: (await continuityAdoptions(dir, mission)).filter(a => a.kind === 'continuity-policy').at(-1)?.data.version ?? mission.continuityVersion ?? 1 };
-  const accounting = segmented ? segmentedTotals(retainedAccounting(mission, decisions, renewal.events, renewal.readings, { segmented })) : null;
+  const retainedState = segmented ? retainedAccounting(mission, decisions, renewal.events, renewal.readings, { segmented }) : null;
+  const accounting = segmented ? segmentedTotals(retainedState) : null;
+  // INT-09Z-Q.5 read-only preview at the last retained observation, and closing-observation hints.
+  const compliance = segmented ? windowCompliance({ mission, decisions, events: renewal.events, readings: renewal.readings,
+    consumed: Object.fromEntries(Object.entries(accounting).map(([name, w]) => [name, w.consumed])), now }) : null;
   const gateRows = await lines(files(dir).gates);
   const candidates = await lines(files(dir).candidates);
   const closure = await readFile(files(dir).closure, 'utf8').then(JSON.parse, () => null);
   const governance = governanceAt(mission.policy, now);
   const remainingMs = governance.deadline === null ? null : Date.parse(governance.deadline) - now;
   return { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), task: mission.task, startedAt: mission.startedAt, deadline: governance.deadline,
-    ...(governance.schemaVersion === 2 ? { governance, elapsedMs: Math.max(0, now - Date.parse(mission.startedAt)), timeTargets: Object.fromEntries(Object.entries(governance.timeTargetsMs).map(([phase, targetMs]) => [phase, { targetMs, elapsedMs: phase === 'mission' ? Math.max(0, now - Date.parse(mission.startedAt)) : null, basis: phase === 'mission' ? 'mission wall clock' : 'phase elapsed measurement unavailable' }])) } : {}),
-    remainingMs, admissions: decisions.length, contracts, ...(accounting ? { accounting } : {}),
+    ...([2, 3].includes(governance.schemaVersion) ? { governance, elapsedMs: Math.max(0, now - Date.parse(mission.startedAt)), timeTargets: Object.fromEntries(Object.entries(governance.timeTargetsMs).map(([phase, targetMs]) => [phase, { targetMs, elapsedMs: phase === 'mission' ? Math.max(0, now - Date.parse(mission.startedAt)) : null, basis: phase === 'mission' ? 'mission wall clock' : 'phase elapsed measurement unavailable' }])) } : {}),
+    remainingMs, admissions: decisions.length, contracts, ...(accounting ? { accounting, compliance: Object.fromEntries(Object.entries(compliance).map(([name, c]) => [name, c.state])),
+      segmentClosing: segmentClosingHints(compliance, retainedState) } : {}),
     lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites,
     closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs: remainingMs ?? Infinity }) };
 }

@@ -261,7 +261,7 @@ test('Q.3 real interruptions: a failed renewal append or decision append leaves 
   assert.equal((await rows(m.dir, 'renewals.jsonl')).length, 1);
 });
 
-test('Q.3 correction: integrity errors abort the admission; out-of-order decision clocks only refuse the reconciliation', async t => {
+test('Q.3/Q.5: integrity errors abort the admission; out-of-order decision clocks no longer block v2 reconciliation (audited)', async t => {
   // Invalid recorded window evidence is an integrity error: nothing is decided or renewed.
   const a = await mission(t);
   await a.set(snap(60, 300, 20)); await admit(a.dir, 'execution', { now: T + 61 * MIN });
@@ -274,14 +274,14 @@ test('Q.3 correction: integrity errors abort the admission; out-of-order decisio
   assert.equal((await rows(a.dir, 'observations.jsonl')).length, observations, 'no observation recorded');
   assert.equal((await rows(a.dir, 'decisions.jsonl')).length, 1, 'no decision recorded');
   assert.deepEqual(await rows(a.dir, 'renewals.jsonl'), []);
-  // A decision recorded with an earlier explicit clock is accepted history, not corruption: the reconciliation is
-  // refused and recorded, the admission still decides, and the mission stays readable.
+  // A decision recorded with an earlier explicit clock is accepted history, not corruption. Since INT-09Z-Q.5 the
+  // v2 reconciliation proceeds and records the temporal disorder for audit; nothing is rewritten or reset.
   const b = await mission(t);
   await b.set(snap(60, 300, 20)); await admit(b.dir, 'execution', { now: T + 61 * MIN });
   assert.equal((await admit(b.dir, 'execution', { now: T + 30 * MIN, snapshot: snap(29, 300, 20) })).admit, true);
   await b.set(snap(320, 600, 9));
   const later = await admit(b.dir, 'validation', { now: T + 321 * MIN });
-  assert.deepEqual([later.reconciliation.status, later.admit], ['refused', false]);
-  assert.match(later.reconciliation.reason, /inconsistent admission history/);
+  assert.deepEqual([later.reconciliation.status, later.reconciliation.historyOrder, later.admit, later.windows.fiveHour.consumed],
+    ['renewed', { status: 'out-of-order', decisions: 1 }, true, 19]);
   assert.equal((await status(b.dir, { now: T + 322 * MIN })).admissions, 3);
 });

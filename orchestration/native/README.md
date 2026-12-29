@@ -374,6 +374,42 @@ reader refuses an adopted mission.
   `unchanged`; an interruption after a renewal and before admission grants nothing and
   never counts a segment twice.
 
+### Uncertainty and governance modes (INT-09Z-Q.5)
+
+Admissions, status and closure separate the **observation** (a provider reading), the
+**counted consumption** (cumulative segmented lower bound), the **authorized envelope**
+(thresholds and limits), the **reserves** and the **uncertainties** (unobserved intervals,
+possible skipped windows, unaccepted readings, account-level scope). Unavailable data is
+`null` or `unavailable`, never zero. Under renewal contract v2:
+
+- **Ceiling compliance** is computed per window, independently (`version: 1`):
+  `verified`; `unverifiable` when a closed segment has no observation of that window
+  strictly after its last granted admission (work admitted later was not observed; nothing
+  is estimated) or no consumption was counted; `exceeded-at-observation` when the observed
+  cumulative consumption is above the mode's limit (strict: the effective ceiling;
+  adaptive: the hard ceiling; advisory: the hard ceiling if any); `not-applicable` in
+  advisory mode without a hard ceiling. A verified weekly window is reported as
+  `coveredBy: weekly` on an unverifiable five-hour window, never as its proof. Admission
+  decisions carry `ceilingCompliance` per window; existing mode semantics are unchanged.
+- **`requireVerifiedCeiling`** (governance `schemaVersion: 3`, strict only, default off):
+  an unverifiable window refuses admission (renewals are still recorded). Schema-3 policies
+  refuse governance overrides of a lower schema; unknown schemas refuse.
+- **Closure axes** stay independent: technical result (gates, candidate checks), lifecycle
+  (`status`), `budgetCompliance` (per window, or `unavailable` with its reason) and
+  `measurementQuality` (source, bound, unobserved intervals, unaccepted observations,
+  account-level scope). Neither compliance nor uncertainty changes the technical result
+  or the lifecycle status.
+- **Closing observations**: `status` lists `segmentClosing` hints for windows whose open
+  segment holds admitted work without a later observation (take a native observation
+  before the shown reset). No acquisition is scheduled automatically: the native helpers
+  and runner have no scheduler, and polling is excluded; an explicit `renew` in the same
+  window retains such a closing observation.
+- **Journal corruption vs temporal order**: a structurally invalid decision row is
+  `corrupt admission history` and aborts the transition; rows recorded out of order by
+  callers with explicit clocks are accepted history: v1 still refuses renewal (`admission
+  history out of order`), v2 reconciles and records `historyOrder: out-of-order` in the
+  decision's reconciliation, rewriting and dropping nothing.
+
 ### Private event schema and accounting
 
 The original `mission.json.baseline`, policy and historical decisions are never
