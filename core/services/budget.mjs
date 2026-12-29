@@ -150,7 +150,7 @@ function readMissionState(dir) {
       if (text && !text.endsWith('\n')) throw new Error('Truncated accounting journal');
       return text.split('\n').filter(Boolean).map(JSON.parse);
     };
-    if (validateLifecycleEvents(journal('events.jsonl', value.reliabilityVersion === 1)).some(e => e.kind === 'continuity-policy')) throw new Error('Prospective continuity adoption requires validated native lifecycle context');
+    if (validateLifecycleEvents(journal('events.jsonl', value.reliabilityVersion === 1)).some(e => ['continuity-policy', 'renewal-policy'].includes(e.kind))) throw new Error('Prospective continuity adoption requires validated native lifecycle context');
     const accounting = resolveAccounting(value, decisions, journal('renewals.jsonl', [1, 2].includes(value.renewalVersion)), journal('observations.jsonl', value.observationVersion === 1));
     if (lstatSync(join(dir, 'transition.lock'), { throwIfNoEntry: false })) throw new Error('Native transition changed during advisory read');
     return { mission: value, decisions, accounting };

@@ -69,7 +69,10 @@ switches its acquisition strategy with `mission.mjs strategy --to prefer-manual
 
 ## Budget semantics retained
 
-Before replacing a declared mission after a reset, use
+New missions use renewal contract v2 (INT-09Z-Q.3): a legitimate provider-window reset is
+reconciled automatically at the next admission (or with `renew`), keeping the cumulative
+consumption; nothing needs replacing. For a mission under contract v1, before replacing
+a declared mission after a reset, use
 `node orchestration/native/mission.mjs renew --dir DIR` if it has **never** been
 admitted. The helper validates eligibility and acquires through the existing
 strategy. Only proven reset windows advance; unchanged-window accounting and the

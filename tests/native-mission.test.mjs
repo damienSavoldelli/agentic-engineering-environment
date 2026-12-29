@@ -117,7 +117,8 @@ test('closure requires every declared gate on the same frozen candidate and is d
   const measurement = { interface: MEASUREMENT_INTERFACE, status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc', private: 'dropped' };
   c = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement, now: T0 + 31 * 60000 });
   assert.equal(c.status, 'closed');
-  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 20, used: 27, delta: 7 });
+  // New missions default to renewal contract v2 (INT-09Z-Q.3): closure reports the segmented cumulative movement.
+  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 20, used: 27, delta: 7, basis: 'consumed-since-baseline-segmented', carried: 0, segments: 1, bound: 'exact-at-observation', unobserved: [] });
   assert.equal(c.quota.missionAttribution, 'not-inferred');
   assert.deepEqual(c.measurement, { schema: MEASUREMENT_INTERFACE, status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc' });
   // F-C01: the identifier comes from the measurement's declared `interface`; an undeclared `schema` field is not trusted.
@@ -264,7 +265,7 @@ test('idle Codex baseline: admission and closure accept the bounded slide withou
   await f.set(codex(20, 3, 312));
   assert.equal((await admit(f.mission, 'validation', { now: T0 + 21 * 60000 })).windows.fiveHour.consumed, 3);
   const c = await close(f.mission, { candidate: 'c1', snapshot: codex(30, 4, 312), now: T0 + 31 * 60000 });
-  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 0, used: 4, delta: 4, baselineWindow: 'idle-slid' });
+  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 0, used: 4, delta: 4, baselineWindow: 'idle-slid', basis: 'consumed-since-baseline-segmented', carried: 0, segments: 1, bound: 'exact-at-observation', unobserved: [] });
   const reset = await close(f.mission, { candidate: 'c1', snapshot: codex(30, 1, 900), now: T0 + 31 * 60000 });
   assert.equal(reset.quota.windows.fiveHour.status, 'reset');
 });

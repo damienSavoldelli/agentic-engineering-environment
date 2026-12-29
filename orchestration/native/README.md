@@ -315,8 +315,25 @@ unknowns nor receipt times are converted into zero usage or fresh measurements.
 
 `mission.json.renewalVersion` is explicit and immutable per mission: `1` (default,
 the contract above) or `2`. Any other value, or an event whose version or fields do
-not match the mission contract, refuses in every reader. Nothing selects v2 from the
-CLI yet; default adoption is a later, separately qualified step.
+not match the mission contract, refuses in every reader. New missions are begun with
+v2 (INT-09Z-Q.3); existing v1 missions keep v1. A v1 mission without renewal events can
+adopt v2 prospectively through one explicit owner event (`adopt-renewal --version 2
+--reason TEXT --authorized-by owner`, lifecycle kind `renewal-policy`, sealed history and
+the common position/date rule; `mission.json` is never rewritten); the advisory C/D
+reader refuses an adopted mission.
+
+- **Automatic reconciliation** (INT-09Z-Q.3): every admission (CLI `admit`, `advance`,
+  freeze validation, closure admission, analysis completion, the PreToolUse hook and the
+  canonical `missionAdmit`) retains its single native acquisition once, reconciles it
+  under the same eligibility and rules as `renew`, then decides on the reconciled state.
+  A renewal is recorded before and independently of the decision, kept when it refuses,
+  and reported in the decision row (`reconciliation`: `renewed`, `unchanged` or `refused`
+  with the evidence reason). Invalid evidence is never reconciled; the refusal's next
+  action asks for a fresh observation instead of a new mission. `renew` stays available
+  and idempotent with it. `status` and reports only read: they expose the effective
+  contracts and, under v2, the retained cumulative accounting. The closure quota
+  movement is segmented under v2 (`delta` is the cumulative consumption, with `carried`,
+  `segments`, `bound` and declared `unobserved` intervals).
 
 - **Reconciliation** (`renew`) records a legitimate reset as evidence. It validates the
   evidence only: accepted sources, freshness, provider, reset identity (prior reset

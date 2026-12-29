@@ -332,7 +332,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
   if (!(now < deadline)) reasons.push(`${phase} deadline expired`);
   if (phase === 'correction' && !(correctionsUsed < policy.correction.maxCycles)) reasons.push('correction allowance exhausted');
   return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null, ...(capacity.governance.schemaVersion === 2 ? { governance: { schemaVersion: 2, budgetMode: capacity.governance.budgetMode }, warnings } : {}), at: new Date(now).toISOString(),
-    ...(reasons.length ? { next: nextActions(reasons) } : {}) };
+    ...(reasons.length ? { next: nextActions(reasons, { segmented }) } : {}) };
 }
 
 // One concise owner action per refusal class. None weakens a control: provider capacity, resets and
@@ -348,14 +348,21 @@ const NEXT = [
   [/deadline expired/, 'stop; prepare an explicit owner-authorized governance deadline adjustment, then obtain fresh admission (historical refusals remain)'],
   [/correction allowance exhausted/, 'owner review: corrections beyond the policy allowance are not admitted'],
 ];
-export function nextActions(reasons) {
-  return [...new Set(reasons.flatMap(r => NEXT.filter(([pattern]) => pattern.test(r)).map(([, action]) => action)))];
+// INT-09Z-Q.3: under the segmented renewal contract v2 an unexpected reset is reconciled automatically at the
+// next admission once its evidence is valid; no new mission or baseline is needed.
+const NEXT_V2 = [[/unexpected reset|reset time passed/, 'renewal contract v2: the window reset could not yet be reconciled from valid evidence (stale, premature or ambiguous); obtain a fresh native observation after the reset and admit again (reconciliation is automatic), or run renew; nothing is reset or granted']];
+export function nextActions(reasons, { segmented = false } = {}) {
+  const table = segmented ? [...NEXT_V2, ...NEXT.filter(([pattern]) => !NEXT_V2.some(([v2]) => String(v2) === String(pattern)))] : NEXT;
+  return [...new Set(reasons.flatMap(r => table.filter(([pattern]) => pattern.test(r)).map(([, action]) => action)))];
 }
 
 // Account-level window movement between two snapshots. A delta is `measured` only when both ends are
 // native observations; any manual or unspecified end yields `observed` (owner readings, not a measured
 // consumption), and identical manual readings are never reported as zero consumption.
-export function quotaMovement(baseline, current, { windowBaselines = {}, continuityVersion = 1, retainedWindows = {} } = {}) {
+// Segmented (INT-09Z-Q.3, renewal contract v2): a window's movement is its cumulative consumption across
+// segments (carried closed segments + the current segment from its base), reported with its bound and
+// declared unobserved intervals; an invalid segmented state is reported invalid, never recomputed.
+export function quotaMovement(baseline, current, { windowBaselines = {}, continuityVersion = 1, retainedWindows = {}, segmented = false } = {}) {
   if (!current) return { status: 'unavailable' };
   const before = normalizeSnapshot(baseline), after = normalizeSnapshot(current);
   const measured = before.source === 'native' && after.source === 'native' && Object.values(windowBaselines).every(s => normalizeSnapshot(s).source === 'native');
@@ -368,7 +375,14 @@ export function quotaMovement(baseline, current, { windowBaselines = {}, continu
     windows[name] = !b ? { status: 'missing-baseline' } : (continuityVersion === 1 ? slid && !idleSlide(anchor, name, b, w) : !windowContinuity({ anchor, current: after, name, before: b, after: w, establishedReset: retainedWindows[name]?.reset ?? null, establishedApproximate: retainedWindows[name]?.approximate === true, minimumUsed: retainedWindows[name]?.high ?? b.used, continuityVersion })) ? { status: 'reset', used: w.used }
       : { status: measured ? 'measured' : 'observed', baselineUsed: b.used, used: w.used, delta: measured ? w.used - b.used : null, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
     if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
+    if (segmented && b && windows[name].status !== 'reset') {
+      const s = retainedWindows[name];
+      if (!validSegmentedWindow(s) || s.segment.base > w.used) { windows[name] = { status: 'invalid', reason: 'segmented accounting state missing or invalid' }; continue; }
+      Object.assign(windows[name], { basis: SEGMENTED_CEILING_BASIS, baselineUsed: s.segment.base, carried: s.carried, segments: s.closed.length + 1,
+        delta: measured ? s.carried + w.used - s.segment.base : null, bound: s.closed.length ? 'lower-bound' : 'exact-at-observation',
+        unobserved: s.closed.map(c => ({ ...c.unobserved, ...(c.gap ? { gap: c.gap } : {}) })) });
+    }
   }
   return { status: measured ? 'measured' : 'observed', source: after.source, baselineSource: before.source, capturedAt: after.capturedAt, windows,
-    missionAttribution: 'not-inferred' };
+    ...(segmented ? { basis: SEGMENTED_CEILING_BASIS } : {}), missionAttribution: 'not-inferred' };
 }

@@ -25,6 +25,8 @@ const refuse = message => { throw new Error(`renewal refused: ${message}`); };
 // contract is refused. Absent declarations are accepted only for legacy records under contract 1, and for v1
 // renewal events, which never carried one.
 const CONTINUITY_JOURNALS = ['decisions', 'observations', 'renewals'];
+// Owner policy adoptions sharing the same position/date/sealed-history rules (INT-09Z-Q.3 adds renewal-policy).
+export const POLICY_ADOPTIONS = ['continuity-policy', 'renewal-policy'];
 const recordAt = (kind, row) => Date.parse(kind === 'decisions' ? row.decision?.at : row.at);
 export function continuityContract(mission, adoptions = [], history = null) {
   const base = mission.continuityVersion ?? 1;
@@ -32,7 +34,7 @@ export function continuityContract(mission, adoptions = [], history = null) {
   let previous = null;
   for (const a of adoptions) {
     const counts = a?.data?.historyCounts;
-    if (a?.kind !== 'continuity-policy' || ![1, 2].includes(a.data.version) || !Number.isFinite(Date.parse(a.at)) ||
+    if (!POLICY_ADOPTIONS.includes(a?.kind) || ![1, 2].includes(a.data.version) || !Number.isFinite(Date.parse(a.at)) ||
         !CONTINUITY_JOURNALS.every(k => Number.isSafeInteger(counts?.[k]) && counts[k] >= 0) ||
         (previous && (Date.parse(a.at) < Date.parse(previous.at) || CONTINUITY_JOURNALS.some(k => counts[k] < previous.data.historyCounts[k])))) {
       throw new Error('ambiguous continuity adoption history');
@@ -45,16 +47,18 @@ export function continuityContract(mission, adoptions = [], history = null) {
     }
     previous = a;
   }
-  const applicable = (kind, index) => adoptions.filter(a => a.data.historyCounts[kind] <= index).at(-1)?.data.version ?? base;
+  // Ordering, dates and sealed history apply to every policy adoption; only continuity adoptions set the contract.
+  const continuity = adoptions.filter(a => a.kind === 'continuity-policy');
+  const applicable = (kind, index) => continuity.filter(a => a.data.historyCounts[kind] <= index).at(-1)?.data.version ?? base;
   // Writers apply the same position/date rule as replay before appending, so no accepted write can make the
   // mission unreadable: a new record follows every adoption, so its date may not precede any of them.
   const writable = at => {
     if (!Number.isFinite(at) || adoptions.some(a => at < Date.parse(a.at))) throw new Error('continuity contract ambiguous or retroactive: transition time precedes an owner adoption');
-    return adoptions.at(-1)?.data.version ?? base;
+    return continuity.at(-1)?.data.version ?? base;
   };
   return {
     /** Contract of the next record appended to any journal (adoptions precede it). */
-    current: () => adoptions.at(-1)?.data.version ?? base,
+    current: () => continuity.at(-1)?.data.version ?? base,
     writable,
     /** An adoption at `at` must follow every record it seals (requires the history). */
     adoptable(at) {
@@ -76,6 +80,25 @@ export function continuityContract(mission, adoptions = [], history = null) {
     },
   };
 }
+/**
+ * INT-09Z-Q.3 effective renewal contract: the mission's, or 2 after one explicit owner `renewal-policy`
+ * adoption of a v1 mission sealed before any renewal event (so no earlier accounting is reinterpreted: a
+ * single segment equals the v1 per-anchor accounting). Anything else is refused.
+ */
+export function effectiveRenewalContract(mission, adoptions = []) {
+  const base = renewalContract(mission);
+  const renewal = adoptions.filter(a => a.kind === 'renewal-policy');
+  if (!renewal.length) return base;
+  const [a] = renewal;
+  if (renewal.length !== 1 || base !== 1 || a.data?.version !== 2 || a.data.previousVersion !== 1 || a.data.historyCounts?.renewals !== 0) {
+    throw new Error('ambiguous or incompatible renewal contract adoption');
+  }
+  return 2;
+}
+/** The mission record used for accounting: identical unless an owner adoption made renewal contract v2 effective. */
+export const accountingMission = (mission, adoptions = []) =>
+  effectiveRenewalContract(mission, adoptions) === renewalContract(mission) ? mission : { ...mission, renewalVersion: 2 };
+
 /** Verifies every record of the three journals against its applicable continuity contract. */
 export function verifyContinuityContracts(mission, decisions, events, readings, adoptions = []) {
   const history = { decisions, observations: readings, renewals: events };

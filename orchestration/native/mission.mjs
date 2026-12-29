@@ -12,7 +12,7 @@ import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingObservation, conservativeAccounting, checkHistory, continuityContract, digest, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
+import { accountingMission, accountingObservation, segmentedTotals, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -66,8 +66,9 @@ export function validateLifecycleEvents(rows) {
   for (const [i, row] of rows.entries()) {
     const { hash: fingerprint, ...body } = row;
     if (row.type !== 'lifecycle-event' || row.version !== 1 || row.sequence !== i + 1 || row.previous !== previous ||
-        fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention', 'governance', 'continuity-policy'].includes(row.kind) ||
-        (row.kind === 'continuity-policy' && (row.data?.version !== 2 || row.data?.authorizedBy !== 'owner' || typeof row.data?.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || !/^[a-f0-9]{64}$/.test(row.data.historicalEvidence ?? '') || !row.data.historyCounts || ['decisions', 'observations', 'renewals'].some(k => !Number.isSafeInteger(row.data.historyCounts[k]) || row.data.historyCounts[k] < 0))) ||
+        fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention', 'governance', 'continuity-policy', 'renewal-policy'].includes(row.kind) ||
+        (row.kind === 'renewal-policy' && (row.data?.version !== 2 || row.data?.previousVersion !== 1 || row.data?.historyCounts?.renewals !== 0)) ||
+        (['continuity-policy', 'renewal-policy'].includes(row.kind) && (row.data?.version !== 2 || row.data?.authorizedBy !== 'owner' || typeof row.data?.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || !/^[a-f0-9]{64}$/.test(row.data.historicalEvidence ?? '') || !row.data.historyCounts || ['decisions', 'observations', 'renewals'].some(k => !Number.isSafeInteger(row.data.historyCounts[k]) || row.data.historyCounts[k] < 0))) ||
         !Number.isFinite(Date.parse(row.at)) || (row.actor !== null && !['owner', 'agent'].includes(row.actor)) ||
         !row.data || typeof row.data !== 'object' || Array.isArray(row.data) ||
         (row.data.preparationMs !== undefined && (!Number.isSafeInteger(row.data.preparationMs) || row.data.preparationMs < 0)) ||
@@ -215,7 +216,10 @@ export async function advance(dir, { phase, budget, beginOptions, candidate, bas
 }
 
 // Owner continuity adoptions, in recorded order (validated lifecycle chain).
-const continuityAdoptions = async (dir, mission) => (await lifecycleEvents(dir, mission)).filter(r => r.kind === 'continuity-policy');
+const continuityAdoptions = async (dir, mission) => (await lifecycleEvents(dir, mission)).filter(r => POLICY_ADOPTIONS.includes(r.kind));
+// Mission record for accounting: an explicit owner renewal-policy adoption makes contract v2 effective
+// prospectively; mission.json is never rewritten.
+const readAccountingMission = async dir => { const mission = await readMission(dir); return accountingMission(mission, await continuityAdoptions(dir, mission)); };
 async function continuityHistory(dir) {
   const history = {};
   for (const [name, file] of [['decisions', files(dir).decisions], ['observations', files(dir).observations], ['renewals', files(dir).renewals]]) {
@@ -238,6 +242,8 @@ export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => 
   if (version !== 2 || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner continuity adoption required');
   const decisions = await lines(files(dir).decisions);
   checkHistory(mission, decisions, Date.now());
+  // Explicit (not only through checkHistory, which permits admissions under renewal contract v2).
+  if (decisions.some(row => row.decision?.admit === true)) throw new Error('continuity adoption refused: a historical admission succeeded');
   for (const file of [files(dir).closure, files(dir).candidates, files(dir).gates]) if (await privateRecord(file)) throw new Error('continuity adoption requires a never-admitted, unfrozen mission');
   const prior = await readRenewals(dir, mission, decisions);
   const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, version);
@@ -250,6 +256,27 @@ export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => 
     historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: prior.events.length },
     conservativeHigh: conservative.state.fiveHour?.high ?? null }, 'owner');
   return { status: 'adopted', version, admission: false, event: record.hash, next: 'Fresh native admission required; prior verdicts and raw observations are unchanged.' };
+});
+
+// INT-09Z-Q.3 explicit, prospective, auditable owner adoption of renewal contract v2 by a v1 mission. Allowed
+// only before any renewal event (no earlier accounting is reinterpreted: one segment equals the v1 per-anchor
+// accounting) and after every sealed record (common resolver rule); versioned in the lifecycle chain.
+// It records evidence only: no admission, no reset.
+export const adoptRenewal = (dir, { version, reason, authorizedBy } = {}) => transition(dir, async () => {
+  const mission = await readMission(dir);
+  await assertActive(dir);
+  if (version !== 2 || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner renewal contract adoption required');
+  const adoptions = await continuityAdoptions(dir, mission);
+  if (accountingMission(mission, adoptions).renewalVersion === 2) return { status: 'unchanged', admission: false };
+  if (await privateRecord(files(dir).closure)) throw new Error('renewal contract adoption requires an open mission');
+  const decisions = await lines(files(dir).decisions);
+  const prior = await readRenewals(dir, mission, decisions);
+  if (prior.events.length) throw new Error('renewal contract adoption requires a mission without renewal events');
+  const history = { decisions, observations: prior.readings, renewals: prior.events };
+  continuityContract(mission, adoptions, history).adoptable(Date.now());
+  const record = await event(dir, 'renewal-policy', { version, authorizedBy, reason, previousVersion: 1,
+    historicalEvidence: digest(history), historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: 0 } }, 'owner');
+  return { status: 'adopted', version, admission: false, event: record.hash, next: 'Prospective: later renewals are reconciled under contract v2; fresh native admission required.' };
 });
 
 // Preserve same-process parallel hook classification: claim and admission are
@@ -301,15 +328,10 @@ async function retainObservation(dir, mission, decisions, prior, snapshot, now, 
   await append(files(dir).observations, { ...body, hash: digest(body) });
 }
 
-/** Supported renewal: an append-only event, never an edit to the mission baseline. */
-export const renew = (dir, options = {}) => transition(dir, async () => {
+// Reconciliation eligibility shared by explicit `renew` and the automatic reconciliation of admissions.
+async function reconciliationEligibility(dir, mission, decisions, now) {
   const f = files(dir);
-  await privateRecord(f.mission, true);
-  await privateRecord(f.decisions, true);
-  const mission = await readMission(dir);
-  validateBudgetFile(mission);
-  const decisions = await lines(f.decisions);
-  checkHistory(mission, decisions, options.now ?? Date.now());
+  checkHistory(mission, decisions, now);
   // v2 (INT-09Z-Q.2): reconciliation records evidence during an active mission (admissions, candidates,
   // gates and lifecycle events are preserved, never invalidated); only a closure (terminal, even incomplete)
   // or unknown evidence refuses. v1: even an incomplete closure/freeze or a failed gate is evidence of activity.
@@ -327,12 +349,33 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
     const approval = row.kind === 'intervention' && row.data.kind === 'native-approval-request';
     const adoption = row.kind === 'continuity-policy' && row.data.version === 2 && row.data.authorizedBy === 'owner';
     const governance = row.kind === 'governance' && policyHistory.has(row.data.before);
-    if (!v2 && !refusedEntry && !approval && !adoption && !governance) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
+    // v2 tolerates lifecycle activity, never an unbound governance intent (journal integrity).
+    if ((!v2 && !refusedEntry && !approval && !adoption && !governance) || (v2 && row.kind === 'governance' && !governance)) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
   }
   const known = ['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'events.jsonl', 'transition.lock', ...(v2 ? ['candidates.jsonl', 'gates.jsonl'] : [])];
   if ((await readdir(dir)).some(name => !known.includes(name) && !(v2 && /^validation-claim-(validator|reviewer)-[a-f0-9]{32}(-f[0-9]+)?$/.test(name)))) {
     throw new Error('renewal refused: active or unknown mission evidence');
   }
+}
+// Plans from the already retained observation and appends the event when a reset is established.
+async function recordReconciliation(dir, mission, decisions, prior, snapshot, now) {
+  const continuityVersion = segmentedContract(mission) ? await activeContinuityVersion(dir, mission, now) : undefined;
+  const plan = planRenewal(mission, decisions, prior.windowBaselines, snapshot, now, prior.events.map(e => e.snapshot), prior.events, prior.readings, continuityVersion);
+  if (!plan.renewed.length) return { status: 'unchanged', renewed: [] };
+  const event = renewalEvent(mission, decisions, prior.events, snapshot, plan.renewed, now, plan.segments, continuityVersion);
+  await append(files(dir).renewals, event);
+  return { status: 'renewed', renewed: plan.renewed, sequence: event.sequence, hash: event.hash };
+}
+
+/** Supported renewal: an append-only event, never an edit to the mission baseline. */
+export const renew = (dir, options = {}) => transition(dir, async () => {
+  const f = files(dir);
+  await privateRecord(f.mission, true);
+  await privateRecord(f.decisions, true);
+  const mission = await readAccountingMission(dir);
+  validateBudgetFile(mission);
+  const decisions = await lines(f.decisions);
+  await reconciliationEligibility(dir, mission, decisions, options.now ?? Date.now());
   let prior = await readRenewals(dir, mission, decisions);
   let snapshot = options.snapshot;
   if (snapshot === undefined) {
@@ -343,12 +386,8 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   const now = options.now ?? Date.now();
   await retainObservation(dir, mission, decisions, prior, snapshot, now, 'renew');
   prior = await readRenewals(dir, mission, decisions);
-  const continuityVersion = v2 ? await activeContinuityVersion(dir, mission, now) : undefined;
-  const plan = planRenewal(mission, decisions, prior.windowBaselines, snapshot, now, prior.events.map(e => e.snapshot), prior.events, prior.readings, continuityVersion);
-  if (!plan.renewed.length) return { status: 'unchanged', renewed: [], admission: false };
-  const event = renewalEvent(mission, decisions, prior.events, snapshot, plan.renewed, now, plan.segments, continuityVersion);
-  await append(f.renewals, event);
-  return { status: 'renewed', renewed: plan.renewed, sequence: event.sequence, hash: event.hash, admission: false };
+  const result = await recordReconciliation(dir, mission, decisions, prior, snapshot, now);
+  return { ...result, admission: false };
 });
 
 // Acquisition strategy (INT-09D4.3). The begun `snapshotCommand` stays unchanged in mission.json; an
@@ -508,11 +547,11 @@ export async function readMission(dir) {
 }
 
 // Entry gate: validates the budget, acquires the baseline and records prerequisites. Refuses to restart.
-export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, continuityVersion = 1, renewalVersion = 1, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
+export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, continuityVersion = 1, renewalVersion = 2, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
   budget = validateBudgetFile(budget);
   if (![1, 2].includes(continuityVersion)) throw new Error('unsupported continuity contract');
-  // INT-09Z-Q.2: the renewal contract is explicit and immutable per mission; v1 stays the default until v2
-  // adoption is qualified (Q.3). No CLI selects v2 yet.
+  // The renewal contract is explicit and immutable per mission record (INT-09Z-Q.2); new missions default to
+  // v2 (INT-09Z-Q.3). Existing v1 missions keep v1 unless the owner records a prospective renewal-policy adoption.
   if (!RENEWAL_VERSIONS.includes(renewalVersion)) throw new Error('unsupported renewal contract');
   if (!['implementation', 'analysis'].includes(mode)) throw new Error('invalid mission mode');
   if (criteriaHash !== null && !/^[a-f0-9]{64}$/.test(criteriaHash)) throw new Error('invalid criteria hash');
@@ -575,7 +614,7 @@ export const applyGovernanceOverride = (dir, { plan, ownerAuthorized = false, no
 // One admission decision at a native boundary; every decision is recorded, including refusals.
 async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy, capture } = {}) {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
-  const mission = await readMission(dir);
+  const mission = await readAccountingMission(dir);
   await assertActive(dir);
   const prior = await lines(files(dir).decisions);
   let current = snapshot, acquisitionError = null, category = null;
@@ -590,15 +629,34 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
     acquisition = { ...acquisitionStrategy, acquiredBy: 'caller', ...(acquisitionStrategy.hash !== effective.hash ? { superseded: true } : {}) };
   } else acquisition = { strategy: 'unknown', acquiredBy: 'caller', reason: 'snapshot supplied without strategy provenance' };
   if (capture) capture.snapshot = current ?? false;
-  const renewal = await readRenewals(dir, mission, prior);
-  const continuityVersion = await activeContinuityVersion(dir, mission, now ?? Date.now());
-  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, now ?? Date.now(), continuityVersion);
+  const at = now ?? Date.now();
+  let renewal = await readRenewals(dir, mission, prior);
+  const continuityVersion = await activeContinuityVersion(dir, mission, at);
+  // INT-09Z-Q.3 (renewal contract v2): the admission's single acquisition is retained once, reconciled
+  // (a legitimate reset is recorded as evidence, independently of the decision and kept when it refuses),
+  // then decided on the reconciled state. Same order and rules as explicit `renew`; reconciliation never
+  // authorizes, and refused evidence only leaves the decision to refuse.
+  let reconciliation = null;
+  if (segmentedContract(mission) && current) {
+    await retainObservation(dir, mission, prior, renewal, current, at, 'admit');
+    renewal = await readRenewals(dir, mission, prior);
+    try {
+      await reconciliationEligibility(dir, mission, prior, at);
+      reconciliation = await recordReconciliation(dir, mission, prior, renewal, current, at);
+    } catch (error) {
+      if (!String(error?.message).startsWith('renewal refused: ')) throw error;
+      reconciliation = { status: 'refused', renewed: [], reason: error.message.slice('renewal refused: '.length) };
+    }
+    if (reconciliation.status === 'renewed') renewal = await readRenewals(dir, mission, prior);
+  }
+  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, at, continuityVersion);
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
-  await retainObservation(dir, mission, prior, renewal, current, now ?? Date.now(), 'admit');
+  if (!reconciliation) await retainObservation(dir, mission, prior, renewal, current, at, 'admit');
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
   await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition, continuityVersion,
-    ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}), ...(observation ? { observation } : {}) });
-  return decision;
+    ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}),
+    ...(reconciliation ? { reconciliation } : {}), ...(observation ? { observation } : {}) });
+  return reconciliation ? { ...decision, reconciliation } : decision;
 }
 
 // INT-09E E-18: validation of a host-project root and its declared structural check, before any Git
@@ -860,7 +918,7 @@ export async function hookObservations(decisions, { env = process.env, windowMs 
 async function closeLocked(dir, { candidate, snapshot, measurement = null, admitClosure = false, env, now, acquisitionStrategy } = {}) {
   const explicitNow = now, observationClock = () => explicitNow ?? Date.now();
   now = observationClock();
-  const mission = await readMission(dir);
+  const mission = await readAccountingMission(dir);
   if (mission.mode === 'analysis') throw new Error('use complete-analysis for analysis missions');
   const terminal = await readFile(files(dir).closure, 'utf8').then(JSON.parse, e => { if (e.code === 'ENOENT') return null; throw e; });
   if (['abandoned', 'completed-analysis'].includes(terminal?.status)) throw new Error('unqualified terminal outcome cannot become implementation qualification');
@@ -915,8 +973,9 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
       renewal = await readRenewals(dir, mission, decisions);
       const continuityVersion = await activeContinuityVersion(dir, mission, observationClock());
       const conflicts = renewalConflicts(renewal.events, current, mission, decisions, renewal.readings, continuityVersion, observationClock());
-      const retained = conservativeAccounting(mission, decisions, renewal.events, renewal.readings, continuityVersion);
-      quota = quotaMovement(mission.baseline, current, { ...renewal, continuityVersion, retainedWindows: retained.state });
+      const segmented = segmentedContract(mission);
+      const retained = conservativeAccounting(mission, decisions, renewal.events, renewal.readings, continuityVersion, { segmented });
+      quota = quotaMovement(mission.baseline, current, { ...renewal, continuityVersion, retainedWindows: retained.state, segmented });
       // A reported reset is unknown cross-window consumption, not a lower
       // effective total or an anchor advance. Preserve that legacy evidence.
       const unresolved = conflicts.filter(reason => quota.windows?.[reason.split(':')[0]]?.status !== 'reset');
@@ -955,9 +1014,14 @@ export async function missionEvidence(dir) {
 }
 
 export async function status(dir, { now = Date.now() } = {}) {
-  const mission = await readMission(dir);
+  const mission = await readAccountingMission(dir);
   const decisions = await lines(files(dir).decisions);
   const renewal = await readRenewals(dir, mission, decisions);
+  // Read-only (INT-09Z-Q.3): the effective contracts and, under v2, the retained cumulative accounting. No
+  // acquisition, reconciliation or authorization happens here.
+  const segmented = segmentedContract(mission);
+  const contracts = { renewal: mission.renewalVersion ?? 1, continuity: (await continuityAdoptions(dir, mission)).filter(a => a.kind === 'continuity-policy').at(-1)?.data.version ?? mission.continuityVersion ?? 1 };
+  const accounting = segmented ? segmentedTotals(retainedAccounting(mission, decisions, renewal.events, renewal.readings, { segmented })) : null;
   const gateRows = await lines(files(dir).gates);
   const candidates = await lines(files(dir).candidates);
   const closure = await readFile(files(dir).closure, 'utf8').then(JSON.parse, () => null);
@@ -965,7 +1029,7 @@ export async function status(dir, { now = Date.now() } = {}) {
   const remainingMs = governance.deadline === null ? null : Date.parse(governance.deadline) - now;
   return { ...(renewal.events.length ? { renewal: { count: renewal.events.length, lastHash: renewal.events.at(-1).hash, windows: Object.keys(renewal.windowBaselines) } } : {}), task: mission.task, startedAt: mission.startedAt, deadline: governance.deadline,
     ...(governance.schemaVersion === 2 ? { governance, elapsedMs: Math.max(0, now - Date.parse(mission.startedAt)), timeTargets: Object.fromEntries(Object.entries(governance.timeTargetsMs).map(([phase, targetMs]) => [phase, { targetMs, elapsedMs: phase === 'mission' ? Math.max(0, now - Date.parse(mission.startedAt)) : null, basis: phase === 'mission' ? 'mission wall clock' : 'phase elapsed measurement unavailable' }])) } : {}),
-    remainingMs, admissions: decisions.length,
+    remainingMs, admissions: decisions.length, contracts, ...(accounting ? { accounting } : {}),
     lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites,
     closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs: remainingMs ?? Infinity }) };
 }
@@ -1054,6 +1118,7 @@ export async function doctor(dir, { projectDir, session = null, env = process.en
 const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
   adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
+  adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
   intervention --kind native-approval-request|manual-terminal-intervention|recovery --actor owner|agent [--preparation-ms N]
   complete-analysis --evidence FILE.json  (array of absolute path + sha256 references; closure admission required)
   abandon  --reason TEXT --authorized-by owner  (unqualified terminal outcome)
@@ -1109,6 +1174,7 @@ async function main([command, ...rest]) {
       beginOptions: { task: o.task ?? null, mode: o.mode ?? 'implementation', criteriaHash: o['criteria-hash'] ?? null } });
     print(r); return r.admit === false || r.admission?.admit === false || r.ready === false || (r.status && r.status !== 'closed') ? 3 : 0;
   }
+  if (command === 'adopt-renewal') { print(await adoptRenewal(dir, { version: Number(o.version), reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
   if (command === 'adopt-continuity') { print(await adoptContinuity(dir, { version: Number(o.version), reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
   if (command === 'intervention') {
     print(await recordIntervention(dir, { kind: o.kind, actor: o.actor, preparationMs: o['preparation-ms'] === undefined ? undefined : Number(o['preparation-ms']) })); return 0;

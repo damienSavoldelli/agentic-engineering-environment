@@ -112,7 +112,7 @@ export async function missionAdmit({ dir, phase, snapshot, directory, now, exec 
     const decision = await admit(dir, phase, { ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}), ...(acquisitionStrategy ? { acquisitionStrategy } : {}),
       ...(acquisition?.status === 'unavailable' ? { observation: { acquisition: 'unavailable', error: acquisition.error } } : {}) });
     return { status: decision.admit ? 'admitted' : 'refused', recorded: true, mandatory: !decision.admit, decision: { admit: decision.admit, phase: decision.phase,
-      reasons: decision.reasons, next: decision.next ?? [], windows: decision.windows, deadline: decision.deadline, source: decision.source, ...(decision.governance ? { governance: decision.governance, warnings: decision.warnings } : {}) },
+      reasons: decision.reasons, next: decision.next ?? [], windows: decision.windows, deadline: decision.deadline, source: decision.source, ...(decision.reconciliation ? { reconciliation: decision.reconciliation } : {}), ...(decision.governance ? { governance: decision.governance, warnings: decision.warnings } : {}) },
     ...(acquisition ? { acquisition } : {}), enforcement: enforcement(directory), errors: [] };
   } catch (error) { return failure(error); }
 }
