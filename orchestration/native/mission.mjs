@@ -237,7 +237,7 @@ export async function activeContinuityVersion(dir, mission, at = Date.now()) {
   return continuityContract(mission, adoptions, await continuityHistory(dir)).writable(at);
 }
 export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => transition(dir, async () => {
-  const mission = await readMission(dir);
+  const mission = await readAccountingMission(dir);
   await assertActive(dir);
   if (version !== 2 || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner continuity adoption required');
   const decisions = await lines(files(dir).decisions);
@@ -309,7 +309,10 @@ async function readRenewals(dir, mission, decisions) {
   if (mission.observationVersion !== undefined && mission.observationVersion !== 1) throw new Error('unsupported observation schema');
   await privateRecord(f.observations, mission.observationVersion === 1);
   const readings = await lines(f.observations);
-  return resolveAccounting(mission, decisions, events, readings, { adoptions: await continuityAdoptions(dir, mission) });
+  // Every reader replays under the effective contract (an owner renewal-policy adoption makes v2 effective),
+  // so no caller can replay an accepted write under a different rule than its writer (INT-09Z-Q.3).
+  const adoptions = await continuityAdoptions(dir, mission);
+  return resolveAccounting(accountingMission(mission, adoptions), decisions, events, readings, { adoptions });
 }
 
 // Every mission-bound acquisition uses the same append/replay path under the
@@ -644,7 +647,10 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
       await reconciliationEligibility(dir, mission, prior, at);
       reconciliation = await recordReconciliation(dir, mission, prior, renewal, current, at);
     } catch (error) {
-      if (!String(error?.message).startsWith('renewal refused: ')) throw error;
+      // Eligibility, evidence and decision-clock order refusals (callers may legitimately pass explicit
+      // clocks) become `reconciliation: refused`; mission identity, window evidence and chain integrity abort.
+      const message = String(error?.message);
+      if (!message.startsWith('renewal refused: ') || /invalid or ambiguous mission identity|invalid recorded window evidence|invalid renewal chain|inconsistent (observation|retained|segmented)/.test(message)) throw error;
       reconciliation = { status: 'refused', renewed: [], reason: error.message.slice('renewal refused: '.length) };
     }
     if (reconciliation.status === 'renewed') renewal = await readRenewals(dir, mission, prior);

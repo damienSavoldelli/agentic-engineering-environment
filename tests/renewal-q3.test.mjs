@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { begin, admit, renew, close, status, adoptRenewal, validateLifecycleEvents } from '../orchestration/native/mission.mjs';
+import { begin, admit, renew, close, status, adoptRenewal, adoptContinuity, recover, validateLifecycleEvents } from '../orchestration/native/mission.mjs';
+import { chmod } from 'node:fs/promises';
 import { accountingMission, digest, effectiveRenewalContract } from '../orchestration/native/renewal.mjs';
 import { checkBudget } from '../core/services/budget.mjs';
 
@@ -206,4 +207,81 @@ test('Q.3 forged or incompatible renewal adoptions are refused; unknown contract
   for (const data of [{ historyCounts: { decisions: 0, observations: 0, renewals: 2 } }, { previousVersion: 2 }, { authorizedBy: 'agent' }, { version: 1 }]) {
     assert.throws(() => validateLifecycleEvents([row(data)]), /invalid lifecycle event chain/);
   }
+});
+
+// ---- Correction 1: every reader replays an adopted mission under its effective contract ----
+
+async function adoptedBlocked(t, { admitFirst = true } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-q3-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const R = Date.now() - 100 * MIN, m = n => new Date(R + n * MIN).toISOString();
+  const real = (minute, reset, five) => ({ provider: 'codex', source: 'native', capturedAt: m(minute),
+    windows: { fiveHour: { usedPercent: five, resetsAt: m(reset) }, weekly: { usedPercent: 3, resetsAt: m(WEEK) } } });
+  const dir = path.join(root, 'mission'), command = [process.execPath, '-e', 'process.exit(1)'];
+  await begin(dir, { policy: { ...policy, deadline: m(50000) }, baseline: real(0, 300, 10), snapshotCommand: command }, { now: R, renewalVersion: 1 });
+  if (admitFirst) await admit(dir, 'execution', { snapshot: real(60, 300, 30), now: R + 61 * MIN });
+  await adoptRenewal(dir, { version: 2, authorizedBy: 'owner', reason: 'prospective' });
+  return { root, dir, command, R, real };
+}
+
+test('Q.3 correction: recover replays an adopted mission holding a v2 renewal (reaches its own eligibility checks)', async t => {
+  const f = await adoptedBlocked(t);
+  const refused = await admit(f.dir, 'execution', { snapshot: f.real(320, 600, 9), now: f.R + 321 * MIN });
+  assert.deepEqual([refused.admit, refused.reconciliation.status], [false, 'renewed']);
+  await assert.rejects(recover(f.dir, { into: path.join(f.root, 'next'), budget: { policy: { ...policy, deadline: new Date(f.R + 50000 * MIN).toISOString() }, snapshotCommand: f.command },
+    candidate: 'c', criteriaHash: 'a'.repeat(64), reason: 'synthetic', authorizedBy: 'owner' }), /criteria continuity unavailable/);
+  // The read-only status replays it too.
+  assert.equal((await status(f.dir, { now: f.R + 322 * MIN })).accounting.fiveHour.consumed, 29);
+});
+
+test('Q.3 correction: continuity adoption replays an adopted mission holding a v2 renewal', async t => {
+  const f = await adoptedBlocked(t, { admitFirst: false });
+  assert.equal((await renew(f.dir, { snapshot: f.real(310, 600, 4), now: f.R + 311 * MIN })).status, 'renewed');
+  // Not "invalid renewal chain": the adoption is evaluated (and here refused, being later than the future-dated renewal).
+  await assert.rejects(adoptContinuity(f.dir, { version: 2, authorizedBy: 'owner', reason: 'after renewal' }), /precedes recorded evidence/);
+});
+
+test('Q.3 real interruptions: a failed renewal append or decision append leaves a replayable mission that reconciles once', async t => {
+  const m = await mission(t);
+  await m.set(snap(60, 300, 20)); await admit(m.dir, 'execution', { now: T + 61 * MIN });
+  const renewals = path.join(m.dir, 'renewals.jsonl'), decisionsFile = path.join(m.dir, 'decisions.jsonl');
+  // (1) Interruption after the observation, before the renewal event.
+  await m.set(snap(320, 600, 9));
+  await chmod(renewals, 0o400);
+  await assert.rejects(admit(m.dir, 'validation', { now: T + 321 * MIN }));
+  await chmod(renewals, 0o600);
+  assert.deepEqual([(await rows(m.dir, 'renewals.jsonl')).length, (await rows(m.dir, 'decisions.jsonl')).length], [0, 1]);
+  // (2) Interruption after the renewal event, before the decision.
+  await chmod(decisionsFile, 0o400);
+  await assert.rejects(admit(m.dir, 'validation', { now: T + 322 * MIN }));
+  await chmod(decisionsFile, 0o600);
+  assert.deepEqual([(await rows(m.dir, 'renewals.jsonl')).length, (await rows(m.dir, 'decisions.jsonl')).length], [1, 1]);
+  // (3) Resumption: no second renewal, the closed segment counted once, grants only by the decision.
+  const decision = await admit(m.dir, 'validation', { now: T + 323 * MIN });
+  assert.deepEqual([decision.admit, decision.reconciliation.status, decision.windows.fiveHour.consumed], [true, 'unchanged', 19]);
+  assert.equal((await rows(m.dir, 'renewals.jsonl')).length, 1);
+});
+
+test('Q.3 correction: integrity errors abort the admission; out-of-order decision clocks only refuse the reconciliation', async t => {
+  // Invalid recorded window evidence is an integrity error: nothing is decided or renewed.
+  const a = await mission(t);
+  await a.set(snap(60, 300, 20)); await admit(a.dir, 'execution', { now: T + 61 * MIN });
+  const [row] = await rows(a.dir, 'decisions.jsonl');
+  await writeFile(path.join(a.dir, 'decisions.jsonl'), `${JSON.stringify({ ...row, decision: { ...row.decision, windows: { fiveHour: { used: 101, resetsAt: at(300) } } } })}\n`);
+  await a.set(snap(320, 600, 9));
+  const observations = (await rows(a.dir, 'observations.jsonl')).length;
+  // Refused by the replay before any write (or, failing that, by the eligibility integrity check).
+  await assert.rejects(admit(a.dir, 'validation', { now: T + 321 * MIN }), /successful admission contradicts retained accounting|invalid recorded window evidence/);
+  assert.equal((await rows(a.dir, 'observations.jsonl')).length, observations, 'no observation recorded');
+  assert.equal((await rows(a.dir, 'decisions.jsonl')).length, 1, 'no decision recorded');
+  assert.deepEqual(await rows(a.dir, 'renewals.jsonl'), []);
+  // A decision recorded with an earlier explicit clock is accepted history, not corruption: the reconciliation is
+  // refused and recorded, the admission still decides, and the mission stays readable.
+  const b = await mission(t);
+  await b.set(snap(60, 300, 20)); await admit(b.dir, 'execution', { now: T + 61 * MIN });
+  assert.equal((await admit(b.dir, 'execution', { now: T + 30 * MIN, snapshot: snap(29, 300, 20) })).admit, true);
+  await b.set(snap(320, 600, 9));
+  const later = await admit(b.dir, 'validation', { now: T + 321 * MIN });
+  assert.deepEqual([later.reconciliation.status, later.admit], ['refused', false]);
+  assert.match(later.reconciliation.reason, /inconsistent admission history/);
+  assert.equal((await status(b.dir, { now: T + 322 * MIN })).admissions, 3);
 });

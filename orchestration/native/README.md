@@ -328,7 +328,10 @@ reader refuses an adopted mission.
   under the same eligibility and rules as `renew`, then decides on the reconciled state.
   A renewal is recorded before and independently of the decision, kept when it refuses,
   and reported in the decision row (`reconciliation`: `renewed`, `unchanged` or `refused`
-  with the evidence reason). Invalid evidence is never reconciled; the refusal's next
+  with the evidence reason); history integrity errors abort the admission instead.
+  Every reader (admission, renewal, closure, status, recovery, continuity adoption)
+  replays under the effective contract, so an adopted mission stays replayable.
+  Invalid evidence is never reconciled; the refusal's next
   action asks for a fresh observation instead of a new mission. `renew` stays available
   and idempotent with it. `status` and reports only read: they expose the effective
   contracts and, under v2, the retained cumulative accounting. The closure quota

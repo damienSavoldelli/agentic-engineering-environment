@@ -96,8 +96,15 @@ export function effectiveRenewalContract(mission, adoptions = []) {
   return 2;
 }
 /** The mission record used for accounting: identical unless an owner adoption made renewal contract v2 effective. */
-export const accountingMission = (mission, adoptions = []) =>
-  effectiveRenewalContract(mission, adoptions) === renewalContract(mission) ? mission : { ...mission, renewalVersion: 2 };
+// Idempotent: an already effective record is returned as is (tracked by identity, no extra record field).
+const effectiveRecords = new WeakSet();
+export function accountingMission(mission, adoptions = []) {
+  if (effectiveRecords.has(mission)) return mission;
+  if (effectiveRenewalContract(mission, adoptions) === renewalContract(mission)) return mission;
+  const effective = { ...mission, renewalVersion: 2 };
+  effectiveRecords.add(effective);
+  return effective;
+}
 
 /** Verifies every record of the three journals against its applicable continuity contract. */
 export function verifyContinuityContracts(mission, decisions, events, readings, adoptions = []) {
@@ -127,7 +134,9 @@ export function checkHistory(mission, decisions, now) {
     const at = Date.parse(d?.at);
     if (row.type !== 'budget' || typeof d?.admit !== 'boolean' || !['execution', 'validation', 'correction', 'closure'].includes(d.phase) ||
         !Array.isArray(d.reasons) || (!d.admit && !d.reasons.length) || !d.windows || Array.isArray(d.windows) ||
-        !Number.isFinite(at) || at < previous || at > now) refuse('inconsistent admission history');
+        !Number.isFinite(at) || at < previous) refuse('inconsistent admission history');
+    // A decision dated after the transition clock is a clock regression of the caller, not a corrupt history.
+    if (at > now) refuse('admission history is later than the transition clock');
     for (const w of Object.values(d.windows)) {
       if (!w || !Number.isSafeInteger(w.used) || w.used < 0 || w.used > 100 || !Number.isFinite(Date.parse(w.resetsAt))) refuse('invalid recorded window evidence');
     }
