@@ -1,6 +1,6 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { accountingSnapshot, admitDispatch, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, validateBudgetPolicy, windowContinuity } from '../../core/budget-gate.mjs';
+import { accountingSnapshot, admitDispatch, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, validateBudgetPolicy, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -87,16 +87,50 @@ export function renewalEvent(mission, decisions, events, snapshot, renewed, now)
   return { ...body, hash: digest(body) };
 }
 
+// INT-09Z-Q.1 segmented accounting (pure; opt-in through `{ segmented: true }`, never selected by a
+// v1 mission). A provider window becomes a sequence of segments: a renewal closes the current segment
+// at its observed high-water mark (an observed lower bound, never an estimate) and opens a new one
+// counted from 0, since a renewed provider window holds only usage after the previous window. The
+// interval between the last observation of a closed segment and its reset is declared unobserved.
+export const SEGMENTED_ACCOUNTING_VERSION = 1;
+const segmentOf = (used, observation) => ({ base: used, observedAt: observation.capturedAt, measured: observation.source === 'native' });
+function closeSegment(name, before, current, after) {
+  const reset = before.reset ?? before.projection;
+  const lastObservedAt = before.segment.observedAt;
+  const unobserved = { from: lastObservedAt, to: new Date(Math.max(Date.parse(lastObservedAt), Date.parse(reset))).toISOString() };
+  // A renewed window that started after the closed reset leaves a gap where further provider windows may
+  // have existed; it is declared, never filled.
+  const start = Date.parse(after.resetsAt) - WINDOW_MS[name];
+  const closed = { reset, base: before.segment.base, high: before.high, consumed: before.high - before.segment.base, lastObservedAt,
+    measurement: before.segment.measured ? 'measured' : 'observed', renewedAt: current.capturedAt, unobserved,
+    ...(Number.isFinite(start) && start > Date.parse(reset) ? { gap: { from: reset, to: new Date(start).toISOString(), windows: 'possible' } } : {}) };
+  return { carried: before.carried + closed.consumed, closed: [...before.closed, closed] };
+}
+
+/** Cumulative per-window totals of a segmented accounting state. No consumption is inferred. */
+export function segmentedTotals(state) {
+  return Object.fromEntries(Object.entries(state).map(([name, w]) => {
+    if (!w.segment) throw new Error(`${name}: accounting state is not segmented`);
+    const current = w.high - w.segment.base;
+    const measured = w.segment.measured && w.closed.every(s => s.measurement === 'measured');
+    return [name, { version: SEGMENTED_ACCOUNTING_VERSION, carried: w.carried, current, consumed: w.carried + current, segments: w.closed.length + 1,
+      measurement: { source: measured ? 'measured' : 'observed', bound: w.closed.length ? 'lower-bound' : 'exact-at-observation',
+        unobserved: w.closed.map(s => ({ ...s.unobserved, ...(s.gap ? { gap: s.gap } : {}) })) } }];
+  }));
+}
+
 // Raw readings never replace accounting anchors. Positive evidence establishes
 // one reset identity and a high-water mark, until an authorized renewal advances it.
-export function accountingObservation(state, current, renewed = [], selected = Object.keys(state), continuityVersion = 1, now = Date.parse(current?.capturedAt)) {
+export function accountingObservation(state, current, renewed = [], selected = Object.keys(state), continuityVersion = 1, now = Date.parse(current?.capturedAt), { segmented = false } = {}) {
   const next = { ...state }, conflicts = [];
   for (const [name, before] of Object.entries(state)) {
     if (!selected.includes(name)) continue;
     const after = current.windows[name];
     if (!after) { conflicts.push(`${name}: accounting observation missing`); continue; }
+    if (segmented && !before.segment) { conflicts.push(`${name}: accounting state is not segmented`); continue; }
     if (renewed.includes(name)) {
-      next[name] = { anchor: current, high: after.used, reset: after.used > 0 ? after.resetsAt : null, projection: after.resetsAt };
+      next[name] = { anchor: current, high: after.used, reset: after.used > 0 ? after.resetsAt : null, projection: after.resetsAt,
+        ...(segmented ? { ...closeSegment(name, before, current, after), segment: segmentOf(0, current) } : {}) };
       continue;
     }
     const anchor = before.anchor.windows[name];
@@ -110,18 +144,22 @@ export function accountingObservation(state, current, renewed = [], selected = O
     }
     const established = before.reset ?? (after.used > 0 ? after.resetsAt : null);
     next[name] = { ...before, high: Math.max(before.high, after.used), reset: established, projection: after.resetsAt,
-      ...(before.reset === null && established !== null && current.source === 'manual' ? { approximate: true } : {}) };
+      ...(before.reset === null && established !== null && current.source === 'manual' ? { approximate: true } : {}),
+      ...(segmented ? { segment: { ...before.segment, observedAt: new Date(Math.max(Date.parse(before.segment.observedAt), Date.parse(current.capturedAt))).toISOString(),
+        measured: before.segment.measured && current.source === 'native' } } : {}) };
   }
   return { state: next, conflicts };
 }
 
 /** Derive effective state in recorded order. No observation or journal is rewritten. */
-export function retainedAccounting(mission, decisions, events, readings = []) {
+export function retainedAccounting(mission, decisions, events, readings = [], options = {}) {
+  const segmented = options.segmented === true, opts = { segmented };
   const baseline = normalizeSnapshot(mission.baseline);
   let state = Object.fromEntries(Object.keys(mission.policy.windows).map(name => {
     const w = baseline.windows[name];
     if (!w) refuse(`${name}: accounting baseline missing`);
-    return [name, { anchor: baseline, high: w.used, reset: w.used > 0 ? w.resetsAt : null, projection: w.resetsAt }];
+    return [name, { anchor: baseline, high: w.used, reset: w.used > 0 ? w.resetsAt : null, projection: w.resetsAt,
+      ...(segmented ? { segment: segmentOf(w.used, baseline), carried: 0, closed: [] } : {}) }];
   }));
   let index = 0, reading = 0;
   for (let i = 0; i <= decisions.length; i++) {
@@ -129,13 +167,13 @@ export function retainedAccounting(mission, decisions, events, readings = []) {
       while (readings[reading]?.decisions.count === i && readings[reading].renewals.count === index) {
         const row = readings[reading++];
         const sample = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at));
-        const result = accountingObservation(state, sample, [], row.accepted, row.continuityVersion ?? mission.continuityVersion ?? 1, Date.parse(row.at));
+        const result = accountingObservation(state, sample, [], row.accepted, row.continuityVersion ?? mission.continuityVersion ?? 1, Date.parse(row.at), opts);
         if (result.conflicts.length) refuse('inconsistent observation accounting');
         state = result.state;
       }
       if (events[index]?.decisions.count !== i) break;
       const event = events[index++];
-      const result = accountingObservation(state, normalizeSnapshot(event.snapshot), event.renewed, undefined, event.continuityVersion ?? mission.continuityVersion ?? 1, Date.parse(event.at));
+      const result = accountingObservation(state, normalizeSnapshot(event.snapshot), event.renewed, undefined, event.continuityVersion ?? mission.continuityVersion ?? 1, Date.parse(event.at), opts);
       if (result.conflicts.length) refuse('inconsistent retained renewal accounting');
       state = result.state;
     }
@@ -143,7 +181,7 @@ export function retainedAccounting(mission, decisions, events, readings = []) {
     if (!d || d.reasons.some(r => /source|provider changed|clock|stale|invalid.*snapshot/.test(r))) continue;
     // Existing budget windows retain normalized raw used/reset readings, even
     // for budget refusals. Invalid/ambiguous readings cannot lower effective state.
-    const result = accountingObservation(state, { provider: baseline.provider, source: d.source, capturedAt: d.at, windows: d.windows }, [], undefined, decisions[i].continuityVersion ?? mission.continuityVersion ?? 1, Date.parse(d.at));
+    const result = accountingObservation(state, { provider: baseline.provider, source: d.source, capturedAt: d.at, windows: d.windows }, [], undefined, decisions[i].continuityVersion ?? mission.continuityVersion ?? 1, Date.parse(d.at), opts);
     if (d.admit && result.conflicts.length) refuse('successful admission contradicts retained accounting');
     state = result.state;
   }
@@ -231,8 +269,8 @@ export function resolveAccounting(mission, decisions, events = [], readings = []
 
 // Rejected observations remain rejected. Their credible raw counters conservatively
 // constrain future contract-2 admissions; raw metadata and historical verdicts never change.
-export function conservativeAccounting(mission, decisions, events, readings = [], continuityVersion = mission.continuityVersion ?? 1) {
-  const state = retainedAccounting(mission, decisions, events, readings), conflicts = [];
+export function conservativeAccounting(mission, decisions, events, readings = [], continuityVersion = mission.continuityVersion ?? 1, options = {}) {
+  const state = retainedAccounting(mission, decisions, events, readings, options), conflicts = [];
   if (continuityVersion !== 2 || mission.baseline.provider !== 'codex' || !state.fiveHour) return { state, conflicts };
   const before = state.fiveHour, anchor = before.anchor.windows.fiveHour;
   let high = anchor.used, captured = Date.parse(before.anchor.capturedAt);

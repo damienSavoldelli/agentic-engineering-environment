@@ -12,12 +12,15 @@ const exact = (value, keys, optional = []) => object(value) && keys.every(k => O
 const points = value => Number.isSafeInteger(value) && value >= 0;
 const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : NaN;
 const sum = (reserve, phases) => phases.reduce((total, p) => total + reserve[p], 0);
-// Provider window lengths, used only to bound an idle-baseline reset-time slide.
-const WINDOW_MS = { fiveHour: 5 * 3600000, weekly: 7 * 86400000 };
+// Provider window lengths: bound an idle-baseline reset-time slide and declare segment gaps (Q.1).
+export const WINDOW_MS = { fiveHour: 5 * 3600000, weekly: 7 * 86400000 };
 // Timestamp rounding allowance; it only narrows the accepted slide.
 const SLIDE_MARGIN_MS = 60000;
 // Ceilings are increments since the mission baseline, never absolute provider usage.
 export const CEILING_BASIS = 'consumed-since-baseline';
+// INT-09Z-Q.1: cumulative consumption since the baseline across renewal segments (closed segments are
+// observed lower bounds). Selected only by an explicit `segmented` admission request.
+export const SEGMENTED_CEILING_BASIS = 'consumed-since-baseline-segmented';
 const sources = value => Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(s => SOURCES.includes(s));
 
 function validReserve(reserve) {
@@ -253,9 +256,9 @@ export function strictHeadroom(threshold, consumed) {
 }
 
 // Admit iff every configured window, the deadline and the correction allowance permit `phase`.
-export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {}, continuityVersion = 1, retainedWindows = {} }) {
+export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {}, continuityVersion = 1, retainedWindows = {}, segmented = false }) {
   validateBudgetPolicy(policy);
-  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || ![1, 2].includes(continuityVersion)) throw new Error('invalid admission request');
+  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || ![1, 2].includes(continuityVersion) || typeof segmented !== 'boolean') throw new Error('invalid admission request');
   const capacity = phaseCapacity(policy, phase, now);
   const reasons = [], warnings = [], windows = {};
   let start, snapshot;
@@ -285,11 +288,18 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       if (!windowContinuity({ anchor, current: snapshot, name, before, after, establishedReset: retainedWindows[name]?.reset ?? null, establishedApproximate: retainedWindows[name]?.approximate === true, minimumUsed: retainedWindows[name]?.high ?? before.used, continuityVersion, now })) { reasons.push(`${name}: unexpected reset`); continue; }
       if (!(time(after.resetsAt) > now)) { reasons.push(`${name}: reset time passed`); continue; }
       const { limit, protectedPoints: later, threshold } = capacity.windows[name];
-      const consumed = after.used - before.used;
+      // Segmented (Q.1): closed segments carry their observed consumption; the current segment counts from
+      // its own base. A missing or malformed segmented state fails closed instead of falling back.
+      const segment = segmented ? retainedWindows[name] : null;
+      if (segmented && !(segment?.segment && points(segment.carried) && points(segment.segment.base) && Array.isArray(segment.closed) &&
+          segment.segment.base <= after.used)) { reasons.push(`${name}: segmented accounting state missing or invalid`); continue; }
+      const base = segmented ? segment.segment.base : before.used, carried = segmented ? segment.carried : 0;
+      const consumed = carried + after.used - base;
       // Strict comparison is unchanged; shared preflight exposes the same limit.
       // basis: ceiling/threshold/consumed are points since the baseline; used/baselineUsed/stopAtUsed are absolute.
-      windows[name] = { ...(capacity.governance.schemaVersion === 2 ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: CEILING_BASIS, baselineUsed: before.used, used: after.used, consumed, threshold,
-        stopAtUsed: before.used + threshold, resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}), ...limit };
+      windows[name] = { ...(capacity.governance.schemaVersion === 2 ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: segmented ? SEGMENTED_CEILING_BASIS : CEILING_BASIS, baselineUsed: base, used: after.used, consumed, threshold,
+        stopAtUsed: Math.max(base, base + threshold - carried), resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}),
+        ...(segmented ? { carried, segments: segment.closed.length + 1, measurementBound: segment.closed.length ? 'lower-bound' : 'exact-at-observation' } : {}), ...limit };
       if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
       const mode = capacity.governance.budgetMode;
       if (!(consumed < threshold)) (mode === 'strict' ? reasons : warnings).push(`${name}: ${phase} budget exhausted (${consumed}/${threshold})`);

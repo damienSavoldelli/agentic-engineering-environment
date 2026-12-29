@@ -331,6 +331,7 @@
   "tests/recovery-integration-services.test.mjs",
   "tests/runner-reconciliation.test.mjs",
   "tests/runner-recovery.test.mjs",
+  "tests/segmented-accounting.test.mjs",
   "tests/session-automation.test.mjs",
   "tests/session-lifecycle.test.mjs",
   "tests/structural_checks_test.py",
