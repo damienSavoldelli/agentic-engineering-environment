@@ -8,7 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { begin, admit, renew, override } from '../orchestration/native/mission.mjs';
 import { admitDispatch, normalizeSnapshot, validSegmentedWindow } from '../core/budget-gate.mjs';
-import { accountingObservation, conservativeAccounting, digest, resolveRenewals, retainedAccounting, segmentedTotals } from '../orchestration/native/renewal.mjs';
+import { accountingObservation, conservativeAccounting, digest, planRenewal, renewalEvent, resolveRenewals, retainedAccounting, segmentedTotals } from '../orchestration/native/renewal.mjs';
 
 const T = Date.parse('2026-12-01T00:00:00Z');
 const MIN = 60000;
@@ -137,7 +137,7 @@ test('Q.2 v2 events are verified on replay: version, segments witness and chain 
   assert.equal((await exec(dir, 320, 9, 'validation')).admit, true);
 });
 
-test('Q.2 deterministic resumption: repeated renewal is idempotent and an interrupted sequence never double counts', async t => {
+test('Q.2 deterministic resumption: repeated renewal is idempotent; a renewal left without admission is counted once by the next admission; a residual lock refuses', async t => {
   const dir = await mission(t);
   await exec(dir, 60, 20, 'execution', 3, 300);
   assert.equal((await renew(dir, { snapshot: snap(310, 600, 4), now: T + 311 * MIN })).status, 'renewed');
@@ -148,7 +148,10 @@ test('Q.2 deterministic resumption: repeated renewal is idempotent and an interr
   assert.deepEqual([decision.windows.fiveHour.carried, decision.windows.fiveHour.consumed], [10, 19]);
   const record = await json(dir, 'mission.json');
   const decisions = await rows(dir, 'decisions.jsonl'), events = await rows(dir, 'renewals.jsonl'), readings = await rows(dir, 'observations.jsonl');
-  assert.deepEqual(resolveRenewals(record, decisions, events, readings).windowBaselines, resolveRenewals(record, decisions, events, readings).windowBaselines);
+  // Replaying the journals reconstructs the same anchor and the same single closed segment.
+  assert.deepEqual(resolveRenewals(record, decisions, events, readings).windowBaselines, { fiveHour: events[0].snapshot });
+  const replayed = retainedAccounting(record, decisions, events, readings, { segmented: true }).fiveHour;
+  assert.deepEqual([replayed.carried, replayed.closed.length], [10, 1]);
   const lock = await open(path.join(dir, 'transition.lock'), 'wx', 0o600); await lock.close();
   await assert.rejects(exec(dir, 330, 9, 'validation'), /busy or interrupted/);
 });
@@ -217,4 +220,36 @@ test('Q.1 reserve 4 (P0): carried must equal the exact sum of well-formed closed
     assert.throws(() => segmentedTotals({ fiveHour: window }), /segmented accounting state invalid/, label);
   }
   assert.equal(admitDispatch({ ...request, retainedWindows: valid }).windows.fiveHour.consumed, 20 + 9);
+});
+
+test('Q.2 correction: a v2 renewal closes at the conservative high admission already counted (Codex continuity v2), and replay agrees', () => {
+  const baseline = snap(0, 300, 10);
+  const record = { version: 1, mode: 'implementation', criteriaHash: null, continuityVersion: 2, reliabilityVersion: 1, startedAt: at(0), task: 'synthetic',
+    gates: ['validator', 'reviewer'], policy, snapshotCommand: [process.execPath, '-e', 'process.exit(1)'], baseline,
+    prerequisites: { budget: 'ready', snapshot: 'ready', telemetry: { status: 'unknown', reason: 'not supplied' } }, requireFreeze: true, renewalVersion: 2, observationVersion: 1 };
+  // A credible native reading of the same window that accounting did not accept: admission counts it conservatively.
+  const reading = { decisions: { count: 0 }, renewals: { count: 0 }, snapshot: snap(30, 300, 25), at: at(30), accepted: [] };
+  const before = conservativeAccounting(record, [], [], [reading], 2, { segmented: true });
+  assert.equal(segmentedTotals(before.state).fiveHour.consumed, 15);
+  const renewal = snap(310, 600, 4);
+  const plan = planRenewal(record, [], {}, renewal, T + 311 * MIN, [], [], [reading], 2);
+  assert.deepEqual([plan.segments.fiveHour.carried, plan.segments.fiveHour.closed.high, plan.segments.fiveHour.closed.lastObservedAt], [15, 25, at(30)]);
+  const event = renewalEvent(record, [], [], renewal, plan.renewed, T + 311 * MIN, plan.segments, 2);
+  assert.equal(event.continuityVersion, 2);
+  assert.deepEqual(resolveRenewals(record, [], [event], [reading]).windowBaselines, { fiveHour: renewal });
+  const after = conservativeAccounting(record, [], [event], [reading], 2, { segmented: true });
+  assert.deepEqual([segmentedTotals(after.state).fiveHour.carried, segmentedTotals(after.state).fiveHour.consumed], [15, 15 + 4], 'counted consumption never decreases');
+  // A forged lower closing value is refused on replay.
+  const { hash, ...body } = event;
+  const forgedBody = { ...body, segments: { fiveHour: { carried: 0, closed: { ...event.segments.fiveHour.closed, high: 10, consumed: 0 } } } };
+  assert.throws(() => resolveRenewals(record, [], [{ ...forgedBody, hash: digest(forgedBody) }], [reading]), /renewal segments do not match evidence/);
+  assert.throws(() => renewalEvent(record, [], [], renewal, plan.renewed, T + 311 * MIN, plan.segments), /must match the mission renewal contract/);
+});
+
+test('Q.2 correction: a decision recorded after the renewal capture yields an empty unobserved interval at the capture, not a refusal', () => {
+  const state = retainedAccounting({ baseline: snap(0, 300, 10), policy },
+    [{ type: 'budget', decision: { admit: true, phase: 'execution', reasons: [], source: 'native', at: at(312), windows: { fiveHour: { used: 20, resetsAt: at(300) }, weekly: { used: 3, resetsAt: at(WEEK) } } } }],
+    [{ decisions: { count: 1 }, snapshot: snap(310, 600, 4), renewed: ['fiveHour'], at: at(313) }], [], { segmented: true });
+  assert.deepEqual(state.fiveHour.closed[0].unobserved, { from: at(300), to: at(300) });
+  assert.equal(segmentedTotals(state).fiveHour.carried, 10);
 });

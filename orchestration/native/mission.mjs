@@ -338,9 +338,10 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   const now = options.now ?? Date.now();
   await retainObservation(dir, mission, decisions, prior, snapshot, now, 'renew');
   prior = await readRenewals(dir, mission, decisions);
-  const plan = planRenewal(mission, decisions, prior.windowBaselines, snapshot, now, prior.events.map(e => e.snapshot), prior.events, prior.readings);
+  const continuityVersion = v2 ? await activeContinuityVersion(dir, mission, now) : undefined;
+  const plan = planRenewal(mission, decisions, prior.windowBaselines, snapshot, now, prior.events.map(e => e.snapshot), prior.events, prior.readings, continuityVersion);
   if (!plan.renewed.length) return { status: 'unchanged', renewed: [], admission: false };
-  const event = renewalEvent(mission, decisions, prior.events, snapshot, plan.renewed, now, plan.segments);
+  const event = renewalEvent(mission, decisions, prior.events, snapshot, plan.renewed, now, plan.segments, continuityVersion);
   await append(f.renewals, event);
   return { status: 'renewed', renewed: plan.renewed, sequence: event.sequence, hash: event.hash, admission: false };
 });

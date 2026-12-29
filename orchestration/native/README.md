@@ -334,8 +334,12 @@ CLI yet; default adoption is a later, separately qualified step.
   threshold (`basis: consumed-since-baseline-segmented`). Unobserved intervals and
   possible gaps are declared, never estimated. A segmented state whose `carried` differs
   from the exact sum of well-formed, ordered closed segments is refused.
-- **Events** carry `version: 2` and a `segments` witness per renewed window
-  (`carried`, closed segment). Replay recomputes it; any difference refuses.
+- **Events** carry `version: 2`, the active `continuityVersion` and a `segments`
+  witness per renewed window (`carried`, closed segment); v2 events also bind the
+  contract in their mission identity. A segment closes at the highest observed usage
+  admission already counts (including the conservative Codex continuity-v2 high), so
+  a renewal never lowers counted consumption. Replay recomputes the witness; any
+  difference refuses.
 - **Resumption** is deterministic: a repeated renewal of the same window is
   `unchanged`; an interruption after a renewal and before admission grants nothing and
   never counts a segment twice.

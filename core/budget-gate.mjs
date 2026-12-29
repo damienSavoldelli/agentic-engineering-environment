@@ -212,8 +212,9 @@ export function validSegmentedWindow(w) {
   for (const s of w.closed) {
     if (!object(s) || !points(s.base) || !points(s.high) || s.high < s.base || s.consumed !== s.high - s.base ||
         ![s.reset, s.lastObservedAt, s.renewedAt].every(instant) || !['measured', 'observed'].includes(s.measurement) ||
-        !object(s.unobserved) || !instant(s.unobserved.from) || !instant(s.unobserved.to) ||
+        !object(s.unobserved) || !instant(s.unobserved.from) || !instant(s.unobserved.to) || time(s.unobserved.from) > time(s.lastObservedAt) ||
         time(s.unobserved.from) > time(s.unobserved.to) || time(s.unobserved.to) > time(s.renewedAt) ||
+        (s.gap !== undefined && !(object(s.gap) && s.gap.windows === 'possible' && s.gap.from === s.reset && instant(s.gap.to) && time(s.gap.to) > time(s.gap.from))) ||
         !(time(s.reset) > reset) || time(s.renewedAt) < renewed || time(s.renewedAt) > time(w.segment.observedAt)) return false;
     total += s.consumed; reset = time(s.reset); renewed = time(s.renewedAt);
   }
