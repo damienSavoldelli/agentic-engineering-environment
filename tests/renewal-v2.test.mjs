@@ -8,7 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { begin, admit, renew, override } from '../orchestration/native/mission.mjs';
 import { admitDispatch, normalizeSnapshot, validSegmentedWindow } from '../core/budget-gate.mjs';
-import { accountingObservation, conservativeAccounting, digest, planRenewal, renewalEvent, resolveRenewals, retainedAccounting, segmentedTotals } from '../orchestration/native/renewal.mjs';
+import { accountingObservation, conservativeAccounting, continuityContract, digest, planRenewal, renewalEvent, resolveRenewals, retainedAccounting, segmentedTotals, verifyContinuityContracts } from '../orchestration/native/renewal.mjs';
 
 const T = Date.parse('2026-12-01T00:00:00Z');
 const MIN = 60000;
@@ -228,7 +228,7 @@ test('Q.2 correction: a v2 renewal closes at the conservative high admission alr
     gates: ['validator', 'reviewer'], policy, snapshotCommand: [process.execPath, '-e', 'process.exit(1)'], baseline,
     prerequisites: { budget: 'ready', snapshot: 'ready', telemetry: { status: 'unknown', reason: 'not supplied' } }, requireFreeze: true, renewalVersion: 2, observationVersion: 1 };
   // A credible native reading of the same window that accounting did not accept: admission counts it conservatively.
-  const reading = { decisions: { count: 0 }, renewals: { count: 0 }, snapshot: snap(30, 300, 25), at: at(30), accepted: [] };
+  const reading = { decisions: { count: 0 }, renewals: { count: 0 }, snapshot: snap(30, 300, 25), at: at(30), accepted: [], continuityVersion: 2 };
   const before = conservativeAccounting(record, [], [], [reading], 2, { segmented: true });
   assert.equal(segmentedTotals(before.state).fiveHour.consumed, 15);
   const renewal = snap(310, 600, 4);
@@ -246,10 +246,82 @@ test('Q.2 correction: a v2 renewal closes at the conservative high admission alr
   assert.throws(() => renewalEvent(record, [], [], renewal, plan.renewed, T + 311 * MIN, plan.segments), /must match the mission renewal contract/);
 });
 
-test('Q.2 correction: a decision recorded after the renewal capture yields an empty unobserved interval at the capture, not a refusal', () => {
+test('Q.2 correction: a decision recorded after the renewal capture yields an empty unobserved interval at its end (the closed reset, bounded by the capture), not a refusal', () => {
   const state = retainedAccounting({ baseline: snap(0, 300, 10), policy },
     [{ type: 'budget', decision: { admit: true, phase: 'execution', reasons: [], source: 'native', at: at(312), windows: { fiveHour: { used: 20, resetsAt: at(300) }, weekly: { used: 3, resetsAt: at(WEEK) } } } }],
     [{ decisions: { count: 1 }, snapshot: snap(310, 600, 4), renewed: ['fiveHour'], at: at(313) }], [], { segmented: true });
   assert.deepEqual(state.fiveHour.closed[0].unobserved, { from: at(300), to: at(300) });
   assert.equal(segmentedTotals(state).fiveHour.carried, 10);
+});
+
+// ---- Episode 2: declared continuity contracts are bound to the applicable contract ----
+
+const missionRecord = (continuityVersion = 2) => ({ version: 1, mode: 'implementation', criteriaHash: null, continuityVersion, reliabilityVersion: 1, startedAt: at(0), task: 'synthetic',
+  gates: ['validator', 'reviewer'], policy, snapshotCommand: [process.execPath, '-e', 'process.exit(1)'], baseline: snap(0, 300, 10),
+  prerequisites: { budget: 'ready', snapshot: 'ready', telemetry: { status: 'unknown', reason: 'not supplied' } }, requireFreeze: true, renewalVersion: 2, observationVersion: 1 });
+const rehash = body => { const { hash, ...rest } = body; return { ...rest, hash: digest(rest) }; };
+
+test('Q.2 episode 2: the validator scenario (rehashed v2 renewal declaring continuity 1, counted 15 -> 4) is refused', () => {
+  const record = missionRecord(2);
+  const reading = { decisions: { count: 0 }, renewals: { count: 0 }, snapshot: snap(30, 300, 25), at: at(30), accepted: [], continuityVersion: 2 };
+  const renewal = snap(310, 600, 4);
+  // The forger replans under continuity 1 (no conservative raise): closing at 10, carried 0.
+  const forgedPlan = planRenewal(record, [], {}, renewal, T + 311 * MIN, [], [], [reading], 1);
+  assert.equal(forgedPlan.segments.fiveHour.carried, 0);
+  const forged = renewalEvent(record, [], [], renewal, forgedPlan.renewed, T + 311 * MIN, forgedPlan.segments, 1);
+  assert.throws(() => resolveRenewals(record, [], [forged], [reading]), /renewals continuity contract mismatch/);
+  const honest = planRenewal(record, [], {}, renewal, T + 311 * MIN, [], [], [reading], 2);
+  assert.equal(resolveRenewals(record, [], [renewalEvent(record, [], [], renewal, honest.renewed, T + 311 * MIN, honest.segments, 2)], [reading]).events.length, 1);
+});
+
+test('Q.2 episode 2: integrated replay of a rehashed forged renewal journal is refused by admission', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-renewal-v2-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await begin(dir, { policy, baseline: snap(0, 300, 10), snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: T, task: 'synthetic', renewalVersion: 2, continuityVersion: 2 });
+  assert.equal((await exec(dir, 60, 20, 'execution', 3, 300)).admit, true);
+  assert.equal((await renew(dir, { snapshot: snap(310, 600, 4), now: T + 311 * MIN })).status, 'renewed');
+  const file = path.join(dir, 'renewals.jsonl');
+  const [event] = await rows(dir, 'renewals.jsonl');
+  assert.equal(event.continuityVersion, 2);
+  await writeFile(file, `${JSON.stringify(rehash({ ...event, continuityVersion: 1 }))}\n`);
+  await assert.rejects(exec(dir, 320, 9, 'validation'), /renewals continuity contract mismatch/);
+  await assert.rejects(renew(dir, { snapshot: snap(610, 900, 2), now: T + 611 * MIN }), /renewals continuity contract mismatch/);
+  await writeFile(file, `${JSON.stringify(event)}\n`);
+  const restored = await exec(dir, 320, 9, 'validation');
+  assert.deepEqual([restored.admit, restored.windows.fiveHour.consumed], [true, 19]);
+});
+
+test('Q.2 episode 2: equivalent falsifications of decisions and observations are refused; legacy contract-1 records stay valid', () => {
+  const decision = (minute, cv) => ({ type: 'budget', ...(cv === undefined ? {} : { continuityVersion: cv }),
+    decision: { admit: true, phase: 'execution', reasons: [], source: 'native', at: at(minute), windows: {} } });
+  const observation = (minute, cv) => ({ at: at(minute), ...(cv === undefined ? {} : { continuityVersion: cv }) });
+  assert.throws(() => verifyContinuityContracts(missionRecord(2), [decision(60, 1)], [], []), /decisions continuity contract mismatch/);
+  assert.throws(() => verifyContinuityContracts(missionRecord(2), [], [], [observation(60, 1)]), /observations continuity contract mismatch/);
+  assert.throws(() => verifyContinuityContracts(missionRecord(1), [decision(60, 2)], [], []), /decisions continuity contract mismatch/);
+  assert.throws(() => verifyContinuityContracts(missionRecord(2), [decision(60)], [], []), /decisions continuity contract mismatch/, 'no implicit declaration under contract 2');
+  assert.throws(() => verifyContinuityContracts(missionRecord(2), [], [{ version: 2, at: at(60) }], []), /renewals continuity contract mismatch/);
+  // Legacy contract-1 records without a declaration, and v1 renewal events, remain valid.
+  verifyContinuityContracts(missionRecord(1), [decision(60)], [{ version: 1, at: at(70) }], [observation(65)]);
+  verifyContinuityContracts(missionRecord(2), [], [{ version: 1, at: at(70) }], []);
+});
+
+test('Q.2 episode 2: an authorized adoption applies prospectively only; retroactive, ambiguous or altered adoption histories are refused', () => {
+  const record = missionRecord(1);
+  const d0 = { type: 'budget', continuityVersion: 1, decision: { admit: false, phase: 'execution', reasons: ['x'], source: 'native', at: at(10), windows: {} } };
+  const o0 = { at: at(10), continuityVersion: 1 };
+  const adoption = (counts, minute = 20, history = { decisions: [d0], observations: [o0], renewals: [] }) => ({ kind: 'continuity-policy', at: at(minute),
+    data: { version: 2, historyCounts: counts, historicalEvidence: digest(Object.fromEntries(Object.entries(history).map(([k, v]) => [k, v.slice(0, counts[k])]))) } });
+  const a = adoption({ decisions: 1, observations: 1, renewals: 0 });
+  const d1 = { ...d0, continuityVersion: 2, decision: { ...d0.decision, at: at(30) } };
+  const contract = verifyContinuityContracts(record, [d0, d1], [], [o0], [a]);
+  assert.deepEqual([contract.applicable('decisions', 0), contract.applicable('decisions', 1), contract.current()], [1, 2, 2]);
+  // An earlier record rewritten to the adopted contract is retroactive: refused.
+  assert.throws(() => verifyContinuityContracts(record, [{ ...d0, continuityVersion: 2 }, d1], [], [o0], [a]), /historical evidence changed|continuity contract mismatch/);
+  // A later record dated before the adoption is ambiguous.
+  assert.throws(() => verifyContinuityContracts(record, [d0, { ...d1, decision: { ...d1.decision, at: at(15) } }], [], [o0], [a]), /ambiguous or retroactive/);
+  // A later record keeping the old contract after the adoption is refused.
+  assert.throws(() => verifyContinuityContracts(record, [d0, { ...d1, continuityVersion: 1 }], [], [o0], [a]), /decisions continuity contract mismatch/);
+  // Adoption bound to history that is no longer present, or out of order, is refused.
+  assert.throws(() => verifyContinuityContracts(record, [], [], [o0], [a]), /history unavailable/);
+  assert.throws(() => continuityContract(record, [a, adoption({ decisions: 0, observations: 1, renewals: 0 }, 25)]), /ambiguous continuity adoption history/);
 });

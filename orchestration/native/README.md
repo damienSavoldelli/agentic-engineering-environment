@@ -340,6 +340,14 @@ CLI yet; default adoption is a later, separately qualified step.
   admission already counts (including the conservative Codex continuity-v2 high), so
   a renewal never lowers counted consumption. Replay recomputes the witness; any
   difference refuses.
+- **Continuity contracts** of renewal events, admission decisions and accounting
+  observations are resolved by one common rule: the mission contract, or the latest
+  owner adoption whose recorded history counts precede the record. Dates must agree
+  with positions, the adoption must still bind the exact history it sealed, and each
+  declared `continuityVersion` must equal its applicable contract (absent only for
+  legacy contract-1 records and v1 renewal events). A rehashed record contradicting
+  its applicable contract is refused; a fully rewritable journal is not thereby
+  authenticated.
 - **Resumption** is deterministic: a repeated renewal of the same window is
   `unchanged`; an interruption after a renewal and before admission grants nothing and
   never counts a segment twice.

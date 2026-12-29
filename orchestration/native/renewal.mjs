@@ -15,6 +15,63 @@ export const RENEWAL_VERSIONS = [1, 2];
 export const renewalContract = mission => mission.renewalVersion ?? 1;
 export const segmentedContract = mission => renewalContract(mission) === 2;
 const refuse = message => { throw new Error(`renewal refused: ${message}`); };
+
+// INT-09Z-Q.2 common resolver of the applicable continuity contract (renewal events, admission decisions and
+// accounting observations, and the next record a transition writes). The contract of a record is fixed by its
+// position in its journal: the mission contract, or the latest owner adoption whose recorded `historyCounts`
+// precede it. Dates must agree with positions (no retroactive or ambiguous record), the adoption must still
+// bind the exact history it sealed, and a record's declared `continuityVersion` must equal its applicable
+// contract. A rewritable journal cannot be made authentic; a rehashed record that contradicts its applicable
+// contract is refused. Absent declarations are accepted only for legacy records under contract 1, and for v1
+// renewal events, which never carried one.
+const CONTINUITY_JOURNALS = ['decisions', 'observations', 'renewals'];
+const recordAt = (kind, row) => Date.parse(kind === 'decisions' ? row.decision?.at : row.at);
+export function continuityContract(mission, adoptions = [], history = null) {
+  const base = mission.continuityVersion ?? 1;
+  if (![1, 2].includes(base)) throw new Error('unsupported continuity contract');
+  let previous = null;
+  for (const a of adoptions) {
+    const counts = a?.data?.historyCounts;
+    if (a?.kind !== 'continuity-policy' || ![1, 2].includes(a.data.version) || !Number.isFinite(Date.parse(a.at)) ||
+        !CONTINUITY_JOURNALS.every(k => Number.isSafeInteger(counts?.[k]) && counts[k] >= 0) ||
+        (previous && (Date.parse(a.at) < Date.parse(previous.at) || CONTINUITY_JOURNALS.some(k => counts[k] < previous.data.historyCounts[k])))) {
+      throw new Error('ambiguous continuity adoption history');
+    }
+    if (history) {
+      if (CONTINUITY_JOURNALS.some(k => counts[k] > history[k].length)) throw new Error('continuity adoption history unavailable');
+      if (digest(Object.fromEntries(CONTINUITY_JOURNALS.map(k => [k, history[k].slice(0, counts[k])]))) !== a.data.historicalEvidence) {
+        throw new Error('continuity adoption historical evidence changed');
+      }
+    }
+    previous = a;
+  }
+  const applicable = (kind, index) => adoptions.filter(a => a.data.historyCounts[kind] <= index).at(-1)?.data.version ?? base;
+  return {
+    /** Contract of the next record appended to any journal (adoptions precede it). */
+    current: () => adoptions.at(-1)?.data.version ?? base,
+    applicable,
+    /** Refuses a record whose position, date or declaration contradicts the applicable contract. */
+    check(kind, index, row, declared, { absentAllowed = false } = {}) {
+      const at = recordAt(kind, row);
+      for (const a of adoptions) {
+        const after = a.data.historyCounts[kind] <= index;
+        if (!Number.isFinite(at) || (after ? at < Date.parse(a.at) : at > Date.parse(a.at))) throw new Error(`${kind} continuity contract ambiguous or retroactive`);
+      }
+      const contract = applicable(kind, index);
+      if (declared === undefined ? !(absentAllowed || contract === 1) : declared !== contract) throw new Error(`${kind} continuity contract mismatch`);
+      return contract;
+    },
+  };
+}
+/** Verifies every record of the three journals against its applicable continuity contract. */
+export function verifyContinuityContracts(mission, decisions, events, readings, adoptions = []) {
+  const history = { decisions, observations: readings, renewals: events };
+  const contract = continuityContract(mission, adoptions, history);
+  decisions.forEach((row, i) => contract.check('decisions', i, row, row.continuityVersion));
+  readings.forEach((row, i) => contract.check('observations', i, row, row.continuityVersion));
+  events.forEach((row, i) => contract.check('renewals', i, row, row.continuityVersion, { absentAllowed: row.version === 1 }));
+  return contract;
+}
 // A v2 contract is part of the identity its events bind (v1 identities are unchanged).
 const missionIdentity = m => digest({ version: m.version, startedAt: m.startedAt, task: m.task, gates: m.gates,
   baseline: m.baseline, snapshotCommand: m.snapshotCommand, requireFreeze: m.requireFreeze, ...(m.renewalVersion === 2 ? { renewalVersion: 2 } : {}) });
@@ -137,7 +194,8 @@ function closeSegment(name, before, current, after) {
   // The unobserved interval ends at the closed reset, bounded by the renewal capture (an approximate reset
   // may lie after it) and never before the last observation.
   const end = Math.min(Date.parse(reset), Date.parse(current.capturedAt));
-  // A decision row's time (its admission) may follow the renewal capture: the interval is then empty, at the capture.
+  // A decision row's time (its admission) may follow the renewal capture: the interval is then empty, at its end
+  // (the closed reset, bounded by the capture).
   const unobserved = { from: new Date(Math.min(Date.parse(lastObservedAt), end)).toISOString(), to: new Date(end).toISOString() };
   // A renewed window that started after the closed reset leaves a gap where further provider windows may
   // have existed; it is declared, never filled. Timestamp rounding (or the approximate manual reset
@@ -265,7 +323,8 @@ export function renewalConflicts(events, snapshot, mission, decisions = [], read
 }
 
 /** Replay and verify append-only history; never infer or repair a missing link. */
-export function resolveRenewals(mission, decisions, events, readings = []) {
+export function resolveRenewals(mission, decisions, events, readings = [], { adoptions = [] } = {}) {
+  verifyContinuityContracts(mission, decisions, events, readings, adoptions);
   let windowBaselines = {}, previous = null, at = Date.parse(mission.startedAt), count = 0;
   const observations = [];
   for (const [i, event] of events.entries()) {
@@ -292,7 +351,7 @@ export function resolveRenewals(mission, decisions, events, readings = []) {
 }
 
 // Shared pure resolver for native operations and read-only canonical advisory checks.
-export function resolveAccounting(mission, decisions, events = [], readings = []) {
+export function resolveAccounting(mission, decisions, events = [], readings = [], { adoptions = [] } = {}) {
   if ((mission.renewalVersion !== undefined && !RENEWAL_VERSIONS.includes(mission.renewalVersion)) ||
       (mission.observationVersion !== undefined && mission.observationVersion !== 1)) throw new Error('unsupported accounting schema');
   for (const row of decisions) if (row.continuityVersion !== undefined && ![1, 2].includes(row.continuityVersion)) throw new Error('unsupported decision continuity contract');
@@ -311,7 +370,7 @@ export function resolveAccounting(mission, decisions, events = [], readings = []
     if (row.accepted.some(name => !available.windows[name])) throw new Error('invalid accepted observation window');
     previous = fingerprint; decisionCount = row.decisions.count; renewalCount = row.renewals.count;
   }
-  const resolved = resolveRenewals(mission, decisions, events, readings);
+  const resolved = resolveRenewals(mission, decisions, events, readings, { adoptions });
   const retained = retainedAccounting(mission, decisions, events, readings, { segmented: segmentedContract(mission) });
   if (segmentedContract(mission) && !Object.values(retained).every(validSegmentedWindow)) throw new Error('inconsistent segmented accounting');
   resolved.readings = readings;

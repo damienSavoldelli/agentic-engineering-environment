@@ -12,7 +12,7 @@ import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingObservation, conservativeAccounting, checkHistory, digest, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
+import { accountingObservation, conservativeAccounting, checkHistory, continuityContract, digest, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -214,20 +214,18 @@ export async function advance(dir, { phase, budget, beginOptions, candidate, bas
   }
 }
 
+// Owner continuity adoptions, in recorded order (validated lifecycle chain).
+const continuityAdoptions = async (dir, mission) => (await lifecycleEvents(dir, mission)).filter(r => r.kind === 'continuity-policy');
+// Contract of the next record written at `at`, through the common resolver (adoption history verified).
 export async function activeContinuityVersion(dir, mission, at = Date.now()) {
-  const rows = await lifecycleEvents(dir, mission);
-  const adopted = rows.filter(r => r.kind === 'continuity-policy' && Date.parse(r.at) <= at).at(-1);
-  if (adopted) {
-    const history = {};
-    for (const [name, file] of [['decisions', files(dir).decisions], ['observations', files(dir).observations], ['renewals', files(dir).renewals]]) {
-      await privateRecord(file);
-      const records = await lines(file), count = adopted.data.historyCounts?.[name];
-      if (!Number.isSafeInteger(count) || count < 0 || count > records.length) throw new Error('continuity adoption history unavailable');
-      history[name] = records.slice(0, count);
-    }
-    if (digest(history) !== adopted.data.historicalEvidence) throw new Error('continuity adoption historical evidence changed');
+  const adoptions = (await continuityAdoptions(dir, mission)).filter(r => Date.parse(r.at) <= at);
+  if (!adoptions.length) return mission.continuityVersion ?? 1;
+  const history = {};
+  for (const [name, file] of [['decisions', files(dir).decisions], ['observations', files(dir).observations], ['renewals', files(dir).renewals]]) {
+    await privateRecord(file);
+    history[name] = await lines(file);
   }
-  return adopted?.data.version ?? mission.continuityVersion ?? 1;
+  return continuityContract(mission, adoptions, history).current();
 }
 export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => transition(dir, async () => {
   const mission = await readMission(dir);
@@ -277,7 +275,7 @@ async function readRenewals(dir, mission, decisions) {
   if (mission.observationVersion !== undefined && mission.observationVersion !== 1) throw new Error('unsupported observation schema');
   await privateRecord(f.observations, mission.observationVersion === 1);
   const readings = await lines(f.observations);
-  return resolveAccounting(mission, decisions, events, readings);
+  return resolveAccounting(mission, decisions, events, readings, { adoptions: await continuityAdoptions(dir, mission) });
 }
 
 // Every mission-bound acquisition uses the same append/replay path under the
