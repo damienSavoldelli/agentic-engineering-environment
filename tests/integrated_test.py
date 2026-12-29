@@ -18,7 +18,7 @@ SPEC = importlib.util.spec_from_file_location('build_archive', ROOT / 'scripts/b
 build_archive = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_archive)
 NODE = shutil.which('node')
-TOOLS = ['node', 'shasum', 'tar', 'mkdir', 'ln', 'rm', 'cp', 'cat', 'sh', 'git']
+TOOLS = ['node', 'shasum', 'tar', 'gzip', 'mkdir', 'ln', 'rm', 'cp', 'cat', 'sh', 'git']
 
 
 def tree_digest(root):
