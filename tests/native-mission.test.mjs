@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, writeFile, readFile, stat, chmod, symlink, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
@@ -320,6 +321,76 @@ test('freeze from a kit without repository checks refuses before any candidate r
   // An explicit check command is unaffected by the guard.
   const pass = [process.execPath, '-e', 'console.log("PASS")'];
   assert.equal((await freeze(mission, { root: r.root, check: pass, admitValidation: false, now: T0 + 60000 })).ready, true);
+});
+
+test('INT-09E E-18: host-project freeze binds the declared committed check and refuses candidate or check mutation', async () => {
+  const f = await fixture();
+  const r = await repo();
+  const mission = path.join(r.root, '.aee', 'm');
+  await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+  await mkdir(path.join(r.root, 'checks'));
+  // A check that mutates a tracked file of the candidate while it runs.
+  await writeFile(path.join(r.root, 'checks', 'mutate.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync('a.md', 'changed\\n'); console.log('PASS');\n");
+  // A check that rewrites itself while it runs (the executed check would no longer be the candidate's).
+  await writeFile(path.join(r.root, 'checks', 'self.mjs'), "import { appendFileSync } from 'node:fs'; appendFileSync(process.argv[1], '//x\\n'); console.log('PASS');\n");
+  await writeFile(path.join(r.root, 'checks', 'ok.mjs'), "console.log('PASS');\n");
+  await begin(mission, f.budget, { gates: ['reviewer'], now: T0 });
+  await r.git('add', '.'); await r.git('commit', '-q', '-m', 'candidate');
+  const second = path.join(r.root, '.aee', 'm2');
+  await begin(second, f.budget, { gates: ['reviewer'], now: T0 });
+  const host = (hostCheck, dir = mission) => freeze(dir, { root: r.root, hostCheck, admitValidation: false, now: T0 + 60000 });
+  const mutated = await host('checks/mutate.mjs');
+  assert.equal(mutated.ready, false);
+  assert.equal(mutated.structural.reason, 'content-changed-during-checks');
+  await r.git('checkout', '--', 'a.md');
+  const rewritten = await host('checks/self.mjs', second);
+  assert.equal(rewritten.ready, false);
+  assert.equal(rewritten.structural.reason, 'content-changed-during-checks');
+  await r.git('checkout', '--', 'checks/self.mjs');
+  // The identity of a mission is its project root and declared check path: changing the check is refused.
+  await assert.rejects(host('checks/ok.mjs'), /bound to another project root or structural check.*nothing recorded/);
+  const rows = [mission, second].flatMap(dir => readFileSync(path.join(dir, 'candidates.jsonl'), 'utf8').trim().split('\n').map(JSON.parse));
+  assert.equal(rows.length, 2);
+  assert(rows.every(row => row.structural.status === 'fail' && row.provenance.hostCheck.runtime === 'node'));
+  // A check that is a committed symbolic link is refused before any Git child or record.
+  const linked = await repo();
+  await mkdir(path.join(linked.root, 'checks'));
+  await writeFile(path.join(linked.root, 'real.mjs'), 'process.exit(0);\n');
+  await symlink(path.join(linked.root, 'real.mjs'), path.join(linked.root, 'checks', 'link.mjs'));
+  await writeFile(path.join(linked.root, '.gitignore'), '.aee/\n');
+  const linkedMission = path.join(linked.root, '.aee', 'm');
+  await begin(linkedMission, f.budget, { gates: ['reviewer'], now: T0 });
+  await linked.git('add', '.'); await linked.git('commit', '-q', '-m', 'linked');
+  await assert.rejects(freeze(linkedMission, { root: linked.root, hostCheck: 'checks/link.mjs', now: T0 + 60000 }), /symbolic link .*nothing recorded/);
+  await assert.rejects(stat(path.join(linkedMission, 'candidates.jsonl')), { code: 'ENOENT' });
+  await assert.rejects(freeze(linkedMission, { root: 'relative/root', hostCheck: 'checks/ok.mjs', now: T0 + 60000 }), /absolute directory/);
+});
+
+test('INT-09E E-18 correction: identity in both directions, committed bytes without filters, unquoted names, explicit base', async () => {
+  const f = await fixture();
+  const r = await repo();
+  await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+  await mkdir(path.join(r.root, 'checks'));
+  await writeFile(path.join(r.root, 'checks', 'vérif.mjs'), "console.log('PASS');\n");  // non-ASCII committed name
+  // Git rewrites $Id$ in the working copy: filtered hashing would match the blob, the executed bytes do not.
+  await writeFile(path.join(r.root, '.gitattributes'), 'checks/ident.mjs ident\n');
+  await writeFile(path.join(r.root, 'checks', 'ident.mjs'), 'const id = "$Id$"; process.exit(id.length > 4 ? 0 : 1);\n');
+  await r.git('add', '.'); await r.git('commit', '-q', '-m', 'candidate');
+  await rm(path.join(r.root, 'checks', 'ident.mjs')); await r.git('checkout', '--', 'checks/ident.mjs');
+  assert.match(await readFile(path.join(r.root, 'checks', 'ident.mjs'), 'utf8'), /\$Id: [0-9a-f]+ \$/);
+  const mission = path.join(r.root, '.aee', 'm');
+  await begin(mission, f.budget, { gates: ['reviewer'], now: T0 });
+  const freezeHost = (hostCheck, extra = {}) => freeze(mission, { root: r.root, hostCheck, admitValidation: false, now: T0 + 60000, ...extra });
+  await assert.rejects(freezeHost('checks/ident.mjs'), /differs from the committed candidate bytes.*nothing recorded/);
+  await assert.rejects(freezeHost('checks/vérif.mjs', { base: 'missing-base' }), /base reference "missing-base" not found.*nothing recorded/);
+  await assert.rejects(stat(path.join(mission, 'candidates.jsonl')), { code: 'ENOENT' });
+  assert.equal((await freezeHost('checks/vérif.mjs')).ready, true);
+  // Once bound to the host, a freeze without the host check (another root, explicit check) is refused.
+  const other = await repo();
+  const pass = [process.execPath, '-e', 'console.log("PASS")'];
+  await assert.rejects(freeze(mission, { root: other.root, check: pass, admitValidation: false, now: T0 + 60000 }), /bound to a host project.*nothing recorded/);
+  await assert.rejects(freeze(mission, { root: r.root, check: pass, admitValidation: false, now: T0 + 60000 }), /bound to a host project/);
+  assert.equal(readFileSync(path.join(mission, 'candidates.jsonl'), 'utf8').trim().split('\n').length, 1);
 });
 
 test('freeze runs structural and circular-evidence checks before the validation admission', async () => {

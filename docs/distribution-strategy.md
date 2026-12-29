@@ -71,9 +71,10 @@ delivery metadata only, never logic.
   maintainer scripts `scripts/build-archive.py`, `scripts/candidate.py`,
   `scripts/measure-contracts.mjs`, the INT-09G measurement scripts `scripts/measure-context.mjs` and
   `scripts/measure-delegation.mjs` (E/G convergence) and `scripts/check-*.py`. The repository checks read
-  qualification records, and `aee mission freeze` checks only an AEE development checkout
-  ([daily workflow](guides/daily-workflow.md)): from a user kit it fails closed (structural
-  check unavailable), exactly as it cannot freeze a host project today. Sizes at 0.1.0-rc.1
+  qualification records: without `--check`, `aee mission freeze` checks only an AEE development
+  checkout and fails closed from a user kit (structural check unavailable); with `--check`
+  (INT-09E E-18) it freezes a host project with that project's own declared, committed JavaScript
+  check run by Node ([daily workflow](guides/daily-workflow.md)). Sizes at 0.1.0-rc.1
   after INT-09E.3.2: `user` 165 files (about 0.44 MB gzip, 1.6 MB tar, 210 members), `source` 293
   files (about 0.76 MB gzip, 2.9 MB tar, 344 members); `build` reports the exact gzip size, which
   varies by a few hundred bytes with documentation edits. User documentation may

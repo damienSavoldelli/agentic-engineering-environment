@@ -343,6 +343,10 @@
     "verification-plan": {
       "summary": "G.3 gate-view verification plan file (workspace-relative)",
       "type": "path"
+    },
+    "check": {
+      "summary": "Host-project structural check: a project-relative JavaScript file committed in the candidate, run by Node (selects the -C project root)",
+      "type": "string"
     }
   },
   "commands": [
@@ -1035,6 +1039,7 @@
         "dir",
         "candidate",
         "base",
+        "check",
         "no-admit"
       ],
       "handler": "mission.freeze",

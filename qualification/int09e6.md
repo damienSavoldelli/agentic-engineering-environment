@@ -76,7 +76,7 @@ the facade probe with the system Python 3.9 (E-16). E-01 to E-07 keep their E.6 
 | E-15 | resolved | The read side now shares `parseConfigText` and refuses a configuration `schemaVersion` of `1.0`, as rc.1 did in `status`/`validate`; manifests keep accepting `1.0`/`true` (rc.1 `!= 1`). Node test. |
 | E-16 | resolved | The facade (`aee` and `scripts/aee.py`) refuses Python < 3.11 with a pointer to the Node CLI (probe with the system Python 3.9: exit 1, clear message); Python stays optional. |
 | E-17 | resolved | `tests/integrated_test.py` runs the distributed facade with a compatible Python (`version`, `install --dry-run`, `claude-quota status`). |
-| E-18 | open — transverse, blocking for daily adoption on host projects | See analysis below; owners INT-09D/G (native mission contract). |
+| E-18 | resolved by INT-09E E-18 (see section below; E.6.1 hand-off kept for history) | Host-project native lifecycle from the user kit: `aee -C PROJECT mission freeze --check FILE`, qualified end to end in `tests/integrated_test.py` journey C. |
 | E-19 | partially resolved | Deterministic part qualified from the distributed program (`workflow validate`, `workflow run --dry-run`); live runs reuse the INT-09C.6E Claude Code workflow evidence; the remaining live run from the distributed launcher is optional in the owner procedure. Codex runner execution stays unqualified (INT-09C reserve). |
 | E-20 | resolved (new) | E.6 journey C asserted only "refused"; the refusal came from a changing window identity. The test now keeps one window identity and asserts the budget reason and the `next` action. |
 
@@ -147,3 +147,46 @@ own credential storage.
   its creation date and its modification date precedes the procedure start; Claude Code stored the disposable
   login in a separate entry whose suffix is derived from the disposable directory path. Secret scan of the
   evidence files: no match. Its removal is an owner decision.
+
+## INT-09E E-18 — Host-project mission lifecycle (resolution)
+
+Baseline `e65fa53` (E/G convergence). Cause confirmed on the combined baseline: the canonical
+`mission freeze` handler passed a root only through the fixture injection `freezeRoot`, so the native
+`freeze` used the kit root and the kit's `scripts/check-applicable.py`; `requireFreeze` then blocked
+gates and closure. The native engine already bound and re-verified a candidate at an explicit root.
+
+Solution (same engine, no second lifecycle, no Python in the user runtime):
+
+- `aee -C PROJECT mission freeze --dir DIR --check FILE` selects the host path; without `--check`
+  the user-kit refusal (`freeze unavailable`) is unchanged.
+- Root: the real path of PROJECT must be the top level of its Git worktree and distinct from the AEE
+  program root (neither equal, inside nor containing it).
+- Check: a project-relative `.mjs`/`.cjs`/`.js` file, no empty, `.` or `..` segment, every component
+  (parents and leaf) inspected with `lstat` (no symbolic link, regular file), committed as a regular
+  blob in the clean HEAD candidate and byte-identical to it without Git filters or attributes
+  (correction cycle); run by the current Node without a shell,
+  inside the existing tracked-mode deadline and output limit, with the caller's effective permissions
+  (not a sandbox). Its path, SHA-256 and blob are recorded in `provenance.hostCheck`.
+- Integrity: the candidate (HEAD and clean worktree) and the check content are re-verified after the
+  run; any change fails the freeze (`content-changed-during-checks`).
+- Identity, in both directions (correction cycle): a host-bound mission refuses a freeze of another
+  root or check and a freeze without `--check`; gates and closure fail a foreign candidate and
+  re-verify the commit binding at the recorded root. Only the declared file is bound (imports from
+  ignored or outside paths are not). Freeze Git calls disable `core.fsmonitor`; the base must exist.
+
+Evidence (executed):
+
+| Acceptance | Evidence |
+| --- | --- |
+| 1–7: begin, admit, freeze of the real host candidate, declared check executed and recorded, commit binding, both independent gates, native `closed` | `tests/integrated_test.py` journey C, from the built and extracted user archive with the stable launcher and an isolated host Git project |
+| Invalid/ambiguous root (subdirectory, program root, relative root) | journey C; `tests/native-mission.test.mjs` |
+| Changed candidate (dirty worktree, candidate or check mutated during the check) | journey C; native-mission test |
+| Incompatible identity (another project for the mission, another check, a freeze without `--check` into a host-bound mission) | journey C; native-mission tests |
+| Executed check differing from committed bytes (`ident` attribute), missing base, non-ASCII committed name accepted | native-mission correction test |
+| Traversal or symbolic link (`..`, linked directory, committed link) | journey C; native-mission test |
+| Absent, non-JavaScript, uncommitted or failing check | journey C (the failing check is a recorded failed freeze, never qualified) |
+| Invalid or non-applicable evidence (verdict for a never-frozen candidate) | journey C |
+
+No refusal before the check writes any record; the user-kit refusal without `--check` is kept.
+Remaining: E-19 (real Codex runner run), E-13 (multiplatform) and the leaf-only `lstat` of the AEE
+development check (`scripts/check-applicable.py`, outside the host path) are unchanged.

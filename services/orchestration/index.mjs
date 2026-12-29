@@ -142,8 +142,11 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
         report(context, { descendants: { state: 'unobserved', boundary: 'mission freeze checks and snapshot acquisition',
           reason: 'Only direct children are tracked; their descendants are not observed' },
         reconcile: { required: true, command: `aee mission status --dir ${dir}`, reason: 'Check whether a candidate record or validation admission was written' } });
+        // INT-09E E-18: `--check` selects the host-project path on the -C project root (default: the
+        // current directory); without it the AEE kit root is used as before (fail-closed in a user kit).
+        const host = request.options.check !== undefined ? { root: path.resolve(context.cwd), hostCheck: request.options.check } : {};
         const r = await missionFreeze({ dir, ...(request.options.candidate ? { candidate: request.options.candidate } : {}), ...(request.options.base ? { base: request.options.base } : {}),
-          ...(freezeRoot ? { root: freezeRoot } : {}), admitValidation: request.options['no-admit'] !== true, exec: exec(context, 600000) });
+          ...(freezeRoot && !host.root ? { root: freezeRoot } : {}), ...host, admitValidation: request.options['no-admit'] !== true, exec: exec(context, 600000) });
         if (r.status === 'refused' && r.ready === false) return fail('refused', 'Candidate not frozen: structural or circular-evidence checks failed (recorded)', { code: 'freeze-failed' }, [], [], envelopeData('aee.mission.freeze', r));
         if (r.status === 'frozen-admission-refused') return fail('refused', 'Candidate frozen; validation admission refused (recorded and mandatory)', { code: 'admission-refused', reasons: r.admission?.reasons ?? [] }, [], [], envelopeData('aee.mission.freeze', r));
         return respond('aee.mission.freeze', r, ['frozen']);

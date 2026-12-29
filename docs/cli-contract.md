@@ -844,6 +844,10 @@ execution, consent, recovery or orchestration mechanism is duplicated.
     `mission admit`, only after a ready candidate record (legacy order): a refused or
     failed freeze never runs the snapshot command. A failed acquisition is recorded as a
     refusal with its observation.
+  - **Host projects (INT-09E E-18).** `--check FILE` selects the `-C` project root (the Git top
+    level, distinct from the AEE program) and runs the declared, committed JavaScript check with
+    the current Node; refusals (root, path, symbolic link, untracked or changed check, dirty
+    candidate, other project or check for the mission) exit 3 before any record.
   - **Commit candidates only.** Tracked mode binds commit candidates (the clean HEAD) only,
     because the content binding of a worktree candidate spawns untracked children. That
     form stays with the legacy helper.

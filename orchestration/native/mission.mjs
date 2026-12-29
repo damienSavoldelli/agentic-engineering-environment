@@ -586,15 +586,67 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   return decision;
 }
 
+// INT-09E E-18: validation of a host-project root and its declared structural check, before any Git
+// child, check execution or record. The check is a JavaScript file run by the current Node without a
+// shell; it runs with the caller's effective permissions (no sandbox is implied).
+const HOST_CHECK = /\.(mjs|cjs|js)$/;
+async function hostPreflight(root, declared) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) throw new Error('freeze refused: the project root must be an absolute directory; nothing recorded');
+  const real = await realpath(root).catch(() => null);
+  if (!real || !(await lstat(real)).isDirectory()) throw new Error('freeze refused: the project root is not an existing directory; nothing recorded');
+  const kit = await realpath(ROOT);
+  const inside = (a, b) => a === b || a.startsWith(b + path.sep);
+  if (inside(real, kit) || inside(kit, real)) throw new Error('freeze refused: the project root must be distinct from the AEE program root; nothing recorded');
+  if (typeof declared !== 'string' || !declared.trim() || path.isAbsolute(declared) || declared.includes('\\') || declared.includes('\0')) throw new Error('freeze refused: --check must be a project-relative path; nothing recorded');
+  const parts = declared.split('/');
+  if (parts.some(p => !p || p === '.' || p === '..')) throw new Error('freeze refused: --check must not contain empty, "." or ".." segments; nothing recorded');
+  if (!HOST_CHECK.test(declared)) throw new Error('freeze refused: --check must name a JavaScript file (.mjs, .cjs or .js) run by Node; nothing recorded');
+  // Every component, parents and leaf, is inspected without following symbolic links.
+  let current = real;
+  for (const [i, part] of parts.entries()) {
+    current = path.join(current, part);
+    const entry = await lstat(current).catch(() => null);
+    if (!entry) throw new Error('freeze refused: the declared check does not exist; nothing recorded');
+    if (entry.isSymbolicLink()) throw new Error('freeze refused: the declared check path contains a symbolic link (never followed); nothing recorded');
+    if (i < parts.length - 1 ? !entry.isDirectory() : !entry.isFile()) throw new Error('freeze refused: the declared check is not a regular file; nothing recorded');
+  }
+  return { root: real, check: parts.join('/'), checkFile: current, sha256: hash(await readFile(current)) };
+}
+
+// One mission, one host identity, in both directions: a host freeze needs every earlier record to be
+// the same project root and declared check; a freeze without a host check is refused once the mission
+// is bound to a host project (it would freeze another tree into that mission).
+async function assertHostIdentity(dir, host) {
+  for (const row of await lines(files(dir).candidates)) {
+    if (!host) {
+      if (row.provenance?.hostCheck) throw new Error('freeze refused: this mission is bound to a host project; freeze it with -C PROJECT --check FILE; nothing recorded');
+      continue;
+    }
+    const rowRoot = await realpath(path.resolve(dir, row.root ?? '.')).catch(() => path.resolve(dir, row.root ?? '.'));
+    if (rowRoot !== host.root || row.provenance?.hostCheck?.path !== host.check) {
+      throw new Error('freeze refused: this mission is bound to another project root or structural check; nothing recorded');
+    }
+  }
+}
+
 // Candidate boundary before independent checks: applicable structural checks (the existing
 // check-applicable selector), a circular-evidence check, then the validation admission.
 // A candidate must not reference this mission's own state (gates, closure): those records only
 // exist after the candidate is judged, so such a candidate would depend on its own closure.
 async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitValidation = true, now, snapshot, observation, acquisitionStrategy, exec, acquireValidation,
-  check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
+  hostCheck, check = ['python3', path.join(root, 'scripts/check-applicable.py'), base] } = {}) {
   const mission = await readMission(dir);
   if (mission.mode === 'analysis') throw new Error('analysis missions do not freeze implementation candidates');
   await assertActive(dir);
+  // INT-09E E-18: host-project path, selected only by an explicit structural check declared by the
+  // owner. The root and the check are validated before any Git child, check or record.
+  let host = null;
+  if (hostCheck !== undefined) {
+    host = await hostPreflight(root, hostCheck);
+    root = host.root;
+    check = [process.execPath, host.checkFile];
+  }
+  await assertHostIdentity(dir, host);
   // A kit without the repository checks (user distribution profile) cannot freeze: refuse explicitly
   // before any Git child, check or candidate record (INT-09E D/E convergence; kept by the E/G convergence
   // after the G lifecycle guards, which only read mission state).
@@ -613,7 +665,13 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
     if (exec?.onSpawn && pending.child) exec.onSpawn(pending.child);
     return pending;
   };
-  const git = async (...args) => (await spawn('git', args, { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  // Locally configured fsmonitor commands never run during freeze (INT-09D3-R1 rule); paths are unquoted.
+  const git = async (...args) => (await spawn('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  if (host) {
+    // The host root must be exactly the Git top level: a subdirectory root is ambiguous.
+    const top = await git('rev-parse', '--show-toplevel').then(out => realpath(out.trim()), () => null).catch(() => null);
+    if (top !== root) throw new Error('freeze refused: the project root must be the top level of its Git worktree; nothing recorded');
+  }
   const head = (await git('rev-parse', 'HEAD').catch(() => {
     throw new Error('freeze requires a Git worktree with a commit at the candidate root (structural selection and content binding use Git)');
   })).trim();
@@ -628,6 +686,22 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   if (commit && (commit !== head || !clean)) throw new Error('a commit candidate must be the clean HEAD of the worktree');
   // Content binding of a non-commit candidate spawns untracked Git children: not offered in tracked mode.
   if (exec && !commit) throw new Error('tracked freeze supports a commit candidate (the clean HEAD) only; use the native helper for worktree-content candidates');
+  if (host) {
+    // The candidate must be a commit and the declared check must be the committed content of that candidate.
+    if (!commit) throw new Error('freeze refused: a host-project candidate must be the clean HEAD commit; nothing recorded');
+    if (!(await git('rev-parse', '--verify', '--quiet', `${base}^{commit}`).then(() => true, () => false))) {
+      throw new Error(`freeze refused: base reference "${base}" not found in the project; pass --base REF; nothing recorded`);
+    }
+    const tracked = (await git('ls-tree', '-z', commit, '--', host.check)).split('\0')[0];
+    const [meta = '', listed] = tracked.split('\t');
+    const [mode, type, blob] = meta.split(' ');
+    if (listed !== host.check) throw new Error('freeze refused: the declared check is not committed in the candidate; nothing recorded');
+    if (type !== 'blob' || !['100644', '100755'].includes(mode)) throw new Error('freeze refused: the declared check is not a regular file committed in the candidate; nothing recorded');
+    // The executed bytes must be the committed bytes: compared without Git filters or attributes
+    // (ident, eol, clean drivers), so a converted working copy is never taken for the candidate.
+    if ((await git('hash-object', '--no-filters', '--', host.check)).trim() !== blob) throw new Error('freeze refused: the declared check differs from the committed candidate bytes; nothing recorded');
+    host.blob = blob;
+  }
   const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
   const exclude = markers.filter(m => !path.isAbsolute(m));
   // A non-commit candidate is fingerprinted before and after the checks: content edited while the
@@ -645,9 +719,10 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   const after = commit ? null : await contentFingerprint(root, { exclude });
   // A commit candidate must still be the clean HEAD once the checks finish: output produced while the
   // worktree moved or was modified is not evidence for that commit.
-  const moved = commit
+  const moved = (commit
     ? (await git('rev-parse', 'HEAD')).trim() !== commit || Boolean((await git('status', '--porcelain')).trim())
-    : before.sha256 !== after.sha256;
+    : before.sha256 !== after.sha256)
+    || Boolean(host && hash(await readFile(host.checkFile).catch(() => Buffer.alloc(0))) !== host.sha256);
   // Persistent evidence keeps only status, exit code, a reason code and the output hash; the raw
   // output tail is returned to the caller for diagnosis and never written to mission state.
   const summary = moved ? 'candidate content changed during freeze checks' : result.out.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 300);
@@ -665,7 +740,8 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   // content (re-verified before a pass verdict and at closure); hooks and flags are hashes/values only.
   const binding = commit ? { kind: 'commit', commit } : { kind: 'worktree-content', ...before };
   const provenance = { baseline: { ref: base, mergeBase }, binding, hooks: await hookFingerprint(root),
-    flags: { admitValidation, check: check.length === 3 && check[1] === path.join(root, 'scripts/check-applicable.py') ? 'check-applicable' : 'custom' },
+    flags: { admitValidation, check: host ? 'host-declared' : check.length === 3 && check[1] === path.join(root, 'scripts/check-applicable.py') ? 'check-applicable' : 'custom' },
+    ...(host ? { hostCheck: { path: host.check, sha256: host.sha256, blob: host.blob, runtime: 'node' } } : {}),
     evidence: { structuralOutputSha256: structural.outputSha256 },
     scope: 'tracked and untracked non-ignored files at freeze; ignored files and the mission state excluded' };
   // The root is stored relative to the private mission directory, not as an absolute path.
@@ -684,7 +760,11 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
 async function candidateChecks(dir, candidate) {
   const rows = (await lines(files(dir).candidates)).filter(c => c.candidate === candidate);
   if (!rows.length) return { status: 'not-recorded' };
-  const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length);
+  // A host-bound mission only accepts candidates frozen with that host identity (defence in depth).
+  const all = await lines(files(dir).candidates);
+  const bound = all.find(c => c.provenance?.hostCheck);
+  const foreign = bound && rows.some(c => c.root !== bound.root || c.provenance?.hostCheck?.path !== bound.provenance.hostCheck.path);
+  const failed = rows.filter(c => c.structural.status !== 'pass' || c.circular.length || foreign);
   const last = rows.at(-1);
   // Freezes recorded before binding capture stay `not-captured`; provenance is never backfilled.
   const binding = await verifyBinding(last.provenance?.binding, path.resolve(dir, last.root ?? '.'), last.exclude ?? [],

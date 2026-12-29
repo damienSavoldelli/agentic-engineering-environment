@@ -146,7 +146,7 @@ export async function missionRenew({ dir, now, snapshot, exec }) {
  * recorded by the native helper.
  * @param {{ dir: string, candidate?: string, base?: string, root?: string, admitValidation?: boolean, snapshot?: unknown, now?: number }} input
  */
-export async function missionFreeze({ dir, candidate, base, root, admitValidation, snapshot, now, exec }) {
+export async function missionFreeze({ dir, candidate, base, root, hostCheck, admitValidation, snapshot, now, exec }) {
   try {
     // INT-09C.6D3 tracked mode (`exec`): the validation snapshot is acquired by the caller's tracked
     // child (same path as missionAdmit) and every helper child is handed to the supervisor.
@@ -159,7 +159,7 @@ export async function missionFreeze({ dir, candidate, base, root, admitValidatio
       if (acquired.error === 'acquisition interrupted') throw new Error('validation acquisition interrupted after the candidate record; no admission recorded');
       return acquired.snapshot ? { snapshot: acquired.snapshot, acquisitionStrategy } : { snapshot: null, acquisitionStrategy, observation: { acquisition: 'unavailable', error: acquired.error } };
     } : undefined;
-    const result = await freeze(dir, { ...(candidate ? { candidate } : {}), ...(base ? { base } : {}), ...(root ? { root } : {}),
+    const result = await freeze(dir, { ...(candidate ? { candidate } : {}), ...(base ? { base } : {}), ...(root ? { root } : {}), ...(hostCheck !== undefined ? { hostCheck } : {}),
       ...(admitValidation !== undefined ? { admitValidation } : {}), ...(snapshot !== undefined ? { snapshot } : {}), ...(now ? { now } : {}),
       ...(acquireValidation ? { acquireValidation } : {}), ...(exec ? { exec } : {}) });
     const status = !result.ready ? 'refused' : result.admission && !result.admission.admit ? 'frozen-admission-refused' : 'frozen';

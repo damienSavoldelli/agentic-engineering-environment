@@ -55,15 +55,23 @@ modified. `aee help [domain]` lists the commands.
 | Inspect / wait | `aee session status`; `aee session wait --timeout 30s` | Read journal state; timeout is not completion |
 | Recover | `aee session recover` | Only provably abandoned locks; never restarts work. Use `--stopped-confirmed` only after personally confirming runner and children stopped |
 | Reconcile | `aee session reconcile PLAN.json --mission ID --journaled` | Reuse recorded accepted evidence; use `--result RESULT.json` for a rejected result with matching provenance, or `--failed [--owner-attested]` for verified/attested failure. [Recovery rules](../../orchestration/programmatic/README.md) |
+| Freeze a host-project candidate | `aee -C PROJECT mission freeze --dir PROJECT/.aee/missions/M --check checks/structure.mjs` | PROJECT is the Git top level; clean committed HEAD; the declared check is a project-relative JavaScript file committed in the candidate, run by Node; structural check and validation admission run before independent gates |
 | Freeze AEE development candidate | `aee mission freeze --dir .aee/mission --base main` | Use the candidate AEE checkout's own `aee`, clean committed HEAD; structural checks and validation admission run before independent gates |
 | Record independent gates | `aee mission gate --dir .aee/mission --role validator --verdict pass --candidate SHA` | Record actual verdict; repeat for reviewer on the same frozen SHA, without sharing peer reports |
 | Native closure | `aee mission close --dir .aee/mission --candidate SHA --admit` | Exit 0 only when closed; inspect private `closure.json`, `candidates.jsonl`, `decisions.jsonl`, `gates.jsonl` |
 
-Native `freeze` intentionally checks the AEE helper's own worktree. An installed kit
-inside another project cannot freeze that project's Git tree. Use that project's
-explicit contract and independent evidence procedure, or the existing programmatic
-plan workflow; do not record a pass against another tree or bypass freeze binding.
-General external-project native freeze remains a limitation for INT-08F assessment.
+Without `--check`, native `freeze` checks the AEE helper's own worktree (an installed kit refuses
+as unavailable). With `--check FILE` (INT-09E E-18) it freezes the host project selected by `-C`
+(default: the current directory), which must be the top level of its Git worktree and distinct from
+the AEE program: the candidate is its clean HEAD commit, and FILE is a project-relative `.mjs`, `.cjs`
+or `.js` file committed in that candidate (no `..`, no symbolic link in any component), run by the
+current Node without a shell, bounded by the freeze deadline and output limit. The check runs with
+your effective permissions: it is the project's own code, not a sandbox. Its bytes must equal the
+committed blob without Git filters or attributes; its path, SHA-256 and blob are recorded, and the
+candidate and the check must be unchanged after it runs. Only the declared file is bound: modules it
+imports from ignored paths or outside the project are not. The base defaults to `main` (`--base REF`
+otherwise). Once bound, a mission accepts only freezes of that project root and declared check (a freeze
+without `--check` is refused too); gates and closure verify that binding.
 After any candidate change, renew its affected gates. Only one bounded correction
 cycle is allowed where the mission specifies it; never erase journals to reset budgets.
 

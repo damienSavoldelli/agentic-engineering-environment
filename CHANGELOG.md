@@ -14,6 +14,9 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E E-18: `aee -C PROJECT mission freeze --check FILE` freezes a host Git project from the
+  installed program with the project's own declared, committed JavaScript check (run by Node, identity
+  recorded, candidate and check re-verified); gates and native closure then complete normally.
 - INT-09E/G convergence: the qualified INT-09G foundation (context packets, delegation and evidence planning,
   budget governance and owner control) ships in the user archive; maintainer measurement scripts stay in the
   source distribution; the provenance check accepts a fork of two qualified evolutions only when an explicit

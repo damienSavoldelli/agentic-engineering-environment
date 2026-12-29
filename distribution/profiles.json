@@ -6,7 +6,7 @@
       "exclude": []
     },
     "user": {
-      "reason": "Installable program: runtime, CLI, embedded resources, templates, integrations, user documentation, licences. Excludes files with no user runtime path: tests, qualification records, CI and maintainer scripts. Repository checks are excluded too: they read qualification records, and aee mission freeze checks only an AEE development checkout (docs/guides/daily-workflow.md), never an installed kit.",
+      "reason": "Installable program: runtime, CLI, embedded resources, templates, integrations, user documentation, licences. Excludes files with no user runtime path: tests, qualification records, CI and maintainer scripts. Repository checks are excluded too: they read qualification records and serve AEE development freezes only; a host project is frozen with its own declared check (aee mission freeze --check, docs/guides/daily-workflow.md).",
       "exclude": [
         ".github/",
         "CONTRIBUTING.md",

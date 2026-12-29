@@ -18,7 +18,7 @@ SPEC = importlib.util.spec_from_file_location('build_archive', ROOT / 'scripts/b
 build_archive = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_archive)
 NODE = shutil.which('node')
-TOOLS = ['node', 'shasum', 'tar', 'mkdir', 'ln', 'rm', 'cp', 'cat', 'sh']
+TOOLS = ['node', 'shasum', 'tar', 'mkdir', 'ln', 'rm', 'cp', 'cat', 'sh', 'git']
 
 
 def tree_digest(root):
@@ -30,7 +30,7 @@ def tree_digest(root):
     return out
 
 
-@unittest.skipUnless(NODE and shutil.which('shasum') and shutil.which('tar'), 'node, shasum and tar required')
+@unittest.skipUnless(NODE and shutil.which('shasum') and shutil.which('tar') and shutil.which('git'), 'node, shasum, tar and git required')
 class IntegratedQualification(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -143,6 +143,74 @@ class IntegratedQualification(unittest.TestCase):
         self.assertTrue(isinstance(progress['next'], str) and progress['next'].strip(), progress)
         frozen = self.js('mission', 'freeze', '--dir', str(mission), code=3)  # user kit: freeze is for AEE checkouts
         self.assertIn('freeze unavailable', json.dumps(frozen))
+        # ---- C (E-18). Complete native lifecycle on an isolated host Git project, from the user kit ----
+        host = self.home / 'host project'
+        host.mkdir()
+        git = lambda *argv, code=0: self.sh('git -c user.name=owner -c user.email=owner@example.invalid -c commit.gpgsign=false '
+                                            + ' '.join(f"'{a}'" for a in argv), cwd=host, code=code)
+        git('init', '-q', '-b', 'main')
+        (host / '.gitignore').write_text('.aee/\n')
+        (host / 'src').mkdir()
+        (host / 'src/app.txt').write_text('v1\n')
+        (host / 'checks').mkdir()
+        (host / 'checks/structure.mjs').write_text(  # the project's own structural check, deliberately failing first
+            "import { readFileSync } from 'node:fs';\nif (!readFileSync('src/app.txt', 'utf8').startsWith('v2')) { console.log('FAIL: app'); process.exit(1); }\nconsole.log('PASS: app');\n")
+        git('add', '-A')
+        git('commit', '-qm', 'host v1')
+        observe(10)
+        hm = host / '.aee/missions/e18'
+        self.assertEqual(self.js('-C', str(host), 'mission', 'begin', '--dir', str(hm), '--budget', str(budget), '--task', 'e18')['data']['status'], 'begun')
+        self.assertEqual(self.js('-C', str(host), 'mission', 'admit', '--dir', str(hm), '--phase', 'execution')['data']['status'], 'admitted')
+        hfreeze = lambda *extra, cwd=host, code=0: self.js('-C', str(cwd), 'mission', 'freeze', '--dir', str(hm), *extra, code=code)
+        records = lambda: (hm / 'candidates.jsonl').read_text().splitlines() if (hm / 'candidates.jsonl').exists() else []
+        # Refusals before any record: no host path, ambiguous root, program root, traversal, link, absent or untracked check.
+        self.assertIn('freeze unavailable', json.dumps(hfreeze(code=3)))  # without --check: the user-kit refusal is kept
+        (host / 'src/linked').symlink_to(host / 'checks', target_is_directory=True)
+        (host / 'checks/untracked.mjs').write_text('process.exit(0);\n')
+        for extra, cwd, reason in [(['--check', 'structure.mjs'], host / 'checks', 'top level'),
+                                   (['--check', 'checks/structure.mjs'], kit, 'program root'),
+                                   (['--check', '../outside.mjs'], host, 'segments'),
+                                   (['--check', 'src/linked/structure.mjs'], host, 'symbolic link'),
+                                   (['--check', 'checks/missing.mjs'], host, 'does not exist'),
+                                   (['--check', 'src/app.txt'], host, 'JavaScript'),
+                                   (['--check', 'checks/untracked.mjs'], host, 'clean worktree')]:
+            self.assertIn(reason, json.dumps(hfreeze(*extra, cwd=cwd, code=3)), extra)
+        (host / 'src/linked').unlink()
+        (host / 'checks/untracked.mjs').unlink()
+        (host / '.aee/ignored.mjs').write_text('process.exit(0);\n')  # ignored by Git: present but not committed
+        self.assertIn('not committed', json.dumps(hfreeze('--check', '.aee/ignored.mjs', code=3)))
+        self.assertEqual(records(), [])  # no false qualified (or any) state written
+        # The declared check runs and fails: the failed freeze of this candidate is recorded, not qualified.
+        failed = hfreeze('--check', 'checks/structure.mjs', code=3)
+        self.assertEqual(failed['error']['details']['code'], 'freeze-failed')
+        self.assertEqual(json.loads(records()[-1])['structural']['status'], 'fail')
+        # The candidate is corrected and committed; a modified worktree is refused before the check runs.
+        (host / 'src/app.txt').write_text('v2\n')
+        self.assertIn('clean worktree', json.dumps(hfreeze('--check', 'checks/structure.mjs', code=3)))
+        git('commit', '-qam', 'host v2')
+        candidate = git('rev-parse', 'HEAD').stdout.strip()
+        observe(12)
+        frozen = hfreeze('--check', 'checks/structure.mjs')['data']
+        self.assertEqual((frozen['status'], frozen['candidate'], frozen['structural']), ('frozen', candidate, 'pass'))
+        row = json.loads(records()[-1])
+        self.assertEqual(row['provenance']['binding'], {'kind': 'commit', 'commit': candidate})
+        self.assertEqual((row['provenance']['flags']['check'], row['provenance']['hostCheck']['path']), ('host-declared', 'checks/structure.mjs'))
+        self.assertEqual(row['provenance']['hostCheck']['blob'], git('rev-parse', f'{candidate}:checks/structure.mjs').stdout.strip())
+        # One mission, one project: another Git project cannot be frozen into this mission.
+        other = self.home / 'other project'
+        other.mkdir()
+        self.sh("git init -q -b main && mkdir checks && echo 'process.exit(0)' > checks/structure.mjs && git add -A && "
+                "git -c user.name=o -c user.email=o@example.invalid -c commit.gpgsign=false commit -qm o", cwd=other)
+        self.assertIn('another project root', json.dumps(hfreeze('--check', 'checks/structure.mjs', cwd=other, code=3)))
+        # Independent gates on that candidate; a verdict for a candidate that was never frozen is refused.
+        self.assertEqual(self.js('-C', str(host), 'mission', 'gate', '--dir', str(hm), '--role', 'validator', '--verdict', 'pass',
+                                 '--candidate', 'not-frozen', code=3)['error']['code'], 'refused')
+        for role in ('validator', 'reviewer'):
+            self.assertEqual(self.js('-C', str(host), 'mission', 'gate', '--dir', str(hm), '--role', role, '--verdict', 'pass',
+                                     '--candidate', candidate)['data']['status'], 'recorded')
+        observe(13)
+        closed = self.js('-C', str(host), 'mission', 'close', '--dir', str(hm), '--candidate', candidate, '--admit')['data']
+        self.assertEqual((closed['closure']['status'], closed['closure']['candidate']), ('closed', candidate), closed)
         self.assertEqual(self.js('-C', str(project), 'evidence', 'list')['data']['kind'], 'aee.evidence.list')
         plan = self.prefix / f'aee-{version}' / 'examples/component-integration/aidd.json'
         self.assertEqual(self.js('workflow', 'validate', str(plan))['data']['status'], 'valid')

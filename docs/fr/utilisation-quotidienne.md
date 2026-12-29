@@ -215,11 +215,24 @@ toute relance. Effect reste expérimental et Paseo désactivé (refus explicite)
 ```sh
 aee mission status --dir .aee/missions/ma-mission
 aee mission freeze --dir .aee/missions/ma-mission     # candidat commit propre uniquement
+# Projet hôte (INT-09E E-18) : racine Git du projet, contrôle JavaScript déclaré et commité dans le candidat
+aee -C ~/mon-projet mission freeze --dir ~/mon-projet/.aee/missions/ma-mission --check checks/structure.mjs
 aee mission gate --dir .aee/missions/ma-mission --role validator --verdict pass --candidate SHA
 aee mission close --dir .aee/missions/ma-mission --candidate SHA --admit
 aee evidence list
 aee evidence verify
 ```
+
+Avec `--check`, le gel porte sur le projet désigné par `-C` (par défaut le répertoire courant ;
+racine de son worktree Git, distincte du programme AEE) : le candidat est son commit HEAD propre et
+le contrôle est un fichier `.mjs`, `.cjs` ou `.js` relatif au projet, commité dans le candidat, sans
+`..` ni lien symbolique, exécuté par Node sans shell, dans le délai et la limite de sortie du gel, avec
+vos permissions effectives (ce n'est pas un bac à sable). Ses octets doivent être ceux du blob commité,
+sans filtres ni attributs Git ; son chemin, son SHA-256 et son blob sont enregistrés. Seul le fichier
+déclaré est lié : les modules importés depuis des chemins ignorés ou extérieurs au projet ne le sont pas.
+La base vaut `main` par défaut (`--base REF` sinon). Une fois liée, une mission n'accepte que des gels
+de ce projet et de ce contrôle (un gel sans `--check` est aussi refusé), revérifiés par les gates et la
+clôture. Sans `--check`, un kit installé refuse le gel.
 
 Trois notions sont distinctes :
 - la **clôture du runner** (closure `closed` d'un workflow) ;

@@ -61,6 +61,12 @@ The canonical `aee mission freeze` (INT-09C.6D3) calls `freeze` in tracked mode
 (`exec: {signal, onSpawn, timeoutMs}`): each `git` and check child is handed to the CLI
 supervisor, only commit candidates are accepted, an interrupted check records nothing, and the
 validation snapshot is acquired by the caller's tracked child only after a ready candidate record. The legacy command is unchanged.
+With `--check FILE` (INT-09E E-18) the same `freeze` receives `hostCheck` and the `-C` project root:
+root, path and symbolic links are validated before any Git child; the check must be the committed
+content of the clean HEAD candidate, byte for byte without Git filters, and is run by Node; its identity
+(`provenance.hostCheck`) is recorded, candidate and check are re-verified after the run, and a
+host-bound mission refuses any freeze of another root or check, including one without `--check`
+(`candidateChecks` also fails a foreign candidate). Freeze Git calls disable `core.fsmonitor`.
 
 C/D convergence retains the native transition lock throughout this tracked freeze;
 its validation admission calls the internal locked path, never reacquiring the lock.
