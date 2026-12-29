@@ -1,0 +1,17 @@
+{
+ "mission": "INT-09E E-19 distributed Codex runner",
+ "baseline": "14e0ddef995edca5e3b25cded55fa0fbfe3f83e7",
+ "scope": "Owner-authorized, per-run Codex sandbox mode declared by a native codex mission (executionConfig {\"sandbox\":\"workspace-write\"}): refused unless authorized; preventive refusal when critical AEE state is writable by the sandbox; native probe of sandboxed-command network and protected roots before generation; only declared outputs produced by the run accepted. Restrictive session for that mode only (approval never, exec-policy rules ignored, web search disabled, notify and extra writable roots cleared, subagents, connectors, plugins, remote plugins, hooks, browser, computer use, image generation, MCP dependency install and enabled MCP servers disabled by session flags), verified before generation with an anchored codex debug prompt-input check and after the run against the real Codex session trace; one resolved absolute protected codex executable; the runner temporary directory may be placed under a protected root (orchestrator tempRoot option). Default invocation, subscription check and API refusal unchanged. Historical hashes remain unchanged. R2: trust boundary for unsandboxed processes via integrations/harnesses/trusted-exec.js (cleaned environment, one trusted resolution of executables with prefixes, link hops and interpreters checked, structural session declarations). R3: trust transitions (all backends, concurrency 1, checks before every privileged call, Git metadata watched when absent, persistent owner-released workspace quarantine).",
+ "targets": [
+  {
+   "path": "integrations/harnesses/native-adapters.js",
+   "previousSha256": "482ad0f8ca60c60b5b5542e5cbbdaba9c79179ee481fa50ddac45f0bdbf5c338",
+   "sha256": "df925703dcd967dc8ac6b4d0a8bcb0809c1c761de662099a40825c037e1c7a5b"
+  },
+  {
+   "path": "orchestration/programmatic/src/orchestrator.js",
+   "previousSha256": "a57fceea30b86096940e0ccd17aca2617d43a7255d2a35e421e07b142698be49",
+   "sha256": "601aa43259d51ce5cbd1926385f62e3f5e7fa4d01117542c1c7a1cb6a88e6220"
+  }
+ ]
+}

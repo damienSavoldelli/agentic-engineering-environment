@@ -234,6 +234,61 @@ La base vaut `main` par défaut (`--base REF` sinon). Une fois liée, une missio
 de ce projet et de ce contrôle (un gel sans `--check` est aussi refusé), revérifiés par les gates et la
 clôture. Sans `--check`, un kit installé refuse le gel.
 
+E-19 est implémentée et sa qualification Codex réelle depuis l'archive utilisateur est réussie ; elle
+n'est pas encore acceptée tant que les deux gates indépendantes et la clôture native manquent. En mode sandbox autorisé, chaque mission s'exécute dans
+une copie privée ne contenant que ses entrées déclarées ; votre projet, HEAD, l'index et vos éditions ne
+sont jamais écrits. Les octets exacts des sorties sont reçus dans un reçu protégé (`<journal>/receipts`),
+puis publiés comme une génération protégée : dépôt Git nu privé sous
+`AEE_STATE_DIR/generations/<clé-projet>.git`, sans commit, et une seule référence
+`refs/aee/generations/current` mise à jour par comparaison avec son ancienne valeur attendue. Les sorties
+ordinaires exigent une attestation par sortie (`executionConfig.promotion.ordinaryOutputs`) ; les
+sorties sensibles, une autorisation groupée liée à l'empreinte du reçu (`--publication-authorization`).
+Publier n'autorise jamais l'exécution hors sandbox. Les missions suivantes lisent automatiquement la
+génération épinglée ; si quelqu'un d'autre (run concurrent, publication différée) a publié une génération
+depuis la construction de la vue du run, la mission suivante est refusée avant lancement : relancez le plan. Commandes : `aee -C ~/mon-projet workflow generations` (inspection),
+`workflow publish --receipt DIR --owner-attested` (publication différée, `--dry-run` possible) et
+`workflow export --output /chemin/absolu.patch [--generation OID]` (patch Git binaire d'une génération
+acceptée ou de son ascendance, sans jamais écraser un fichier). Vous l'inspectez et l'appliquez vous-même
+(`git apply --check --index`, puis `git apply --index`) après avoir interrompu les éditions du checkout :
+`git apply` n'a pas les garanties atomiques de la publication d'une génération.
+
+Mission Codex qui écrit ses sorties (INT-09E E-19) : la mission déclare
+`executionConfig: {"sandbox": "workspace-write"}` et vous autorisez ce mode pour ce run seulement :
+`aee -C ~/mon-projet workflow run PLAN.json --journal-dir ~/aee-journal --authorize-codex-sandbox workspace-write`.
+Sans autorisation, le run est refusé ; la configuration Codex globale n'est jamais modifiée. Le sandbox
+natif autorise l'écriture dans la copie privée, `/tmp` et `$TMPDIR` (jamais dans votre projet) et refuse
+le réseau aux commandes exécutées : le journal (avec son répertoire temporaire), le programme, le budget, sa commande de
+snapshot et les exécutables `codex` et `node` doivent donc être hors de ces racines (sinon refus, y
+compris en `--dry-run` ; chemins de snapshot obligatoirement absolus). Pour ce mode seulement, la
+session est restrictive (approbation `never`, règles exec-policy ignorées, recherche web, notify,
+sous-agents, racines d'écriture supplémentaires, connecteurs, plugins, hooks, navigateur, computer use,
+génération d'images et serveurs MCP actifs désactivés par options de session, sans toucher votre
+configuration), vérifiée structurellement avant génération (`codex debug prompt-input`) puis dans la
+trace de session réelle, où l'absence de règles exec-policy est prouvée. Tout processus lancé hors
+sandbox par AEE (appels `codex`, commande de snapshot, `claude`) reçoit un environnement nettoyé
+(`PATH` de confiance, sans `NODE_OPTIONS`, `DYLD_*`…) et un exécutable résolu une seule fois, dont aucun
+emplacement traversé (préfixes, liens, interpréteurs dont `env`, après canonicalisation) n'est
+accessible en écriture au sandbox ; `CODEX_HOME` est protégé de la même façon. Dans ce mode, toutes les
+missions natives du plan doivent être des missions Codex déclarées ; votre configuration de projet
+(`.codex`, `.claude`, `.mcp.json`) reste en place mais n'est jamais copiée dans la copie privée (une entrée
+déclarée de ce type est refusée), où ces fichiers sont interdits ; la commande de snapshot se limite au `node` de confiance suivi
+d'un script absolu de confiance, exécuté depuis le journal. Toutes les missions, quel que soit le backend
+(Paseo compris), doivent être des missions Codex natives déclarées, et la concurrence vaut 1.
+
+Quarantaine de l'espace de travail : avant chaque exécution sandboxée, AEE écrit une quarantaine « en
+attente » dans son état protégé (`AEE_STATE_DIR`, par défaut `~/.local/state/aee`) et ne la lève qu'après
+acceptation vérifiée. Après un run rejeté, interrompu ou en échec, tout `aee workflow run` dans ce projet
+est refusé, y compris en mode normal, jusqu'à votre inspection puis
+`aee -C ~/mon-projet workflow release --owner-attested --why "inspecté"` (journalisé dans
+`AEE_STATE_DIR/quarantine/audit.jsonl` ; `--dry-run` affiche l'état). AEE ne supprime ni ne restaure
+jamais vos fichiers. La même garde s'applique à tout point d'entrée AEE (CLI runner bas niveau, gel hôte
+de `mission freeze`, avant chaque appel privilégié) : après un run sandboxé accepté, l'empreinte de
+l'ensemble de confiance (`.codex`, `.claude`, `.mcp.json`, `.agents`, configuration et hooks Git) est
+enregistrée, et toute modification ultérieure met le projet en quarantaine. Un `.git` absent au départ
+est surveillé, et le groupe de processus d'un run sandboxé est terminé à la fin.
+Seules les sorties déclarées peuvent changer ; les écritures dans `/tmp` ne sont pas observables par AEE ;
+une seule mission sandboxée à la fois par projet.
+
 Trois notions sont distinctes :
 - la **clôture du runner** (closure `closed` d'un workflow) ;
 - la **clôture de mission native** (`closed` seulement avec un candidat figé et toutes

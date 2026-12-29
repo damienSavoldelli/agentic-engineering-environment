@@ -14,8 +14,9 @@ import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
-import { planDelegation, prepareWorkflow, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { planDelegation, prepareWorkflow, releaseQuarantine, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
+import { inspectGeneration, exportProjectGeneration, publishProjectReceipt } from '../../core/services/generation.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
 import { renderTelemetryReport, telemetryReport } from '../../core/services/telemetry.mjs';
@@ -74,6 +75,11 @@ function runResult(result) {
 export function createOrchestrationHandlers({ freezeRoot } = {}) {
   /** @type {Record<string, { run: Function, render?: Function }>} */
   const table = {
+    'workflow.generations': { run: async (request, context) => respond('aee.workflow.generations', await inspectGeneration({ cwd: context.cwd }), ['published', 'empty']), render: renderJson },
+    'workflow.export': { run: async (request, context) => respond('aee.workflow.export', await exportProjectGeneration({ cwd: context.cwd,
+      generation: request.options.generation, outputFile: request.options.output, dryRun: context.dryRun === true }), ['exported', 'would-export']), render: renderJson },
+    'workflow.publish': { run: async (request, context) => respond('aee.workflow.publish', await publishProjectReceipt({ cwd: context.cwd,
+      receiptDir: request.options.receipt, authorizationFile: request.options['publication-authorization'], ownerAttested: request.options['owner-attested'] === true, dryRun: context.dryRun === true }), ['published', 'would-publish']), render: renderJson },
     'agent.list': { run: () => respond('aee.agent.list', listAgents(), ['ok']), render: renderJson },
     'agent.show': { run: request => respond('aee.agent.show', showAgent({ role: roleOf(request.arguments.profile) }), ['ok']), render: renderJson },
     'agent.validate': { run: () => respond('aee.agent.validate', validateAgents(), ['ok']), render: renderJson },
@@ -98,6 +104,14 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
     },
     'workflow.validate': { run: (request, context) => respond('aee.workflow.validate', validateWorkflow({ planFile: path.resolve(context.cwd, request.arguments.plan) }), ['valid']), render: renderJson },
     // INT-09G.6: read-only delegation planning; a stopped (refused-admission) decision exits 3 with its data.
+    'workflow.release': {
+      run: async (request, context) => {
+        const r = await releaseQuarantine({ cwd: context.cwd, ownerAttested: request.options['owner-attested'] === true, reason: request.options.why, dryRun: context.dryRun });
+        if (r.status === 'refused' || r.status === 'invalid') return fail(r.status === 'invalid' ? 'usage' : 'refused', r.errors[0].message, { code: r.errors[0].code });
+        return respond('aee.workflow.release', r, ['released', 'unchanged', 'quarantined']);
+      },
+      render: renderJson,
+    },
     'workflow.plan': {
       run: async (request, context) => {
         const harness = oneHarness(request);
@@ -121,8 +135,11 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
     'workflow.run': {
       run: async (request, context) => {
         const input = { planFile: path.resolve(context.cwd, request.arguments.plan), cwd: context.cwd, engine: 'programmatic',
-          requireGates: request.options['require-gates'] === true, ...(request.options.budget ? { budgetFile: path.resolve(context.cwd, request.options.budget) } : {}) };
-        if (context.dryRun) return respond('aee.workflow.run', { ...(await prepareWorkflow(input)), dryRun: true }, ['ready']);
+          requireGates: request.options['require-gates'] === true, ...(request.options.budget ? { budgetFile: path.resolve(context.cwd, request.options.budget) } : {}),
+          ...(request.options['journal-dir'] ? { journalDir: path.resolve(context.cwd, request.options['journal-dir']) } : {}),
+          ...(request.options['authorize-codex-sandbox'] !== undefined ? { codexSandbox: request.options['authorize-codex-sandbox'] } : {}) };
+        if (request.options['publication-authorization']) input.publicationAuthorization = request.options['publication-authorization'];
+        if (context.dryRun) return respond('aee.workflow.run', { ...(await prepareWorkflow(input)), dryRun: true }, ['ready']);  // input carries journalDir and codexSandbox
         // Runner-managed native sessions are outside the dispatcher's observation: their
         // descendants stay unobserved and an interrupted run requires reconciliation.
         report(context, { descendants: { state: 'unobserved', boundary: 'programmatic runner native sessions',

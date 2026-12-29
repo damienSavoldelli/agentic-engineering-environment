@@ -6,6 +6,14 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09E E-19-R4: sandboxed Codex missions run in private input-only copies; exact output bytes are
+  received into protected receipts and published as protected Git generations (one reference updated
+  by compare-and-swap, no commit, owner checkout never written) that later missions read pinned.
+  Owner commands `workflow generations`, `workflow publish` and `workflow export` (binary Git patch for
+  explicit owner application). A run refuses before launch if another writer published a generation
+  since it built its data view; an accepted isolated run binds the project trust set. Real Codex
+  qualification from the user archive passed; independent gates and native closure pending.
+
 - INT-09E.1: reproducible local release archive (`scripts/build-archive.py`) and its
   [distribution contract](docs/distribution-strategy.md#release-archive-contract-int-09e1-e2).
   Nothing is published.
@@ -14,6 +22,11 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E E-19: a native Codex mission may declare `executionConfig: {"sandbox":"workspace-write"}`, run only
+  with `workflow run --authorize-codex-sandbox workspace-write` and a `--journal-dir` outside the project;
+  critical state writable by the sandbox is refused, the native sandbox is probed before generation and only
+  declared outputs produced by the run are accepted. Host structural checks no longer inherit `NODE_OPTIONS`;
+  bases without shared history are refused before the check.
 - INT-09E E-18: `aee -C PROJECT mission freeze --check FILE` freezes a host Git project from the
   installed program with the project's own declared, committed JavaScript check (run by Node, identity
   recorded, candidate and check re-verified); gates and native closure then complete normally.

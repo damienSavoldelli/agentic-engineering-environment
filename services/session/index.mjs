@@ -36,18 +36,18 @@ export function describe(status) {
 
 export const nextFor = status => (NEXT[status.next] ? [NEXT[status.next]] : []);
 
-export async function status({ cwd }) {
-  return inspectSession({ cwd, journalDir: JOURNAL_DIR });
+export async function status({ cwd, journalDir = JOURNAL_DIR }) {
+  return inspectSession({ cwd, journalDir });
 }
 
-export async function wait({ cwd, timeoutMs, signal }) {
-  return waitForSession({ cwd, journalDir: JOURNAL_DIR, timeoutMs, signal });
+export async function wait({ cwd, timeoutMs, signal, journalDir = JOURNAL_DIR }) {
+  return waitForSession({ cwd, journalDir, timeoutMs, signal });
 }
 
 /** Recover an abandoned journal; `stoppedConfirmed` is an explicit owner attestation, never implied by --yes. */
-export async function recover({ cwd, stoppedConfirmed, dryRun }) {
-  if (!dryRun) return recoverSession({ cwd, journalDir: JOURNAL_DIR, stoppedConfirmed });
-  const s = await inspectSession({ cwd, journalDir: JOURNAL_DIR });
+export async function recover({ cwd, stoppedConfirmed, dryRun, journalDir = JOURNAL_DIR }) {
+  if (!dryRun) return recoverSession({ cwd, journalDir, stoppedConfirmed });
+  const s = await inspectSession({ cwd, journalDir });
   if (s.state !== 'abandoned') return { recovered: false, dryRun: true, reason: `session is ${s.state}`, ...s };
   if (s.outstanding.length && !stoppedConfirmed) return { recovered: false, dryRun: true, reason: 'outstanding executions; confirm the runner and its child processes stopped', ...s };
   return { recovered: false, dryRun: true, wouldRecover: true, wouldMarkUnknown: s.outstanding.length, ...s };
@@ -58,11 +58,11 @@ async function json(file, cwd) {
 }
 
 /** Reconcile one uncertain execution from recorded evidence; refuses anything ambiguous. */
-export async function reconcile({ cwd, planFile, missionId, outcome, resultFile, ownerAttested, dryRun }) {
+export async function reconcile({ cwd, planFile, missionId, outcome, resultFile, ownerAttested, dryRun, journalDir = JOURNAL_DIR }) {
   const plan = await json(planFile, cwd);
   const result = outcome === 'succeeded' ? await json(resultFile, cwd) : undefined;
-  if (!dryRun) return reconcileExecution({ cwd, journalDir: JOURNAL_DIR, plan, missionId, outcome, result, ownerAttested });
-  const s = await inspectSession({ cwd, journalDir: JOURNAL_DIR });
+  if (!dryRun) return reconcileExecution({ cwd, journalDir, plan, missionId, outcome, result, ownerAttested });
+  const s = await inspectSession({ cwd, journalDir });
   const execution = (s.executions ?? []).find(e => e.mission === missionId);
   if (s.state !== 'reconciliation-required' || !execution) return { reconciled: false, dryRun: true, reason: `no outstanding execution of ${missionId}`, state: s.state, next: s.next };
   return { reconciled: false, dryRun: true, wouldAttempt: outcome, execution };

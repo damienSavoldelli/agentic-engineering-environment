@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
@@ -610,6 +611,8 @@ async function hostPreflight(root, declared) {
     if (entry.isSymbolicLink()) throw new Error('freeze refused: the declared check path contains a symbolic link (never followed); nothing recorded');
     if (i < parts.length - 1 ? !entry.isDirectory() : !entry.isFile()) throw new Error('freeze refused: the declared check is not a regular file; nothing recorded');
   }
+  // INT-09E E-19-R3: a quarantined host workspace (or a changed trust set) is never frozen by AEE.
+  await workspaceGuard(real);
   return { root: real, check: parts.join('/'), checkFile: current, sha256: hash(await readFile(current)) };
 }
 
@@ -692,6 +695,9 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
     if (!(await git('rev-parse', '--verify', '--quiet', `${base}^{commit}`).then(() => true, () => false))) {
       throw new Error(`freeze refused: base reference "${base}" not found in the project; pass --base REF; nothing recorded`);
     }
+    if (!(await git('merge-base', base, 'HEAD').then(out => Boolean(out.trim()), () => false))) {
+      throw new Error(`freeze refused: base reference "${base}" shares no history with the candidate; pass --base REF; nothing recorded`);
+    }
     const tracked = (await git('ls-tree', '-z', commit, '--', host.check)).split('\0')[0];
     const [meta = '', listed] = tracked.split('\t');
     const [mode, type, blob] = meta.split(' ');
@@ -708,7 +714,9 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   // checks ran was not checked, so the freeze fails instead of binding unchecked content.
   const before = commit ? null : await contentFingerprint(root, { exclude });
   let result;
-  try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22 })).stdout }; }
+  // A host check runs without inherited Node preload options (NODE_OPTIONS/NODE_PATH could inject unbound code).
+  const checkEnv = host ? Object.fromEntries(Object.entries(process.env).filter(([key]) => !['NODE_OPTIONS', 'NODE_PATH'].includes(key))) : undefined;
+  try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22, ...(checkEnv ? { env: checkEnv } : {}) })).stdout }; }
   catch (error) {
     result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}`,
       timedOut: error.killed === true && error.signal === 'SIGTERM' && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' };

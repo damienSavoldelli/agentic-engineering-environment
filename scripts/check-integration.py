@@ -177,7 +177,11 @@ def main(argv=None):
                ("int09g2-provenance.json", "INT-09G.2", {"core/policies/delegation.md"}),
                ("int09g6-provenance.json", "INT-09G.6", {"orchestration/programmatic/src/orchestrator.js"}),
                ("int09g61-provenance.json", "INT-09G.6.1", {"orchestration/programmatic/src/orchestrator.js"}),
-               ("int09eg-convergence-provenance.json", "INT-09E/G convergence", {"agents/validator.md"})]
+               ("int09eg-convergence-provenance.json", "INT-09E/G convergence", {"agents/validator.md"}),
+               ("int09e19-provenance.json", "INT-09E E-19", {"integrations/harnesses/native-adapters.js",
+                "orchestration/programmatic/src/orchestrator.js"}),
+               ("int09e19-r4-provenance.json", "INT-09E E-19-R4", {"integrations/harnesses/native-adapters.js",
+                "orchestration/programmatic/src/orchestrator.js"})]
     errors += provenance_errors(provenance, records)
     codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
     server = codex["mcp_servers"]["context-mode"]

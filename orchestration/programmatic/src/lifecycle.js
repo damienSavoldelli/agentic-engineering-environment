@@ -1,6 +1,7 @@
 // Integrated mission lifecycle over existing components: session admission, optional
 // proven-abandoned recovery, the runner (budget gate, gates, corrections, closure) and a
 // final actionable status. It adds no scheduling, collection, model call or retry.
+import { workspaceGuard } from '../../../integrations/harnesses/trusted-exec.js';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -51,6 +52,9 @@ async function measurementOf(report, journalPath, cwd) {
 }
 
 export async function runMission(plan, { cwd = process.cwd(), journalDir = '.orchestration', recoverAbandoned = false, ...options } = {}) {
+  // INT-09E E-19-R3: common choke point of every runner entry (aee workflow run, low-level CLI, programmatic):
+  // a quarantined workspace or a changed trust set since the last accepted sandboxed run refuses.
+  await workspaceGuard(cwd);
   validatePlan(plan);
   if (typeof recoverAbandoned !== 'boolean') throw new Error('invalid recoverAbandoned option');
   if (options.requireGates === true && !(plan.correction?.checks?.length > 0)) throw new Error('plan declares no mandatory independent gates');

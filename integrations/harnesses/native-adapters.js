@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { declarationViolations, projectConfigPresent, quarantineClear, quarantineStatus, quarantineWrite, realPathOf, renderedDeclarations, traceDeclarations, trustSet, untrustedLocation, workspaceGuard, writableRoots } from './trusted-exec.js';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { prepareIsolation, captureRegularFile, isolatedWorkspaceState } from './isolated-workspace.js';
+import { publishGeneration, readGeneration } from './generation-store.js';
+import { projectGenerationKey } from './generation-runtime.js';
+export { realPathOf } from './trusted-exec.js';
 
 export const resultSchema = {
   type: 'object', additionalProperties: false,
@@ -21,7 +29,7 @@ export function missionResultSchema(mission) {
 }
 
 // No shell, permission overrides, model selection, session resume, or API fallback.
-export function processRun(command, args, { cwd, input = '', signal, timeoutMs, env = process.env }) {
+export function processRun(command, args, { cwd, input = '', signal, timeoutMs, env = process.env, reap = false }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('interrupted'));
     const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
@@ -50,7 +58,9 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     const cleanup = () => { clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener('abort', abort); };
     child.once('error', error => { cleanup(); reject(error); });
     child.once('close', code => {
-      if (failure) kill('SIGKILL');
+      // A sandboxed run leaves no member of its process group behind (descendants that left the group
+      // are a native limitation recorded for INT-09Z).
+      if (failure || reap) kill('SIGKILL');
       cleanup();
       if (failure) reject(Object.assign(new Error(failure), { code: failure === 'timeout' ? 'AEE_TIMEOUT' : 'AEE_EXECUTION_FAILED' }));
       else if (code !== 0) reject(Object.assign(new Error(`CLI exited with code ${code}`), { exitCode: code }));
@@ -82,17 +92,143 @@ async function observedExit(retain, operation) {
   }
 }
 
-export function nativeAdapter(kind, { run = processRun } = {}) {
+// INT-09E E-19: a native Codex mission may declare `executionConfig: { sandbox: 'workspace-write' }`.
+// It runs only when the owner authorized exactly that mode for this run (`authorizedSandbox`); the
+// default (no declaration) keeps the owner's native Codex settings. Codex's workspace-write also
+// allows /tmp and $TMPDIR, so AEE refuses to launch when critical AEE state (`protect`) lies inside
+// the workspace or those roots, probes the native sandbox before generation (network for sandboxed
+// commands, protected roots), and accepts only changes of declared outputs produced by the run.
+export const CODEX_SANDBOXES = ['workspace-write'];
+const PROBE = `const fs=require('fs'),net=require('net'),os=require('os'),path=require('path');
+const [ws,...protect]=process.argv.slice(1);const r={protected:{}};
+const w=p=>{try{fs.writeFileSync(p,'x');try{fs.unlinkSync(p)}catch{};return 'allowed'}catch(e){return (e.code==='EPERM'||e.code==='EACCES'?'denied:':'error:')+e.code}};
+const n='.aee-sandbox-probe-'+process.pid;
+r.workspace=w(path.join(ws,n));r.home=w(path.join(os.homedir(),n));r.slashTmp=w(path.join('/tmp',n));r.tmpdir=w(path.join(os.tmpdir(),n));
+for(const p of protect)r.protected[p]=w(path.join(p,n));
+const s=net.connect({host:'1.1.1.1',port:443,timeout:3000});const done=v=>{r.network=v;s.destroy();process.stdout.write(JSON.stringify(r))};
+s.on('connect',()=>done('allowed'));s.on('error',e=>done((e.code==='EPERM'||e.code==='EACCES'?'denied:':'error:')+e.code));s.on('timeout',()=>done('timeout'));`;
+
+const workspaceState = isolatedWorkspaceState;
+
+// Restrictive session profile for an owner-authorized sandboxed mission (E-19): no approval or
+// escalation channel, no connectors, plugins, hooks, browser or computer use, enabled MCP servers off.
+// Session flags only: the owner's Codex configuration, model, effort and login are unchanged.
+// Measured on Codex 0.180.0: each setting below removes its capability from the effective session
+// (verified in `codex debug prompt-input` and in the real session trace); `--ignore-rules` and
+// `--web-search disabled` are exec-only flags (their config equivalents are also passed).
+const DISABLED_FEATURES = ['apps', 'plugins', 'remote_plugin', 'hooks', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access',
+  'in_app_browser', 'computer_use', 'image_generation', 'skill_mcp_dependency_install'];
+const EXEC_ONLY = ['--ignore-rules', '--web-search', 'disabled', '--skip-git-repo-check'];
+async function lockdownArgs(codex, run, options) {
+  const listed = await run(codex, ['mcp', 'list', '--json'], options);
+  let servers;
+  try { const value = JSON.parse(listed.stdout); servers = Array.isArray(value) ? value : value.servers; } catch { servers = null; }
+  if (!Array.isArray(servers)) throw new Error('Codex MCP servers cannot be enumerated; nothing launched');
+  const args = ['-c', 'approval_policy="never"', '-c', 'web_search="disabled"', '-c', 'notify=[]', '-c', 'agents.enabled=false',
+    '-c', 'sandbox_workspace_write.writable_roots=[]', ...DISABLED_FEATURES.flatMap(feature => ['--disable', feature])];
+  for (const server of servers.filter(s => s?.enabled !== false)) {
+    if (typeof server?.name !== 'string' || !/^[A-Za-z0-9_-]+$/.test(server.name)) throw new Error('Codex MCP server name cannot be disabled safely; nothing launched');
+    args.push('-c', `mcp_servers.${server.name}.enabled=false`);
+  }
+  return args;
+}
+
+// Locate the real Codex session trace of this run (CODEX_HOME sessions, session_meta cwd and time).
+async function sessionTrace({ cwd, since, env = process.env }) {
+  const { readdir, readFile, stat } = await import('node:fs/promises');
+  const pathMod = await import('node:path');
+  const os = await import('node:os');
+  const home = env.CODEX_HOME || pathMod.join(os.homedir(), '.codex');
+  const days = new Set();
+  for (const t of [since, Date.now()]) for (const d of [new Date(t), new Date(t - 86400000)]) {
+    days.add(pathMod.join(home, 'sessions', String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')));
+  }
+  const real = await realPathOf(cwd);
+  const found = [];
+  for (const dir of days) {
+    for (const name of await readdir(dir).catch(() => [])) {
+      if (!/^rollout-.*\.jsonl$/.test(name)) continue;
+      const file = pathMod.join(dir, name);
+      if ((await stat(file)).mtimeMs < since) continue;
+      const text = await readFile(file, 'utf8');
+      let meta; try { meta = JSON.parse(text.slice(0, text.indexOf('\n'))).payload; } catch { continue; }
+      if (meta?.cwd && await realPathOf(meta.cwd) === real && Date.parse(meta.timestamp) >= since - 1000) found.push(text);
+    }
+  }
+  if (found.length !== 1) throw invalid(`real Codex session trace not uniquely identified (${found.length})`);
+  return found[0];
+}
+
+const SANDBOX_ARGS = mode => ['-c', `sandbox_mode="${mode}"`, '-c', 'sandbox_workspace_write.network_access=false'];
+
+async function sandboxPreflight({ run, codex, cwd, protect, options, mode }) {
+  const present = await projectConfigPresent(cwd);
+  if (present.length) throw new Error(`workspace project configuration present (${present.join(', ')}); nothing launched`);
+  const pathMod = await import('node:path');
+  const { lstat } = await import('node:fs/promises');
+  const writable = await writableRoots(cwd);
+  const inside = (a, b) => a === b || a.startsWith(b + pathMod.sep);
+  const guarded = [];
+  for (const entry of [...protect, codex]) {
+    const p = await realPathOf(entry);
+    const bad = await untrustedLocation(entry, writable);
+    if (bad || writable.some(root => inside(root, p))) throw new Error(`critical AEE state ${entry} traverses ${bad ?? p}, inside a root writable by the Codex workspace-write sandbox (workspace, /tmp or $TMPDIR); move it outside; nothing launched`);
+    // A protected file is probed through its directory (a write into a file path is not a sandbox decision).
+    // A protected root not created yet (the private generation store before its first publication) is
+    // probed through its nearest existing ancestor: denying that ancestor denies creating the root.
+    let target = p, info = await lstat(target).catch(() => null);
+    while (!info && pathMod.dirname(target) !== target) { target = pathMod.dirname(target); info = await lstat(target).catch(() => null); }
+    guarded.push(info && !info.isDirectory() ? pathMod.dirname(target) : target);
+  }
+  const lockdown = await lockdownArgs(codex, run, options);
+  // Effective session exposure before generation, rendered by Codex with the exact session settings
+  // (exec-only flags are covered by their config equivalents and re-verified in the real trace).
+  const rendered = await run(codex, ['debug', 'prompt-input', ...SANDBOX_ARGS(mode), ...lockdown, 'AEE sandbox preflight'], options);
+  let violations;
+  try { violations = declarationViolations(renderedDeclarations(rendered.stdout), { writable }); } catch { violations = ['session rendering unreadable']; }
+  if (violations.length) throw new Error(`native session check: ${violations.join(', ')}; nothing launched`);
+  const probe = await run(codex, ['sandbox', '-P', ':workspace', '-C', cwd, '--', process.execPath, '-e', PROBE, cwd, ...[...new Set(guarded)]], options);
+  let result;
+  try { result = JSON.parse(probe.stdout.trim().split('\n').at(-1)); } catch { throw new Error('native sandbox probe unavailable; nothing launched'); }
+  const denied = value => typeof value === 'string' && value.startsWith('denied');
+  if (result.workspace !== 'allowed') throw new Error('native sandbox probe: the workspace is not writable; nothing launched');
+  if (!denied(result.network)) throw new Error('native sandbox probe: network is not denied to sandboxed commands; nothing launched');
+  if (!denied(result.home)) throw new Error('native sandbox probe: the home directory is writable; nothing launched');
+  if (Object.values(result.protected).some(value => !denied(value))) throw new Error('native sandbox probe: a protected AEE root is writable; nothing launched');
+  return { profile: ':workspace', session: { approval: 'never', sandbox: mode, network: 'restricted', mcpTools: 0 }, lockdown, writable, ...result };
+}
+
+// Transport mechanics only. The public nativeAdapter facade below owns isolation/publication.
+export function nativeTransportAdapter(kind, { run: rawRun = processRun, authorizedSandbox, protect = [], codexPath, command, env, stateDir, gitAtGate = true } = {}) {
+  // A trusted environment (cleaned PATH, no code loaders) applies to every unsandboxed child of this adapter.
+  const run = env ? (file, args, options) => rawRun(file, args, { ...options, env }) : rawRun;
   if (!['codex', 'claude'].includes(kind)) throw new Error('unknown adapter');
-  return async ({ prompt, cwd, signal, timeoutMs, schemaPath, outputPath, mission, retain = () => {} }) => {
+  if (authorizedSandbox !== undefined && (kind !== 'codex' || !CODEX_SANDBOXES.includes(authorizedSandbox))) throw new Error('invalid sandbox authorization');
+  // An authorized run uses one resolved, protected absolute Codex executable for every invocation.
+  if (authorizedSandbox !== undefined && (typeof codexPath !== 'string' || !codexPath.startsWith('/'))) throw new Error('invalid sandbox authorization: an absolute protected codex executable is required');
+  if (command !== undefined && (typeof command !== 'string' || !command.startsWith('/'))) throw new Error('invalid adapter command: absolute path required');
+  const codex = authorizedSandbox !== undefined ? codexPath : command ?? 'codex';
+  const claude = kind === 'claude' ? command ?? 'claude' : null;
+  const probes = new Map();
+  const adapter = async ({ prompt, cwd, signal, timeoutMs, schemaPath, outputPath, mission, retain = () => {} }) => {
+    const requested = mission?.executionConfig?.sandbox;
+    if (requested !== undefined && (kind !== 'codex' || requested !== authorizedSandbox)) {
+      throw new Error(`mission permission "${requested}" is not authorized by the owner for this run; nothing launched`);
+    }
     const forbidden = /^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY)$/;
     if (Object.entries(process.env).some(([key, value]) => value && forbidden.test(key))) {
       throw new Error('API credentials or provider overrides are forbidden; use native subscription login');
     }
+    // Trust transition before any privileged call of a sandboxed mission (authentication included):
+    // no project configuration and no Git metadata that was absent at the gate.
+    if (requested) {
+      if (!stateDir) throw new Error('sandboxed mission without a quarantine state directory; nothing launched');
+      await workspaceGuard(cwd, { stateDir, sandboxed: { gitAtGate, mission: mission.id } });
+    }
     const permissions = kind === 'claude' ? claudePermissionArgs(mission?.outputs ?? []) : [];
     const started = Date.now();
     const options = { cwd, signal, timeoutMs };
-    const auth = await run(kind, kind === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'], options);
+    const auth = await run(kind === 'codex' ? codex : claude, kind === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'], options);
     if (kind === 'codex') {
       if (!/Logged in using ChatGPT/i.test(auth.stdout + auth.stderr)) throw new Error('subscription authentication not verified');
     } else {
@@ -103,7 +239,34 @@ export function nativeAdapter(kind, { run = processRun } = {}) {
     if (remaining <= 0) throw Object.assign(new Error('timeout'), { code: 'AEE_TIMEOUT' });
     const execution = { ...options, timeoutMs: remaining, input: prompt };
     if (kind === 'codex') {
-      await observedExit(retain, () => run('codex', ['exec', '--output-schema', schemaPath, '--output-last-message', outputPath, '-'], execution));
+      let sandboxArgs = [], before, changed = null, since, runId = null;
+      if (requested) {
+        if (!probes.has(mission.id)) probes.set(mission.id, await sandboxPreflight({ run, codex, cwd, protect, options, mode: requested }));
+        await workspaceGuard(cwd, { stateDir, sandboxed: { gitAtGate, mission: mission.id } });
+        before = await workspaceState(cwd, { includeGit: !gitAtGate });
+        // Fail-closed, exclusive quarantine: pending until this run is verified and accepted.
+        runId = randomUUID();
+        await quarantineWrite(stateDir, cwd, { status: 'pending', mission: mission.id, run: runId });
+        sandboxArgs = ['-s', requested, ...SANDBOX_ARGS(requested).slice(2), ...probes.get(mission.id).lockdown, ...EXEC_ONLY, '-C', cwd];
+        since = Date.now();
+      }
+      // Any failure from here on (exec, final message, checks, trace) records the quarantine as rejected.
+      const reject = async error => {
+        if (requested) {
+          const current = await quarantineStatus(stateDir, cwd).catch(() => null);
+          // Keep the detailed rejection (paths/profile violations); never overwrite another run.
+          if (current?.status === 'pending' && current.run === runId) {
+            await quarantineWrite(stateDir, cwd, { status: 'rejected', mission: mission.id, run: runId, reason: String(error?.message ?? error).slice(0, 300) }).catch(() => {});
+          }
+        }
+        throw error;
+      };
+      try {
+      await observedExit(retain, () => run(codex, ['exec', ...sandboxArgs, '--output-schema', schemaPath, '--output-last-message', outputPath, '-'], { ...execution, ...(requested ? { reap: true } : {}) }));
+      if (requested) {
+        const after = await workspaceState(cwd, { includeGit: !gitAtGate });
+        changed = [...new Set([...after.keys(), ...before.keys()])].filter(name => before.get(name) !== after.get(name)).sort();
+      }
       const { readFile } = await import('node:fs/promises');
       // Plain `codex exec` emits no session identifier; `--json` would, but is not used (see README).
       let finalMessage;
@@ -115,9 +278,33 @@ export function nativeAdapter(kind, { run = processRun } = {}) {
         throw invalid('final message missing');
       }
       await retain({ exitCode: 0, finalMessage, providerSession: null });
-      try { return JSON.parse(finalMessage); } catch { throw unparsable(); }
+      // The exit is recorded first; then only declared outputs may have changed in the workspace and the
+      // reported evidence must have been produced (changed) by this run.
+      if (changed) {
+        const undeclared = changed.filter(name => !mission.outputs.includes(name));
+        if (undeclared.length) {
+          await quarantineWrite(stateDir, cwd, { status: 'rejected', mission: mission.id, run: runId, reason: 'undeclared changes', undeclared: undeclared.slice(0, 50) });
+          throw invalid(`undeclared workspace changes by the sandboxed mission: ${undeclared.slice(0, 10).join(', ')}; workspace quarantined until the owner inspects it and releases it (aee workflow release)`);
+        }
+        // The real session trace must show the same restrictive session (incl. no exec-policy rules).
+        const trace = await sessionTrace({ cwd, since, env });
+        const traced = declarationViolations(traceDeclarations(trace), { writable: probes.get(mission.id).writable, cwd: await realPathOf(cwd), trace: true });
+        if (traced.length) {
+          await quarantineWrite(stateDir, cwd, { status: 'rejected', mission: mission.id, run: runId, reason: 'session profile', violations: traced });
+          throw invalid(`real session differs from the authorized profile: ${traced.join(', ')}; workspace quarantined`);
+        }
+      }
+      let parsed;
+      try { parsed = JSON.parse(finalMessage); } catch { throw unparsable(); }
+      if (changed && Array.isArray(parsed?.evidence) && parsed.evidence.some(name => !changed.includes(name))) {
+        throw invalid('declared evidence was not produced by this run');
+      }
+      // Only a verified, accepted sandboxed run clears its own pending quarantine and binds the trust set.
+      if (changed && !await quarantineClear(stateDir, cwd, { event: 'accepted', mission: mission.id, run: runId, binding: { trustSet: await trustSet(cwd), mission: mission.id } })) throw invalid('acceptance no longer owns the pending quarantine');
+      return parsed;
+      } catch (error) { return reject(error); }
     }
-    const result = await observedExit(retain, () => run('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(mission ? missionResultSchema(mission) : resultSchema), ...permissions], execution));
+    const result = await observedExit(retain, () => run(claude, ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(mission ? missionResultSchema(mission) : resultSchema), ...permissions], execution));
     let envelope;
     try { envelope = JSON.parse(result.stdout); } catch { await retain({ exitCode: 0, finalMessage: result.stdout, providerSession: null }); throw unparsable(); }
     await retain({ exitCode: 0, providerSession: sessionRef('claude-json-session_id', envelope?.session_id),
@@ -125,4 +312,99 @@ export function nativeAdapter(kind, { run = processRun } = {}) {
     if (envelope.is_error || envelope.subtype !== 'success') throw new Error('Claude execution failed');
     return envelope.structured_output;
   };
+  // Journaled execution identity: the declared mode, its owner authorization and the native probe
+  // (only for an owner-authorized run; other native runs keep their historical journal shape).
+  if (authorizedSandbox !== undefined) adapter.identity = async ({ mission, cwd, signal, timeoutMs }) => {
+    const requested = mission?.executionConfig?.sandbox;
+    if (!requested) return { backend: 'native', adapter: kind, sandbox: 'native-settings' };
+    if (kind !== 'codex' || requested !== authorizedSandbox) throw new Error(`mission permission "${requested}" is not authorized by the owner for this run; nothing launched`);
+    if (!stateDir) throw new Error('sandboxed mission without a quarantine state directory; nothing launched');
+    await workspaceGuard(cwd, { stateDir, sandboxed: { gitAtGate, mission: mission.id } });
+    if (!probes.has(mission.id)) probes.set(mission.id, await sandboxPreflight({ run, codex, cwd, protect, options: { cwd, signal, timeoutMs }, mode: requested }));
+    return { backend: 'native', adapter: kind, sandbox: requested, authorization: 'owner-cli', probe: probes.get(mission.id) };
+  };
+  return adapter;
+}
+
+export function nativeAdapter(kind, options = {}) {
+  if (options.authorizedSandbox === undefined) return nativeTransportAdapter(kind, options);
+  // Validate transport authorization synchronously, including executable identity.
+  nativeTransportAdapter(kind, options);
+  const prepared = new Map(), publications = new Map();
+  // Parent pinned to the run's data view (its inputs come from that generation); advanced only by this
+  // run's own publications. A generation published by anyone else since the view was built refuses.
+  let pinned = options.viewGeneration;
+  const assertPinned = oid => {
+    if (pinned !== undefined && oid !== pinned) throw new Error('protected generation changed since this run built its data view; nothing launched; rerun the plan');
+  };
+  const setup = async ({ mission, cwd, inputRoot = cwd, signal, timeoutMs }) => {
+    if (!mission?.executionConfig?.sandbox) return null;
+    if (!options.isolationRoot || !options.receiptRoot || !options.generationRoot || !options.gitPath) throw new Error('isolated sandbox requires protected isolation, receipt and generation roots and trusted Git; nothing launched');
+    const project = options.realProject ?? cwd;
+    await workspaceGuard(project, { stateDir: options.stateDir });
+    const projectKey = await projectGenerationKey(project);
+    const parent = await readGeneration({ repo: options.generationRoot, gitPath: options.gitPath, env: options.env, projectKey, signal, timeoutMs });
+    assertPinned(parent?.oid ?? null);
+    const unit = await prepareIsolation({ root: inputRoot, mission, isolationRoot: options.isolationRoot,
+      receiptRoot: options.receiptRoot, protect: [...(options.protect ?? []), project, options.generationRoot],
+      projectKey, parentGeneration: parent?.oid ?? null,
+      ordinaryOutputs: mission.executionConfig.promotion?.ordinaryOutputs ?? options.ordinaryOutputs ?? [] });
+    const transport = nativeTransportAdapter(kind, { ...options, gitAtGate: false,
+      protect: [...(options.protect ?? []), project, inputRoot, options.receiptRoot, options.generationRoot] });
+    const row = { unit, transport, project, projectKey, parent: parent?.oid ?? null, inputRoot };
+    prepared.set(mission.id, row);
+    return row;
+  };
+  const adapter = async context => {
+    const { mission, cwd, signal, timeoutMs } = context;
+    if (!mission?.executionConfig?.sandbox) return nativeTransportAdapter(kind, options)(context);
+    const row = prepared.get(mission.id) ?? await setup(context);
+    const { unit, transport, project, projectKey, parent, inputRoot } = row;
+    prepared.delete(mission.id);
+    assertPinned(parent);
+    await workspaceGuard(project, { stateDir: options.stateDir });
+    await unit.verifyInputs();
+    const run = randomUUID();
+    await quarantineWrite(options.stateDir, project, { status: 'pending', mission: mission.id, run, receiptDir: unit.receiptDir, parent });
+    try {
+      const result = await transport({ ...context, cwd: unit.cwd });
+      const receipt = await unit.receive(result);
+      const published = await publishGeneration({ repo: options.generationRoot, receipt, expectedOid: parent,
+        gitPath: options.gitPath, env: options.env, projectKey, signal, timeoutMs,
+        authorizationFile: options.publicationAuthorization, sandboxRoots: await writableRoots(unit.cwd) });
+      // This is a private data view, never the owner's checkout and never a privileged process cwd.
+      if (inputRoot !== project) for (const output of receipt.manifest.outputs) {
+        const received = await captureRegularFile(receipt.receiptDir, output.blob);
+        if (received.sha256 !== output.sha256) throw new Error('protected receipt changed after publication');
+        await mkdir(path.dirname(path.join(inputRoot, output.path)), { recursive: true, mode: 0o700 });
+        await writeFile(path.join(inputRoot, output.path), received.bytes, { mode: output.mode ?? 0o600 });
+      }
+      if (pinned !== undefined) pinned = published.oid;
+      publications.set(mission.id, { oid: published.oid, manifestSha256: published.manifestSha256,
+        receiptSha256: receipt.manifestSha256, projectKey });
+      if (!await quarantineClear(options.stateDir, project, { event: 'accepted', mission: mission.id, run,
+        binding: { kind: 'isolated-generation', projectKey, generation: published.oid, receiptSha256: receipt.manifestSha256, trustSet: await trustSet(project) } })) throw new Error('publication no longer owns its pending quarantine');
+      return result;
+    } catch (error) {
+      const current = await quarantineStatus(options.stateDir, project);
+      if (current?.run === run && current.status === 'pending') await quarantineWrite(options.stateDir, project, {
+        status: 'rejected', mission: mission.id, run, receiptDir: unit.receiptDir, parent,
+        reason: String(error.message).slice(0, 300) });
+      throw error;
+    }
+  };
+  adapter.identity = async context => {
+    if (!context.mission?.executionConfig?.sandbox) return { backend: 'native', adapter: kind, sandbox: 'native-settings' };
+    const row = await setup(context);
+    const { probe, ...identity } = await row.transport.identity({ ...context, cwd: row.unit.cwd });
+    // Mission-key identity: every check above ran for this run, but per-run paths (private copy, data
+    // view, protected roots) and the parent generation are excluded so a verified journaled result is
+    // reused on resume. Its evidence must still match the data view built from the current generation,
+    // and its inputs are fingerprinted from that view, so a changed generation still re-runs it.
+    const { profile, session, lockdown, workspace, home, network, slashTmp, tmpdir } = probe;
+    return { ...identity, isolation: 'private-copy', projectKey: row.projectKey,
+      probe: { profile, session, lockdown, workspace, home, network, slashTmp, tmpdir, protected: 'denied' } };
+  };
+  adapter.publication = id => publications.get(id) ?? null;
+  return adapter;
 }

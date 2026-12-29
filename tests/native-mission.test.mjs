@@ -393,6 +393,26 @@ test('INT-09E E-18 correction: identity in both directions, committed bytes with
   assert.equal(readFileSync(path.join(mission, 'candidates.jsonl'), 'utf8').trim().split('\n').length, 1);
 });
 
+test('INT-09E E-19 lot (E-18 reserves): host checks run without NODE_OPTIONS; unrelated bases refused before the check', async () => {
+  const f = await fixture();
+  const r = await repo();
+  await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+  await mkdir(path.join(r.root, 'checks'));
+  // The check fails when a preload option reached it.
+  await writeFile(path.join(r.root, 'checks', 'env.mjs'), "process.exit(process.env.NODE_OPTIONS || process.env.NODE_PATH ? 1 : 0);\n");
+  await r.git('add', '.'); await r.git('commit', '-q', '-m', 'candidate');
+  await r.git('checkout', '-q', '--orphan', 'unrelated'); await r.git('commit', '-q', '--allow-empty', '-m', 'unrelated root');
+  await r.git('checkout', '-q', 'feature');
+  const mission = path.join(r.root, '.aee', 'm');
+  await begin(mission, f.budget, { gates: ['reviewer'], now: T0 });
+  await assert.rejects(freeze(mission, { root: r.root, hostCheck: 'checks/env.mjs', base: 'unrelated', admitValidation: false, now: T0 + 60000 }), /shares no history.*nothing recorded/);
+  await assert.rejects(stat(path.join(mission, 'candidates.jsonl')), { code: 'ENOENT' });
+  const saved = { NODE_OPTIONS: process.env.NODE_OPTIONS, NODE_PATH: process.env.NODE_PATH };
+  process.env.NODE_OPTIONS = '--no-warnings'; process.env.NODE_PATH = '/nonexistent';
+  try { assert.equal((await freeze(mission, { root: r.root, hostCheck: 'checks/env.mjs', admitValidation: false, now: T0 + 60000 })).ready, true); }
+  finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+});
+
 test('freeze runs structural and circular-evidence checks before the validation admission', async () => {
   const f = await fixture();
   const r = await repo();

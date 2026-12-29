@@ -30,7 +30,7 @@ export function validatePlan(plan) {
   return plan;
 }
 
-export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {}, budget, requireGates = false } = {}) {
+export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.orchestration', signal, adapters = {}, paseo = {}, roles = {}, budget, requireGates = false, tempRoot, artifactRoot } = {}) {
   validatePlan(plan);
   // Optional deterministic stop: refuse before any dispatch unless independent gates are declared.
   if (typeof requireGates !== 'boolean') throw new Error('invalid requireGates option');
@@ -47,6 +47,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
   }
   const resolvedAdapters = new Map(plan.missions.map(m => [m.id, resolveAdapter(m, { adapters, paseo, validate: validateResult })]));
   cwd = await realpath(cwd);
+  const evidenceRoot = artifactRoot === undefined ? cwd : await realpath(artifactRoot);
   // Validate declared paths before any CLI is launched, including missing output files.
   for (const m of plan.missions) for (const file of [...m.inputs, ...m.outputs]) {
     if (path.isAbsolute(file) || path.normalize(file) !== file || file === '..' || file.startsWith(`..${path.sep}`)) throw new Error('invalid declared path');
@@ -110,7 +111,8 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     }
     journal = await open(journalPath, 'a', 0o600);
     lifecycle = await openSessionLifecycle(path.join(directory, 'lifecycle'));
-    temp = await mkdtemp(path.join(os.tmpdir(), 'native-orchestration-'));
+    // INT-09E E-19: a sandboxed run keeps schemas and final messages outside sandbox-writable roots.
+    temp = await mkdtemp(path.join(tempRoot ?? os.tmpdir(), 'native-orchestration-'));
     // One native schema per mission: evidence is restricted to that mission's declared outputs.
     const schemaPaths = new Map();
     for (const m of plan.missions) {
@@ -163,7 +165,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     };
     // Private diagnostic for a rejected result: bounded final message and declared-output snapshot.
     const rejectResult = async ({ m, execution, key, error, retained }) => {
-      const outputs = await Promise.all(m.outputs.map(async file => (await snapshot(cwd, [file]).catch(() => [{ path: file, sha256: null }]))[0]));
+      const outputs = await Promise.all(m.outputs.map(async file => (await snapshot(evidenceRoot, [file]).catch(() => [{ path: file, sha256: null }]))[0]));
       const bytes = Buffer.from(retained.finalMessage);
       const diagnostic = { missionId: m.id, executionId: execution.executionId, key, completion: retained.completion, violations: error.violations ?? [error.message],
         finalMessage: { sha256: hash(bytes), bytes: bytes.length, truncated: bytes.length > DIAGNOSTIC_LIMIT, text: bytes.subarray(0, DIAGNOSTIC_LIMIT).toString('utf8') }, outputs };
@@ -176,11 +178,11 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     const done = new Map();
     let fatal, fatalReason;
     const identities = new Map();
-    const keyFor = (m, inputEvidence) => missionKey(cwd, m, done, identities.get(m.id), inputEvidence);
+    const keyFor = (m, inputEvidence) => missionKey(evidenceRoot, m, done, identities.get(m.id), inputEvidence);
     // A record is current when its key still derives from its recorded original inputs (edit-in-place)
     // or the current inputs (legacy/no overlap), and every input changed since is its own recorded output.
     const isCurrent = async (m, record) => record.inputs
-      ? record.key === await keyFor(m, record.inputs) && !(await inputDrift(cwd, m, record.inputs, record.evidence)).length
+      ? record.key === await keyFor(m, record.inputs) && !(await inputDrift(evidenceRoot, m, record.inputs, record.evidence)).length
       : record.key === await keyFor(m);
     const execute = async m => {
       let execution, cancel, acceptingObservations = false;
@@ -203,10 +205,10 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         }
         const started = Date.now();
         const adapter = resolvedAdapters.get(m.id);
-        if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, signal: control.signal, timeoutMs: plan.timeoutMs }));
+        if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: plan.timeoutMs }));
         else if (executionBackend(m) === 'paseo') identities.set(m.id, { backend: 'paseo', sdkVersion: '0.22.4', configuration: m.executionConfig });
         // The authorized input state is fingerprinted once; the key, prompt and later checks all use it.
-        const inputEvidence = await snapshot(cwd, m.inputs);
+        const inputEvidence = await snapshot(evidenceRoot, m.inputs);
         const check = plan.correction?.checks.includes(m.id);
         // INT-09G.6: the gate-view verification plan must be unchanged since planning (same dispatch fingerprint).
         if (check && plan.verificationPlan && inputEvidence.find(e => e.path === plan.verificationPlan.path)?.sha256 !== plan.verificationPlan.sha256) {
@@ -215,7 +217,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         const key = await keyFor(m, inputEvidence);
         const provenance = editedInputs(m).length ? { inputs: inputEvidence } : {};
         const cached = latest.get(m.id);
-        if (cached && cached.result.status === 'completed' && await validEvidence(cwd, cached.evidence) && await isCurrent(m, cached)) {
+        if (cached && cached.result.status === 'completed' && await validEvidence(evidenceRoot, cached.evidence) && await isCurrent(m, cached)) {
           validateResult(cached.result, m);
           done.set(m.id, cached);
           await emit({ type: 'reuse', id: m.id, key: cached.key }, contextFor(m));
@@ -257,7 +259,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         };
         let result, evidence;
         try {
-          const raw = await adapter({ observe, retain, mission: m, prompt, cwd, signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
+          const raw = await adapter({ observe, retain, mission: m, prompt, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
           if (!retained) {
             // Injected adapters report completion by returning; their return value is the final message.
             retained = { finalMessage: JSON.stringify(raw) ?? 'undefined', completion: 'adapter-return' };
@@ -265,7 +267,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           }
           result = validateResult(raw, m);
           // A result naming outputs that do not exist is a partial artifact, rejected with a diagnostic.
-          try { evidence = await snapshot(cwd, result.evidence); }
+          try { evidence = await snapshot(evidenceRoot, result.evidence); }
           catch { throw Object.assign(new Error('invalid structured result: declared evidence missing or unreadable'), { code: 'AEE_INVALID_RESULT', violations: ['declared evidence missing or unreadable'] }); }
         } catch (error) {
           if (error.code === 'AEE_INVALID_RESULT' && retained) await rejectResult({ m, execution, key, error, retained });
@@ -274,8 +276,8 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         acceptingObservations = false;
         if (control.signal.aborted) throw control.signal.reason;
         // Original identity stays fixed; only declared outputs evidenced by this result may have changed.
-        if (key !== await keyFor(m, inputEvidence) || (await inputDrift(cwd, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
-        const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), ...provenance, result, evidence };
+        if (key !== await keyFor(m, inputEvidence) || (await inputDrift(evidenceRoot, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
+        const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), ...provenance, result, evidence, ...(typeof adapter.publication === 'function' ? { publication: adapter.publication(m.id) } : {}) };
         await emit(record, contextFor(m, execution), { durationMs: Math.max(0, Math.round(performance.now() - measuredStart)) });
         await lifecycle.complete(execution.executionId);
         latest.set(m.id, record); done.set(m.id, record);
@@ -318,7 +320,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     if (status === 'completed') {
       for (const record of done.values()) {
         try {
-          if (!await validEvidence(cwd, record.evidence)) throw new Error('evidence changed after mission completion');
+          if (!await validEvidence(evidenceRoot, record.evidence)) throw new Error('evidence changed after mission completion');
           const mission = plan.missions.find(m => m.id === record.id);
           if (!await isCurrent(mission, record)) throw new Error('mission inputs changed after completion');
         } catch (error) {
@@ -336,7 +338,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
       const records = new Map();
       for (const [id, record] of done) {
         let current = false;
-        try { current = await validEvidence(cwd, record.evidence) && await isCurrent(plan.missions.find(m => m.id === id), record); } catch { current = false; }
+        try { current = await validEvidence(evidenceRoot, record.evidence) && await isCurrent(plan.missions.find(m => m.id === id), record); } catch { current = false; }
         records.set(id, { result: record.result, evidence: record.evidence, current });
       }
       const unreconciled = plan.missions.filter(m => !done.has(m.id)).filter(m => {

@@ -347,6 +347,32 @@
     "check": {
       "summary": "Host-project structural check: a project-relative JavaScript file committed in the candidate, run by Node (selects the -C project root)",
       "type": "string"
+    },
+    "journal-dir": {
+      "summary": "Runner journal directory (default .orchestration in the workspace); keep it outside a sandbox-writable workspace",
+      "type": "path"
+    },
+    "authorize-codex-sandbox": {
+      "summary": "Owner authorization of a Codex sandbox mode declared by plan missions, for this run only (workspace-write)",
+      "type": "string"
+    },
+    "why": {
+      "summary": "Reason recorded with an owner-attested release",
+      "type": "string"
+    },
+    "generation": {
+      "summary": "Accepted protected generation identifier (current if omitted)",
+      "type": "string"
+    },
+    "receipt": {
+      "summary": "Protected received-output directory",
+      "type": "path",
+      "absolute": true
+    },
+    "publication-authorization": {
+      "summary": "Protected owner batch authorization bound to received fingerprints",
+      "type": "path",
+      "absolute": true
     }
   },
   "commands": [
@@ -1150,7 +1176,10 @@
         "budget",
         "require-gates",
         "recover-abandoned",
-        "timeout"
+        "timeout",
+        "journal-dir",
+        "authorize-codex-sandbox",
+        "publication-authorization"
       ],
       "legacy": "run PLAN.json",
       "handler": "workflow.run"
@@ -1196,6 +1225,25 @@
         }
       ],
       "handler": "workflow.show"
+    },
+    {
+      "path": [
+        "workflow",
+        "release"
+      ],
+      "summary": "Release a quarantined workspace after owner inspection (audited; AEE never deletes or restores files)",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "handler": "workflow.release",
+      "options": [
+        "dry-run",
+        "owner-attested",
+        "why"
+      ]
     },
     {
       "path": [
@@ -1248,7 +1296,10 @@
       "stability": "stable",
       "effect": "read",
       "provider": false,
-      "handler": "session.status"
+      "handler": "session.status",
+      "options": [
+        "journal-dir"
+      ]
     },
     {
       "path": [
@@ -1263,7 +1314,8 @@
       "provider": false,
       "options": [
         "timeout",
-        "timeout-ms"
+        "timeout-ms",
+        "journal-dir"
       ],
       "handler": "session.wait"
     },
@@ -1281,7 +1333,8 @@
       "gate": "none",
       "options": [
         "dry-run",
-        "stopped-confirmed"
+        "stopped-confirmed",
+        "journal-dir"
       ],
       "handler": "session.recover"
     },
@@ -1311,7 +1364,8 @@
         "failed",
         "owner-attested",
         "journaled",
-        "result"
+        "result",
+        "journal-dir"
       ],
       "handler": "session.reconcile"
     },
@@ -2942,6 +2996,59 @@
       ],
       "handler": "governance.config",
       "gate": "none"
+    },
+    {
+      "path": [
+        "workflow",
+        "generations"
+      ],
+      "summary": "Inspect the accepted protected generation and pending receipt",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [],
+      "handler": "workflow.generations"
+    },
+    {
+      "path": [
+        "workflow",
+        "export"
+      ],
+      "summary": "Export an accepted generation as a Git binary patch",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "generation",
+        "output"
+      ],
+      "handler": "workflow.export"
+    },
+    {
+      "path": [
+        "workflow",
+        "publish"
+      ],
+      "summary": "Publish a reviewed protected receipt without executing it",
+      "owner": "INT-09C",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "receipt",
+        "publication-authorization",
+        "owner-attested"
+      ],
+      "handler": "workflow.publish"
     }
   ],
   "legacy": [
