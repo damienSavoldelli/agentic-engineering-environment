@@ -1,5 +1,10 @@
 # AEE application services (INT-09C.1–C.5)
 
+G.1 adds the opt-in [context service](../../docs/context-engineering.md): explicit
+fingerprinted inventory, role packets, bounded mission-contract handoffs, verified
+retrieval and deterministic byte measurements. It does not activate integrations or
+change existing rule, mission, evidence, telemetry or governance interfaces.
+
 Status: implemented application services with service-level tests; not yet wired
 to the CLI. Registration with the command registry, `--json` envelopes, gates and
 exit codes belong to the INT-09D0 foundation ([CLI contract](../../docs/cli-contract.md)).
@@ -166,7 +171,7 @@ in process through `lifecycle.mjs` (INT-09E.3; no `python3`).
 | --- | --- | --- |
 | `quota.mjs` | `readClaudeQuota`, `quotaStatus`, `validateManualObservation` | Read-only; no provider contact |
 | `quota.mjs` | `readCodexQuota` | Explicit provider contact: starts the native Codex app-server through `scripts/quota-snapshot.mjs codex` |
-| `budget.mjs` | `validateBudget`, `showBudget`, `checkBudget`, `admissionMode` | Read-only; `checkBudget` records nothing |
+| `budget.mjs` | `validateBudget`, `showBudget`, `checkBudget`, `admissionMode`, `delegationAdmission` | Read-only; `checkBudget` and `delegationAdmission` record nothing |
 
 - **Reuse**: conversion, store validation and Codex acquisition are the existing
   `core/quota-snapshot.mjs` and `scripts/quota-snapshot.mjs`; policy validation and
@@ -223,7 +228,7 @@ in process through `lifecycle.mjs` (INT-09E.3; no `python3`).
 | Module | Functions | Effects |
 | --- | --- | --- |
 | `agent.mjs` | `listAgents`, `showAgent`, `validateAgents` | Read-only over `agents/*.md` and the dormant harness templates |
-| `workflow.mjs` | `validateWorkflow`, `showWorkflow`, `prepareWorkflow` | Read-only; no provider contact |
+| `workflow.mjs` | `validateWorkflow`, `showWorkflow`, `prepareWorkflow`, `planDelegation` | Read-only; no provider contact |
 | `workflow.mjs` | `runWorkflow`, `resumeWorkflow` | Launch native harness sessions through the existing runner (provider contact) |
 | `mission.mjs` | `missionStatus` (read-only), `missionBegin`, `missionAdmit`, `missionFreeze`, `missionGate`, `missionOverride`, `missionClose` | Structured wrappers over `orchestration/native/mission.mjs` |
 
@@ -349,3 +354,21 @@ Handlers are in [`services/adoption/index.mjs`](../../services/adoption/index.mj
 | `mission hook` (hidden) | native `orchestration/native/mission.mjs hook` | none | planned | protocol entry point, not wrapped |
 | *(no registry entry)* | `recovery.planRecovery` / `applyRecovery`, `setPin` (unpin) | — | not exposed | consent target model for unpin and recovery forms: owner decision (cli-contract §9) |
 | *(adoption)* | `harness.planHarnessChange` (`adopt`) | consent | implemented (C.6D1) | `register --adopt`; `project-apply.adoptRegistrations` stays the programmatic form |
+
+## Native reliability service additions (INT-09G.4.3)
+
+`missionAdvance`, `missionCompleteAnalysis`, `missionAbandon`, `missionRecover` and
+`missionRecordIntervention` are wrappers over the existing native lifecycle. Native helper
+commands are documented in the [native guide](../../orchestration/native/README.md#native-reliability-operations-int-09g43).
+No additional canonical CLI route is registered. Host execution approval remains a native host
+operation; no wrapper expands permissions or substitutes technical approval for authorization.
+Refused admission remains refused in the structured wrapper result.
+
+## Proportional budget services (INT-09G.4.2)
+
+`budgetPreflight`, `recommendBudget`, `planAllocationAdjustment` and `verifyAllocationPlan` are
+pure/read-only budget projections and owner guidance. Existing show/check/report routes expose
+phase limits and margins without provider acquisition. `missionApplyAllocation` requires explicit
+owner authorization and revalidates the policy-bound proposal before the existing native override;
+it never increases the effective ceiling, lowers original reserve floors or grants admission.
+See the [quota guide](../../docs/guides/quota-admission.md#proportional-sizing-and-allocation-preflight-int-09g42).

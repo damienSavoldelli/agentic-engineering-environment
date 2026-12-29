@@ -518,3 +518,159 @@ remain the mandatory independent gates; a classification never records or replac
   pass with its binding intact, the claim is per freeze, and `next` ignores verdicts
   stamped with an earlier freeze. Unreadable settings or mission state keep the running
   hook state `undetermined`.
+
+## Native reliability operations (INT-09G.4.3)
+
+Implemented extensions to the existing native helper and application services. Qualification
+is scoped to targeted deterministic regressions and the recorded operational admission;
+no blanket sandbox, recovery or cross-platform qualification is implied.
+
+Use the harness's supported native execution approval proactively for an authorized operation
+blocked by a known sandbox restriction. Request the necessary approval rather than asking
+the owner to execute commands. Preserve security controls and business authorization. Fall
+back to an owner terminal only when no supported authorized execution mechanism is available.
+The recorded G.4.3 admission used this path successfully; sandbox SQLite access itself remains
+unresolved under Z-01. Bounded/redacted acquisition diagnostics and fail-closed admission remain
+the existing `scripts/quota-snapshot.mjs` mechanisms. Do not retry a known failing sandbox path.
+
+All commands below use `node orchestration/native/mission.mjs` and explicit `--dir DIR`.
+They extend the same lifecycle, lock and budget evaluator; there is no parallel engine.
+
+| Operation | Native arguments | Contract |
+| --- | --- | --- |
+| Assisted entry | `advance --phase execution --budget B.json --task TASK --criteria-hash SHA256 --actor agent` | Begin only when absent, then acquire and record execution admission. Existing missions retain their policy/history. |
+| Assisted validation | `advance --phase validation --candidate ID --base REF --actor agent` | Existing freeze checks and validation admission; independent gates still follow. |
+| Assisted correction | `advance --phase correction --actor agent` | Existing correction admission and cycle limit; no work is dispatched. |
+| Assisted closure | `advance --phase closure --candidate ID --actor agent` | Verify bound candidate and latest independent verdicts before spending acquisition capacity; then existing admitted closure. |
+| Analysis entry | `begin --budget B.json --mode analysis --criteria-hash SHA256` | Explicit analysis mode, empty implementation gates. Execution admission is still required. |
+| Analysis completion | `complete-analysis --evidence E.json` | Nonempty absolute path/SHA-256 references verified before and after fresh closure admission. Records `completed-analysis`, `qualified: false`; no artificial candidate. |
+| Administrative abandonment | `abandon --reason TEXT --authorized-by owner` | Explicit owner authorization required. Records `abandoned`, `qualified: false`; no quota acquisition, fabricated verdict or deletion of refusals. |
+| Budget recovery episode | `recover --into ABS_NEW_DIR --budget B.json --candidate ID --criteria-hash SHA256 --reason TEXT --authorized-by owner` | New authorized episode, fresh native acquisition, verified source continuity, then separate fresh phase admission. |
+| Friction observation | `intervention --kind native-approval-request --actor agent` | Explicit partial event; use `manual-terminal-intervention` for an owner terminal action. Optional `--preparation-ms N` is declared, never inferred. |
+
+`advance` never changes permissions, policy or strategy, launches work, auto-recovers a
+refusal, or manufactures gate verdicts. Native assistance does not grant authorization.
+An actor flag is attribution supplied by the caller, not authenticated owner identity.
+The source `begin` also remains available; implementation mode keeps its mandatory gates.
+Analysis completion and abandonment are terminal for hooks/admission but cannot become an
+implementation-qualified closure. Evidence remains available for reporting.
+
+### Clock and reserve protection
+
+Implicit closure admission uses the time after acquisition; explicit clocks retain strict
+future, stale and regressing checks. An admitted closure reuses its admission observation
+instead of issuing a second acquisition. `closedAt` reflects completion when no clock was
+explicitly supplied. The existing strict budget thresholds and phase/time reserves are unchanged.
+Assisted closure refuses missing qualification prerequisites before acquiring quota.
+These changes remove avoidable operations; they cannot control concurrent account consumption
+or guarantee that remaining provider capacity will suffice. No zero-reserve shortcut is supplied.
+
+### Recovery continuity and accounting
+
+Recovery requires a blocked implementation mission, matching recorded `criteriaHash`, a currently
+verified frozen candidate, unchanged project hook evidence, and passing applicable independent
+gates on the latest freeze. The original acquisition strategy is retained. Missing legacy
+criteria/binding evidence refuses gate reuse; it is never reconstructed from a summary.
+The source mission is unchanged. Its complete mission, budget decisions, refusals, quota
+observations, candidate/gate records and closure are referenced by a sealed fingerprint.
+The destination retains a source link and new explicitly authorized episode baseline. Prior
+consumption is neither subtracted nor claimed saved; it remains in the source episode.
+Reads fail closed if source evidence changes; candidate binding is checked again for closure.
+Interrupted recovery may leave a prepared directory: preserve it for owner inspection, do not
+delete it to retry. Recovery returns `admission: false`; it never grants execution or closure.
+The synchronous advisory budget service refuses recovered episodes when it cannot validate this
+continuity; use the native lifecycle. G.4.1 has not been recovered by this implementation.
+
+### Friction evidence and coordination
+
+Private `events.jsonl` is hash-linked under the existing transition lock. It records assisted
+transitions, explicit intervention categories, terminal outcomes and recovery links. Missing
+instrumentation remains unavailable. Counts are partial; declared preparation durations and
+actors are not provider measurements or authenticated identity. No consent or telemetry collection
+is activated, and supervision time remains unknown.
+
+The regression scenario measures six separate lifecycle transition calls versus three bundled
+calls with the same candidate and two gates. This demonstrates command automation, not a universal
+human-time reduction: shell grouping already reduces manual checkpoints. Operationally, G.4.3
+entry required zero owner terminal executions, versus one G.4.1 entry terminal block; native tool
+approval requests remain separate and may themselves require owner attention.
+
+Coordinate acquisition with Z-01, freshness with Z-02, recovery with Z-03 and gate continuity
+with Z-04/05. Native helper/API additions do not register new canonical CLI routes. Packaging
+changes are limited to the shipped test inventory and existing distributed instruction resources;
+coordinate those resources with E before integration. No other worktree is synchronized.
+
+## Versioned owner control
+
+See [budget, time and owner control](../../docs/budget-owner-control.md) for new advisory defaults, explicit hard limits, independent time constraints, persistent policy files and auditable maintenance. Legacy policies remain strict; owner adjustment never grants admission or waives evidence requirements.
+
+## Native renewal and continuity contracts (INT-09G.4.4)
+
+Renewal recognizes the mandatory reliability-version-1 `events.jsonl` through the same chain
+validator as ordinary lifecycle reads. Empty instrumentation is allowed. Validated refused
+execution-entry events must have a matching refused execution decision; native approval-request
+instrumentation and validated prospective continuity adoption are non-execution metadata.
+Other activity, ambiguous events, malformed chains, successful admissions, candidate/gate/closure
+records and unknown files still refuse. Explicit analysis missions keep their empty gate contract;
+implementation missions retain required gate declarations. Renewal still proves the actual reset,
+keeps unchanged-window accounting and never grants admission.
+
+### Explicit continuity versions
+
+Contract 1 remains the default for new and existing missions: exact native positive-window identity,
+with separately documented manual approximation and Codex idle-window handling. New qualified
+missions may explicitly select `begin --continuity-version 2`. Contract 2 is restricted to native
+Codex `fiveHour`, whose duration is mapped from the provider's 300-minute window. Other providers,
+quota windows, manual readings and idle projections retain their existing separate rules.
+
+The provider interface returns integer epoch seconds. The recorded G.1 observations differed by
+one such unit while usage was stable/increasing. Contract 2 deliberately qualifies that smallest
+observed metadata uncertainty; it does not assert a provider cause or a general timestamp tolerance.
+Its positive-use reset anchor is fixed: raw observations within plus/minus one second may describe
+the same window only while capture and admission are strictly before anchor minus one second.
+At that earliest possible expiry, or for a successor identity, admission refuses. The anchor never
+moves to a subsequent jittered observation; repeated variation cannot accumulate into drift.
+Usage must not regress below the conservative high-water mark. No timestamp is rounded or replaced.
+
+Admission and retained accounting use the same `windowContinuity` predicate. Every new native
+decision/observation records its continuity version, so historical reads retain their original rules.
+Legacy reporting remains unchanged; version-aware quota reporting retains original raw observations
+and labels counter movement as account-level, never exclusive mission consumption or savings.
+
+### Prospective adoption for never-admitted missions
+
+After qualification and separate owner authorization, the native helper supports:
+
+```sh
+node orchestration/native/mission.mjs adopt-continuity --dir DIR --version 2 --reason TEXT --authorized-by owner
+```
+
+The flag records explicit owner authorization; it is not an authenticated identity or permission
+bypass. Adoption requires a valid never-admitted mission with no candidate/gate/closure. It appends
+a hash-linked event binding the previous history prefixes, without rewriting the mission baseline,
+observations, acceptance fields or refused decisions. Fresh phase admission remains mandatory.
+Historical prefixes are revalidated on use. A decision clock before adoption uses the original
+contract; no past refusal becomes a pass. Existing credible rejected counter readings conservatively
+raise the future high-water floor without becoming accepted observations. Lower readings never
+lower that floor; unresolved out-of-interval metadata prevents adoption. Old helpers must not be
+used to operate version-2 histories. The synchronous advisory budget reader refuses adopted
+contexts requiring native validation instead of guessing an effective contract.
+
+### Qualification and immutable bootstrapping
+
+The G.4.4 implementation mission is governed only by the clean qualified baseline helper, including
+candidate binding, actual provider acquisitions, every admission and closure. One real fresh native
+observation is reused unchanged for its baseline and entry through existing APIs, as explicitly
+authorized. Subsequent admissions retain the immutable helper's strict rules. Candidate code is
+exercised only with deterministic synthetic fixtures and inspected by independent gates; it never
+authorizes its own implementation. There is no automatic source exception, retry or budget extension.
+
+Targeted cases cover empty/benign/active/malformed instrumentation, fixed-anchor variations, drift,
+expiry, genuine successors, usage regression, provider/window scope, manual/idle separation,
+prospective adoption and rejected-observation high-water accounting. Existing G.1 episodes are not
+adopted, resumed, abandoned or altered during this qualification. Later continuation requires explicit
+owner authorization, a fresh native admission and sufficient time under its existing policy.
+
+### Controlled G.4 convergence
+
+Owner governance authorization intents are non-execution instrumentation. Renewal accepts them only through the shared validated event chain and when their before-policy fingerprint belongs to retained policy history; an unapplied intent grants neither admission nor a policy change. Active, malformed and unbound evidence still refuses. Versioned continuity and governance adoption remain distinct, prospective owner decisions. The G.4.4 bootstrap above is historical; combined missions may use a separately qualified G.4.5 controller with explicit hard ceilings, advisory estimates and optional deadlines, preserving mandatory reserves, accounting and independent gates.

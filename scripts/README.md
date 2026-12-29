@@ -11,7 +11,7 @@ The stable launcher is `bin/aee` (INT-09E.4; link it into a `PATH` directory, se
 [installation guide](../docs/guides/installation-configuration.md#install-the-program-and-the-stable-launcher)).
 
 Maintainer tools (`check-*.py`, `candidate.py`, `build-archive.py`,
-`measure-contracts.mjs`) exist only in a source checkout (repository or source archive);
+`measure-contracts.mjs`, `measure-context.mjs`, `measure-delegation.mjs`) exist only in a source checkout (repository or source archive);
 the user archive ships the runtime scripts only
 ([profiles](../distribution/profiles.json)).
 
@@ -31,6 +31,9 @@ the user archive ships the runtime scripts only
 - `node scripts/measure-contracts.mjs`: deterministic serialized byte/character sizes of
   representative runner envelopes (legacy, previous, current) and role-addressed
   delegation policy bytes; no tokens or model calls.
+- `node scripts/measure-delegation.mjs`: INT-09G.2 proportionate versus delegate-all
+  delegation on synthetic scenarios: simulated counts/units and the real runner with stub
+  adapters; no model call, tokens, quota or cost.
 - `python3 scripts/check-applicable.py [base-ref]`: runs the distribution check whenever
   files are added/removed against the base (default `main`) or the inventory changed, and the
   integration check: full for provenance-pinned inputs, otherwise scoped to affected links and

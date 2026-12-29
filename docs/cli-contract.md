@@ -508,6 +508,32 @@ Confirmation, technical consent and business authorization remain separate.
 - **Reuse rule.** Evidence reuse never satisfies the mandatory independent gates
   or the applicable structural checks.
 
+### INT-09G.6 additions
+
+- **Implemented.** `workflow plan SPEC.json [--dir MISSION] [--phase P]
+  [--verification-plan PLAN.json] [--harness claude-code|codex]` (read-only, planning only):
+  the INT-09G.2 decision (mode, reasons, role missions, gates, serialization) and its simulated
+  measurement, with `budget` from the mission's recorded G.4 decisions (without `--dir`, a budget
+  declared in the spec is accepted and reported as `budgetSource: declared in spec`, not derived), item `evidence` from
+  `criteria` in a G.3 gate-view plan and inputs from verified G.1 `context` handoffs. With a
+  harness, a fully delegated decision is projected to a `workflow run` plan (with each verified
+  handoff's `context` binding, re-verified by the runner at consumption); direct and hybrid
+  decisions report why they run natively. It dispatches, acquires and admits nothing. Registered under
+  the planner's owner `INT-09G.2`; exposed by INT-09G.6.
+- **Exit codes.** Invalid spec, derivation or tampered/expired handoff exit 2; a refused or
+  unreadable admission record yields `stopped` and exits 3 with the decision.
+
+### INT-09G.3 additions
+
+- **Implemented.** `evidence plan --file MANIFEST [--gate-view]` (read-only):
+  deterministic reusable/affected/missing/unknown evidence, required and avoided
+  verification activities, planned versus executed activities and, outside the gate
+  view, the acceptance decision ([services](../services/README.md#verification-planning-int-09g3)).
+- **Exit codes.** Missing `--file`, unreadable or symbolic-link manifest, invalid JSON
+  or schema exit 2 (`usage`). Classification results exit 0.
+- **Reuse rule.** Unchanged: reuse never satisfies the mandatory independent gates or
+  structural checks.
+
 ### INT-09D2.1 additions
 
 - **Interruption envelope.** Structured interruption evidence (`handler`,
@@ -891,3 +917,7 @@ execution, consent, recovery or orchestration mechanism is duplicated.
      legacy `rollback --global-harness H --global-root ROOT`, after a `--dry-run`. C state
      files left in it (for example `transactions/`) keep the canonical global commands
      refused (`project-sidecar`).
+
+## G.4.5 exact-plan owner control
+
+The experimental `governance policy|plan|apply|config` routes share the existing budget gate, native mission lock and configuration transaction. `governance apply` requires either explicit owner attestation of the exact bound plan or prior bounded adaptive authority; `--yes` and technical execution approval do not supply it. This reviewed service-level owner path does not change the generic authorization gate or other commands. See [policy, time and maintenance semantics](budget-owner-control.md).

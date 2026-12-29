@@ -1,0 +1,12 @@
+{
+ "mission": "INT-09G.6.1 runtime context integrity",
+ "baseline": "cae5cf73222d7e721c98d196b70a0c1e3e45f390",
+ "scope": "A mission with a validated G.1 context binding is dispatched or reused only while the existing G.1 verification (core/services/context.mjs verifyContextBinding over verifyContextHandoff) succeeds at that instant; otherwise it is refused before provider identity, admission or reservation with an explicit re-plan instruction. Missions without a binding, scheduling, admission, correction, journaling and result validation are unchanged; no external implementation imported.",
+ "targets": [
+  {
+   "path": "orchestration/programmatic/src/orchestrator.js",
+   "previousSha256": "b9940d78b392e28f166eff92d1c469da3421ea40e52f36a89772f7e4b459b98e",
+   "sha256": "a57fceea30b86096940e0ccd17aca2617d43a7255d2a35e421e07b142698be49"
+  }
+ ]
+}

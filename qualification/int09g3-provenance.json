@@ -1,0 +1,17 @@
+{
+ "mission": "INT-09G.3 proportionate quality gates",
+ "baseline": "4615ca6a46cb8aecba0a57f77c2ec8015e023717",
+ "scope": "Validator and Reviewer receive an optional gate-view verification plan reference, rerun only required activities unless evidence is insufficient or a material risk is stated, limit review to the candidate change scope and classify findings (blocking, observation, owner-accepted limitation, improvement). Independence, peer-report exclusion and fail-closed blocking unchanged; no external implementation imported. Historical hashes remain unchanged.",
+ "targets": [
+  {
+   "path": "agents/validator.md",
+   "previousSha256": "7a3a90b67f997d9a6507d288407c34b44c55072a99af241e6f6a6fef3f961df8",
+   "sha256": "158174425d2f1440b49932936f5ed8856e0b7e92b19080d9113e29d06c20b9a5"
+  },
+  {
+   "path": "agents/reviewer.md",
+   "previousSha256": "1ea93365c5616d5f978e649905be6fdf50ef554e8c45881d0317cfc2b827af28",
+   "sha256": "647ae0c97e300d8fbe2dd82508a865db5b124eea6eba60f0cb74f320047ab346"
+  }
+ ]
+}

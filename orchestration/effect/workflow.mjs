@@ -35,6 +35,7 @@ export async function runEffectWorkflow(plan, { cwd = process.cwd(), journalDir 
   validateMissionPlan(plan);
   if (plan.missions.length !== 1 || plan.concurrency !== 1 || plan.correction !== undefined ||
       plan.missions[0].dependsOn.length) throw new Error('Effect increment supports one mission without corrections');
+  if (plan.missions[0].context !== undefined) throw new Error('context-bound missions require the programmatic runner (runtime G.1 verification)');
   const mission = structuredClone(plan.missions[0]);
   if ((Object.hasOwn(mission, 'executionBackend') && mission.executionBackend !== 'native') ||
       Object.hasOwn(mission, 'executionConfig')) throw new Error('Effect increment supports synthetic activities only');

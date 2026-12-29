@@ -25,3 +25,7 @@ and owner-exclusive model/effort selection.
   configuration.
 - For the runner, return its strict `status`, `summary`, `evidence` object; put detailed
   structured findings and candidate identifiers in the declared evidence artifact.
+
+## Autonomous execution within native controls
+
+Prefer authorized execution within existing permissions. When a known sandbox restriction blocks an authorized operation, proactively use the supported native approval mechanism when available; request only the necessary approval rather than asking the owner to run the command. Use owner terminal execution only when no supported authorized execution mechanism is available. Apply this across the full mission lifecycle. Never bypass security restrictions, automatically expand permissions, treat technical approval as business authorization, or repeat a known failing execution path. Distinguish native approval requests from manual terminal interventions.

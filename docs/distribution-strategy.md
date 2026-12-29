@@ -69,7 +69,8 @@ delivery metadata only, never logic.
   harness profiles, optional integration sources), user documentation EN/FR, licences and
   metadata. Excluded: `tests/`, `qualification/`, `.github/`, `CONTRIBUTING.md` and the
   maintainer scripts `scripts/build-archive.py`, `scripts/candidate.py`,
-  `scripts/measure-contracts.mjs` and `scripts/check-*.py`. The repository checks read
+  `scripts/measure-contracts.mjs`, the INT-09G measurement scripts `scripts/measure-context.mjs` and
+  `scripts/measure-delegation.mjs` (E/G convergence) and `scripts/check-*.py`. The repository checks read
   qualification records, and `aee mission freeze` checks only an AEE development checkout
   ([daily workflow](guides/daily-workflow.md)): from a user kit it fails closed (structural
   check unavailable), exactly as it cannot freeze a host project today. Sizes at 0.1.0-rc.1

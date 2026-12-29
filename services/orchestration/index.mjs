@@ -14,16 +14,16 @@ import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
-import { prepareWorkflow, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { planDelegation, prepareWorkflow, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
 import { renderTelemetryReport, telemetryReport } from '../../core/services/telemetry.mjs';
 
 const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
-const USAGE = new Set(['role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
-const CONFLICT = new Set(['global-sidecar', 'plan-unsafe', 'collision', 'drifted', 'duplicate', 'invalid', 'stale-plan', 'decisions-invalid', 'mission-invalid', 'mission-unsafe', 'policy-invalid']);
-const UNAVAILABLE = new Set(['plan-missing', 'plan-unreadable', 'not-installed', 'missing', 'mission-failed']);
+const USAGE = new Set(['delegation-invalid', 'context-invalid', 'input-path-invalid', 'input-json', 'harness-invalid', 'role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
+const CONFLICT = new Set(['input-unsafe', 'global-sidecar', 'plan-unsafe', 'collision', 'drifted', 'duplicate', 'invalid', 'stale-plan', 'decisions-invalid', 'mission-invalid', 'mission-unsafe', 'policy-invalid']);
+const UNAVAILABLE = new Set(['input-unreadable', 'plan-missing', 'plan-unreadable', 'not-installed', 'missing', 'mission-failed']);
 
 /** Service fields first, then `kind`/`version`. @param {string} kind @param {any} result */
 function envelopeData(kind, result) {
@@ -97,6 +97,22 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
       render: renderJson,
     },
     'workflow.validate': { run: (request, context) => respond('aee.workflow.validate', validateWorkflow({ planFile: path.resolve(context.cwd, request.arguments.plan) }), ['valid']), render: renderJson },
+    // INT-09G.6: read-only delegation planning; a stopped (refused-admission) decision exits 3 with its data.
+    'workflow.plan': {
+      run: async (request, context) => {
+        const harness = oneHarness(request);
+        if (Array.isArray(request.options.harness) && harness === null) return fail('usage', 'workflow plan accepts one --harness');
+        const result = await planDelegation({ specFile: path.resolve(context.cwd, request.arguments.spec), cwd: context.cwd,
+          verificationPlanFile: request.options['verification-plan'], missionDir: request.options.dir, phase: request.options.phase ?? 'execution',
+          ...(harness ? { harness } : {}) });
+        return result.status === 'refused' ? fail('refused', result.decision.reasons[0], { code: 'admission-refused' }, [], [], envelopeData('aee.workflow.plan', result))
+          : respond('aee.workflow.plan', result, ['planned']);
+      },
+      render: data => [`mode: ${data.decision.mode}  budget: ${data.decision.budget} (${data.budgetSource})  missions: ${data.decision.missions.length}  direct: ${data.decision.direct.length}  operations: ${data.decision.operations.length}`,
+        ...data.decision.reasons.map(r => `reason: ${r}`), ...data.decision.fallback.map(r => `fallback: ${r}`),
+        ...data.decision.gates.map(g => `gate: ${g.role} (${g.status ?? 'independent, fresh context, frozen candidate'})`),
+        `runner: ${data.runner.projectable ? `projectable (${data.runner.adapter})` : `not projectable: ${data.runner.reason}`}`, `execution: ${data.execution}`, ''].join('\n'),
+    },
     'workflow.show': {
       run: async (request, context) => respond('aee.workflow.show', await showWorkflow({ planFile: path.resolve(context.cwd, request.arguments.plan), cwd: context.cwd }), ['valid']),
       render: renderJson,

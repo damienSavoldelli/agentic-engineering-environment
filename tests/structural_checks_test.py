@@ -68,5 +68,82 @@ class AffectedChecks(unittest.TestCase):
         self.assertTrue(all("Broken/escaping/unpackaged local link:" in error for error in errors))
 
 
+
+class ProvenanceForks(unittest.TestCase):
+    """INT-09E/G convergence: a fork of two qualified evolutions is valid only once explicitly merged."""
+
+    def setUp(self):
+        import hashlib, json
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+        self.check = load(self.root)
+        self.json, sha = json, lambda text: hashlib.sha256(text.encode()).hexdigest()
+        self.base, self.e, self.g, self.m = (sha(t) for t in ("base\n", "e\n", "g\n", "merged\n"))
+        (self.root / "qualification").mkdir()
+        (self.root / "role.md").write_text("merged\n")
+        self.provenance = {"components": [{"targets": [{"path": "role.md", "sha256": self.base}]}]}
+        self.record("e.json", [{"path": "role.md", "previousSha256": self.base, "sha256": self.e}])
+        self.record("g.json", [{"path": "role.md", "previousSha256": self.base, "sha256": self.g}])
+        self.merge([("e.json", self.e), ("g.json", self.g)])
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def record(self, name, targets):
+        (self.root / "qualification" / name).write_text(self.json.dumps({"targets": targets}))
+
+    def merge(self, parents, sha=None):
+        self.record("m.json", [{"path": "role.md", "parents": [{"record": r, "sha256": h} for r, h in parents], "sha256": sha or self.m}])
+
+    def errors(self, names=("e.json", "g.json", "m.json")):
+        return self.check.provenance_errors(self.provenance, [(n, n, {"role.md"}) for n in names])
+
+    def test_declared_merge_of_both_tips_is_accepted(self):
+        self.assertEqual(self.errors(), [])
+
+    def test_unmerged_fork_is_refused(self):
+        self.assertEqual(self.errors(("e.json", "g.json")), ["Unmerged provenance fork: role.md"])
+
+    def test_wrong_parent_identity_missing_parent_or_unknown_origin_is_refused(self):
+        self.merge([("g.json", self.e), ("g.json", self.g)])
+        self.assertIn("Provenance convergence mismatch: role.md", self.errors())
+        self.merge([("e.json", self.e)])
+        self.assertIn("Provenance convergence mismatch: role.md", self.errors())
+        self.merge([("e.json", self.e), ("g.json", self.g)])
+        self.record("g.json", [{"path": "role.md", "previousSha256": "0" * 64, "sha256": self.g}])
+        self.assertIn("Historical provenance mismatch: role.md", self.errors())
+
+    def test_merged_content_must_match_the_convergence_hash(self):
+        (self.root / "role.md").write_text("merged \n")
+        self.assertEqual(self.errors(), ["Provenance target changed: role.md"])
+
+    def test_linear_history_is_unchanged(self):
+        (self.root / "role.md").write_text("g\n")
+        self.record("g.json", [{"path": "role.md", "previousSha256": self.e, "sha256": self.g}])
+        self.assertEqual(self.errors(("e.json", "g.json")), [])
+
+    def test_steps_cannot_restart_from_an_old_hash_or_close_a_fork(self):
+        # Validator/Reviewer E/G correction probes: refused by the historical linear rule, refused again.
+        b, e, g = self.base, self.e, self.g
+        (self.root / "role.md").write_text("g\n")
+        self.record("e.json", [{"path": "role.md", "previousSha256": b, "sha256": e}])
+        self.record("g.json", [{"path": "role.md", "previousSha256": e, "sha256": g}])
+        self.record("x.json", [{"path": "role.md", "previousSha256": b, "sha256": g}])
+        self.assertIn("Historical provenance mismatch: role.md", self.errors(("e.json", "g.json", "x.json")))
+        self.record("g.json", [{"path": "role.md", "previousSha256": b, "sha256": g}])
+        self.record("x.json", [{"path": "role.md", "previousSha256": e, "sha256": g}])
+        self.assertIn("Historical provenance mismatch: role.md", self.errors(("e.json", "g.json", "x.json")))
+        self.record("x.json", [{"path": "role.md", "previousSha256": b, "sha256": e}])
+        self.assertIn("Historical provenance mismatch: role.md", self.errors(("e.json", "x.json")))
+
+    def test_convergence_must_yield_new_content_and_malformed_records_are_reported(self):
+        self.merge([("e.json", self.e), ("g.json", self.g)], sha=self.g)
+        self.assertIn("Provenance convergence mismatch: role.md", self.errors())
+        self.record("m.json", [{"path": "role.md", "parents": [{"record": "e.json", "sha256": [self.e]}, {"record": "g.json", "sha256": self.g}], "sha256": self.m}])
+        self.assertIn("Provenance convergence mismatch: role.md", self.errors())
+        self.record("m.json", [{"path": "role.md", "sha256": self.m}])
+        self.assertIn("Historical provenance mismatch: role.md", self.errors())
+
+
 if __name__ == "__main__":
     unittest.main()

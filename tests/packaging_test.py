@@ -384,7 +384,7 @@ class ReleaseArchive(unittest.TestCase):
         marked = {n for n in citing if n.endswith('.md') and any(m in (ROOT / n).read_text() for m in ('source checkout', 'copie source'))}
         # Maintainer/architecture documents and inventories describe the source repository by design;
         # runtime code may only name the D-owned freeze default and a descriptive evidence label.
-        source_docs = {'CHANGELOG.md', 'docs/cli-contract.md',
+        source_docs = {'CHANGELOG.md', 'ROADMAP.md', 'docs/cli-contract.md',
                        'docs/release-checklist.md', 'orchestration/native/README.md',
                        'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json'}
         # statusline.mjs names scripts/build-archive.py only as an inventory key for program identity (E-11).
@@ -394,6 +394,7 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual(citing - marked, source_docs | runtime | evidence_links)
         # agents/validator.md: reworded in INT-09E.3 with a provenance evolution record.
         self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md',
+                                  'docs/context-engineering.md',
                                   'docs/fr/installation-configuration.md', 'docs/guides/installation-configuration.md'})
 
     # ---- INT-09E.3 ----
@@ -764,7 +765,8 @@ class ReleaseArchive(unittest.TestCase):
         self.assertTrue(set(selected) < set(self.names))
         excluded = set(self.names) - set(selected)
         self.assertTrue(all(n.startswith(('tests/', 'qualification/', '.github/')) or n in {
-            'CONTRIBUTING.md', 'scripts/build-archive.py', 'scripts/candidate.py', 'scripts/measure-contracts.mjs'}
+            'CONTRIBUTING.md', 'scripts/build-archive.py', 'scripts/candidate.py', 'scripts/measure-contracts.mjs',
+            'scripts/measure-context.mjs', 'scripts/measure-delegation.mjs'}  # G measurement tools (E/G convergence)
             or (n.startswith('scripts/check-') and n.endswith('.py')) for n in excluded))
         # Repository checks need qualification records and only serve AEE development freezes.
         self.assertFalse([n for n in selected if n.startswith(('qualification/', 'scripts/check-'))])

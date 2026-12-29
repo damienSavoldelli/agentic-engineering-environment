@@ -67,6 +67,64 @@ def artifact_errors(selected, public):
     return errors, links, templates
 
 
+def provenance_errors(provenance, records):
+    """Historical provenance chain: ordered evolution records, each limited to its declared scope."""
+    errors = []
+    chain = []
+    for name, label, scope in records:
+        targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]
+        evolved = {item["path"]: item for item in targets}
+        if len(evolved) != len(targets) or set(evolved) != scope:
+            errors.append("Unexpected " + label + " provenance evolution scope")
+        chain.append((name, evolved))
+    used_evolution = set()
+    for component in provenance["components"]:
+        for item in component["targets"]:
+            digest = hashlib.sha256((ROOT / item["path"]).read_bytes()).hexdigest()
+            # Linear history: every step starts from the current tip and produces a new hash. Two
+            # independently qualified branches may start from the same earlier hash (a fork, also with a
+            # new hash); the fork is accepted only when a later convergence record names exactly the
+            # branch tips with the records that produced them and yields a new merged hash, and the final
+            # content matches it (INT-09E/G convergence). A step can never close a fork by itself.
+            sha = lambda value: isinstance(value, str) and len(value) == 64
+            seen, tips, producer = {item["sha256"]}, {item["sha256"]}, {}
+            for name, evolved in chain:
+                if item["path"] not in evolved:
+                    continue
+                update = evolved[item["path"]]
+                used_evolution.add(item["path"])
+                result = update.get("sha256")
+                if "parents" in update:
+                    parents = update["parents"]
+                    if not isinstance(parents, list) or not all(isinstance(p, dict) and sha(p.get("sha256")) for p in parents):
+                        parents = []
+                    declared = {p["sha256"] for p in parents}
+                    if (set(update) != {"path", "parents", "sha256"} or len(parents) < 2 or len(declared) != len(parents)
+                            or declared != tips or not sha(result) or result in seen
+                            or any(set(p) != {"record", "sha256"} or producer.get(p["sha256"]) != p["record"] for p in parents)):
+                        errors.append("Provenance convergence mismatch: " + item["path"])
+                    tips = {result}
+                else:
+                    previous = update.get("previousSha256")
+                    if set(update) != {"path", "previousSha256", "sha256"} or not sha(previous) or not sha(result) or result in seen:
+                        errors.append("Historical provenance mismatch: " + item["path"])
+                    elif previous in tips:
+                        tips = (tips - {previous}) | {result}  # linear step from a current tip
+                    elif previous in seen:
+                        tips = tips | {result}  # fork from an earlier qualified hash; must be merged later
+                    else:
+                        errors.append("Historical provenance mismatch: " + item["path"])
+                seen.add(result)
+                producer[result] = name
+            if len(tips) != 1:
+                errors.append("Unmerged provenance fork: " + item["path"])
+            elif digest not in tips:
+                errors.append("Provenance target changed: " + item["path"])
+    if used_evolution != set().union(*(evolved for _, evolved in chain)):
+        errors.append("Orphan provenance evolution target")
+    return errors
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--changed", nargs="*")
@@ -114,30 +172,13 @@ def main(argv=None):
                ("int08d-provenance.json", "INT-08D", {"scripts/telemetry-context.cjs"}),
                ("int08f-provenance.json", "INT-08F", {"scripts/telemetry-context.cjs"}),
                ("int09d2-1-provenance.json", "INT-09D2.1", {"orchestration/programmatic/src/orchestrator.js"}),
-               ("int09e3-provenance.json", "INT-09E.3", {"agents/validator.md"})]
-    chain = []
-    for name, label, scope in records:
-        targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]
-        evolved = {item["path"]: item for item in targets}
-        if len(evolved) != len(targets) or set(evolved) != scope:
-            errors.append("Unexpected " + label + " provenance evolution scope")
-        chain.append(evolved)
-    used_evolution = set()
-    for component in provenance["components"]:
-        for item in component["targets"]:
-            digest = hashlib.sha256((ROOT / item["path"]).read_bytes()).hexdigest()
-            expected = item["sha256"]
-            for evolved in chain:
-                if item["path"] in evolved:
-                    update = evolved[item["path"]]
-                    if update["previousSha256"] != expected:
-                        errors.append("Historical provenance mismatch: " + item["path"])
-                    expected = update["sha256"]
-                    used_evolution.add(item["path"])
-            if digest != expected:
-                errors.append("Provenance target changed: " + item["path"])
-    if used_evolution != set().union(*chain):
-        errors.append("Orphan provenance evolution target")
+               ("int09e3-provenance.json", "INT-09E.3", {"agents/validator.md"}),
+               ("int09g3-provenance.json", "INT-09G.3", {"agents/validator.md", "agents/reviewer.md"}),
+               ("int09g2-provenance.json", "INT-09G.2", {"core/policies/delegation.md"}),
+               ("int09g6-provenance.json", "INT-09G.6", {"orchestration/programmatic/src/orchestrator.js"}),
+               ("int09g61-provenance.json", "INT-09G.6.1", {"orchestration/programmatic/src/orchestrator.js"}),
+               ("int09eg-convergence-provenance.json", "INT-09E/G convergence", {"agents/validator.md"})]
+    errors += provenance_errors(provenance, records)
     codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
     server = codex["mcp_servers"]["context-mode"]
     if server["enabled"] is not False or set(server["enabled_tools"]) != {"ctx_search", "ctx_stats"}:

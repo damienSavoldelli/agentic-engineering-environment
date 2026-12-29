@@ -257,6 +257,7 @@ writes; without a ledger nothing beyond the mission directory is read.
 | `duration.execution` | Mission begin to recorded closure (wall clock); `unavailable` while open |
 | `duration.humanSupervision` | Always `unavailable`: no supervision-time instrument exists |
 | `phases`, `overhead` | Decision, candidate and gate journals: admissions per phase, freezes, verdicts, corrections used/allowed |
+| `budget` | Latest recorded decision: phase, admission outcome, decision time/source, phase deadline, account-level window consumption, threshold, ceiling and correction/validation/closure reserves. Missing fields are null; missing decisions/windows are explicitly unavailable. No earlier decision or current policy fills missing historical values. |
 | `quota` | Recorded closure `quotaMovement`: `account-level`, `missionAttribution: not-inferred`, concurrent sessions included |
 | `tokens`, `agents` | Only the mission measurement (input/output/cache/reasoning per tool and native `agent` role); `not-supplied`/`refused` otherwise. Identities and duplicates are owned by the measurement interface |
 | `cost` | `estimatedApiCost: not-computed`, `actualBilling: not-available`; subscription quota is not billing |
@@ -265,6 +266,13 @@ writes; without a ledger nothing beyond the mission directory is read.
 
 Unavailable values are `null` with a status and reason, never zero. An open mission with a ledger
 requires an explicit `--until` (no clock read). `telemetry status` and `declare` remain planned.
+
+Budget values are historical observations in percentage points, not a fresh quota reading or a
+new admission. `recordedAt` is the decision time; measurement capture time is not retained in
+decision records and `observationCapturedAt` remains unavailable. The threshold already reflects
+the phase's protected reserves according to the existing budget gate; the report does not
+recalculate it or predict remaining work. Account-level movement includes concurrent sessions.
+Correction usage and allowance remain in `overhead`. Human output includes the same compact budget view.
 
 ## Mission measurement interface
 
@@ -322,3 +330,26 @@ an input that can no longer be read adds `inputs-unverifiable`; both make the re
 retried. Output contains counts, the task label and timestamps only — no session identity,
 path, branch or model — but stays private by default. Native ingestion must have run
 after final usage (`aidd telemetry ingest`, separately authorized) for rows to exist.
+
+## Native lifecycle friction (INT-09G.4.3)
+
+The existing canonical report adds `lifecycle` from validated private lifecycle events.
+`nativeApprovalRequests` and `manualTerminalInterventions` are separate `recorded-partial`
+counts, as are recovery episodes. No events means unavailable, rather than a measured zero.
+An instrumented interval without a category records zero only within that partial coverage.
+`preparation` sums explicitly declared milliseconds when supplied; missing preparation and
+human supervision remain unavailable. Event processing duration is local process time, not
+human attention. No ingestion, consent change or native quota acquisition occurs during reporting.
+Recovered episodes expose a sealed source fingerprint; the current quota delta covers only the
+new authorized episode, with earlier consumption/refusals retained in the source.
+See [native reliability operations](../../orchestration/native/README.md#native-reliability-operations-int-09g43).
+
+## Recorded budget margins (INT-09G.4.2)
+
+The existing budget view adds derived `headroom`: signed distance to the recorded strict threshold
+and additional whole integer points before refusal. Missing historical fields stay unavailable.
+For validation decisions, `correctionAfterValidation` illustrates the correction threshold from
+that decision's own ceiling/reserves; it is not a new admission or freshness claim. Human output
+shows the same margin and warns that validation admission does not guarantee a later correction.
+Budget and partial friction fields continue to coexist; neither report acquires quota or infers
+mission attribution. See [allocation preflight](../../docs/guides/quota-admission.md#proportional-sizing-and-allocation-preflight-int-09g42).

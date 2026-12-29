@@ -425,6 +425,7 @@ workstream uses its own worktree, branch and candidate.
 | E.5 | closed (`42f6ee4`) | Dependencies by category; status line capture bound to the harness kit (survives program versions); archive provenance documented; no channel beyond the local archive |
 | E.6 | closed (`e27aae7`) | Integrated qualification of the distributed archive on macOS ([record](qualification/int09e6.md)); consolidated register of E reserves |
 | E.6.1 | closed (`86a9140`) | Remediation & stabilization: E-08…E-12, E-14…E-17, E-20 resolved (E-12 by a real owner session, 2026-12-28); E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified ([register](qualification/int09e6.md)) |
+| E/G convergence | under qualification | Qualified INT-09G foundation (`0714084`) merged into the E branch: both freeze guards kept (G lifecycle guards, E user-kit refusal before any Git child or record), two-parent provenance record for `agents/validator.md` ([record](qualification/int09eg-convergence-provenance.json)), G runtime modules shipped in the `user` profile, G measurement scripts kept in the source distribution only. E-13, E-18 and E-19 unchanged and out of scope |
 
 **INT-09E.6.1 transmission to INT-09G (owner-validated, 2026-12-28).** Reference: [register](qualification/int09e6.md), candidate `86a9140`.
 
@@ -482,3 +483,38 @@ Objectives are to avoid component duplication, simplify updates and preserve
 reproducibility, security and project independence. This is not an approved
 implementation architecture or authorization for research or implementation.
 The existing project-local installation remains the implemented model.
+
+
+### INT-09G priority and E dependency checkpoint
+
+G.4.5 — Budget, Time & Owner Control is P0 before daily adoption. It extends the existing
+G.4.2/G.4.3 mechanisms; qualification is scoped to its final bound candidate and private
+mission evidence. G.4.4 remains blocked and unchanged until a separately qualified
+controller and explicit owner-authorized maintenance permit continuation. Its frozen
+candidate, unaffected tests and independent reports remain reusable only where applicable;
+the two changed paths require targeted regressions and renewed gates.
+
+Owner-reported E checkpoint: E.1–E.6.1 qualified at `86a9140`, documentation `46eabf1`,
+Validator PASS, native closed, 77 Python and 146 Node tests PASS; no remote operation,
+E.7 not started. The evidence reference is `qualification/int09e6.md` on
+`feat/int09e-packaging-release`; that worktree has not been inspected or changed here.
+E-20 corrected a fixture that regenerated reset identity, not a demonstrated product
+defect or explanation of the G.4.4 provider observation.
+
+Sequence: qualify G.4.5; complete G.4.4 using preserved evidence; prepare controlled
+E/G integration; resolve E-18 host-project lifecycle; resume G.1 and subsequent G work;
+finish E-19 actual distributed Codex runner qualification; prepare E.7 after dependencies.
+E-18 must qualify host-root freeze, declared structural checks, binding, independent
+gates and closure through the extracted stable launcher. E-19 reuses unaffected Claude
+qualification. Neither is implemented by G.4.5.
+
+Integration proposal, requiring separate owner authorization: create a local convergence
+branch from the chosen qualified E checkpoint, apply qualified G commits in dependency
+order, and reconcile shared lifecycle/CLI contracts explicitly. Regenerate the distribution
+inventory from the combined file set; retain E launcher and extracted-archive behavior.
+Review structural-check/root selection and documentation together, then run only affected
+regressions plus E-18/E-19 acceptance scenarios and independent gates on one combined
+candidate. Extend `integrated_test.py` scenario C there. Do not copy runtime mission
+records, claim unchanged gates cover changed code, modify original worktrees or merge
+without owner control. Z-13/14 receive the final policy/measurement contracts; known
+functional defects remain with their responsible G/E work package.

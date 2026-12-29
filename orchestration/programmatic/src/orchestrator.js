@@ -7,6 +7,7 @@ import { validateMissionPlan, validateResult, nextCorrection } from '../../../co
 export { validateResult } from '../../../core/mission-policy.mjs';
 import { snapshot, validEvidence, missionKey, validateEvidenceRecord, editedInputs, inputDrift } from '../../../core/mission-evidence.mjs';
 import { buildMissionEnvelope } from '../../../core/mission-contract.mjs';
+import { verifyContextBinding } from '../../../core/services/context.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { claimEngine } from '../../../core/engine-ownership.mjs';
 import { buildClosure, budgetSummary, usageByCategory, persistClosure } from '../../../core/mission-closure.mjs';
@@ -193,12 +194,24 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           await emit({ type: 'duplicate-prevented', id: m.id }, contextFor(m));
           throw new Error('unfinished execution requires reconciliation before retry or resume');
         }
+        // INT-09G.6.1: a context-bound mission is consumed or reused only while its G.1 binding verifies now
+        // (bound fingerprints, expiry at this instant, carried evidence, Executor role for this mission). An invalid
+        // binding allows neither reuse nor dispatch, and is refused before any provider identity, admission or reservation.
+        if (m.context) {
+          const context = await verifyContextBinding({ directory: cwd, mission: m, now: new Date().toISOString() });
+          if (!context.valid) throw new Error(`context binding refused (${context.reason}); ${context.next}`);
+        }
         const started = Date.now();
         const adapter = resolvedAdapters.get(m.id);
         if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, signal: control.signal, timeoutMs: plan.timeoutMs }));
         else if (executionBackend(m) === 'paseo') identities.set(m.id, { backend: 'paseo', sdkVersion: '0.22.4', configuration: m.executionConfig });
         // The authorized input state is fingerprinted once; the key, prompt and later checks all use it.
         const inputEvidence = await snapshot(cwd, m.inputs);
+        const check = plan.correction?.checks.includes(m.id);
+        // INT-09G.6: the gate-view verification plan must be unchanged since planning (same dispatch fingerprint).
+        if (check && plan.verificationPlan && inputEvidence.find(e => e.path === plan.verificationPlan.path)?.sha256 !== plan.verificationPlan.sha256) {
+          throw new Error('verification plan changed since planning; re-plan before independent checks');
+        }
         const key = await keyFor(m, inputEvidence);
         const provenance = editedInputs(m).length ? { inputs: inputEvidence } : {};
         const cached = latest.get(m.id);
@@ -224,7 +237,8 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         // Compact deterministic envelope; native CLIs enforce the result schema out of band.
         const prompt = JSON.stringify(buildMissionEnvelope({ mission: m, inputEvidence,
           dependencies: m.dependsOn.map(id => ({ id, result: done.get(id).result, evidence: done.get(id).evidence })),
-          candidateId: plan.correction?.checks.includes(m.id) ? plan.correction.deliver : undefined, correctionFeedback: feedback,
+          candidateId: check ? plan.correction.deliver : undefined, correctionFeedback: feedback,
+          ...(check && plan.verificationPlan ? { verificationPlan: plan.verificationPlan } : {}),
           resultSchema: executionBackend(m) === 'native' && !Object.hasOwn(adapters, m.adapter) ? undefined : missionResultSchema(m) }));
         const remaining = typeof adapter.identity === 'function' ? plan.timeoutMs - (Date.now() - started) : plan.timeoutMs;
         if (remaining <= 0) throw Object.assign(new Error('mission timeout during execution preflight'), { code: 'AEE_TIMEOUT' });

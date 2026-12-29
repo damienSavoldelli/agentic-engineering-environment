@@ -17,7 +17,9 @@
         "scripts/check-distribution.py",
         "scripts/check-foundation.py",
         "scripts/check-integration.py",
+        "scripts/measure-context.mjs",
         "scripts/measure-contracts.mjs",
+        "scripts/measure-delegation.mjs",
         "tests/"
       ]
     }

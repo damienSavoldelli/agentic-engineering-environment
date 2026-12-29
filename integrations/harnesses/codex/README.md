@@ -20,3 +20,7 @@ configuration or install global hooks. [AGENTS.md](../../../AGENTS.md) stays con
 Direct Codex missions use the [native lifecycle](../../../orchestration/native/README.md#native-mission-lifecycle)
 with `quota-snapshot.mjs codex` as `snapshotCommand`. No Codex hook enforcement is
 supplied or qualified: `mission.mjs admit` decisions are advisory, recorded evidence.
+
+## Autonomous execution within native controls
+
+Prefer authorized execution within existing permissions. When a known sandbox restriction blocks an authorized operation, proactively use the supported native approval mechanism when available; request only the necessary approval rather than asking the owner to run the command. Use owner terminal execution only when no supported authorized execution mechanism is available. Apply this across the full mission lifecycle. Never bypass security restrictions, automatically expand permissions, treat technical approval as business authorization, or repeat a known failing execution path. Distinguish native approval requests from manual terminal interventions.

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { helpModel, renderHelp } from './help.mjs';
 import { COMPLETION_DEFERRED, completionScript } from './completion.mjs';
 import { fail, ok } from './result.mjs';
-import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS } from '../services/diagnostics/inspect.mjs';
+import { executable, inspectEnvironment, inspectPins, MANAGED_SETTINGS, readBounded } from '../services/diagnostics/inspect.mjs';
 import * as session from '../services/session/index.mjs';
 import * as evidenceRecords from '../services/evidence/index.mjs';
 import { remaining } from '../services/execution/index.mjs';
@@ -17,6 +17,7 @@ import { doctor, permissionChecks, permissionsDiff, permissionsExplain, permissi
 // INT-09C.6B: daily-adoption adapters (project, harness, config, rules, integration, quota, budget).
 import { createDailyHandlers } from '../services/adoption/index.mjs';
 // INT-09C.6C: agent, workflow and mission adapters.
+import { createGovernanceHandlers } from '../services/governance/index.mjs';
 import { createOrchestrationHandlers } from '../services/orchestration/index.mjs';
 
 const VERSION_FILE = fileURLToPath(new URL('../VERSION', import.meta.url));
@@ -69,6 +70,7 @@ export function createHandlers(deps = {}) {
     ...BUILTIN,
     ...createDailyHandlers({ home, env: { CLAUDE_CONFIG_DIR: source.CLAUDE_CONFIG_DIR } }),
     ...createOrchestrationHandlers(),
+    ...createGovernanceHandlers(),
     status: {
       run: async (_request, context) => {
         const total = context.registry.commands.filter(c => c.stability !== 'hidden').length;
@@ -210,6 +212,26 @@ export function createHandlers(deps = {}) {
         return ok(await evidenceRecords.provenance(context.cwd, found.record));
       },
       render: renderJson,
+    },
+    'evidence.plan': {
+      run: async (request, context) => {
+        if (!request.options.file) return fail('usage', 'evidence plan requires --file MANIFEST (aee.verification.manifest)');
+        const read = await readBounded(path.resolve(context.cwd, request.options.file));
+        if (read.state !== 'present') return fail('usage', `manifest is ${read.state}`);
+        let manifest;
+        try { manifest = JSON.parse(read.text ?? ''); } catch { return fail('usage', 'manifest is not JSON'); }
+        try { return ok(await evidenceRecords.plan(context.cwd, manifest, { gateView: request.options['gate-view'] === true })); }
+        catch (error) { return fail('usage', `invalid manifest: ${error instanceof Error ? error.message : String(error)}`); }
+      },
+      render: data => {
+        const m = data.measurement;
+        return [`evidence: ${m.available}  reused: ${m.reused}  invalidated: ${m.invalidated}  unknown: ${m.unknown}  missing criteria: ${m.missingCriteria}`,
+          `activities required: ${m.requiredActivities}  avoided (planned): ${m.avoidedActivities}  pending: ${data.execution.pending.length}${m.actualDurationMs === null ? '' : `  actual duration: ${m.actualDurationMs} ms`}`,
+          ...data.activities.required.map(a => `required ${a.activity}: ${a.reasons.join('; ')}`),
+          ...data.activities.avoided.map(a => `avoided ${a.activity}: ${a.reason}`),
+          ...(data.acceptance ? [`decision: ${data.acceptance.decision} (${data.acceptance.next})`] : []),
+          ...data.mandatory.map(x => `mandatory: ${x}`), ''].join('\n');
+      },
     },
     'permissions.explain': {
       run: (request, context) => {

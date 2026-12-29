@@ -14,7 +14,10 @@ import { runEffectWorkflow } from '../../orchestration/effect/workflow.mjs';
 import { validatePlan } from '../../orchestration/programmatic/src/orchestrator.js';
 import { runMission } from '../../orchestration/programmatic/src/lifecycle.js';
 import { inspectSession } from '../../orchestration/programmatic/src/session.js';
-import { checkBudget, validateBudget } from './budget.mjs';
+import { checkBudget, delegationAdmission, validateBudget } from './budget.mjs';
+import { decideDelegation, measureDecision, toRunnerPlan } from '../delegation-plan.mjs';
+import { bindRunnerContext, deriveDelegationTask } from '../delegation-inputs.mjs';
+import { verifyContextHandoff } from './context.mjs';
 import { runChild } from './child.mjs';
 
 export const ENGINES = Object.freeze(['programmatic', 'effect']);
@@ -267,4 +270,73 @@ export async function resumeWorkflow(input) {
   const observed = journalObservations(root, input.journalDir ?? DEFAULT_JOURNAL, read.plan);
   if (observed.journal !== 'present') return { status: 'refused', errors: [diag('nothing-to-resume', `No journal rows for this plan and workspace (${observed.journal})`)] };
   return runWorkflow(input);
+}
+
+/** Workspace-relative JSON input with its exact-byte SHA-256 reference (regular, non-linked file). */
+function readReference(root, file) {
+  if (typeof file !== 'string' || !file || isAbsolute(file) || file.split(/[\\/]/).includes('..')) return { error: diag('input-path-invalid', 'Inputs are workspace-relative paths without ..') };
+  const full = join(root, file);
+  let stat;
+  try { stat = lstatSync(full, { throwIfNoEntry: false }); } catch { return { error: diag('input-unreadable', `${file} is not accessible`) }; }
+  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size > 1048576) return { error: diag('input-unsafe', `${file} must be an existing regular, non-linked file of at most 1 MiB`) };
+  const bytes = readFileSync(full);
+  try { return { value: JSON.parse(bytes.toString('utf8')), ref: { path: file.replace(/\\/g, '/'), sha256: sha(bytes) } }; }
+  catch { return { error: diag('input-json', `${file} is not valid JSON`) }; }
+}
+
+const HARNESS_ADAPTER = { 'claude-code': 'claude', codex: 'codex' };
+
+/**
+ * Delegation planning (INT-09G.6, `workflow plan`): derives an INT-09G.2 task from qualified sources
+ * (G.3 gate-view verification plan, G.4 recorded admission, G.1 verified handoffs), decides the execution
+ * mode and, when fully delegated, projects the existing runner plan. Read-only and planning only: it
+ * dispatches nothing, acquires no quota and grants no admission; `workflow run` executes a projected plan
+ * under its own lifecycle, and principal-direct work and operations stay native.
+ * @param {{ specFile: string, cwd: string, verificationPlanFile?: string, missionDir?: string, phase?: string,
+ *   harness?: string, now?: number }} input
+ */
+export async function planDelegation({ specFile, cwd, verificationPlanFile, missionDir, phase = 'execution', harness, now = Date.now() }) {
+  const root = workspace(cwd);
+  if (!root) return { status: 'invalid', errors: [diag('cwd-invalid', 'An explicit absolute, non-symlinked workspace is required')] };
+  if (harness !== undefined && !Object.hasOwn(HARNESS_ADAPTER, harness)) return { status: 'invalid', errors: [diag('harness-invalid', 'harness must be claude-code or codex')] };
+  const read = readPlan(specFile);
+  if (read.error) return { status: 'invalid', errors: [read.error] };
+  const spec = read.plan;
+  let plan, planRef;
+  if (verificationPlanFile !== undefined) {
+    const r = readReference(root, verificationPlanFile);
+    if (r.error) return { status: 'invalid', errors: [r.error] };
+    ({ value: plan, ref: planRef } = r);
+  }
+  const admission = missionDir === undefined ? undefined : delegationAdmission({ missionDir: resolve(root, missionDir), phase, now });
+  const contexts = {};
+  for (const item of Array.isArray(spec?.items) ? spec.items : []) {
+    if (item?.context === undefined) continue;
+    const c = item.context;
+    if (!c || typeof c !== 'object' || Object.keys(c).sort().join() !== 'handoff,packet') return { status: 'invalid', errors: [diag('context-invalid', `${item.id}: context must be {packet, handoff}`)] };
+    const p = readReference(root, c.packet), h = readReference(root, c.handoff);
+    if (p.error || h.error) return { status: 'invalid', errors: [p.error ?? h.error] };
+    // No recipient session is supplied: natively attested packets refuse here and must be rebuilt inline.
+    const verified = await verifyContextHandoff({ directory: root, packet: p.value, handoff: h.value, now: new Date(now).toISOString() }).catch(() => false);
+    contexts[item.id] = { verified, packet: p.value, handoff: h.value, packetRef: p.ref, handoffRef: h.ref };
+  }
+  let task, derivation, decision;
+  try {
+    ({ task, derivation } = deriveDelegationTask(spec, { plan, planRef, admission, contexts }));
+    decision = decideDelegation(task);
+  } catch (error) { return { status: 'invalid', errors: [diag('delegation-invalid', sanitize(error))] }; }
+  let runner = { projectable: false, reason: 'no harness selected (--harness claude-code|codex)' };
+  if (harness !== undefined) {
+    try { runner = { projectable: true, adapter: HARNESS_ADAPTER[harness], plan: bindRunnerContext(toRunnerPlan(decision, { adapter: HARNESS_ADAPTER[harness] }), derivation) }; }
+    catch (error) { runner = { projectable: false, reason: sanitize(error) }; }
+  }
+  return {
+    status: decision.mode === 'stopped' ? 'refused' : 'planned', kind: 'aee.delegation.plan', version: 1,
+    task: task.id, budgetSource: admission ? 'recorded G.4 decision' : 'declared in spec', derivation, decision,
+    measurement: decision.mode === 'stopped' ? null : measureDecision(decision, task), runner,
+    execution: decision.mode === 'stopped' ? 'stopped: no new or dependent work; the native lifecycle decides any resumption'
+      : runner.projectable ? 'planned only: run the projected plan with `aee workflow run PLAN.json --budget B.json --require-gates`; each launch requires its own admission'
+        : 'planned only: the principal executes direct work and operations natively and launches role missions by stage under native admission',
+    errors: [],
+  };
 }

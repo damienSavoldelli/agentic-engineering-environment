@@ -134,6 +134,13 @@
   "count": 1
  },
  {
+  "file": "ROADMAP.md",
+  "text": "Validator PASS, native closed, 77 Python and 146 Node tests PASS; no remote operation,",
+  "category": "D",
+  "reason": "dated INT-09G record of the E checkpoint (test counts)",
+  "count": 1
+ },
+ {
   "file": "agents/validator.md",
   "text": "In an AEE source checkout (repository or source archive), run `python3 scripts/check-applicable.py`",
   "category": "C",

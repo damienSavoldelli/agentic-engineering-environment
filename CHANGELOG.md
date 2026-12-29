@@ -14,6 +14,10 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
   per-segment private exclusion and name policy. Python remains a user prerequisite.
+- INT-09E/G convergence: the qualified INT-09G foundation (context packets, delegation and evidence planning,
+  budget governance and owner control) ships in the user archive; maintainer measurement scripts stay in the
+  source distribution; the provenance check accepts a fork of two qualified evolutions only when an explicit
+  convergence record names both parents.
 - INT-09E.6.1: status line removal guard limited to global Claude Code roots and conservative on symbolic-link
   settings; missing or moved Node reported with an explicit re-enable step; program identity from the embedded
   inventory; native-settings conflicts exit 4; configuration `schemaVersion: 1.0` refused on the read side too;
