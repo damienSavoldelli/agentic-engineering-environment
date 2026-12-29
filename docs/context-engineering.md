@@ -82,6 +82,15 @@ inputs or move explanatory material into evidence references; never truncate req
 instructions. Gate handoffs accept no author decision references. Outputs describe
 declared artifacts; they do not authorize any Git or remote action.
 
+Runner consumption (INT-09G.6.1): a runner mission may carry a `context` binding (packet and handoff
+`{path, sha256}`). Before every dispatch or reuse the programmatic runner calls
+`verifyContextBinding({directory, mission, now})`, which checks the bound fingerprints, an Executor
+packet/handoff addressed to that mission, expiry at that instant and `verifyContextHandoff`; any
+failure refuses the mission before admission. A bound mission must not write evidence its handoff
+carries (planning and the runner refuse it). Revalidate explicitly: rebuild the handoff from current
+evidence when its state changed, then re-plan (`aee workflow plan`).
+The Effect engine refuses bound missions.
+
 On receipt use `verifyContextHandoff({directory, packet, handoff, now, session})`.
 It checks fingerprints, the freshness interval and current input/candidate evidence.
 The fingerprint detects accidental drift; it is not authentication. Admission remains

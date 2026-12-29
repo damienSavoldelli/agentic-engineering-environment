@@ -66,7 +66,8 @@ mandatory evidence never qualifies an item), `budget.admission` from recorded G.
 point remains before its strict, hard or provider-capacity refusal limit; `unknown` when absent or older than the policy's
 snapshot freshness; `refused` when the latest decision refused), and G.1 handoffs verified on receipt
 as packet/handoff `{path, sha256}` inputs plus the evidence references the handoff carries (exact
-duplicates merged), so runner dispatch and reuse fingerprints cover them. A runner plan may
+duplicates merged), so runner dispatch and reuse fingerprints cover them; `bindRunnerContext`
+attaches each binding to its projected runner mission for verification at every consumption (INT-09G.6.1). A runner plan may
 carry the same gate-view `verificationPlan`, delivered only to independent checks.
 
 [Mission closure](mission-closure.mjs) (INT-07) deterministically aggregates

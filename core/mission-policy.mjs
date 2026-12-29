@@ -8,7 +8,7 @@ export function validateMissionPlan(plan) {
       (!positive(plan.concurrency) || plan.concurrency > 3) || !positive(plan.deadlineMs) || !positive(plan.timeoutMs) || plan.deadlineMs > 2147483647 || plan.timeoutMs > 2147483647) throw new Error('invalid plan settings');
   const ids = new Set();
   for (const m of plan.missions) {
-    if (!exact(m, ['id', 'adapter', 'executionBackend', 'executionConfig', 'prompt', 'acceptance', 'dependsOn', 'inputs', 'outputs']) ||
+    if (!exact(m, ['id', 'adapter', 'executionBackend', 'executionConfig', 'prompt', 'acceptance', 'dependsOn', 'inputs', 'outputs', 'context']) ||
         typeof m.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(m.id) || ids.has(m.id) || !['codex', 'claude'].includes(m.adapter) ||
         typeof m.prompt !== 'string' || !m.prompt.trim() || !strings(m.acceptance) || !m.acceptance.length ||
         !strings(m.dependsOn) || !strings(m.inputs) || !strings(m.outputs) || !m.outputs.length) throw new Error('invalid mission contract');
@@ -32,6 +32,14 @@ export function validateMissionPlan(plan) {
     const reaches = (id, ancestor) => plan.missions.find(m => m.id === id).dependsOn.some(dep => dep === ancestor || reaches(dep, ancestor));
     if (c.checks.some(id => !ids.has(id) || id === c.deliver || !plan.missions.find(m => m.id === id).dependsOn.includes(c.deliver))) throw new Error('checks must directly depend on deliver');
     if (c.checks.some(id => c.checks.some(peer => peer !== id && reaches(id, peer)))) throw new Error('checks must be independent');
+  }
+  // INT-09G.6.1: a G.1 context binding {packet, handoff} ({path, sha256} each) is verified by the runner at every
+  // consumption; both files are declared inputs and no mission may write them.
+  const ref = r => exact(r, ['path', 'sha256']) && Object.keys(r).length === 2 && typeof r.path === 'string' && r.path.length > 0 && /^[a-f0-9]{64}$/.test(r.sha256 ?? '');
+  for (const m of plan.missions.filter(m => m.context !== undefined)) {
+    const c = m.context;
+    if (!exact(c, ['packet', 'handoff']) || !ref(c.packet) || !ref(c.handoff) || c.packet.path === c.handoff.path ||
+        !m.inputs.includes(c.packet.path) || !m.inputs.includes(c.handoff.path) || outputs.includes(c.packet.path) || outputs.includes(c.handoff.path)) throw new Error('invalid context binding');
   }
   // INT-09G.6: one gate-view verification plan (INT-09G.3) for the independent checks only. Each check
   // declares it as an input, so the runner's single dispatch fingerprint binds it; it never replaces a check.

@@ -16,7 +16,7 @@ import { runMission } from '../../orchestration/programmatic/src/lifecycle.js';
 import { inspectSession } from '../../orchestration/programmatic/src/session.js';
 import { checkBudget, delegationAdmission, validateBudget } from './budget.mjs';
 import { decideDelegation, measureDecision, toRunnerPlan } from '../delegation-plan.mjs';
-import { deriveDelegationTask } from '../delegation-inputs.mjs';
+import { bindRunnerContext, deriveDelegationTask } from '../delegation-inputs.mjs';
 import { verifyContextHandoff } from './context.mjs';
 import { runChild } from './child.mjs';
 
@@ -327,7 +327,7 @@ export async function planDelegation({ specFile, cwd, verificationPlanFile, miss
   } catch (error) { return { status: 'invalid', errors: [diag('delegation-invalid', sanitize(error))] }; }
   let runner = { projectable: false, reason: 'no harness selected (--harness claude-code|codex)' };
   if (harness !== undefined) {
-    try { runner = { projectable: true, adapter: HARNESS_ADAPTER[harness], plan: toRunnerPlan(decision, { adapter: HARNESS_ADAPTER[harness] }) }; }
+    try { runner = { projectable: true, adapter: HARNESS_ADAPTER[harness], plan: bindRunnerContext(toRunnerPlan(decision, { adapter: HARNESS_ADAPTER[harness] }), derivation) }; }
     catch (error) { runner = { projectable: false, reason: sanitize(error) }; }
   }
   return {

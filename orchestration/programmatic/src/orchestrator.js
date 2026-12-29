@@ -7,6 +7,7 @@ import { validateMissionPlan, validateResult, nextCorrection } from '../../../co
 export { validateResult } from '../../../core/mission-policy.mjs';
 import { snapshot, validEvidence, missionKey, validateEvidenceRecord, editedInputs, inputDrift } from '../../../core/mission-evidence.mjs';
 import { buildMissionEnvelope } from '../../../core/mission-contract.mjs';
+import { verifyContextBinding } from '../../../core/services/context.mjs';
 import { openSessionLifecycle } from '../../../core/session-lifecycle.mjs';
 import { claimEngine } from '../../../core/engine-ownership.mjs';
 import { buildClosure, budgetSummary, usageByCategory, persistClosure } from '../../../core/mission-closure.mjs';
@@ -192,6 +193,13 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
             (!previous && unfinished.has(m.id))) {
           await emit({ type: 'duplicate-prevented', id: m.id }, contextFor(m));
           throw new Error('unfinished execution requires reconciliation before retry or resume');
+        }
+        // INT-09G.6.1: a context-bound mission is consumed or reused only while its G.1 binding verifies now
+        // (bound fingerprints, expiry at this instant, carried evidence, Executor role for this mission). An invalid
+        // binding allows neither reuse nor dispatch, and is refused before any provider identity, admission or reservation.
+        if (m.context) {
+          const context = await verifyContextBinding({ directory: cwd, mission: m, now: new Date().toISOString() });
+          if (!context.valid) throw new Error(`context binding refused (${context.reason}); ${context.next}`);
         }
         const started = Date.now();
         const adapter = resolvedAdapters.get(m.id);

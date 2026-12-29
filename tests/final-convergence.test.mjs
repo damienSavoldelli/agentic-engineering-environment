@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planVerification } from '../core/verification-plan.mjs';
-import { admissionFromDecisions, deriveDelegationTask, evidenceFromPlan, inputsFromContext, isGateViewPlan } from '../core/delegation-inputs.mjs';
+import { admissionFromDecisions, bindRunnerContext, deriveDelegationTask, evidenceFromPlan, inputsFromContext, isGateViewPlan } from '../core/delegation-inputs.mjs';
+import { runEffectWorkflow } from '../orchestration/effect/workflow.mjs';
 import { decideDelegation, toRunnerPlan } from '../core/delegation-plan.mjs';
 import { validateMissionPlan } from '../core/mission-policy.mjs';
 import { buildContextHandoff, buildRoleContext, inventoryContext, verifyContextHandoff } from '../core/services/context.mjs';
@@ -283,4 +284,127 @@ test('G.1 handoff in a projected runner plan: a changed carried file re-dispatch
   dispatched.length = 0;
   assert.equal((await orchestrate(plan, { cwd: dir, adapters: { claude: stub } })).status, 'completed');
   assert.deepEqual(dispatched, ['a'], 'only the mission bound to the changed carried evidence re-runs');
+});
+
+// INT-09G.6.1: runtime context integrity at actual consumption (runner dispatch and reuse).
+async function boundRun(t, { expiresIn = 3600e3, role = 'Executor', bindTo = 'a' } = {}) {
+  const dir = workspace(t);
+  const c = await context(t, dir, { expiresAt: iso(Date.now() + expiresIn), role });
+  const resolved = { verified: role === 'Executor', ...c };
+  const items = [item('a', bindTo === 'a' ? { context: {}, inputs: [c.input] } : {}), item('b', bindTo === 'b' ? { context: {} } : {})];
+  const spec = { id: 'bound', concurrency: 2, items };
+  const derived = role === 'Executor' ? deriveDelegationTask(spec, { admission: { admission: 'admitted', reason: 'execution admitted' }, contexts: { [bindTo]: resolved } }) : null;
+  let plan = derived ? bindRunnerContext(toRunnerPlan(decideDelegation(derived.task), { adapter: 'claude', deadlineMs: 20000, timeoutMs: 10000 }), derived.derivation) : null;
+  const dispatched = [];
+  const stub = async ({ mission }) => {
+    dispatched.push(mission.id);
+    for (const out of mission.outputs) put(dir, out, `Synthetic ${mission.id}.\n`);
+    return { status: 'completed', summary: 'Synthetic stub result', evidence: mission.outputs };
+  };
+  const run = async (p = plan) => { dispatched.length = 0; const report = await orchestrate(p, { cwd: dir, adapters: { claude: stub } }); return { status: report.status, dispatched: [...dispatched].sort(), error: report.error?.message ?? '' }; };
+  return { dir, c, plan, run, setPlan: p => { plan = p; } };
+}
+
+test('G.6.1: a valid binding is verified at dispatch and at reuse; unrelated missions are unchanged', async t => {
+  const b = await boundRun(t);
+  assert.deepEqual(b.plan.missions.find(m => m.id === 'a').context, { packet: b.c.packetRef, handoff: b.c.handoffRef });
+  assert.equal(b.plan.missions.find(m => m.id === 'b').context, undefined);
+  const first = await b.run();
+  assert.equal(first.status, 'completed');
+  assert.deepEqual(first.dispatched, ['a', 'b']);
+  const again = await b.run();
+  assert.equal(again.status, 'completed');
+  assert.deepEqual(again.dispatched, [], 'valid binding and unchanged evidence: verified reuse');
+});
+
+test('G.6.1: packet, handoff or carried input changed between planning and execution refuses before dispatch', async t => {
+  for (const change of ['handoff', 'packet', 'input']) {
+    const b = await boundRun(t);
+    if (change === 'handoff') put(b.dir, b.c.handoffRef.path, JSON.stringify({ ...b.c.handoff, expiresAt: iso(Date.now() + 7200e3) }));
+    if (change === 'packet') put(b.dir, b.c.packetRef.path, JSON.stringify({ ...b.c.packet, role: 'Executor', bodies: [] }));
+    if (change === 'input') put(b.dir, 'lib/a.js', 'changed');
+    const r = await b.run();
+    assert.notEqual(r.status, 'completed', change);
+    assert.ok(!r.dispatched.includes('a'), `${change}: never consumed through re-fingerprinting`);
+    assert.match(r.error, /context binding refused/, change);
+  }
+});
+
+test('G.6.1: expiry is checked at actual execution time, including later consumption of a completed mission', async t => {
+  const late = await boundRun(t, { expiresIn: 600 });
+  await new Promise(resolve => setTimeout(resolve, 700));
+  const r = await late.run();
+  assert.ok(!r.dispatched.includes('a'));
+  assert.match(r.error, /handoff expired at execution time/);
+  const reuse = await boundRun(t, { expiresIn: 1500 });
+  assert.equal((await reuse.run()).status, 'completed');
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  const after = await reuse.run();
+  assert.notEqual(after.status, 'completed', 'an expired binding cannot justify reuse of the earlier result');
+  assert.match(after.error, /handoff expired/);
+});
+
+test('G.6.1: wrong role, foreign mission, invalid binding contract and Effect engine refuse', async t => {
+  const b = await boundRun(t);
+  const v = await context(t, b.dir, { role: 'Validator' });
+  const wrongRole = { ...b.plan, missions: b.plan.missions.map(m => m.id === 'a' ? { ...m, context: { packet: v.packetRef, handoff: v.handoffRef } } : m) };
+  const r1 = await b.run(validateMissionPlan(wrongRole));
+  assert.ok(!r1.dispatched.includes('a'));
+  assert.match(r1.error, /not an Executor/);
+  assert.throws(() => deriveDelegationTask({ id: 'f', items: [item('a'), item('b', { context: {} })] },
+    { admission: { admission: 'admitted', reason: '' }, contexts: { b: { verified: true, ...b.c } } }), /addressed to another mission/, 'refused at planning');
+  const f = await boundRun(t);
+  const foreign = { ...f.plan, missions: f.plan.missions.map(m => m.id === 'b' ? { ...m, inputs: [...m.inputs, f.c.packetRef.path, f.c.handoffRef.path], context: { packet: f.c.packetRef, handoff: f.c.handoffRef } } : m) };
+  const r2 = await f.run(validateMissionPlan(foreign));
+  assert.ok(!r2.dispatched.includes('b'));
+  assert.match(r2.error, /addressed to another mission/, 'hand-written plan refused at runtime');
+  const a = b.plan.missions.find(m => m.id === 'a');
+  assert.throws(() => validateMissionPlan({ ...b.plan, missions: b.plan.missions.map(m => m.id === 'a' ? { ...m, inputs: [] } : m) }), /context binding/);
+  assert.throws(() => validateMissionPlan({ ...b.plan, missions: b.plan.missions.map(m => m.id === 'b' ? { ...m, outputs: [...m.outputs, a.context.handoff.path] } : m) }), /context binding/);
+  await assert.rejects(runEffectWorkflow({ ...b.plan, concurrency: 1, missions: [a] }, { cwd: b.dir, activity: async () => ({}) }), /programmatic runner/);
+});
+
+test('G.6.1: workflow plan projects the binding for delegated context consumers', async t => {
+  const dir = workspace(t);
+  const m = nativeMission(t, dir);
+  assert.equal(m.admit(10), 0);
+  const c = await context(t, dir, { expiresAt: iso(Date.now() + 3600e3) });
+  const f = path.join(dir, '.aee/p.json');
+  writeFileSync(f, JSON.stringify({ id: 'p', concurrency: 2, items: [item('a', { context: { packet: c.packetRef.path, handoff: c.handoffRef.path } }), item('b')] }));
+  const r = await planDelegation({ specFile: f, cwd: dir, missionDir: '.aee/state', harness: 'claude-code' });
+  assert.equal(r.runner.projectable, true);
+  assert.deepEqual(r.runner.plan.missions.find(x => x.id === 'a').context, { packet: c.packetRef, handoff: c.handoffRef });
+  assert.match(r.derivation.context.a.freshness, /each runner consumption/);
+});
+
+test('G.6.1 correction 1: a bound mission may not overwrite evidence its handoff carries; bound correction re-dispatch works', async t => {
+  const dir = workspace(t);
+  const c = await context(t, dir, { expiresAt: iso(Date.now() + 3600e3) });
+  const resolved = { verified: true, ...c };
+  const admitted = { admission: 'admitted', reason: 'execution admitted' };
+  const project = (items, extra = {}) => {
+    const d = deriveDelegationTask({ id: 'c1', concurrency: 2, ...extra, items }, { admission: admitted, contexts: { a: resolved } });
+    return bindRunnerContext(toRunnerPlan(decideDelegation(d.task), { adapter: 'claude', deadlineMs: 20000, timeoutMs: 10000 }), d.derivation);
+  };
+  assert.throws(() => project([item('a', { context: {}, outputs: ['lib/a.js'] }), item('b')]), /separate outputs/, 'edit-in-place of carried input refused at planning');
+  assert.throws(() => project([item('a', { context: {}, outputs: ['cand/manifest.json'] }), item('b')]), /separate outputs/, 'carried candidate refused at planning');
+  const good = project([item('a', { context: {} }), item('b')]);
+  const selfWriting = validateMissionPlan({ ...good, missions: good.missions.map(m => m.id === 'a' ? { ...m, outputs: [...m.outputs, 'lib/a.js'] } : m) });
+  let calls = [];
+  const stub = verdicts => async ({ mission }) => {
+    calls.push(mission.id);
+    for (const out of mission.outputs) put(dir, out, `Synthetic ${mission.id} ${calls.length}.\n`);
+    const status = mission.id === 'validator' ? verdicts.shift() ?? 'completed' : 'completed';
+    return { status, summary: 'Synthetic stub result', evidence: mission.outputs };
+  };
+  const r = await orchestrate(selfWriting, { cwd: dir, journalDir: '.orch-self', adapters: { claude: stub([]) } });
+  assert.notEqual(r.status, 'completed');
+  assert.match(r.error?.message ?? '', /overwrite evidence its handoff carries.*rebuild the handoff/, 'hand-written plan refused at first consumption with the actionable path');
+  assert.ok(!calls.includes('a'));
+  calls = [];
+  const gated = project([item('a', { context: {} })], { mandatoryControls: ['validator'] });
+  assert.ok(gated.correction && gated.missions.find(m => m.id === 'a').context);
+  const g = await orchestrate(gated, { cwd: dir, journalDir: '.orch-gated', adapters: { claude: stub(['blocked']) }, requireGates: true });
+  assert.equal(g.status, 'completed', JSON.stringify({ e: g.error?.message, s: g.stopReason, calls }));
+  assert.deepEqual(calls, ['a', 'validator', 'a', 'validator'], 'bound deliver re-verified and re-dispatched by the correction cycle');
 });

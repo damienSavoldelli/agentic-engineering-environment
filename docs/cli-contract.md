@@ -511,7 +511,8 @@ Confirmation, technical consent and business authorization remain separate.
   measurement, with `budget` from the mission's recorded G.4 decisions (without `--dir`, a budget
   declared in the spec is accepted and reported as `budgetSource: declared in spec`, not derived), item `evidence` from
   `criteria` in a G.3 gate-view plan and inputs from verified G.1 `context` handoffs. With a
-  harness, a fully delegated decision is projected to a `workflow run` plan; direct and hybrid
+  harness, a fully delegated decision is projected to a `workflow run` plan (with each verified
+  handoff's `context` binding, re-verified by the runner at consumption); direct and hybrid
   decisions report why they run natively. It dispatches, acquires and admits nothing. Registered under
   the planner's owner `INT-09G.2`; exposed by INT-09G.6.
 - **Exit codes.** Invalid spec, derivation or tampered/expired handoff exit 2; a refused or

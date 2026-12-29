@@ -317,4 +317,5 @@ real runner dispatch with in-process stub adapters. No model call.
 
 `node --test tests/final-convergence.test.mjs` checks INT-09G.6 delegation inputs: G.3 planner
 states, recorded G.4 decisions (real native begin/admit over a synthetic Claude store), verified
-G.1 handoffs, the runner `verificationPlan` contract and `workflow plan` scenarios. No model call.
+G.1 handoffs, the runner `verificationPlan` contract and `workflow plan` scenarios, and INT-09G.6.1
+runtime context bindings (valid, modified, expired, wrong-role and foreign handoffs at dispatch and reuse). No model call.

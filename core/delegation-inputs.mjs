@@ -7,6 +7,7 @@
 // Nothing here grants admission, satisfies a mandatory control, selects a model or changes permissions.
 import { strictHeadroom } from './budget-gate.mjs';
 import { validateTask } from './delegation-plan.mjs';
+import { validateMissionPlan } from './mission-policy.mjs';
 
 const SHA = /^[0-9a-f]{64}$/;
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -121,9 +122,13 @@ export function deriveDelegationTask(spec, { plan, planRef, admission, contexts 
     }
     if (context !== undefined) {
       const resolved = contexts[item.id] ?? fail(`${item.id}: context handoff not resolved`);
+      if (resolved.handoff?.envelope?.mission?.id !== item.id) fail(`${item.id}: context handoff is addressed to another mission`);
       const c = inputsFromContext({ ...resolved, inputs: item.inputs ?? [] });
       item.inputs = c.inputs;
-      derivation.context[item.id] = { inputs: c.inputs.length, carried: c.carried, duplicates: c.duplicates, expiresAt: c.expiresAt, freshness: 'verified at planning', handoffFingerprint: c.handoffFingerprint };
+      derivation.context[item.id] = { inputs: c.inputs.length, carried: c.carried, duplicates: c.duplicates, expiresAt: c.expiresAt,
+        freshness: 'verified at planning and again at each runner consumption', handoffFingerprint: c.handoffFingerprint,
+        binding: { packet: resolved.packetRef, handoff: resolved.handoffRef },
+        carriedPaths: [...(resolved.handoff.envelope?.inputEvidence ?? []), ...(resolved.handoff.envelope?.candidateEvidence ?? [])].map(e => e.path) };
     }
     return item;
   });
@@ -131,4 +136,18 @@ export function deriveDelegationTask(spec, { plan, planRef, admission, contexts 
     ...(plan !== undefined ? { verificationPlan: planRef } : {}) };
   if (plan !== undefined && spec.verificationPlan !== undefined) fail('verificationPlan is derived; omit it from the spec');
   return { task: validateTask(task), derivation };
+}
+
+/**
+ * Attaches each verified G.1 binding to the projected runner mission that consumes it (INT-09G.6.1), so the
+ * runner re-verifies the handoff at every consumption instead of relying on input re-fingerprinting.
+ */
+export function bindRunnerContext(plan, derivation) {
+  const nested = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  for (const m of plan.missions) {
+    const written = (derivation.context?.[m.id]?.carriedPaths ?? []).filter(p => m.outputs.some(o => nested(p, o)));
+    if (written.length) fail(`${m.id}: outputs overwrite evidence its context handoff carries (${written.join(', ')}); a bound mission needs separate outputs (rebuild the handoff or run it natively)`);
+  }
+  const bound = { ...plan, missions: plan.missions.map(m => derivation.context?.[m.id]?.binding ? { ...m, context: derivation.context[m.id].binding } : m) };
+  return validateMissionPlan(bound);
 }

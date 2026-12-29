@@ -182,3 +182,35 @@ export function measureRoleContext({ inventory, packet }) {
     repeatedInstructionLoading: 'unknown outside explicit caller-attested loaded proofs',
     tokens: 'not measured', subscriptionSavings: 'not inferred', telemetry: 'not activated' };
 }
+
+/**
+ * Runtime consumption check (INT-09G.6.1) for a runner mission's `context` binding {packet, handoff}: the bound
+ * file fingerprints, the handoff's own verification at `now` (packet fingerprint, freshness, carried input and
+ * candidate evidence) through `verifyContextHandoff`, and an Executor packet/handoff addressed to this mission.
+ * Read-only; a failure is never repaired here. Revalidation is explicit: rebuild the handoff when its state changed,
+ * then re-plan to obtain a new binding.
+ * @returns {Promise<{valid: true} | {valid: false, reason: string, next: string}>}
+ */
+const NEXT_CONTEXT = 'rebuild the handoff from current evidence for this mission, then re-plan with aee workflow plan';
+const nested = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+/** Carried paths a mission would write: a bound mission must not edit the state its handoff describes. */
+export const selfWrittenContext = (handoff, outputs) => [...(handoff?.envelope?.inputEvidence ?? []), ...(handoff?.envelope?.candidateEvidence ?? [])]
+  .map(e => e.path).filter(p => outputs.some(o => nested(p.replace(/\/$/, ''), o.replace(/\/$/, ''))));
+export async function verifyContextBinding({ directory, mission, now }) {
+  const refuse = reason => ({ valid: false, reason, next: NEXT_CONTEXT });
+  try {
+    const root = realpathSync(directory);
+    const { packet: p, handoff: h } = mission.context;
+    await snapshot(root, [p.path, h.path]); // path safety: workspace-relative regular files only
+    const files = [p, h].map(r => ({ r, data: readFileSync(resolve(root, r.path)) }));
+    if (files.some(f => sha256(f.data) !== f.r.sha256)) return refuse('packet or handoff changed since planning');
+    const [packet, handoff] = files.map(f => JSON.parse(f.data.toString('utf8')));
+    if (packet?.role !== 'Executor' || handoff?.role !== 'Executor') return refuse('context is not an Executor packet and handoff');
+    if (handoff.envelope?.mission?.id !== mission.id) return refuse('handoff is addressed to another mission');
+    const written = selfWrittenContext(handoff, mission.outputs);
+    if (written.length) return refuse(`mission outputs overwrite evidence its handoff carries (${written.join(', ')}); bind only missions with separate outputs`);
+    if (!instant(now) || !instant(handoff.expiresAt) || Date.parse(now) >= Date.parse(handoff.expiresAt)) return refuse('handoff expired at execution time');
+    if (!await verifyContextHandoff({ directory: root, packet, handoff, now })) return refuse('handoff verification failed (fingerprint, freshness or carried evidence)');
+    return { valid: true };
+  } catch { return refuse('context binding unreadable or malformed'); }
+}

@@ -198,3 +198,6 @@ G.1, G.3 and G.4 convergence.
 [INT-09G final convergence](int09g-final.md): G.2 integrated with G.1, G.3 and G.4,
 `workflow plan`, runner verification-plan delivery, consolidated regression and harness
 execution-policy loading findings.
+
+[INT-09G.6.1](int09g61.md): runtime context integrity; G.1 bindings verified at every runner
+consumption; G.6 closure outcome carried forward.

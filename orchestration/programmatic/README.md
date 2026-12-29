@@ -141,6 +141,14 @@ G.3 gate-view verification plan. It requires `correction`, every check must list
 in `inputs` and no other mission may write it. Only check envelopes receive it; a changed
 file at check dispatch fails the run before any check starts. It never replaces a check.
 
+A mission may carry a `context` binding `{packet, handoff}` (INT-09G.6.1), each `{path, sha256}`, both
+declared inputs written by no mission. Every dispatch and every reuse of a completed result first
+re-verifies it through the G.1 [context service](../../docs/context-engineering.md) at that instant
+(fingerprints, Executor role for this mission, expiry, carried evidence); a failure refuses the mission
+before provider identity, admission or reservation, so changed or expired context is never consumed
+through input re-fingerprinting. A bound mission must not write evidence its handoff carries.
+Missions without a binding are unchanged.
+
 Only blocked check results allow bounded corrections after all named checks finish.
 Deliver gets all check feedback; it and its descendants are invalidated, then both
 checks run against the new candidate. Frame and unrelated valid work remain reusable.
