@@ -1464,6 +1464,7 @@
         "owner-attested",
         "journaled",
         "result",
+        "generation",
         "journal-dir"
       ],
       "handler": "session.reconcile"
@@ -3401,6 +3402,7 @@
     "runner": [
       "--budget",
       "--failed",
+      "--generation",
       "--journaled",
       "--mission",
       "--owner-attested",

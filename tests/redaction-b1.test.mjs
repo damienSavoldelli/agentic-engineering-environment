@@ -7,10 +7,31 @@ import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { redactDiagnostic, boundedTail, stderrCollector } from '../scripts/quota-snapshot.mjs';
-import { redactText } from '../cli/result.mjs';
+import { redactText, envelope, ok, redact } from '../cli/result.mjs';
+import { planGovernanceChange } from '../core/services/governance.mjs';
+import { defaultBudgetPolicy } from '../core/budget-gate.mjs';
 
 const SECRET = 'S3cr3tValue_9f8e7d6c5b4a';
 const SCRIPT = new URL('../scripts/quota-snapshot.mjs', import.meta.url).pathname;
+
+test('only the typed successful governance-plan owner enum survives machine-readable redaction', () => {
+  const plan = planGovernanceChange({ policy: defaultBudgetPolicy(), changes: { deadline: null }, reason: `Authorization: Bearer ${SECRET}` });
+  const visible = envelope('governance.plan', ok(plan));
+  assert.equal(visible.data.authorization, 'owner');
+  assert.doesNotMatch(JSON.stringify(visible), new RegExp(SECRET));
+  assert.equal(redact({ authorization: 'owner' }).authorization, '[redacted]');
+  assert.match(redactText('Authorization: "owner"'), /\[redacted\]/);
+  assert.equal(envelope('other.plan', ok(plan)).data.authorization, '[redacted]');
+  for (const data of [{ ...plan, authorization: SECRET }, { ...plan, kind: 'http.headers' },
+    { ...plan, headers: { authorization: `Bearer ${SECRET}` } }]) {
+    const masked = envelope('governance.plan', ok(data));
+    assert.equal(masked.data.authorization, '[redacted]');
+    assert.doesNotMatch(JSON.stringify(masked), new RegExp(SECRET));
+  }
+  const nested = envelope('governance.plan', ok({ response: plan, authorization: 'owner' }));
+  assert.equal(nested.data.response.authorization, '[redacted]');
+  assert.equal(nested.data.authorization, '[redacted]');
+});
 const noFragment = (out, secret, label) => {
   for (let i = 0; i + 6 <= secret.length; i++) assert.ok(!out.includes(secret.slice(i, i + 6)), `${label}: fragment ${secret.slice(i, i + 6)} in ${out}`);
 };

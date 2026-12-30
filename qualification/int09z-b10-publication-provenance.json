@@ -1,0 +1,18 @@
+{
+  "mission": "INT-09Z-B10 protected publication and native reconciliation continuity",
+  "baseline": "c53deeeae4c54b908d564c2d421cfc3c5ea69145",
+  "status": "candidate: accepted only after independent Validator/Reviewer gates PASS and native closure",
+  "scope": "Built-in isolated adapter invokes runner dependency/contract/input guard before protected publication; original project trust set is checked and never silently rebound after concurrent edits. Runner identity-bearing starts retain only a content reconciliation hash; the original execution key survives verified stopped-result reconciliation. Existing generation CAS, B3/B6/environment mechanisms and historical provenance are unchanged. Same-user races between observation and side effects, deferred owner publication and missing result-journal gaps are not qualified as atomic recovery. New runner-bound receipts carry the execution key into protected generation evidence. Acceptance/reuse validates exact metadata, accepted ancestry, project, mission, receipt, execution key and output hashes. Legacy unbound generation proof is not upgraded or reconstructed.",
+  "targets": [
+    {
+      "path": "integrations/harnesses/native-adapters.js",
+      "previousSha256": "89adf5137121a8f0be3fbbb74bd3845ec5086069cd8d6e019e2db2b8594f8975",
+      "sha256": "f1269f40d6aac04505b67077dc6c7c3c2d98c65320bc66b91fe6fdbcb9cd5b40"
+    },
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "ff970827fc4a58b35f6566d4ea999abe9353b120f93e8f862ae1acc2190a68d8",
+      "sha256": "1bc34fff4f09d5e21608616dbbb48dbdb4bce76644ce89312f9b3bd0a88b8a3c"
+    }
+  ]
+}

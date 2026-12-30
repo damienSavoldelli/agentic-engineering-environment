@@ -314,6 +314,7 @@ test('D2.1/D2.5 session status, wait, recover and reconcile over recorded state'
     writeFileSync(path.join(unresolved.d, 'plan.json'), JSON.stringify({ version: 1, missions: [{ id: 'm1', harness: 'codex', prompt: 'x', outputs: [] }] }));
     assert.equal((await drive(['-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1'], h)).code, 2);
     assert.equal((await drive(['-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1', '--journaled', '--owner-attested'], h)).code, 2);
+    assert.equal((await drive(['-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1', '--failed', '--generation', '0'.repeat(40)], h)).code, 2);
     r = await drive(['--json', '-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1', '--failed', '--dry-run'], h);
     assert.ok([0, 1, 3].includes(r.code));
     oneJson(r.stdout);

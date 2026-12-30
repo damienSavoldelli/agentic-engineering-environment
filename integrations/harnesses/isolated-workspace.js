@@ -210,7 +210,8 @@ export async function prepareIsolation({ root, mission, isolationRoot, receiptRo
     return true;
   };
   let receiving = false;
-  const receive = async result => {
+  const receive = async (result, { executionKey } = {}) => {
+    if (executionKey !== undefined && (typeof executionKey !== 'string' || !/^[a-f0-9]{64}$/.test(executionKey))) throw new Error('invalid runner execution binding');
     if (receiving) throw new Error('isolated receipt already attempted');
     receiving = true;
     validateResult(result, mission);
@@ -239,7 +240,8 @@ export async function prepareIsolation({ root, mission, isolationRoot, receiptRo
     // Receipt identity binds stable content/context only; random directories and wall-clock time do not.
     const manifest = { version: 1, status: 'received', mission: hash(canonical(mission)),
       projectKey: projectKey ?? hash(root), parentGeneration, inputEvidence: actualInputs,
-      baseline, ordinaryOutputs, result: { status: result.status, evidence: [...result.evidence] }, outputs };
+      baseline, ordinaryOutputs, result: { status: result.status, evidence: [...result.evidence] }, outputs,
+      ...(executionKey === undefined ? {} : { executionKey }) };
     const text = canonical(manifest) + '\n';
     const manifestSha256 = hash(text);
     const handle = await open(path.join(receiptDir, 'manifest.json'), 'wx', 0o600);

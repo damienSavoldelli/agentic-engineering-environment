@@ -68,6 +68,20 @@ content of the clean HEAD candidate, byte for byte without Git filters, and is r
 host-bound mission refuses any freeze of another root or check, including one without `--check`
 (`candidateChecks` also fails a foreign candidate). Freeze Git calls disable `core.fsmonitor`.
 
+For host `.mjs` checks, freeze reads the committed blob, compares its hash with the verified check,
+and supplies those bytes through a private stdin pipe to an ephemeral Node loader. The entry is
+not reread from its mutable path; its original URL, relative imports and argv remain unchanged.
+Candidate/check drift still invalidates the freeze afterward. Provenance records
+`sourceExecution: committed-memory` for supported `.mjs`, `.cjs` and `.js` entry files. Checks are noninteractive; stdin carries the verified entry.
+This path was checked on Node22.14.0/macOS; source capture is bounded to4MiB. Unsupported loader
+capabilities fail closed. No loader, daemon or configuration is installed globally.
+
+Host Git inspection reuses trusted executable/environment resolution, excludes system/global Git
+configuration and disables the root repository's effective clean/smudge/process filters (including
+required-driver fallback). It does not execute those drivers to establish a clean candidate.
+Submodule-local configuration, imported code and arbitrary same-user host tampering are outside
+this qualification; this is not a general hostile-repository or full dependency-graph guarantee.
+
 C/D convergence retains the native transition lock throughout this tracked freeze;
 its validation admission calls the internal locked path, never reacquiring the lock.
 Canonical mission acquisition uses the same global/per-window split validation as
@@ -893,3 +907,9 @@ owner authorization, a fresh native admission and sufficient time under its exis
 ### Controlled G.4 convergence
 
 Owner governance authorization intents are non-execution instrumentation. Renewal accepts them only through the shared validated event chain and when their before-policy fingerprint belongs to retained policy history; an unapplied intent grants neither admission nor a policy change. Active, malformed and unbound evidence still refuses. Versioned continuity and governance adoption remain distinct, prospective owner decisions. The G.4.4 bootstrap above is historical; combined missions may use a separately qualified G.4.5 controller with explicit hard ceilings, advisory estimates and optional deadlines, preserving mandatory reserves, accounting and independent gates.
+
+INT-09Z host-entry follow-up: committed-memory execution also binds supported `.cjs` and `.js`
+entries. CommonJS relative `require`, `__filename`, `require.main` and argv are checked. For `.js`,
+Node selects the module format and the loader substitutes only the captured committed source;
+package metadata and imported dependencies retain their existing trust boundary. This does not
+bind a dependency graph, submodule-local Git configuration or the executable bytes of Node itself.

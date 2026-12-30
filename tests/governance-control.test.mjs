@@ -141,6 +141,23 @@ test('canonical CLI and agent service use the same exact-plan control; --yes is 
     assert.equal((await cli(['governance','policy'])).code,0);
   }finally{await f.cleanup();}
 });
+test('canonical governance plan JSON round-trips with owner authorization and still requires attestation',async()=>{
+  const f=await fixture();
+  try{
+    const handlers=createHandlers({home:f.root,env:{}}),registry=loadRegistry({handlers});
+    const cli=async args=>{let out='';const code=await runCli(['--json',...args],{cwd:f.root,env:{},handlers,registry,io:{stdout:s=>out+=s,stderr:()=>{},stdinIsTTY:false,stderrIsTTY:false}});return{code,data:JSON.parse(out)};};
+    const changes=path.join(f.root,'changes.json'),file=path.join(f.root,'serialized-plan.json');
+    await writeFile(changes,JSON.stringify({changes:{deadline:null},reason:'Explicit JSON round-trip'}));
+    const planned=await cli(['governance','plan','--dir',f.dir,'--file',changes]);
+    assert.equal(planned.code,0,JSON.stringify(planned));
+    assert.equal(planned.data.data.authorization,'owner');
+    await writeFile(file,JSON.stringify(planned.data.data));
+    assert.notEqual((await cli(['governance','apply','--dir',f.dir,'--file',file])).code,0);
+    const applied=await cli(['governance','apply','--dir',f.dir,'--file',file,'--owner-attested']);
+    assert.equal(applied.code,0,JSON.stringify(applied));
+  }finally{await f.cleanup();}
+});
+
 test('preflight exposes effective policy without implying correction or account guarantees',()=>{
   const p=policy(),decision=check(p);
   const view=budgetPreflight({policy:p,decision,now:T});

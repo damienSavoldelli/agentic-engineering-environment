@@ -106,15 +106,30 @@ export async function assertTrustedExecutable(file, { roots, env, depth = 0 }) {
   return file;
 }
 
-// Variables that load or redirect code in the interpreters AEE or its children may start.
-const LOADERS = /^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|PYTHON.*|LD_.*|DYLD_.*|BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4|ZDOTDIR|PERL5.*|PERLLIB|RUBYOPT|RUBYLIB|GEM_PATH|GEM_HOME|CDPATH|GIT_.*|SSH_ASKPASS|EDITOR|VISUAL|PAGER|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|npm_config_.*|NPM_CONFIG_.*)$/;
+// Only named runtime inputs cross the privileged boundary. A deny-list cannot anticipate new
+// interpreter loaders or relative config/key-log paths. PATH is rebuilt separately below.
+const RUNTIME_ENV = new Set([
+  'USER', 'LOGNAME', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_COLLATE', 'LC_CTYPE', 'LC_MESSAGES',
+  'LC_MONETARY', 'LC_NUMERIC', 'LC_TIME', 'LC_PAPER', 'LC_NAME', 'LC_ADDRESS', 'LC_TELEPHONE',
+  'LC_MEASUREMENT', 'LC_IDENTIFICATION', 'TZ', 'TERM', 'COLORTERM', 'NO_COLOR', 'FORCE_COLOR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+]);
+const PATH_ENV = new Set([
+  'HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME',
+  'XDG_STATE_HOME', 'TMPDIR', 'TMP', 'TEMP', 'AEE_STATE_DIR', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+]);
 
 export async function trustedEnv(roots, source = process.env) {
   const env = {};
   for (const [key, value] of Object.entries(source)) {
-    if (key === 'PATH' || LOADERS.test(key)) continue;
+    if (!RUNTIME_ENV.has(key) && !PATH_ENV.has(key)) continue;
+    if (typeof value !== 'string') continue;
+    // SSL_CERT_DIR is a search list: every member must be absolute, including no empty entries.
+    // Other named path inputs are single paths; a colon can be part of their directory name.
+    const paths = PATH_ENV.has(key) ? (key === 'SSL_CERT_DIR' ? value.split(':') : [value])
+      : value.split(':').filter(part => path.isAbsolute(part));
+    if (PATH_ENV.has(key) && paths.some(part => !path.isAbsolute(part))) continue;
     // A value naming a sandbox-writable location (config dirs, rc files) is not passed on.
-    const paths = String(value).split(':').filter(part => path.isAbsolute(part));
     let exposed = false;
     for (const part of paths) { try { if (await untrustedLocation(part, roots)) { exposed = true; break; } } catch { exposed = true; break; } }
     if (!exposed) env[key] = value;

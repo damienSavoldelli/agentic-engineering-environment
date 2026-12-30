@@ -59,5 +59,11 @@ export function validateEvidenceRecord(record, mission) {
   if (typeof record.key !== 'string' || !Array.isArray(record.evidence) ||
       JSON.stringify(record.evidence.map(e => e.path)) !== JSON.stringify(record.result.evidence) ||
       record.evidence.some(e => !/^[a-f0-9]{64}$/.test(e.sha256))) throw new Error('invalid journal evidence');
+  if (record.publication != null) {
+    const p = record.publication;
+    if (typeof p !== 'object' || Array.isArray(p) || Object.keys(p).length !== 4 ||
+        typeof p.oid !== 'string' || !/^[a-f0-9]{40}$/.test(p.oid) ||
+        !fingerprint(p.manifestSha256) || !fingerprint(p.receiptSha256) || !fingerprint(p.projectKey)) throw new Error('invalid journal publication evidence');
+  } else if (Object.hasOwn(record, 'publication') && mission.executionConfig?.sandbox) throw new Error('missing journal publication evidence');
   return record;
 }

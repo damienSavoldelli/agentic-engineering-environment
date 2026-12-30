@@ -181,12 +181,11 @@ to undeclared missions and never changes the global Codex configuration.
 - After the run (exit recorded first) only declared outputs may have changed in the workspace and
   reported evidence must have changed during that run (rewriting identical content does not count);
   FIFOs and other special files are recorded, never opened.
-- Limits: writes to `/tmp` or `$TMPDIR` are not observable by AEE; a process that outlives Codex is not
-  observed after the check; run one sandboxed mission at a time per workspace (concurrent missions see
-  each other's outputs as undeclared); `session reconcile --result` cannot reuse a sandboxed mission result
-  (its key includes the adapter identity), use `--failed`; the low-level runner CLI
-  (`orchestration/programmatic/src/cli.js`) has no early refusal: the adapter refuses after the `start`
-  event, which then needs reconciliation.
+- Limits: writes to `/tmp` or `$TMPDIR` are not observable by AEE; descendants that leave their process
+  group are not contained. Run one sandboxed mission at a time per workspace. Manual `session reconcile
+  --result` alone cannot establish isolated publication proof; use `--generation OID` for a verified
+  published result, or `--failed` after inspection. The common `runMission` entry refuses unauthorized
+  sandbox adapters before `start` (INT-09Z-B3); group ownership protection remains INT-09Z-B6.
 - `session status|wait|recover|reconcile --journal-dir ABS` read the same journal.
 
 Programmatic callers may supply `paseo: { sdkRoot, verifySubscription }` to
@@ -446,6 +445,17 @@ exact `reconcile` form that applies, or `owner-review` when none does; a
 longer exists is provably dead; foreign hosts, unparsable or legacy journal locks and
 a lifecycle lock without a journal lock remain unverified. A reused pid reads as alive
 (safe direction). Truncated metadata is never interpreted.
+
+`session reconcile PLAN.json --mission ID --generation OID --journal-dir DIR` recovers an isolated
+execution whose outputs were published but whose result was not journaled. It requires one recorded
+process completion, the original contract and execution key in the protected published receipt,
+matching current input/dependency evidence and an unchanged generation view at the final check.
+It appends a result and reconciliation under the existing lock before completing lifecycle state;
+a repeated interrupted reconciliation never appends them twice. Publication may have happened in
+the run or through owner-attested `workflow publish`; an unpublished or legacy unbound receipt
+refuses. No model is dispatched and owner files are not changed. `--generation` is mutually exclusive
+with `--failed`, `--journaled` and `--result`; dry-run does not acquire a data view or write evidence.
+The low-level runner CLI accepts the same mode in its current-directory journal.
 
 `wait` re-inspects only on directory change events and returns at the first non-active
 state; a heartbeat (default 30 s) covers owners killed without any file event. Exit 0
