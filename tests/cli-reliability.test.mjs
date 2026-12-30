@@ -136,3 +136,22 @@ test('help reflects registry availability, experimental status and consent/autho
   assert.equal(planned.status, 5);
   assert.match(planned.stderr, /unavailable/);
 });
+
+// INT-09Z-B5 (Z-16): a non-EPIPE stdout write error (here EBADF: stdout is a read-only descriptor) is reported once
+// with its real code, never as a consumer closure; exit codes follow the same rules.
+test('stdout write error other than EPIPE: one diagnostic naming the real code, codes unchanged', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-b5-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'ro.txt');
+  await writeFile(file, '');
+  const { openSync, closeSync } = await import('node:fs');
+  for (const [args, exit] of [[['help'], 1], [['--json', 'help'], 1], [['-q', '--json', 'version'], 1], [['--json', 'no-such-domain'], 2]]) {
+    const fd = openSync(file, 'r');
+    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, stdio: ['ignore', fd, 'pipe'], encoding: 'utf8' });
+    closeSync(fd);
+    assert.equal(r.status, exit, args.join(' '));
+    assert.doesNotMatch(r.stderr, /Unhandled|node:events|at .*\(node:/, args.join(' '));
+    assert.doesNotMatch(r.stderr, /closed by its consumer/, args.join(' '));
+    assert.equal(r.stderr.match(/output not delivered: stdout write error \(EBADF\)/g)?.length, 1, r.stderr);
+  }
+});
