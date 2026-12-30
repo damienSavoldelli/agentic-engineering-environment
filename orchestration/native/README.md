@@ -442,7 +442,9 @@ begun before activation are never enrolled.
   to match a falsified checkpoint: the full replay at every new enrolment and `aee quota account verify`
   detect both (sealed digests no longer match the events). A record rewritten consistently with its events
   (and, a fortiori, a complete consistent rewrite of the journal by the local user) is indistinguishable
-  from a legitimate one: no authenticity is claimed (same limit as mission journals). Measured on 10 000 records: admission 4.9 ms through
+  from a legitimate one: no authenticity is claimed (same limit as mission journals). The enrolment replay
+  runs under the account lock: with very long journals, set `--lock-wait-ms` above the replay time (about
+  1 s per 10 000 records), otherwise concurrent operations waiting for the lock refuse (fail closed). Measured on 10 000 records: admission 4.9 ms through
   the checkpoint (2.8 ms without registry), full replay about 1.0 s. Truncated, corrupt, gapped, digest-inconsistent or unknown-version journals refuse
   (version-1 registries, never activated outside tests, are refused); nothing is repaired.
 - **Reservations** (policy quantities, never consumption): a mission reserves nothing until an admission

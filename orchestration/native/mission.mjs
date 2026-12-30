@@ -430,12 +430,14 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   }
   const now = options.now ?? Date.now();
   await retainObservation(dir, mission, decisions, prior, snapshot, now, 'renew');
-  // INT-09Z-Q.4: an explicit renew observation is also an account observation (it can close peers' segments).
-  const account = await missionAccount(mission);
-  if (account) await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now,
-    accepted: (await lines(files(dir).observations)).at(-1)?.accepted ?? [] }).catch(() => null);
+  const retained = (await lines(files(dir).observations)).at(-1);
   prior = await readRenewals(dir, mission, decisions);
   const result = await recordReconciliation(dir, mission, decisions, prior, snapshot, now);
+  // INT-09Z-Q.4/Q.6: an explicit renew observation is also an account observation, recorded after reconciliation
+  // with the same windows as an admission: the retained reading's accepted windows plus the renewed ones.
+  const account = await missionAccount(mission);
+  if (account) await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now,
+    accepted: [...new Set([...(retained?.accepted ?? []), ...(result.renewed ?? [])])] }).catch(() => null);
   return { ...result, admission: false };
 });
 

@@ -408,3 +408,19 @@ test('Q.6 correction: an unparseable previous record forces replay; a resealed t
   assert.equal(refused.admit, false);
   assert.match(refused.reasons.join(), /account registry unavailable: .*(state digest mismatch|corrupt)/);
 });
+
+test('Q.6 correction: admit and renew record the same windows from the same capture (accepted plus renewed)', async t => {
+  const recorded = async verb => {
+    const a = await account(t);
+    const A = await a.mission(strict, snap(0, 10));
+    await admit(A, 'execution', { snapshot: snap(60, 20), now: T + 61 * MIN });
+    const capture = snap(320, 9, 3, 600);   // renews fiveHour; weekly accepted
+    if (verb === 'admit') await admit(A, 'validation', { snapshot: capture, now: T + 321 * MIN });
+    else await renew(A, { snapshot: capture, now: T + 321 * MIN });
+    const state = await readRegistry((await registryOf(A)).dir);
+    return Object.fromEntries(Object.entries(state.windows).map(([name, ids]) => [name, Object.entries(ids).filter(([, o]) => o.capturedAt === at(320)).map(([reset]) => reset)]));
+  };
+  const viaAdmit = await recorded('admit'), viaRenew = await recorded('renew');
+  assert.deepEqual(viaAdmit, viaRenew);
+  assert.deepEqual(viaAdmit, { fiveHour: [at(600)], weekly: [at(WEEK)] });
+});
