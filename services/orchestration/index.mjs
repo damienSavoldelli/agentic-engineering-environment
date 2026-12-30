@@ -138,7 +138,7 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
           requireGates: request.options['require-gates'] === true, ...(request.options.budget ? { budgetFile: path.resolve(context.cwd, request.options.budget) } : {}),
           ...(request.options['journal-dir'] ? { journalDir: path.resolve(context.cwd, request.options['journal-dir']) } : {}),
           ...(request.options['authorize-codex-sandbox'] !== undefined ? { codexSandbox: request.options['authorize-codex-sandbox'] } : {}) };
-        if (request.options['publication-authorization']) input.publicationAuthorization = request.options['publication-authorization'];
+        if (request.options['publication-authorization']) input.publicationAuthorization = path.resolve(context.cwd, request.options['publication-authorization']);  // INT-09Z-B2
         if (context.dryRun) return respond('aee.workflow.run', { ...(await prepareWorkflow(input)), dryRun: true }, ['ready']);  // input carries journalDir and codexSandbox
         // Runner-managed native sessions are outside the dispatcher's observation: their
         // descendants stay unobserved and an interrupted run requires reconciliation.

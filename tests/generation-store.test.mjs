@@ -7,7 +7,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import path from 'node:path';
 import os from 'node:os';
 import { canonical } from '../core/evidence-provenance.mjs';
-import { exportGeneration, publishGeneration, readGeneration, readGenerationFile } from '../integrations/harnesses/generation-store.js';
+import { assertPublicationAuthorization, exportGeneration, publishGeneration, readGeneration, readGenerationFile } from '../integrations/harnesses/generation-store.js';
 import { projectGenerationKey } from '../integrations/harnesses/generation-runtime.js';
 import { exportProjectGeneration, inspectGeneration, publishProjectReceipt } from '../core/services/generation.mjs';
 import { resolveTrustedGit, trustedEnv, writableRoots } from '../integrations/harnesses/trusted-exec.js';
@@ -196,4 +196,33 @@ test('Git resolution falls back only to fixed developer-tool locations on macOS,
   await assert.rejects(resolveTrustedGit({ roots, env, platform: 'darwin', candidates: [fake] }), /no trusted executable git/);
   const outside = await writableRoots(f.project);
   assert.equal(await resolveTrustedGit({ roots: outside, env, platform: 'darwin', candidates: [path.join(f.base, 'missing'), fake] }), fake);
+});
+
+test('INT-09Z-B2 (Z-41): control names any case, fold/normalization collisions, byte ordering, early authorization', async t => {
+  const f = await fixture(t);
+  // Control files are recognized whatever their case: never promoted as ordinary outputs.
+  for (const p of ['.Claude/settings.json', 'claude.md', 'sub/.MCP.json', 'PACKAGE.JSON']) {
+    await assert.rejects(publishGeneration(f.opts({ expectedOid: null, receipt: await f.receipt([{ path: p, data: 'x\n' }]) })), /safe consumption-context attestation/, p);
+  }
+  // Paths colliding under case folding or normalization, and non-NFC paths, are refused.
+  for (const pair of [['README.md', 'readme.md'], ['A/x.txt', 'a/y.txt'], ['straße.txt', 'STRASSE.txt']]) {
+    await assert.rejects(publishGeneration(f.opts({ expectedOid: null, receipt: await f.receipt(pair.map(p => ({ path: p, data: 'x\n' }))) })), /collide/, pair.join());
+  }
+  await assert.rejects(publishGeneration(f.opts({ expectedOid: null, receipt: await f.receipt([{ path: 'é.txt', data: 'x\n' }]) })), /invalid generation output path/);
+  assert.equal(await readGeneration(f.opts()), null, 'nothing published');
+  // Byte ordering, independent of locale; a later receipt colliding with the cumulative generation is refused.
+  const names = ['b.txt', 'A.txt', '_x.txt', 'z.txt', 'é.txt', 'Zed.txt'];
+  const first = await publishGeneration(f.opts({ expectedOid: null, receipt: await f.receipt(names.map(p => ({ path: p, data: `${p}\n` }))) }));
+  assert.deepEqual(first.manifest.files.map(x => x.path), [...names].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
+  for (const dryRun of [true, false]) {
+    await assert.rejects(publishGeneration(f.opts({ expectedOid: first.oid, dryRun, receipt: await f.receipt([{ path: 'B.TXT', data: 'y\n' }], { parent: first.oid }) })), /collide/);
+  }
+  assert.equal(await f.ref(), first.oid);
+  // Early authorization check (before any generation runs).
+  const auth = path.join(f.owner, 'auth.json'); await writeFile(auth, '{}\n', { mode: 0o600 });
+  await assertPublicationAuthorization(auth);
+  await assert.rejects(assertPublicationAuthorization('auth.json'), /absolute.*nothing launched/);
+  await assert.rejects(assertPublicationAuthorization(path.join(f.owner, 'missing.json')), /unreadable.*nothing launched/);
+  await assert.rejects(assertPublicationAuthorization(path.join(os.tmpdir(), 'auth.json')), /sandbox-writable.*nothing launched/);
+  await assert.rejects(assertPublicationAuthorization(auth, [f.owner]), /sandbox-writable/);
 });

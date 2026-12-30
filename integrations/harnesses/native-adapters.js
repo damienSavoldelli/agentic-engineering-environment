@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { prepareIsolation, captureRegularFile, isolatedWorkspaceState } from './isolated-workspace.js';
-import { publishGeneration, readGeneration } from './generation-store.js';
+import { assertPublicationAuthorization, publishGeneration, readGeneration } from './generation-store.js';
 import { projectGenerationKey } from './generation-runtime.js';
 export { realPathOf } from './trusted-exec.js';
 
@@ -328,6 +328,8 @@ export function nativeTransportAdapter(kind, { run: rawRun = processRun, authori
 
 export function nativeAdapter(kind, options = {}) {
   if (options.authorizedSandbox === undefined) return nativeTransportAdapter(kind, options);
+  if (options.publicationAuthorization !== undefined && (typeof options.publicationAuthorization !== 'string' || !path.isAbsolute(options.publicationAuthorization)))
+    throw new Error('publication authorization must be an absolute owner-selected path; nothing launched');
   // Validate transport authorization synchronously, including executable identity.
   nativeTransportAdapter(kind, options);
   const prepared = new Map(), publications = new Map();
@@ -349,6 +351,8 @@ export function nativeAdapter(kind, options = {}) {
       receiptRoot: options.receiptRoot, protect: [...(options.protect ?? []), project, options.generationRoot],
       projectKey, parentGeneration: parent?.oid ?? null,
       ordinaryOutputs: mission.executionConfig.promotion?.ordinaryOutputs ?? options.ordinaryOutputs ?? [] });
+    // INT-09Z-B2 (Z-41): an unusable publication authorization refuses before the native session runs.
+    if (options.publicationAuthorization !== undefined) await assertPublicationAuthorization(options.publicationAuthorization, await writableRoots(unit.cwd));
     const transport = nativeTransportAdapter(kind, { ...options, gitAtGate: false,
       protect: [...(options.protect ?? []), project, inputRoot, options.receiptRoot, options.generationRoot] });
     const row = { unit, transport, project, projectKey, parent: parent?.oid ?? null, inputRoot };
