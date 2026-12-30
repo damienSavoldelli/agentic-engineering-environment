@@ -2,6 +2,33 @@
 
 Status: Native Codex and Claude Code adapters integrated from ORCH-03/04.
 
+The built-in isolated adapter invokes the programmatic runner's `verifyPublication` callback
+after receiving verified output bytes and before advancing a protected generation. The guard
+checks the current mission key, dependency evidence and declared-input drift; the runner repeats
+those checks before accepting the result. A detected contract/dependency change leaves the parent
+generation in place and retains the rejected quarantine/receipt. Generation compare-and-swap is
+unchanged. This is an observation boundary, not atomic isolation from same-user filesystem writes
+between the guard and publication. Direct adapter callers without the runner callback retain the
+isolation unit's input checks, but have no runner dependency/plan binding.
+The real project's trust-set hash is fixed at setup, checked before execution/publication and after
+publication, and retained as the accepted binding. Concurrent configuration edits are never silently
+rebound as trusted. A change first detected after compare-and-swap retains quarantine and the published
+generation for inspection; it does not roll back a generation or restore owner files.
+Runner-bound receipts also carry the execution key outside the model envelope. Before accepting or
+reusing an isolated result, the adapter verifies its published ancestry, project, manifest, receipt,
+mission, execution key and output hashes. Malformed, absent or changed publication evidence refuses
+without another model dispatch. Legacy receipts/generations remain readable, but a legacy publication
+without an execution binding cannot establish this stronger runner recovery proof.
+
+New identity-bearing runner starts retain a content-only `reconciliationKey` hash in addition to
+the unchanged execution key. Existing `session reconcile --result` verifies it, the bound rejection
+diagnostic and output evidence, then preserves the original identity-bearing key; the next run
+still checks its live adapter identity before reusing a result. Raw adapter configuration is not
+stored. Legacy identity-bearing starts lacking that evidence remain unqualified for this recovery.
+This does not promote an unpublished isolated receipt into a runner result. A deferred owner
+publication or interruption between generation publication and result journaling still requires
+separate reconciliation; no automatic upstream redispatch/recovery guarantee is added for that gap.
+
 For owner-authorized sandboxed workflows, [trusted execution](trusted-exec.js) passes only
 named locale, terminal, proxy and absolute home/configuration/certificate inputs to privileged
 children. PATH is rebuilt from protected absolute directories; values traversing sandbox-writable

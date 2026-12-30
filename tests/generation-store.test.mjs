@@ -74,6 +74,8 @@ test('publication chains cumulative pinned generations by compare-and-swap and k
   const a = second.files.find(r => r.path === 'data/a.txt');
   assert.equal(a.baseline.sha256, sha('owner\n'), 'cumulative baseline stays the original owner bytes');
   assert.equal((await readGeneration(f.opts())).oid, second.oid);
+  assert.equal((await readGeneration(f.opts({ oid: first.oid }))).oid, first.oid, 'accepted ancestry is still verifiable');
+  await assert.rejects(readGeneration(f.opts({ oid: '0'.repeat(40) })), /not in published ancestry/);
   // Idempotence: replaying the consumed receipt against the new current value is a CAS conflict.
   const stale = await f.receipt([{ path: 'other.txt', data: 'late\n' }], { parent: first.oid });
   await assert.rejects(publishGeneration(f.opts({ expectedOid: first.oid, receipt: stale })), e => e.code === 'AEE_GENERATION_CONFLICT');

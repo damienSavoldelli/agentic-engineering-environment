@@ -96,6 +96,60 @@ test('verified evidence reconciles a rejected execution as succeeded and the rel
   assert.ok((await journal(cwd)).some(r => r.type === 'reuse' && r.id === 'deliver'));
 });
 
+test('recorded adapter identity survives reconciliation without redispatching the execution', async t => {
+  const cwd = await workspace(t), calls = [];
+  const adapter = writesThenRejects(calls);
+  adapter.identity = async () => ({ backend: 'native', adapter: 'codex', sandbox: 'native-settings', privateConfig: 'synthetic-not-for-journal' });
+  const failed = await orchestrate(plan, { cwd, requireGates: true, adapters: { codex: adapter } });
+  assert.equal(failed.status, 'failed');
+  const recorded = await journal(cwd);
+  assert.match(recorded.find(r => r.type === 'start').reconciliationKey, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(recorded), /synthetic-not-for-journal|privateConfig/);
+  const reconciled = await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'succeeded', result: valid(plan.missions[0]) });
+  assert.equal(reconciled.reconciled, true, JSON.stringify(reconciled));
+  const next = passes(calls);
+  next.identity = adapter.identity;
+  const resumed = await orchestrate(plan, { cwd, requireGates: true, adapters: { codex: next } });
+  assert.equal(resumed.status, 'completed', JSON.stringify(resumed));
+  assert.deepEqual(calls, ['deliver', 'review']);
+});
+
+test('identity-bearing reconciliation refuses changed inputs and malformed recorded binding', async t => {
+  for (const change of ['input', 'binding']) {
+    const cwd = await workspace(t), p = structuredClone(plan);
+    p.missions[0].inputs = ['seed.txt'];
+    await writeFile(path.join(cwd, 'seed.txt'), 'original\n');
+    const adapter = writesThenRejects([]);
+    adapter.identity = async () => ({ backend: 'native', adapter: 'codex', sandbox: 'native-settings' });
+    const failed = await orchestrate(p, { cwd, adapters: { codex: adapter } });
+    assert.equal(failed.status, 'failed');
+    if (change === 'input') await writeFile(path.join(cwd, 'seed.txt'), 'changed\n');
+    else {
+      const records = await journal(cwd);
+      records.find(r => r.type === 'start').reconciliationKey = 'not-a-fingerprint';
+      await writeFile(path.join(cwd, '.orchestration/journal.jsonl'), records.map(r => JSON.stringify(r)).join('\n') + '\n');
+    }
+    const r = await reconcileExecution({ cwd, plan: p, missionId: 'deliver', outcome: 'succeeded', result: valid(p.missions[0]) });
+    assert.equal(r.reconciled, false);
+    assert.match(r.reason, change === 'input' ? /inputs or dependencies changed/ : /invalid recorded reconciliation key/);
+    assert.equal((await inspectSession({ cwd })).state, 'reconciliation-required');
+  }
+});
+
+test('a manual result alone cannot accept an isolated execution without publication proof', async t => {
+  const cwd = await workspace(t), p = structuredClone(plan);
+  p.missions[0].executionConfig = { sandbox: 'workspace-write' };
+  const adapter = writesThenRejects([]);
+  adapter.identity = async () => ({ backend: 'native', adapter: 'codex', sandbox: 'workspace-write' });
+  const failed = await orchestrate(p, { cwd, adapters: { codex: adapter } });
+  assert.equal(failed.status, 'failed');
+  const r = await reconcileExecution({ cwd, plan: p, missionId: 'deliver', outcome: 'succeeded', result: valid(p.missions[0]) });
+  assert.equal(r.reconciled, false);
+  assert.match(r.reason, /requires published generation evidence/);
+  assert.equal((await inspectSession({ cwd })).state, 'reconciliation-required');
+  assert.equal((await journal(cwd)).filter(r => r.type === 'result').length, 0);
+});
+
 test('missing, changed or ambiguous evidence keeps the execution unknown', async t => {
   const { cwd } = await rejectedRun(t);
   const deliver = plan.missions[0];

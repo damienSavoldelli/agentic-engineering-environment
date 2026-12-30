@@ -217,6 +217,8 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         const key = await keyFor(m, inputEvidence);
         const provenance = editedInputs(m).length ? { inputs: inputEvidence } : {};
         const cached = latest.get(m.id);
+        if (cached && typeof adapter.verifyPublication === 'function') await adapter.verifyPublication({ mission: m,
+          key: cached.key, publication: cached.publication, evidence: cached.evidence, cwd, signal: control.signal, timeoutMs: plan.timeoutMs });
         if (cached && cached.result.status === 'completed' && await validEvidence(evidenceRoot, cached.evidence) && await isCurrent(m, cached)) {
           validateResult(cached.result, m);
           done.set(m.id, cached);
@@ -232,7 +234,12 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         cancel = () => { void lifecycle.requestCancellation(execution.executionId).catch(() => {}); };
         control.signal.addEventListener('abort', cancel, { once: true });
         if (control.signal.aborted) { cancel(); throw control.signal.reason; }
-        await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)), ...provenance }, contextFor(m, execution));
+        // Keep the original identity-bearing key unchanged. A second content-only key allows
+        // stopped-execution reconciliation to verify all other inputs without persisting raw
+        // adapter identity/configuration or launching a new provider probe.
+        const reconciliationKey = identities.has(m.id) ? await missionKey(evidenceRoot, m, done, undefined, inputEvidence) : undefined;
+        await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)), ...provenance,
+          ...(reconciliationKey === undefined ? {} : { reconciliationKey }) }, contextFor(m, execution));
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id
           ? correctionFeedback : [];
@@ -257,9 +264,20 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           retained = { finalMessage, completion: 'process-exit' };
           await emit({ type: 'process-exit', id: m.id, executionId: execution.executionId, exitCode, providerSession }, contextFor(m, execution));
         };
+        const verifyInputs = async evidence => {
+          if (control.signal.aborted) throw control.signal.reason;
+          if (key !== await keyFor(m, inputEvidence) || (await inputDrift(evidenceRoot, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
+          if (control.signal.aborted) throw control.signal.reason;
+        };
+        // The built-in isolated adapter calls this before protected publication, while evidence
+        // still lives in its verified receipt. This guard never travels in the model's envelope.
+        const verifyPublication = async ({ result, evidence }) => {
+          validateEvidenceRecord({ key, result, evidence }, m);
+          await verifyInputs(evidence);
+        };
         let result, evidence;
         try {
-          const raw = await adapter({ observe, retain, mission: m, prompt, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
+          const raw = await adapter({ observe, retain, verifyPublication, executionKey: key, mission: m, prompt, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
           if (!retained) {
             // Injected adapters report completion by returning; their return value is the final message.
             retained = { finalMessage: JSON.stringify(raw) ?? 'undefined', completion: 'adapter-return' };
@@ -276,8 +294,11 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         acceptingObservations = false;
         if (control.signal.aborted) throw control.signal.reason;
         // Original identity stays fixed; only declared outputs evidenced by this result may have changed.
-        if (key !== await keyFor(m, inputEvidence) || (await inputDrift(evidenceRoot, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
+        await verifyInputs(evidence);
         const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), ...provenance, result, evidence, ...(typeof adapter.publication === 'function' ? { publication: adapter.publication(m.id) } : {}) };
+        validateEvidenceRecord(record, m);
+        if (typeof adapter.verifyPublication === 'function') await adapter.verifyPublication({ mission: m, key,
+          publication: record.publication, evidence, cwd, signal: control.signal, timeoutMs: remaining });
         await emit(record, contextFor(m, execution), { durationMs: Math.max(0, Math.round(performance.now() - measuredStart)) });
         await lifecycle.complete(execution.executionId);
         latest.set(m.id, record); done.set(m.id, record);

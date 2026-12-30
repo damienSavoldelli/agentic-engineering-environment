@@ -7,6 +7,7 @@ import path from 'node:path';
 import { prepareIsolation, captureRegularFile, isolatedWorkspaceState } from './isolated-workspace.js';
 import { assertPublicationAuthorization, publishGeneration, readGeneration } from './generation-store.js';
 import { projectGenerationKey } from './generation-runtime.js';
+import { canonical } from '../../core/evidence-provenance.mjs';
 export { realPathOf } from './trusted-exec.js';
 
 export const resultSchema = {
@@ -370,6 +371,7 @@ export function nativeAdapter(kind, options = {}) {
     if (!options.isolationRoot || !options.receiptRoot || !options.generationRoot || !options.gitPath) throw new Error('isolated sandbox requires protected isolation, receipt and generation roots and trusted Git; nothing launched');
     const project = options.realProject ?? cwd;
     await workspaceGuard(project, { stateDir: options.stateDir });
+    const projectTrust = await trustSet(project);
     const projectKey = await projectGenerationKey(project);
     const parent = await readGeneration({ repo: options.generationRoot, gitPath: options.gitPath, env: options.env, projectKey, signal, timeoutMs });
     assertPinned(parent?.oid ?? null);
@@ -381,7 +383,7 @@ export function nativeAdapter(kind, options = {}) {
     if (options.publicationAuthorization !== undefined) await assertPublicationAuthorization(options.publicationAuthorization, await writableRoots(unit.cwd));
     const transport = nativeTransportAdapter(kind, { ...options, gitAtGate: false,
       protect: [...(options.protect ?? []), project, inputRoot, options.receiptRoot, options.generationRoot] });
-    const row = { unit, transport, project, projectKey, parent: parent?.oid ?? null, inputRoot };
+    const row = { unit, transport, project, projectTrust, projectKey, parent: parent?.oid ?? null, inputRoot };
     prepared.set(mission.id, row);
     return row;
   };
@@ -389,16 +391,32 @@ export function nativeAdapter(kind, options = {}) {
     const { mission, cwd, signal, timeoutMs } = context;
     if (!mission?.executionConfig?.sandbox) return nativeTransportAdapter(kind, options)(context);
     const row = prepared.get(mission.id) ?? await setup(context);
-    const { unit, transport, project, projectKey, parent, inputRoot } = row;
+    const { unit, transport, project, projectTrust, projectKey, parent, inputRoot } = row;
+    const assertProjectTrust = async () => {
+      if (await trustSet(project) !== projectTrust) throw new Error('project trust set changed during isolated execution');
+    };
     prepared.delete(mission.id);
     assertPinned(parent);
     await workspaceGuard(project, { stateDir: options.stateDir });
+    await assertProjectTrust();
     await unit.verifyInputs();
     const run = randomUUID();
     await quarantineWrite(options.stateDir, project, { status: 'pending', mission: mission.id, run, receiptDir: unit.receiptDir, parent });
     try {
       const result = await transport({ ...context, cwd: unit.cwd });
-      const receipt = await unit.receive(result);
+      if (context.verifyPublication !== undefined && (typeof context.executionKey !== 'string' || !/^[a-f0-9]{64}$/.test(context.executionKey))) throw new Error('runner publication guard lacks execution binding');
+      const receipt = await unit.receive(result, { executionKey: context.executionKey });
+      // The runner binds dependencies and the whole mission contract in addition to this
+      // isolation unit's input files. Refuse that drift before advancing the protected ref.
+      if (context.verifyPublication !== undefined) {
+        if (typeof context.verifyPublication !== 'function') throw new Error('invalid runner publication guard');
+        const evidence = result.evidence.map(file => {
+          const item = receipt.manifest.outputs.find(output => output.path === file);
+          return { path: file, sha256: item?.sha256 };
+        });
+        await context.verifyPublication({ result, evidence });
+      }
+      await assertProjectTrust();
       const published = await publishGeneration({ repo: options.generationRoot, receipt, expectedOid: parent,
         gitPath: options.gitPath, env: options.env, projectKey, signal, timeoutMs,
         authorizationFile: options.publicationAuthorization, sandboxRoots: await writableRoots(unit.cwd) });
@@ -410,10 +428,11 @@ export function nativeAdapter(kind, options = {}) {
         await writeFile(path.join(inputRoot, output.path), received.bytes, { mode: output.mode ?? 0o600 });
       }
       if (pinned !== undefined) pinned = published.oid;
+      await assertProjectTrust();
       publications.set(mission.id, { oid: published.oid, manifestSha256: published.manifestSha256,
         receiptSha256: receipt.manifestSha256, projectKey });
       if (!await quarantineClear(options.stateDir, project, { event: 'accepted', mission: mission.id, run,
-        binding: { kind: 'isolated-generation', projectKey, generation: published.oid, receiptSha256: receipt.manifestSha256, trustSet: await trustSet(project) } })) throw new Error('publication no longer owns its pending quarantine');
+        binding: { kind: 'isolated-generation', projectKey, generation: published.oid, receiptSha256: receipt.manifestSha256, trustSet: projectTrust } })) throw new Error('publication no longer owns its pending quarantine');
       return result;
     } catch (error) {
       const current = await quarantineStatus(options.stateDir, project);
@@ -436,5 +455,15 @@ export function nativeAdapter(kind, options = {}) {
       probe: { profile, session, lockdown, workspace, home, network, slashTmp, tmpdir, protected: 'denied' } };
   };
   adapter.publication = id => publications.get(id) ?? null;
+  adapter.verifyPublication = async ({ mission, key, publication, evidence, cwd, signal, timeoutMs }) => {
+    if (!mission?.executionConfig?.sandbox) return;
+    if (!publication || publication.projectKey !== await projectGenerationKey(options.realProject ?? cwd)) throw new Error('publication does not bind this project');
+    const g = await readGeneration({ repo: options.generationRoot, oid: publication.oid, gitPath: options.gitPath,
+      env: options.env, projectKey: publication.projectKey, signal, timeoutMs });
+    if (!g || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) || g.manifest.receipt.executionKey !== key ||
+        g.manifestSha256 !== publication.manifestSha256 || g.manifest.receipt.manifestSha256 !== publication.receiptSha256 ||
+        g.manifest.receipt.mission !== createHash('sha256').update(canonical(mission)).digest('hex') ||
+        evidence.some(e => g.files.find(f => f.path === e.path)?.sha256 !== e.sha256)) throw new Error('publication generation, mission, receipt or output binding changed');
+  };
   return adapter;
 }

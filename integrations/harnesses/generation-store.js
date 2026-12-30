@@ -151,7 +151,8 @@ async function generation(c, object) {
   if (text.length > 1024 * 1024) throw new Error('generation manifest exceeds limit');
   let m; try { m = JSON.parse(text); } catch { throw new Error('invalid generation manifest'); }
   if (!exact(m, ['version', 'kind', 'projectKey', 'parent', 'receipt', 'files', 'outputsTree', 'baselineTree', 'authority']) || m.version !== 1 || m.kind !== 'aee-output-generation' || !(m.projectKey === null || digest(m.projectKey)) ||
-      !(m.parent === null || isOid(m.parent)) || !exact(m.receipt, ['manifestSha256', 'mission']) || !digest(m.receipt.manifestSha256) || !digest(m.receipt.mission) || !Array.isArray(m.files) || !m.files.length || m.files.length > MAX_FILES ||
+      !(m.parent === null || isOid(m.parent)) || !exact(m.receipt, ['manifestSha256', 'mission', ...(Object.hasOwn(m.receipt ?? {}, 'executionKey') ? ['executionKey'] : [])]) || !digest(m.receipt.manifestSha256) || !digest(m.receipt.mission) ||
+      (Object.hasOwn(m.receipt, 'executionKey') && (typeof m.receipt.executionKey !== 'string' || !digest(m.receipt.executionKey))) || !Array.isArray(m.files) || !m.files.length || m.files.length > MAX_FILES ||
       !isOid(m.outputsTree) || !isOid(m.baselineTree) || m.authority?.execution !== 'not-authorized' || (c.projectKey !== undefined && m.projectKey !== c.projectKey) || canonical(m) + '\n' !== text.toString()) throw new Error('generation manifest contract mismatch');
   if (root.find(r => r.path === 'outputs').oid !== m.outputsTree || root.find(r => r.path === 'baseline').oid !== m.baselineTree) throw new Error('generation subtree binding mismatch');
   const out = await list(c, m.outputsTree, true), before = await list(c, m.baselineTree, true); let total = 0; const paths = new Set();
@@ -176,9 +177,20 @@ async function generation(c, object) {
   return { oid: object, manifest: m, files: m.files, outputsTree: m.outputsTree, baselineTree: m.baselineTree, manifestSha256: sha(text) };
 }
 export async function readGeneration(options) {
+  if (options.oid !== undefined && !isOid(options.oid)) throw new Error('invalid requested generation object');
   const c = await context(options);
   try { await lstat(c.repo); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
-  await guard(c); const object = await currentOid(c); return object === null ? null : generation(c, object);
+  await guard(c); const object = await currentOid(c);
+  if (options.oid === undefined) return object === null ? null : generation(c, object);
+  // A prepared but uncommitted CAS object is not proof of publication. Match only the current
+  // generation or its accepted ancestry, as the existing owner export path does.
+  let next = object; const seen = new Set();
+  while (next !== null && !seen.has(next) && seen.size < MAX_FILES) {
+    seen.add(next); const g = await generation(c, next);
+    if (next === options.oid) return g;
+    next = g.manifest.parent;
+  }
+  throw new Error('requested generation is not in published ancestry');
 }
 export async function readGenerationFile(options) {
   const c = await context(options); safePath(options.path); const pinned = await generation(c, options.oid), f = pinned.files.find(f => f.path === options.path);
@@ -192,7 +204,8 @@ async function receipt(c, supplied) {
   const text = await bytes(path.join(supplied.receiptDir, 'manifest.json'), 1024 * 1024);
   if (sha(text) !== supplied.manifestSha256) throw new Error('protected receipt fingerprint changed');
   let m; try { m = JSON.parse(text); } catch { throw new Error('invalid receipt manifest'); }
-  if (!exact(m, ['version', 'status', 'mission', 'projectKey', 'parentGeneration', 'inputEvidence', 'baseline', 'ordinaryOutputs', 'result', 'outputs']) || m.version !== 1 || m.status !== 'received' || !digest(m.mission) || !digest(m.projectKey) ||
+  if (!exact(m, ['version', 'status', 'mission', 'projectKey', 'parentGeneration', 'inputEvidence', 'baseline', 'ordinaryOutputs', 'result', 'outputs', ...(Object.hasOwn(m ?? {}, 'executionKey') ? ['executionKey'] : [])]) || m.version !== 1 || m.status !== 'received' || !digest(m.mission) || !digest(m.projectKey) ||
+      (Object.hasOwn(m, 'executionKey') && (typeof m.executionKey !== 'string' || !digest(m.executionKey))) ||
       (c.projectKey !== undefined && m.projectKey !== c.projectKey) || m.parentGeneration !== c.expectedOid || !Array.isArray(m.inputEvidence) || !Array.isArray(m.baseline) || !Array.isArray(m.ordinaryOutputs) ||
       !Array.isArray(m.outputs) || !m.outputs.length || m.outputs.length > MAX_FILES || m.result?.status !== 'completed' || !Array.isArray(m.result.evidence) || canonical(m) + '\n' !== text.toString()) throw new Error('invalid receipt project, parent or contract');
   const files = [], paths = new Set(); let total = 0;
@@ -269,7 +282,8 @@ export async function publishGeneration(options) {
   if (cumulative.length > MAX_FILES || cumulative.reduce((sum, f) => sum + f.bytes, 0) > MAX_BYTES) throw new Error('cumulative generation exceeds limits');
   const outputsTree = await tree(c, cumulative.map(f => ({ path: f.path, oid: f.blobOid, mode: f.mode }))),
     baselineTree = await tree(c, cumulative.filter(f => f.baseline.kind === 'file').map(f => ({ path: f.path, oid: f.baseline.blobOid, mode: f.baseline.mode & 0o111 ? 0o755 : 0o644 })));
-  const manifest = { version: 1, kind: 'aee-output-generation', projectKey: received.manifest.projectKey, parent: previousOid, receipt: { manifestSha256: received.manifestSha256, mission: received.manifest.mission },
+  const manifest = { version: 1, kind: 'aee-output-generation', projectKey: received.manifest.projectKey, parent: previousOid, receipt: { manifestSha256: received.manifestSha256, mission: received.manifest.mission,
+      ...(received.manifest.executionKey === undefined ? {} : { executionKey: received.manifest.executionKey }) },
     files: cumulative, outputsTree, baselineTree, authority: permission };
   const m = await blob(c, Buffer.from(canonical(manifest) + '\n'));
   const entries = [`100644 blob ${m}\tmanifest.json`, `040000 tree ${outputsTree}\toutputs`, `040000 tree ${baselineTree}\tbaseline`];

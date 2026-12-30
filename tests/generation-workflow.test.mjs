@@ -146,6 +146,58 @@ test('isolated generations chain exact pinned outputs without changing owner con
   assert.equal(results[1].publication.oid, second.oid);
 });
 
+test('dependency drift is refused before publishing a dependent generation', async t => {
+  const f = await fixture(t);
+  const fake = fakeTransport(f, { execute: async ({ cwd, envelope }) => {
+    if (envelope.mission.id === 'first') return output(cwd, 'out/first.data', 'generation one\n');
+    // This dependency is deliberately not a declared input of the second mission. The runner
+    // still binds its evidence; the isolated copy's own input check alone cannot cover it.
+    await writeFile(path.join(f.view, 'out/first.data'), 'concurrent dependency change\n');
+    await output(cwd, 'out/second.data', 'must not publish\n');
+  } });
+  const adapter = adapterFor(f, fake.transport);
+  const report = await executePlan(f, adapter, [mission('first', ['seed.txt'], 'out/first.data'),
+    mission('second', ['seed.txt'], 'out/second.data', ['first'])]);
+  assert.equal(report.status, 'failed');
+  assert.match(report.error.message, /dependency evidence changed/);
+  assert.equal(adapter.publication('second'), null);
+  assert.equal((await readFile(path.join(f.generationRoot, 'refs/aee/generations/current'), 'utf8')).trim(), adapter.publication('first').oid);
+  assert.equal((await quarantineStatus(f.stateDir, f.root))?.status, 'rejected');
+  await f.assertOwnerUnchanged();
+});
+
+test('mission contract drift is refused before publishing its receipt', async t => {
+  const f = await fixture(t), m = mission('first', ['seed.txt'], 'out/first.data');
+  const fake = fakeTransport(f, { execute: async ({ cwd }) => {
+    m.prompt = 'Changed after dispatch';
+    await output(cwd, 'out/first.data', 'must not publish\n');
+  } });
+  const adapter = adapterFor(f, fake.transport);
+  const report = await executePlan(f, adapter, [m]);
+  assert.equal(report.status, 'failed');
+  assert.match(report.error.message, /mission inputs changed/);
+  assert.equal(adapter.publication('first'), null);
+  await assert.rejects(access(path.join(f.generationRoot, 'refs/aee/generations/current')), { code: 'ENOENT' });
+  await f.assertOwnerUnchanged();
+});
+
+test('concurrent project trust changes refuse publication without rebinding them as accepted', async t => {
+  const f = await fixture(t);
+  const config = path.join(f.root, '.codex/config.toml');
+  const fake = fakeTransport(f, { execute: async ({ cwd }) => {
+    await writeFile(config, 'concurrent_setting = "unreviewed"\n');
+    await output(cwd, 'out/first.data', 'must not publish\n');
+  } });
+  const adapter = adapterFor(f, fake.transport);
+  const report = await executePlan(f, adapter, [mission('first', ['seed.txt'], 'out/first.data')]);
+  assert.equal(report.status, 'failed');
+  assert.match(report.error.message, /project trust set changed/);
+  assert.equal(adapter.publication('first'), null);
+  await assert.rejects(access(path.join(f.generationRoot, 'refs/aee/generations/current')), { code: 'ENOENT' });
+  assert.equal((await quarantineStatus(f.stateDir, f.root))?.status, 'rejected');
+  assert.equal(await readFile(config, 'utf8'), 'concurrent_setting = "unreviewed"\n', 'no automatic restoration of concurrent owner files');
+});
+
 test('a runtime permission-profile mismatch quarantines the real project and publishes no generation', async t => {
   const f = await fixture(t);
   const fake = fakeTransport(f, { traceApproval: 'on-request', execute: ({ cwd }) => output(cwd, 'out/result.data', 'unaccepted\n') });
@@ -262,6 +314,33 @@ test('rerunning a published plan reuses verified journal results without a new d
   assert.equal(execs(), before, 'no second Codex dispatch');
   assert.equal(await readFile(ref, 'utf8'), published, 'generation reference unchanged');
   await f.assertOwnerUnchanged();
+});
+
+test('altered publication evidence refuses resume without reuse, dispatch or ref movement', async t => {
+  for (const change of ['malformed', 'manifest', 'receipt', 'project', 'generation', 'missing', 'key']) {
+    const f = await fixture(t);
+    const fake = fakeTransport(f, { execute: async ({ cwd }) => output(cwd, 'out/first.data', 'generation one\n') });
+    const missions = [mission('first', ['seed.txt'], 'out/first.data')];
+    const initial = await executePlan(f, adapterFor(f, fake.transport), missions);
+    assert.equal(initial.status, 'completed', JSON.stringify(initial));
+    const ref = path.join(f.generationRoot, 'refs/aee/generations/current'), before = await readFile(ref, 'utf8');
+    const records = (await readFile(initial.journal, 'utf8')).trim().split('\n').map(JSON.parse);
+    const record = records.find(r => r.type === 'result');
+    if (change === 'malformed') record.publication.oid = 'unbound';
+    else if (change === 'missing') delete record.publication;
+    else if (change === 'key') record.key = '0'.repeat(64);
+    else record.publication[{ manifest: 'manifestSha256', receipt: 'receiptSha256', project: 'projectKey', generation: 'oid' }[change]] = '0'.repeat(change === 'generation' ? 40 : 64);
+    await writeFile(initial.journal, records.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const calls = fake.calls.filter(c => c.kind === 'exec').length;
+    if (change === 'malformed') await assert.rejects(executePlan(f, adapterFor(f, fake.transport), missions), /invalid journal publication evidence/);
+    else {
+      const resumed = await executePlan(f, adapterFor(f, fake.transport), missions);
+      assert.equal(resumed.status, 'failed', `${change}: ${JSON.stringify(resumed)}`);
+      assert.match(resumed.error.message, /publication|generation/, change);
+    }
+    assert.equal(fake.calls.filter(c => c.kind === 'exec').length, calls, change);
+    assert.equal(await readFile(ref, 'utf8'), before, change);
+  }
 });
 
 test('after a failed dependent mission and owner release, resume reuses the published mission and dispatches only the failed one', async t => {
