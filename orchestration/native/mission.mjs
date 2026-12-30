@@ -9,7 +9,7 @@ import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, un
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { workspaceGuard, trustedEnv, writableRoots, resolveTrustedGit } from '../../integrations/harnesses/trusted-exec.js';
-import { verifiedHostMjs } from '../../core/verified-host-check.mjs';
+import { verifiedHostEntry } from '../../core/verified-host-check.mjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
@@ -937,7 +937,7 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
     // (ident, eol, clean drivers), so a converted working copy is never taken for the candidate.
     if ((await git('hash-object', '--no-filters', '--', host.check)).trim() !== blob) throw new Error('freeze refused: the declared check differs from the committed candidate bytes; nothing recorded');
     host.blob = blob;
-    if (host.check.endsWith('.mjs')) {
+    {
       host.source = (await spawn(gitBin, [...gitFlags, 'cat-file', 'blob', blob], { cwd: root, env: gitEnv, encoding: 'buffer', maxBuffer: 1 << 22 })).stdout;
       if (hash(host.source) !== host.sha256) throw new Error('freeze refused: committed check bytes differ from the verified source; nothing recorded');
     }
@@ -950,7 +950,7 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   let result;
   // A host check runs without inherited Node preload options (NODE_OPTIONS/NODE_PATH could inject unbound code).
   const checkEnv = host ? Object.fromEntries(Object.entries(process.env).filter(([key]) => !['NODE_OPTIONS', 'NODE_PATH'].includes(key))) : undefined;
-  const verified = host?.source ? verifiedHostMjs(host.checkFile, host.source) : null;
+  const verified = host?.source ? verifiedHostEntry(host.checkFile, host.source) : null;
   try { result = { code: 0, out: (await spawn(check[0], verified?.args ?? check.slice(1), { cwd: root, maxBuffer: 1 << 22,
     ...(verified ? { input: verified.input } : {}), ...(checkEnv ? { env: checkEnv } : {}) })).stdout }; }
   catch (error) {

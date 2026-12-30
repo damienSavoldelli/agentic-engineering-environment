@@ -143,7 +143,7 @@ async function currentOid(c) {
   try { const text = (await bytes(path.join(c.repo, REF), 64)).toString(); if (!/^[a-f0-9]{40}\n$/.test(text)) throw new Error('invalid direct generation ref'); return text.trim(); }
   catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
-async function generation(c, object) {
+async function generation(c, object, capture) {
   if (!isOid(object)) throw new Error('invalid pinned generation object');
   const root = await list(c, object);
   if (root.length !== 3 || root.find(r => r.path === 'manifest.json')?.type !== 'blob' || root.find(r => r.path === 'outputs')?.type !== 'tree' || root.find(r => r.path === 'baseline')?.type !== 'tree') throw new Error('invalid generation root tree');
@@ -164,6 +164,7 @@ async function generation(c, object) {
     if (!row || row.mode !== (f.mode & 0o111 ? '100755' : '100644') || row.type !== 'blob' || row.oid !== f.blobOid) throw new Error('generation output tree differs from manifest');
     const data = await git(c, 'cat-file', ['blob', row.oid]);
     if (data.length !== f.bytes || sha(data) !== f.sha256) throw new Error('generation output bytes differ from manifest');
+    capture?.(f.path, data);
     if (f.baseline?.kind === 'file') {
       const b = f.baseline;
       if (!exact(b, ['kind', 'sha256', 'mode', 'bytes', 'blobOid']) || !digest(b.sha256) || !isOid(b.blobOid) || !Number.isSafeInteger(b.mode) || b.mode < 0 || b.mode > 0o777 || !Number.isSafeInteger(b.bytes) || b.bytes < 0 || b.bytes > MAX_FILE) throw new Error('invalid generation baseline');
@@ -191,6 +192,21 @@ export async function readGeneration(options) {
     next = g.manifest.parent;
   }
   throw new Error('requested generation is not in published ancestry');
+}
+// One operation, no reusable trust token or caller-supplied manifest. Captured bytes are
+// returned only after the entire pinned generation and final store guard have passed.
+export async function readCurrentGenerationFiles(options) {
+  if (options.oid !== undefined) throw new Error('current generation read does not accept a caller pin');
+  if (!Array.isArray(options.paths) || options.paths.length > MAX_FILES) throw new Error('bounded generation paths required');
+  const paths = new Set(options.paths.map(safePath));
+  const c = await context(options), files = new Map();
+  try { await lstat(c.repo); } catch (e) { if (e.code === 'ENOENT') return { generation: null, files }; throw e; }
+  await guard(c);
+  const object = await currentOid(c);
+  if (object === null) return { generation: null, files };
+  const pinned = await generation(c, object, (name, data) => { if (paths.has(name)) files.set(name, data); });
+  await guard(c);
+  return { generation: pinned, files };
 }
 export async function readGenerationFile(options) {
   const c = await context(options); safePath(options.path); const pinned = await generation(c, options.oid), f = pinned.files.find(f => f.path === options.path);

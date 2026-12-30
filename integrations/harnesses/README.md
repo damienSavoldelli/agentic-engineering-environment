@@ -103,3 +103,12 @@ permission change is introduced. Native timeout errors now carry a fixed timeout
 code. Delivered adapters do not assume usage/quota fields or provider response
 identities; optional Paseo normalization remains unsupported by the qualified
 pinned contract. See [receipt semantics](../../observability/metrics.md).
+
+
+INT-09Z bounded artifact reads: `prepareArtifactView` captures requested bytes while validating
+one current generation once per operation through `readCurrentGenerationFiles`. Every output
+and baseline is still checked, including unrequested files. Only requested verified buffers are
+returned after the final store guard. There is no persistent cache, reusable trust token, supplied
+manifest or caller-selected pin. The operation retains a single generation snapshot even if a later
+publication advances current. Existing store/project/path/size/hash guards and data-only authority
+remain. Single-file and published-ancestry APIs retain their existing contracts.

@@ -326,6 +326,29 @@ test('host mjs execution uses verified bytes even when its path is replaced at s
   }
 });
 
+test('host cjs and js execute verified entry bytes despite replacement and preserve CommonJS relative require', async () => {
+  for (const extension of ['cjs', 'js']) {
+    const f = await fixture(), r = await repo(), mission = path.join(r.root, '.aee/m');
+    const name = `check.${extension}`, check = path.join(r.root, name), marker = path.join(f.dir, 'unchecked-cjs');
+    await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+    await writeFile(path.join(r.root, 'dependency.cjs'), 'module.exports = 42;\n');
+    await writeFile(check, "const assert=require('node:assert/strict');assert.equal(require('./dependency.cjs'),42);assert.equal(__filename,process.argv[1]);assert.equal(require.main,module);console.log('verified');\n");
+    await r.git('add', '.'); await r.git('commit', '-qm', 'candidate');
+    await begin(mission, f.budget, { now: T0 });
+    const good = await freeze(mission, { root: r.root, hostCheck: name, admitValidation: false, now: T0 + 60000 });
+    assert.equal(good.ready, true, JSON.stringify(good));
+    let replaced = false;
+    const changed = await freeze(mission, { root: r.root, hostCheck: name, admitValidation: false, now: T0 + 60000,
+      exec: { timeoutMs: 5000, onSpawn: child => {
+        if (!replaced && child.spawnfile === process.execPath && child.spawnargs.some(arg => arg.endsWith('/' + name))) {
+          replaced = true; writeFileSync(check, `require('node:fs').writeFileSync(${JSON.stringify(marker)},'unchecked');\n`);
+        }
+      } } });
+    assert(replaced); assert.equal(changed.ready, false);
+    await assert.rejects(stat(marker), { code: 'ENOENT' }, 'unchecked CommonJS entry must never execute');
+  }
+});
+
 test('verified host mjs preserves relative imports, module URL and original argv', async () => {
   const f = await fixture(), r = await repo(), mission = path.join(r.root, '.aee/m');
   await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');

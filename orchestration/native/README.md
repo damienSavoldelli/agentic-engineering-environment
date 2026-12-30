@@ -72,8 +72,7 @@ For host `.mjs` checks, freeze reads the committed blob, compares its hash with 
 and supplies those bytes through a private stdin pipe to an ephemeral Node loader. The entry is
 not reread from its mutable path; its original URL, relative imports and argv remain unchanged.
 Candidate/check drift still invalidates the freeze afterward. Provenance records
-`sourceExecution: committed-memory`; CJS and ambiguous `.js` retain `path-checked` and do not have
-this stronger entry-byte guarantee. Checks are noninteractive; stdin carries the verified entry.
+`sourceExecution: committed-memory` for supported `.mjs`, `.cjs` and `.js` entry files. Checks are noninteractive; stdin carries the verified entry.
 This path was checked on Node22.14.0/macOS; source capture is bounded to4MiB. Unsupported loader
 capabilities fail closed. No loader, daemon or configuration is installed globally.
 
@@ -869,3 +868,9 @@ owner authorization, a fresh native admission and sufficient time under its exis
 ### Controlled G.4 convergence
 
 Owner governance authorization intents are non-execution instrumentation. Renewal accepts them only through the shared validated event chain and when their before-policy fingerprint belongs to retained policy history; an unapplied intent grants neither admission nor a policy change. Active, malformed and unbound evidence still refuses. Versioned continuity and governance adoption remain distinct, prospective owner decisions. The G.4.4 bootstrap above is historical; combined missions may use a separately qualified G.4.5 controller with explicit hard ceilings, advisory estimates and optional deadlines, preserving mandatory reserves, accounting and independent gates.
+
+INT-09Z host-entry follow-up: committed-memory execution also binds supported `.cjs` and `.js`
+entries. CommonJS relative `require`, `__filename`, `require.main` and argv are checked. For `.js`,
+Node selects the module format and the loader substitutes only the captured committed source;
+package metadata and imported dependencies retain their existing trust boundary. This does not
+bind a dependency graph, submodule-local Git configuration or the executable bytes of Node itself.

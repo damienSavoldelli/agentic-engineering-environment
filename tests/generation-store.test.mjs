@@ -7,7 +7,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import path from 'node:path';
 import os from 'node:os';
 import { canonical } from '../core/evidence-provenance.mjs';
-import { assertPublicationAuthorization, exportGeneration, publishGeneration, readGeneration, readGenerationFile } from '../integrations/harnesses/generation-store.js';
+import { assertPublicationAuthorization, exportGeneration, publishGeneration, readGeneration, readGenerationFile, readCurrentGenerationFiles } from '../integrations/harnesses/generation-store.js';
 import { projectGenerationKey } from '../integrations/harnesses/generation-runtime.js';
 import { exportProjectGeneration, inspectGeneration, publishProjectReceipt } from '../core/services/generation.mjs';
 import { resolveTrustedGit, trustedEnv, writableRoots } from '../integrations/harnesses/trusted-exec.js';
@@ -227,4 +227,42 @@ test('INT-09Z-B2 (Z-41): control names any case, fold/normalization collisions, 
   await assert.rejects(assertPublicationAuthorization(path.join(f.owner, 'missing.json')), /unreadable.*nothing launched/);
   await assert.rejects(assertPublicationAuthorization(path.join(os.tmpdir(), 'auth.json')), /sandbox-writable.*nothing launched/);
   await assert.rejects(assertPublicationAuthorization(auth, [f.owner]), /sandbox-writable/);
+});
+
+
+test('current generation batch captures only requested verified bytes without a reusable trust token', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await readCurrentGenerationFiles(f.opts({ paths: ['a.txt'] })), { generation: null, files: new Map() });
+  const g = await publishGeneration(f.opts({ expectedOid: null, receipt: await f.receipt([
+    { path: 'a.txt', data: 'one' }, { path: 'nested/b.bin', data: Buffer.from([0, 255]) }, { path: 'unrequested.txt', data: 'private' }
+  ]) }));
+  const batch = await readCurrentGenerationFiles(f.opts({ paths: ['a.txt', 'nested/b.bin', 'missing.txt', 'a.txt'] }));
+  assert.equal(batch.generation.oid, g.oid);
+  assert.deepEqual([...batch.files.keys()], ['a.txt', 'nested/b.bin']);
+  assert.deepEqual(batch.files.get('nested/b.bin'), Buffer.from([0, 255]));
+  batch.files.get('a.txt').fill(0);
+  const again = await readCurrentGenerationFiles(f.opts({ paths: ['a.txt'] }));
+  assert.equal(again.files.get('a.txt').toString(), 'one', 'caller mutation is never reused as trusted content');
+  await assert.rejects(readCurrentGenerationFiles(f.opts({ paths: ['../escape'] })), /invalid generation output path/);
+  await assert.rejects(readCurrentGenerationFiles(f.opts({ paths: ['a.txt'], oid: g.oid })), /does not accept a caller pin/);
+  await assert.rejects(readCurrentGenerationFiles(f.opts({ paths: ['a.txt'], projectKey: '0'.repeat(64) })), /contract mismatch/);
+  await assert.rejects(readCurrentGenerationFiles(f.opts({ paths: Array(10001).fill('a.txt') })), /bounded/);
+});
+
+test('batch fails closed on corruption outside requested paths and on changed store control metadata', async t => {
+  const f = await fixture(t);
+  const g = await publishGeneration(f.opts({ expectedOid: null, receipt: await f.receipt([
+    { path: 'requested.txt', data: 'good' }, { path: 'other.txt', data: 'not requested' }
+  ]) }));
+  const oid = g.files.find(x => x.path === 'other.txt').blobOid;
+  const blob = path.join(f.repo, 'objects', oid.slice(0, 2), oid.slice(2));
+  const original = await readFile(blob);
+  await chmod(blob, 0o600); await writeFile(blob, 'corrupt');
+  await assert.rejects(readCurrentGenerationFiles(f.opts({ paths: ['requested.txt'] })), /generation Git cat-file failed/);
+  await writeFile(blob, original);
+  const metadata = path.join(f.repo, 'config');
+  const before = await readFile(metadata); await writeFile(metadata, '[alias]\n');
+  await assert.rejects(readCurrentGenerationFiles(f.opts({ paths: ['requested.txt'] })), /control metadata changed/);
+  await writeFile(metadata, before);
+  assert.equal((await readCurrentGenerationFiles(f.opts({ paths: ['requested.txt'] }))).files.get('requested.txt').toString(), 'good');
 });
