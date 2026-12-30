@@ -3177,6 +3177,7 @@
       "--kind",
       "--manual-file",
       "--measurement",
+      "--missing-pointer",
       "--mission",
       "--mode",
       "--no-admit",

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { chmod, mkdtemp, readFile, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { begin, admit, abandon, renew, releaseAccountMission } from '../orchestration/native/mission.mjs';
+import { begin, admit, abandon, close, renew, releaseAccountMission, status } from '../orchestration/native/mission.mjs';
+import { windowCompliance } from '../orchestration/native/renewal.mjs';
 import { appendRegistry, missionKey, readRegistry, replayRegistry, reservationClaim, resolveAccount } from '../orchestration/native/account-registry.mjs';
 
 const T = Date.parse('2026-12-01T00:00:00Z');
@@ -218,4 +219,60 @@ test('Q.4 peers’ observations of the same window identity close a segment (Q.5
   assert.equal((await readRegistry(reg)).windows.fiveHour[at(300)].capturedAt, at(200));
   const after = await admit(A, 'validation', { snapshot: snap(320, 9, 3, 600), now: T + 321 * MIN });
   assert.equal(after.windows.fiveHour.ceilingCompliance, 'verified');
+});
+
+test('Q.4 correction: a refused or untrusted capture never becomes an account observation', async t => {
+  const a = await account(t);
+  const A = await a.mission(), B = await a.mission();
+  // A capture three days in the future is refused by the mission (clock) and never reaches the registry.
+  const future = await admit(A, 'execution', { snapshot: snap(60 + 3 * 1440, 40), now: T + 61 * MIN });
+  assert.equal(future.admit, false);
+  const { dir: reg } = await registryOf(A);
+  assert.equal((await readRegistry(reg)).lastCapturedAt, null);
+  // A manual capture the native-only policy does not accept is not recorded either.
+  const manual = { ...snap(62, 40), source: 'manual', windows: { fiveHour: { remainingPercent: 60, resetsAt: at(300) }, weekly: { remainingPercent: 97, resetsAt: at(WEEK) } } };
+  assert.equal((await admit(A, 'execution', { snapshot: manual, now: T + 63 * MIN })).admit, false);
+  assert.equal((await readRegistry(reg)).lastCapturedAt, null);
+  // The peer's valid admission is therefore not refused as "older than the latest account observation".
+  const valid = await admit(B, 'execution', { snapshot: snap(64, 30), now: T + 65 * MIN });
+  assert.ok(!valid.reasons.includes('snapshot older than the latest account observation'));
+});
+
+test('Q.4 correction: account observations after now or after the window reset never verify a segment', () => {
+  const policy = strict, decisions = [{ type: 'budget', decision: { admit: true, phase: 'execution', reasons: [], source: 'native', at: at(61), windows: {} } }];
+  const events = [{ decisions: { count: 1 }, renewed: ['fiveHour'], snapshot: snap(310, 4, 3, 600), segments: { fiveHour: { closed: { reset: at(300) } } } }];
+  const of = captured => windowCompliance({ mission: { policy }, decisions, events, readings: [], consumed: { fiveHour: 5, weekly: 1 }, now: T + 320 * MIN,
+    accountObservations: { fiveHour: [{ resetsAt: at(300), capturedAt: captured }] } }).fiveHour.state;
+  assert.equal(of(at(200)), 'verified');
+  assert.equal(of(at(400)), 'unverifiable', 'after now');
+  assert.equal(of(at(305)), 'unverifiable', 'after the reset of that identity');
+});
+
+test('Q.4 correction: decisions record the account observations they used; closure and status replay them', async t => {
+  const a = await account(t);
+  const A = await a.mission(strict, snap(0, 10)), B = await a.mission(strict, snap(0, 10));
+  await admit(A, 'execution', { snapshot: snap(60, 20), now: T + 61 * MIN });
+  await renew(B, { snapshot: snap(200, 25), now: T + 201 * MIN });
+  const decision = await admit(A, 'validation', { snapshot: snap(320, 9, 3, 600), now: T + 321 * MIN });
+  assert.equal(decision.windows.fiveHour.ceilingCompliance, 'verified');
+  const row = (await readFile(path.join(A, 'decisions.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse).at(-1);
+  assert.ok(row.accountObservations.fiveHour.some(o => o.resetsAt === at(300) && o.capturedAt === at(200)));
+  assert.equal((await status(A, { now: T + 322 * MIN })).compliance.fiveHour, 'verified');
+  const closure = await close(A, { candidate: 'unfrozen', snapshot: snap(330, 9, 3, 600), now: T + 331 * MIN });
+  assert.equal(closure.budgetCompliance.fiveHour.state, 'verified');
+});
+
+test('Q.4 correction: a tampered account key refuses; owner release without a pointer needs explicit confirmation', async t => {
+  const a = await account(t);
+  const A = await a.mission();
+  const file = path.join(A, 'mission.json'), record = await json(file);
+  await writeFile(file, JSON.stringify({ ...record, account: { ...record.account, key: 'f'.repeat(64) } }));
+  await assert.rejects(admit(A, 'execution', { snapshot: snap(60, 40), now: T + 61 * MIN }), /mission account identity invalid/);
+  await writeFile(file, JSON.stringify(record));
+  await admit(A, 'execution', { snapshot: snap(60, 40), now: T + 61 * MIN });
+  const { dir: reg } = await registryOf(A);
+  await writeFile(path.join(reg, 'pointers.json'), '{}', { mode: 0o600 });
+  const key = missionKey(record);
+  await assert.rejects(releaseAccountMission({ provider: 'codex', missionKey: key, reason: 'no pointer', authorizedBy: 'owner' }), /confirm explicitly/);
+  assert.equal((await releaseAccountMission({ provider: 'codex', missionKey: key, reason: 'checked: not active', authorizedBy: 'owner', missingPointer: true })).status, 'released');
 });

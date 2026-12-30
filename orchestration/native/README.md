@@ -450,10 +450,16 @@ begun before activation are never enrolled.
 - **Release**: terminal closure (`closed`, `completed-analysis`) or recorded abandonment; a terminal peer
   whose release was not written is proved from its sealed closure when it blocks; otherwise only a
   motivated owner release (`account-release --provider P --mission KEY --reason TEXT --authorized-by owner`)
-  for a vanished or unreadable mission. Expiry, inactivity or a vanished process never release. The
+  for a vanished or unreadable mission (without a private pointer the owner must add `--missing-pointer`
+  after checking the mission is not active). A mission whose frozen account key does not match its provider
+  and alias refuses. Expiry, inactivity or a vanished process never release. The
   programmatic runner journal has no link to native missions, so a runner stop cannot reduce a claim.
-- **Peers' observations** of the same window identity can close another mission's segment under the
-  Q.5 rule; explicit `renew` records an account observation.
+- **Observations**: only a capture the mission itself accepts enters the registry (credible: same
+  provider, captured no later than the transition clock, fresh, accepted source, unexpired window; limited
+  to the windows the mission accounted for); a refused or untrusted capture never does. Peers' past
+  observations of the same window identity, captured before its reset, can close another mission's
+  segment under the Q.5 rule; each decision records the account observations it used, and closure,
+  status and the advisory preview replay exactly those. Explicit `renew` records an account observation.
 - **Limits**: sessions outside AEE, old controllers, missions not enrolled and other machines are
   invisible to the registry and covered only by absolute observation; a network-mounted state directory
   is unsupported (exclusive creation is not reliable there).

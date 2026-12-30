@@ -469,7 +469,7 @@ export function conservativeAccounting(mission, decisions, events, readings = []
 // decision clocks never date an observation (a decision may reuse an older snapshot); `exceeded-at-observation` compares the observed cumulative consumption with the mode's limit;
 // `not-applicable` only where no ceiling applies (advisory without a hard ceiling). Windows are independent:
 // a verified weekly window is reported as `coveredBy` for an unverifiable five-hour window, never as its proof.
-function windowSegments(name, decisions, events, readings, extra = []) {
+function windowSegments(name, decisions, events, readings, extra = [], now = Infinity) {
   const closing = events.map((e, index) => ({ e, index })).filter(({ e }) => e.renewed.includes(name));
   const bounds = [{ decisions: 0, renewals: 0 }, ...closing.map(({ e, index }) => ({ decisions: e.decisions.count, renewals: index + 1, event: e }))];
   return bounds.map((start, i) => {
@@ -481,7 +481,9 @@ function windowSegments(name, decisions, events, readings, extra = []) {
     const observed = inSegment.filter(r => r.accepted.includes(name)).map(r => Date.parse(r.snapshot.capturedAt));
     // INT-09Z-Q.4: account observations of the same window identity (any mission on the account) close a segment too.
     const identity = end ? end.event.segments?.[name]?.closed.reset : null;
-    if (identity) for (const o of extra) if (o.resetsAt && Date.parse(o.resetsAt) === Date.parse(identity)) observed.push(Date.parse(o.capturedAt));
+    // Only past captures of that identity taken before its reset count (a later or future capture proves nothing).
+    if (identity) for (const o of extra) if (o.resetsAt && Date.parse(o.resetsAt) === Date.parse(identity) &&
+      Date.parse(o.capturedAt) <= now && Date.parse(o.capturedAt) < Date.parse(identity)) observed.push(Date.parse(o.capturedAt));
     // The reading that established the closing renewal belongs to the next window, not to this segment's uncertainty.
     // It is identified by position (retained just before the event) and snapshot digest, never by capture time alone.
     const closing = end ? digest(end.event.snapshot) : null;
@@ -502,7 +504,7 @@ export function windowCompliance({ mission, decisions, events = [], readings = [
   for (const name of Object.keys(mission.policy.windows)) {
     const limit = limits[name].limit;
     const applicable = governance.budgetMode === 'strict' ? limit.ceiling : limit.hardCeiling ?? null;
-    const segments = windowSegments(name, decisions, events, readings, accountObservations[name] ?? []);
+    const segments = windowSegments(name, decisions, events, readings, accountObservations[name] ?? [], now);
     const closed = segments.filter(s => s.closed);
     const value = consumed[name];
     const state = applicable === null ? 'not-applicable' : !Number.isSafeInteger(value) ? 'unverifiable'
@@ -515,6 +517,16 @@ export function windowCompliance({ mission, decisions, events = [], readings = [
   if (result.fiveHour?.state === 'unverifiable' && result.weekly?.state === 'verified' && !result.weekly.closedSegments.length) result.fiveHour.coveredBy = 'weekly';
   return result;
 }
+/** Account observations recorded by the mission's own decisions (replayable inputs of their compliance). */
+export function recordedAccountObservations(decisions) {
+  const merged = {};
+  for (const row of decisions) for (const [name, list] of Object.entries(row.accountObservations ?? {})) {
+    const known = merged[name] ??= [];
+    for (const o of list) if (!known.some(k => k.resetsAt === o.resetsAt && k.capturedAt === o.capturedAt)) known.push({ resetsAt: o.resetsAt, capturedAt: o.capturedAt });
+  }
+  return merged;
+}
+
 /** Read-only: windows whose open segment holds a granted admission without a later observation. */
 export function segmentClosingHints(compliance, state) {
   return Object.entries(compliance).filter(([, c]) => c.open && !c.open.verified)

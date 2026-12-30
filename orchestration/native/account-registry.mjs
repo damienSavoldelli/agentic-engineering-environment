@@ -12,7 +12,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { quarantineRoot } from '../../integrations/harnesses/trusted-exec.js';
-import { governanceAt, normalizeSnapshot, phaseCapacity } from '../../core/budget-gate.mjs';
+import { accountingSnapshot, governanceAt, normalizeSnapshot, phaseCapacity } from '../../core/budget-gate.mjs';
 
 export const REGISTRY_VERSION = 1;
 export const DEFAULT_LOCK_WAIT_MS = 2000;
@@ -50,8 +50,19 @@ export async function resolveAccount(provider, { env = process.env } = {}) {
       (config.lockWaitMs !== undefined && (!Number.isSafeInteger(config.lockWaitMs) || config.lockWaitMs < LOCK_WAIT_BOUNDS[0] || config.lockWaitMs > LOCK_WAIT_BOUNDS[1]))) fail('invalid accounts configuration');
   if (!['codex', 'claude'].includes(provider)) fail('unsupported provider');
   const alias = config.accounts?.[provider] ?? 'default';
-  return { provider, alias, key: createHash('sha256').update(`aee-quota-account/1\0${provider}\0${alias}`).digest('hex'),
-    lockWaitMs: config.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS };
+  return { provider, alias, key: accountKey(provider, alias), lockWaitMs: config.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS };
+}
+export const accountKey = (provider, alias) => createHash('sha256').update(`aee-quota-account/1\0${provider}\0${alias}`).digest('hex');
+
+// Only an observation the mission itself could account for enters the registry: credible (same provider, captured
+// no later than the transition clock, fresh, accepted sources, unexpired windows) and limited to the windows the
+// mission accepted. A refused or untrusted capture never becomes an account observation.
+function credibleObservation(snapshot, mission, at, windows) {
+  let sample;
+  try { sample = accountingSnapshot(snapshot, mission.baseline, mission.policy, at); } catch { return null; }
+  if (!sample.credible) return null;
+  const kept = Object.fromEntries(Object.entries(sample.windows).filter(([name]) => windows.includes(name)));
+  return Object.keys(kept).length ? { capturedAt: sample.capturedAt, windows: kept } : null;
 }
 
 /**
@@ -270,8 +281,7 @@ export async function registerAdmission({ account, mission, missionDir, decision
     // An earlier registry admission without a matching mission decision (interruption) is recorded, never trusted.
     const previous = state.missions[self].lastAdmission ?? null;
     const recovered = previous !== null && previous !== (lastReference?.sequence ?? null) ? previous : null;
-    let observation = null;
-    try { const s = normalizeSnapshot(snapshot); observation = { capturedAt: s.capturedAt, windows: s.windows }; } catch { observation = null; }
+    const observation = credibleObservation(snapshot, mission, at, Object.keys(decision.windows ?? {}));
     const own = reservationClaim(mission.policy, phase, {}, at);
     const protectedPoints = Object.fromEntries(Object.entries(own.claim).map(([name, c]) => [name, c.protected]));
     let constraints = { reasons: [], blocking: [] };
@@ -298,10 +308,10 @@ export async function registerAdmission({ account, mission, missionDir, decision
 }
 
 /** Account observation (explicit renew): stale or invalid snapshots are not recorded; enrols the mission if needed. */
-export async function registerObservation({ account, mission, missionDir, snapshot, at, env = process.env, rotateEvery }) {
+export async function registerObservation({ account, mission, missionDir, snapshot, accepted = [], at, env = process.env, rotateEvery }) {
   const dir = accountDir(account.key, env), self = missionKey(mission);
-  let observation;
-  try { const s = normalizeSnapshot(snapshot); observation = { capturedAt: s.capturedAt, windows: s.windows }; } catch { return { status: 'invalid' }; }
+  const observation = credibleObservation(snapshot, mission, at, accepted);
+  if (!observation) return { status: 'not-recorded' };
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
     let state = await readRegistry(dir);
     if (state.lastCapturedAt && Date.parse(observation.capturedAt) < Date.parse(state.lastCapturedAt)) return { status: 'stale' };
@@ -332,7 +342,7 @@ export async function registerRelease({ account, mission, reason, at, env = proc
  * Motivated owner release for an anomaly (mission directory gone or unreadable). An active readable mission is
  * refused: it must be closed or abandoned natively. Recorded with its reason; nothing else changes.
  */
-export async function ownerRelease({ provider, missionKey: key, reason, authorizedBy, env = process.env, at = Date.now(), inspect }) {
+export async function ownerRelease({ provider, missionKey: key, reason, authorizedBy, missingPointer = false, env = process.env, at = Date.now(), inspect }) {
   if (authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500 || !/^[a-f0-9]{64}$/.test(key ?? '')) fail('explicit owner release with a reason required');
   const account = await resolveAccount(provider, { env });
   if (!account) fail('not active (no owner accounts configuration)');
@@ -341,8 +351,9 @@ export async function ownerRelease({ provider, missionKey: key, reason, authoriz
     const state = await readRegistry(dir);
     if (state.missions[key]?.status !== 'active') fail('no active reservation for this mission');
     const pointer = (await readPointers(dir))[key];
+    if (!pointer && missingPointer !== true) fail('no private pointer for this mission: the owner must confirm explicitly (missing pointer) after checking it is not active');
     if (pointer && inspect && (await inspect(pointer, key)) === 'active') fail('the mission is active and readable: close or abandon it natively');
-    const { line } = await appendRegistry(dir, state, { kind: 'release', mission: key, at: new Date(at).toISOString(), data: { reason: 'owner', note: reason.trim(), authorizedBy } });
+    const { line } = await appendRegistry(dir, state, { kind: 'release', mission: key, at: new Date(at).toISOString(), data: { reason: 'owner', note: reason.trim(), authorizedBy, ...(pointer ? {} : { missingPointer: true }) } });
     return { status: 'released', sequence: line.sequence };
   });
 }

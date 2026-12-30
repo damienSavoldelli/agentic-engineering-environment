@@ -12,7 +12,7 @@ import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
-import { accountingMission, accountingObservation, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
+import { accountingMission, accountingObservation, recordedAccountObservations, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
@@ -28,7 +28,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const files = dir => ({ mission: path.join(dir, 'mission.json'), decisions: path.join(dir, 'decisions.jsonl'),
   gates: path.join(dir, 'gates.jsonl'), candidates: path.join(dir, 'candidates.jsonl'), closure: path.join(dir, 'closure.json'), renewals: path.join(dir, 'renewals.jsonl'), observations: path.join(dir, 'observations.jsonl'), strategies: path.join(dir, 'strategies.jsonl'), events: path.join(dir, 'events.jsonl') });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-import { missionKey, newEnrolment, ownerRelease, readRegistry, registerAdmission, registerObservation, registerRelease, registryDirectory, resolveAccount, DEFAULT_LOCK_WAIT_MS } from './account-registry.mjs';
+import { accountKey, missionKey, newEnrolment, ownerRelease, readRegistry, registerAdmission, registerObservation, registerRelease, registryDirectory, resolveAccount, DEFAULT_LOCK_WAIT_MS } from './account-registry.mjs';
 const run = promisify(execFile);
 
 // Exclusive native transition lock. Never wait, steal or expire it: an interrupted
@@ -219,8 +219,12 @@ export async function advance(dir, { phase, budget, beginOptions, candidate, bas
 }
 
 // INT-09Z-Q.4 account registry: frozen account of the mission, with the current owner lock wait when configured.
-const missionAccount = async mission => mission.accountRegistryVersion === 1
-  ? { provider: mission.account.provider, alias: mission.account.alias, key: mission.account.key, lockWaitMs: (await resolveAccount(mission.account.provider).catch(() => null))?.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS } : null;
+const missionAccount = async mission => {
+  if (mission.accountRegistryVersion === undefined) return null;
+  const a = mission.account;
+  if (mission.accountRegistryVersion !== 1 || !a || typeof a.alias !== 'string' || !/^[a-f0-9]{64}$/.test(a.key ?? '') || a.key !== accountKey(a.provider, a.alias)) throw new Error('mission account identity invalid');
+  return { provider: a.provider, alias: a.alias, key: a.key, lockWaitMs: (await resolveAccount(a.provider).catch(() => null))?.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS };
+};
 // A peer is proved terminal only by its own sealed terminal closure, for the mission identity it was enrolled with.
 async function provedTerminal(pointer, key) {
   const peer = JSON.parse(await readFile(path.join(pointer, 'mission.json'), 'utf8'));
@@ -420,7 +424,8 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   await retainObservation(dir, mission, decisions, prior, snapshot, now, 'renew');
   // INT-09Z-Q.4: an explicit renew observation is also an account observation (it can close peers' segments).
   const account = await missionAccount(mission);
-  if (account) await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now }).catch(() => null);
+  if (account) await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now,
+    accepted: (await lines(files(dir).observations)).at(-1)?.accepted ?? [] }).catch(() => null);
   prior = await readRenewals(dir, mission, decisions);
   const result = await recordReconciliation(dir, mission, decisions, prior, snapshot, now);
   return { ...result, admission: false };
@@ -717,6 +722,7 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition, continuityVersion,
     ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}),
     ...(reconciliation ? { reconciliation } : {}), ...(registry ? { registry: { ...registry.reference, ...(registry.recovered ? { recovered: registry.recovered } : {}) } } : {}),
+    ...(Object.values(accountObservations).some(list => list.length) ? { accountObservations } : {}),
     ...(observation ? { observation } : {}) });
   return reconciliation ? { ...decision, reconciliation } : decision;
 }
@@ -1042,8 +1048,9 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
         // INT-09Z-Q.5: budget compliance and measurement quality are separate axes; neither changes the
         // technical result or the lifecycle status.
         const totals = segmentedTotals(retained.state);
-        compliance = windowCompliance({ mission, decisions: await lines(files(dir).decisions), events: renewal.events, readings: renewal.readings,
-          consumed: Object.fromEntries(Object.entries(totals).map(([name, w]) => [name, w.consumed])), now: observationClock() });
+        const allDecisions = await lines(files(dir).decisions);
+        compliance = windowCompliance({ mission, decisions: allDecisions, events: renewal.events, readings: renewal.readings,
+          consumed: Object.fromEntries(Object.entries(totals).map(([name, w]) => [name, w.consumed])), now: observationClock(), accountObservations: recordedAccountObservations(allDecisions) });
         quality = { source: quota.status, scope: 'account-level', missionAttribution: 'not-inferred',
           windows: Object.fromEntries(Object.entries(totals).map(([name, w]) => [name, { bound: w.measurement.bound, unobserved: w.measurement.unobserved,
             unacceptedObservations: compliance[name].unacceptedObservations }])) };
@@ -1102,7 +1109,7 @@ export async function status(dir, { now = Date.now() } = {}) {
   const accounting = segmented ? segmentedTotals(retainedState) : null;
   // INT-09Z-Q.5 read-only preview at the last retained observation, and closing-observation hints.
   const compliance = segmented ? windowCompliance({ mission, decisions, events: renewal.events, readings: renewal.readings,
-    consumed: Object.fromEntries(Object.entries(accounting).map(([name, w]) => [name, w.consumed])), now }) : null;
+    consumed: Object.fromEntries(Object.entries(accounting).map(([name, w]) => [name, w.consumed])), now, accountObservations: recordedAccountObservations(decisions) }) : null;
   const gateRows = await lines(files(dir).gates);
   const candidates = await lines(files(dir).candidates);
   const closure = await readFile(files(dir).closure, 'utf8').then(JSON.parse, () => null);
@@ -1201,7 +1208,7 @@ const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
   adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
-  account-release --provider P --mission KEY --reason TEXT --authorized-by owner  (no --dir; anomaly only: vanished/unreadable mission)
+  account-release --provider P --mission KEY --reason TEXT --authorized-by owner [--missing-pointer]  (no --dir; anomaly only: vanished/unreadable mission)
   intervention --kind native-approval-request|manual-terminal-intervention|recovery --actor owner|agent [--preparation-ms N]
   complete-analysis --evidence FILE.json  (array of absolute path + sha256 references; closure admission required)
   abandon  --reason TEXT --authorized-by owner  (unqualified terminal outcome)
@@ -1224,7 +1231,7 @@ function options(args) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (!key.startsWith('--')) throw new Error(`unexpected argument ${key}`);
-    if (['--no-quota', '--no-admit', '--admit'].includes(key)) { out[key.slice(2)] = true; continue; }
+    if (['--no-quota', '--no-admit', '--admit', '--missing-pointer'].includes(key)) { out[key.slice(2)] = true; continue; }
     if (i + 1 >= args.length) throw new Error(`${key} requires a value`);
     out[key.slice(2)] = args[++i];
   }
@@ -1240,7 +1247,7 @@ async function main([command, ...rest]) {
     process.stdout.write(`${JSON.stringify(d, null, 2)}\n`);
     return 0;
   }
-  if (command === 'account-release') { process.stdout.write(`${JSON.stringify(await releaseAccountMission({ provider: o.provider, missionKey: o.mission, reason: o.reason, authorizedBy: o['authorized-by'] }), null, 2)}\n`); return 0; }
+  if (command === 'account-release') { process.stdout.write(`${JSON.stringify(await releaseAccountMission({ provider: o.provider, missionKey: o.mission, reason: o.reason, authorizedBy: o['authorized-by'], missingPointer: o['missing-pointer'] === true }), null, 2)}\n`); return 0; }
   if (!o.dir) { if (command === 'hook') { process.stderr.write('AEE hook requires --dir; delegation refused (fail closed).\n'); return 2; } throw new Error(USAGE); }
   const dir = path.resolve(o.dir);
   const json = async file => JSON.parse(await readFile(file, 'utf8'));

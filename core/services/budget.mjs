@@ -10,7 +10,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { admitDispatch, governanceAt, governed, phaseCapacity, strictHeadroom, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
 import { validateBudgetFile, validateLifecycleEvents } from '../../orchestration/native/mission.mjs';
-import { digest, evaluateAccountingAdmission, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
+import { digest, evaluateAccountingAdmission, recordedAccountObservations, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
 import { HOOK_ID, inspectRegistrations } from './project.mjs';
 import { readClaudeQuota } from './quota.mjs';
 import { admissionFromDecisions } from '../delegation-inputs.mjs';
@@ -208,7 +208,7 @@ export function checkBudget({ phase, budgetFile, missionDir, current, claudeDir,
   }
   if (baseline === undefined) baseline = observation;
   let decision;
-  try { decision = nativeState ? evaluateAccountingAdmission(nativeState.mission, nativeState.decisions, nativeState.accounting, observation, phase, now)
+  try { decision = nativeState ? evaluateAccountingAdmission(nativeState.mission, nativeState.decisions, nativeState.accounting, observation, phase, now, undefined, { accountObservations: recordedAccountObservations(nativeState.decisions) })
     : admitDispatch({ policy, phase, baseline, current: observation, now, correctionsUsed }); } catch (error) {
     return { status: 'invalid', errors: [diag('policy-invalid', String(/** @type {Error} */ (error).message).split('\n')[0])] };
   }
