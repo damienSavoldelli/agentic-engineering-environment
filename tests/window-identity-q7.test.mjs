@@ -87,3 +87,66 @@ test('Q.7: a never-admitted contract-2 mission (B9) adopts contract 3 without ne
   assert.equal(granted.admit, true, granted.reasons.join('; '));
   assert.equal((await status(dir, { now: now + 1000 })).contracts.continuity, 3);
 });
+
+// INT-09Z-A5 follow-ups (Q.7 gate observations): adoption paths, conservative weekly high-water mark, decision at
+// the weekly reset boundary, downgrade reason first, and the per-window conservative highs in the adoption record.
+async function shiftedMission(t, continuityVersion, weekReset) {
+  const shift = Date.now() - 10 * 60000 - Date.parse('2026-12-30T07:33:09.764Z');
+  const move = iso => new Date(Date.parse(iso) + shift).toISOString();
+  const moved = s => ({ ...s, capturedAt: move(s.capturedAt), windows: Object.fromEntries(Object.entries(s.windows).map(([n, w]) => [n, { ...w, resetsAt: move(w.resetsAt) }])) });
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-a5-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'm');
+  const base = weekReset ? { ...baseline, windows: { ...baseline.windows, weekly: { ...baseline.windows.weekly, resetsAt: weekReset } } } : baseline;
+  await begin(dir, { policy, baseline: moved(base), snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: Date.parse(move('2026-12-30T07:33:09.800Z')), task: 'synthetic', continuityVersion });
+  return { dir, move, moved };
+}
+const events = async dir => (await readFile(path.join(dir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+
+test('A5: adoption 1->3 and the chain 1->2->3 resolve to contract 3; downgrade refused first with its own reason', async t => {
+  const one = await shiftedMission(t, 1);
+  assert.equal((await adoptContinuity(one.dir, { version: 3, reason: 'q7', authorizedBy: 'owner' })).status, 'adopted');
+  assert.equal((await status(one.dir, { now: Date.now() + 1000 })).contracts.continuity, 3);
+  const chain = await shiftedMission(t, 1);
+  assert.equal((await adoptContinuity(chain.dir, { version: 2, reason: 'g44', authorizedBy: 'owner' })).status, 'adopted');
+  assert.equal((await adoptContinuity(chain.dir, { version: 3, reason: 'q7', authorizedBy: 'owner' })).status, 'adopted');
+  assert.deepEqual((await events(chain.dir)).filter(e => e.kind === 'continuity-policy').map(e => [e.data.previousVersion, e.data.version]), [[1, 2], [2, 3]]);
+  const three = await shiftedMission(t, 3);
+  await assert.rejects(adoptContinuity(three.dir, { version: 2, reason: 'down', authorizedBy: 'owner' }), /never downgraded/);
+});
+
+test('A5: credible previously rejected weekly readings bound the weekly high-water mark after adopting contract 3', async t => {
+  const { dir, move, moved } = await shiftedMission(t, 2);
+  const d = await admit(dir, 'execution', { snapshot: moved(observed('2026-12-30T07:35:23.126Z', 11, 6)), now: Date.parse(move('2026-12-30T07:35:23.155Z')) });
+  assert.equal(d.admit, false, 'contract 2 refuses the weekly provider-second');
+  await adoptContinuity(dir, { version: 3, reason: 'q7', authorizedBy: 'owner' });
+  const record = (await events(dir)).at(-1);
+  assert.deepEqual(record.data.conservativeHighs, { fiveHour: 11, weekly: 6 });
+  assert.equal(record.data.conservativeHigh, 11, 'existing fiveHour field kept');
+  const now = Date.now();
+  const lower = moved(observed('2026-12-30T07:35:23.126Z', 11, 4));
+  const refused = await admit(dir, 'execution', { snapshot: { ...lower, capturedAt: new Date(now - 50).toISOString() }, now });
+  assert.equal(refused.admit, false, 'a weekly reading below the conservative high-water mark is refused');
+});
+
+test('A5: under contract 3 a weekly decision at the fixed reset minus one second is refused, just before it is admitted', async t => {
+  // Weekly reset 5 minutes from now (shifted); the observation reports it one second earlier.
+  const reset = Date.now() + 5 * 60000;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-a5-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const make = async name => {
+    const dir = path.join(root, name), startAt = Date.now() - 60000;
+    const base = { provider: 'codex', source: 'native', capturedAt: new Date(startAt).toISOString(), limitReached: false,
+      windows: { fiveHour: { usedPercent: 9, resetsAt: new Date(reset + 3600000).toISOString() }, weekly: { usedPercent: 1, resetsAt: new Date(reset).toISOString() } } };
+    await begin(dir, { policy, baseline: base, snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: startAt + 1, task: 'boundary', continuityVersion: 3 });
+    return dir;
+  };
+  const obs = captured => ({ provider: 'codex', source: 'native', capturedAt: new Date(captured).toISOString(), limitReached: false,
+    windows: { fiveHour: { usedPercent: 9, resetsAt: new Date(reset + 3600000).toISOString() }, weekly: { usedPercent: 1, resetsAt: new Date(reset - 1000).toISOString() } } });
+  const atBoundary = await make('at');
+  const refused = await admit(atBoundary, 'execution', { snapshot: obs(reset - 1500), now: reset - 1000 });
+  assert.equal(refused.admit, false, 'decision at reset - 1 s');
+  const before = await make('before');
+  const granted = await admit(before, 'execution', { snapshot: obs(reset - 1500), now: reset - 1001 });
+  assert.equal(granted.admit, true, granted.reasons.join('; '));
+});

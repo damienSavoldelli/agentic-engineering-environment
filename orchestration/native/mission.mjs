@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CONTINUITY_VERSIONS, governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { CONTINUITY_VERSIONS, QUANTUM_WINDOWS, governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { accountingMission, accountingObservation, recordedAccountObservations, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { SELECTION_REASONS } from '../../core/quota-snapshot.mjs';
@@ -276,6 +276,9 @@ export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => 
   await assertActive(dir);
   // INT-09Z-Q.7: contract 3 may be adopted from 1 or 2 (never downgraded); same never-admitted, prospective rules.
   if (![2, 3].includes(version) || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner continuity adoption required');
+  // A downgrade is refused first, with its own reason (INT-09Z-A5).
+  const active = await activeContinuityVersion(dir, mission);
+  if (active > version) throw new Error(`continuity adoption refused: contract ${active} is active; contracts are never downgraded`);
   const decisions = await lines(files(dir).decisions);
   checkHistory(mission, decisions, Date.now());
   // Explicit (not only through checkHistory, which permits admissions under renewal contract v2).
@@ -284,15 +287,15 @@ export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => 
   const prior = await readRenewals(dir, mission, decisions);
   const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, version);
   if (conservative.conflicts.length) throw new Error(conservative.conflicts.join('; '));
-  const active = await activeContinuityVersion(dir, mission);
   if (active === version) return { status: 'unchanged', admission: false };
-  if (active > version) throw new Error(`continuity adoption refused: contract ${active} is active; contracts are never downgraded`);
   // The adoption must follow every record it seals (same resolver rule as replay).
   continuityContract(mission, await continuityAdoptions(dir, mission), await continuityHistory(dir)).adoptable(Date.now());
   const record = await event(dir, 'continuity-policy', { version, authorizedBy, reason, previousVersion: active,
     historicalEvidence: digest({ decisions, observations: prior.readings, renewals: prior.events }),
     historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: prior.events.length },
-    conservativeHigh: conservative.state.fiveHour?.high ?? null }, 'owner');
+    conservativeHigh: conservative.state.fiveHour?.high ?? null,
+    // Every quantum window of the adopted contract (INT-09Z-A5): fiveHour, and weekly under contract 3.
+    conservativeHighs: Object.fromEntries(QUANTUM_WINDOWS[version].map(name => [name, conservative.state[name]?.high ?? null])) }, 'owner');
   return { status: 'adopted', version, admission: false, event: record.hash, next: 'Fresh native admission required; prior verdicts and raw observations are unchanged.' };
 });
 

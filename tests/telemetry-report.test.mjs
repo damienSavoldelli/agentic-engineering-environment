@@ -293,3 +293,17 @@ test('INT-09Z-A4 (Z-14): six standardized metrics, measured with a basis or unav
   await admit(bare, 'execution');
   assert.equal((await telemetryReport({ dir: bare })).data.metrics.humanInterventions.status, 'unavailable');
 });
+
+test('INT-09Z-A5: waits per refusal run with unresolved runs, interventions by actor, consumption status per window', async t => {
+  const { dir } = await nativeMission(t);
+  const rows = [
+    { phase: 'execution', admit: false, at: iso(1000) }, { phase: 'execution', admit: false, at: iso(5000) }, { phase: 'execution', admit: true, at: iso(11000) },
+    { phase: 'validation', admit: false, at: iso(20000) },
+  ].map(d => JSON.stringify({ type: 'budget', id: 'native', via: 'command', decision: { reasons: [], windows: {}, ...d } }));
+  await writeFile(path.join(dir, 'decisions.jsonl'), rows.join('\n') + '\n', { mode: 0o600 });
+  await recordIntervention(dir, { kind: 'manual-terminal-intervention', actor: 'owner' });
+  await recordIntervention(dir, { kind: 'native-approval-request', actor: 'agent' });
+  const m = (await telemetryReport({ dir })).data.metrics;
+  assert.deepEqual([m.subagentsAndWaits.waits.count, m.subagentsAndWaits.waits.totalMs, m.subagentsAndWaits.waits.unresolved], [1, 10000, 1]);
+  assert.deepEqual(m.humanInterventions.byActor, { owner: 1, agent: 1 });
+});

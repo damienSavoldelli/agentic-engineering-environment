@@ -167,20 +167,27 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
 const NATURES = { intervention: e => e.data.kind, governance: () => 'governance-authorization', recovery: e => e.data.kind ?? 'recovery',
   'continuity-policy': () => 'continuity-adoption', 'renewal-policy': () => 'renewal-adoption' };
 function standardMetrics({ mission, closedAt, decisions, candidates, gates, events, closure, tokens }) {
+  // Each verdict is stamped with the freeze it judged (1-based count of candidate records): map by that stamp.
   const latency = gates.map(g => {
-    const frozen = [...candidates].reverse().find(c => c.candidate === g.candidate && Date.parse(c.at) <= Date.parse(g.at));
-    return frozen ? ms(frozen.at, g.at) : null;
-  }).filter(Number.isFinite);
-  const waits = [];
-  decisions.forEach((row, i) => {
-    if (row.decision.admit) return;
-    const next = decisions.slice(i + 1).find(n => n.decision.admit && n.decision.phase === row.decision.phase);
-    const wait = next ? ms(row.decision.at, next.decision.at) : null;
-    if (Number.isFinite(wait)) waits.push(wait);
-  });
+    const frozen = Number.isSafeInteger(g.freeze) && g.freeze >= 1 ? candidates[g.freeze - 1] : undefined;
+    return frozen && frozen.candidate === g.candidate ? ms(frozen.at, g.at) : null;
+  }).filter(v => Number.isFinite(v) && v >= 0);
+  // One wait per run of consecutive refusals of a phase (first refusal to the next grant); refusals never followed
+  // by a grant are reported as unresolved, not dropped.
+  const waits = []; let unresolved = 0;
+  const open = new Map();
+  for (const row of decisions) {
+    const phase = row.decision.phase;
+    if (!row.decision.admit) { if (!open.has(phase)) open.set(phase, row.decision.at); continue; }
+    if (open.has(phase)) { const wait = ms(open.get(phase), row.decision.at); if (Number.isFinite(wait)) waits.push(wait); open.delete(phase); }
+  }
+  unresolved = open.size;
   const human = events.filter(e => Object.hasOwn(NATURES, e.kind));
-  const byNature = {};
-  for (const e of human) { const nature = NATURES[e.kind](e); byNature[nature] = (byNature[nature] ?? 0) + 1; }
+  const byNature = {}, byActor = {};
+  for (const e of human) {
+    const nature = NATURES[e.kind](e); byNature[nature] = (byNature[nature] ?? 0) + 1;
+    const actor = ['owner', 'agent'].includes(e.actor) ? e.actor : 'unknown'; byActor[actor] = (byActor[actor] ?? 0) + 1;
+  }
   const declared = human.filter(e => e.data.preparationMs !== undefined);
   const apiMs = tokens?.measurement?.apiDurationMs;
   return {
@@ -192,14 +199,17 @@ function standardMetrics({ mission, closedAt, decisions, candidates, gates, even
     subagentsAndWaits: {
       gates: latency.length ? { status: 'measured-partial', count: latency.length, totalMs: latency.reduce((a, b) => a + b, 0), maxMs: Math.max(...latency),
         basis: 'freeze record to each verdict record (wall clock; includes queueing and the independent gate run; parallel gates overlap)' } : unavailable('no gate verdict recorded'),
-      waits: { status: 'measured', count: waits.length, totalMs: waits.reduce((a, b) => a + b, 0), basis: 'refused admission to the next granted admission of the same phase (native journal)' },
+      waits: { status: 'measured', count: waits.length, totalMs: waits.reduce((a, b) => a + b, 0), unresolved,
+        basis: 'first refusal of a run to the next granted admission of the same phase (native journal); unresolved = runs never followed by a grant' },
       agentDurations: unavailable('sub-agent run time is not journaled; only verdict times are recorded'),
     },
-    humanInterventions: events.length ? { status: 'recorded-partial', count: human.length, byNature,
+    humanInterventions: events.length ? { status: 'recorded-partial', count: human.length, byNature, byActor,
       durationMs: declared.length ? { status: 'declared-partial', valueMs: declared.reduce((n, e) => n + e.data.preparationMs, 0), count: declared.length } : unavailable('no duration declared'),
       scope: 'interventions recorded through native lifecycle commands only; actions outside them are not observable' }
       : unavailable('no lifecycle instrumentation recorded: interventions outside native commands are not observable (unknown, not zero)'),
-    observedConsumption: closure?.quota ? { status: 'measured', scope: 'account-level', missionAttribution: 'not-inferred', windows: Object.fromEntries(Object.entries(closure.quota.windows ?? {}).map(([n, w]) => [n, w.delta ?? null])) }
+    observedConsumption: closure?.quota ? { status: Object.values(closure.quota.windows ?? {}).every(w => Number.isFinite(w.delta)) ? 'measured' : 'partial', scope: 'account-level', missionAttribution: 'not-inferred',
+      windows: Object.fromEntries(Object.entries(closure.quota.windows ?? {}).map(([n, w]) => [n, w.delta ?? null])),
+      windowStatus: Object.fromEntries(Object.entries(closure.quota.windows ?? {}).map(([n, w]) => [n, Number.isFinite(w.delta) ? 'measured' : `unavailable${w.status ? ` (${w.status})` : ''}`])) }
       : { scope: 'account-level', missionAttribution: 'not-inferred', ...unavailable(closure ? 'closure recorded no quota movement' : 'mission not closed') },
   };
 }
@@ -212,7 +222,7 @@ function metricLines(m) {
     `  1 mission duration: ${show(m.missionDuration)}`,
     `  2 native API time: ${show(m.nativeApiTime)}`,
     `  3 tools and tests: ${show(m.toolsAndTests)}`,
-    `  4 sub-agents and waits: gates ${g.count != null ? `${g.count} verdicts, ${Math.round(g.totalMs / 1000)}s total, max ${Math.round(g.maxMs / 1000)}s (freeze to verdict)` : `unavailable (${g.reason})`}; waits ${w.count} (${Math.round(w.totalMs / 1000)}s)`,
+    `  4 sub-agents and waits: gates ${g.count != null ? `${g.count} verdicts, ${Math.round(g.totalMs / 1000)}s total, max ${Math.round(g.maxMs / 1000)}s (freeze to verdict)` : `unavailable (${g.reason})`}; waits ${w.count} (${Math.round(w.totalMs / 1000)}s)${w.unresolved ? `, ${w.unresolved} unresolved` : ''}`,
     `  5 human interventions: ${h.count != null ? `${h.count} recorded (${Object.entries(h.byNature).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'})` : `unavailable (${h.reason})`}`,
     `  6 observed consumption (account-level, not mission-attributed): ${c.windows ? Object.entries(c.windows).map(([n, v]) => `${n} ${v ?? 'unknown'}`).join(', ') : `unavailable (${c.reason})`}`];
 }
