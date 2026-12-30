@@ -121,3 +121,75 @@ test('rollback leaves a changed or canonical marker in place', () => {
     assert.ok(lstatSync(marker));
   } finally { tmp.cleanup(); }
 });
+
+// ---- INT-09Z-FIN-P2b ----
+import { planProjectRegistration } from '../core/services/project.mjs';
+import { createHash as hash2 } from 'node:crypto';
+
+test('registration plan refuses a legacy home through the caller predicate (environment-free module)', () => {
+  const { tmp, home, env } = legacyClaudeHome();
+  try {
+    assert.equal(planProjectRegistration({ directory: home, isGlobal: dir => isGlobalSidecar(dir, env) }).errors[0].code, 'global-sidecar');
+    assert.notEqual(planProjectRegistration({ directory: home }).errors?.[0]?.code, 'global-sidecar', 'default predicate: marker only');
+  } finally { tmp.cleanup(); }
+});
+
+test('adoption never absorbs a concurrent change between plan and write', () => {
+  const { tmp, home, env } = legacyClaudeHome();
+  try {
+    const consent = { harness: 'claude-code', root: planGlobalAdoption({ harness: 'claude-code', root: home, env }).root };
+    const marker = join(home, '.aee', 'global-scope.json');
+    // A marker appearing after the final re-plan is never replaced.
+    let plan = planGlobalAdoption({ harness: 'claude-code', root: home, env });
+    const foreign = '{"schemaVersion":1,"harness":"claude-code"}\n';
+    let r = applyGlobalAdoption({ harness: 'claude-code', root: home, env, expected: plan.precondition, consent, beforeWrite: () => writeFileSync(marker, foreign, { mode: 0o600 }) });
+    assert.equal(r.errors[0].code, 'concurrent-change');
+    assert.equal(readFileSync(marker, 'utf8'), foreign, 'foreign marker untouched');
+    assert.equal(rollbackGlobalAdoption({ harness: 'claude-code', root: home, env, consent }).errors[0].code, 'not-adopted');
+    execFileSync('rm', [marker]);
+    // A sidecar change at write time fails the apply and removes only our own marker.
+    const before = snapshot(home);
+    plan = planGlobalAdoption({ harness: 'claude-code', root: home, env });
+    r = applyGlobalAdoption({ harness: 'claude-code', root: home, env, expected: plan.precondition, consent, beforeWrite: () => writeFileSync(join(home, '.aee', 'config.json'), readFileSync(join(home, '.aee', 'config.json'), 'utf8') + ' ') });
+    assert.equal(r.errors[0].code, 'concurrent-change');
+    assert.equal(lstatSync(marker, { throwIfNoEntry: false }), undefined, 'own marker removed');
+    assert.notDeepEqual(snapshot(home), before, 'the concurrent edit itself is kept, not reverted');
+    assert.equal(readdirSync(join(home, '.aee')).filter(n => n.endsWith('.tmp')).length, 0, 'no temporary residue');
+  } finally { tmp.cleanup(); }
+});
+
+test('marker, plan and rollback agree on the exact marker bytes', () => {
+  const { tmp, home, env } = legacyClaudeHome();
+  try {
+    const plan = planGlobalAdoption({ harness: 'claude-code', root: home, env });
+    assert.equal(plan.marker, hash2('sha256').update(adoptionMarker('claude-code')).digest('hex'));
+    const consent = { harness: 'claude-code', root: plan.root };
+    assert.equal(applyGlobalAdoption({ harness: 'claude-code', root: home, env, expected: plan.precondition, consent }).status, 'applied');
+    assert.equal(hash2('sha256').update(readFileSync(join(home, '.aee', 'global-scope.json'))).digest('hex'), plan.marker);
+    assert.equal(rollbackGlobalAdoption({ harness: 'codex', root: home, env, consent: { harness: 'codex', root: plan.root } }).errors[0].code, 'not-adopted', 'other harness bytes differ');
+    assert.equal(rollbackGlobalAdoption({ harness: 'claude-code', root: home, env, consent }).status, 'rolled-back');
+  } finally { tmp.cleanup(); }
+});
+
+test('CLI harness adopt / unadopt: dry run writes nothing, --yes applies, rollback is exact', () => {
+  const { tmp, home, env } = legacyClaudeHome();
+  try {
+    const aee = args => {
+      try { return { code: 0, out: JSON.parse(execFileSync(process.execPath, [join(repo, 'cli/aee.mjs'), ...args, '--json'], { env: { ...process.env, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) }; }
+      catch (error) { return { code: error.status, out: JSON.parse(error.stdout) }; }
+    };
+    const before = snapshot(home);
+    const dry = aee(['harness', 'adopt', 'claude-code', '--root', home, '--dry-run']);
+    assert.equal(dry.code, 0, JSON.stringify(dry.out)); assert.equal(dry.out.data.status, 'ready');
+    assert.deepEqual(snapshot(home), before, 'dry run writes nothing');
+    const applied = aee(['harness', 'adopt', 'claude-code', '--root', home, '--yes']);
+    assert.equal(applied.code, 0, JSON.stringify(applied.out)); assert.equal(applied.out.data.status, 'applied');
+    assert.deepEqual(snapshot(home).filter(e => e[0] !== '.aee/global-scope.json'), before);
+    assert.equal(aee(['harness', 'adopt', 'claude-code', '--root', home, '--yes']).out.error.details.code, 'already-marked');
+    const undone = aee(['harness', 'unadopt', 'claude-code', '--root', home, '--yes']);
+    assert.equal(undone.code, 0, JSON.stringify(undone.out)); assert.equal(undone.out.data.status, 'rolled-back');
+    assert.deepEqual(snapshot(home), before, 'exact previous state');
+    const elsewhere = aee(['harness', 'adopt', 'claude-code', '--root', tmp.root, '--dry-run']);
+    assert.notEqual(elsewhere.code, 0);
+  } finally { tmp.cleanup(); }
+});

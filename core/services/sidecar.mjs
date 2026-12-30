@@ -9,7 +9,8 @@
 // ownership ledger, transaction journals, rules backups and mission state stay. It is
 // refused while AEE still owns native registrations (remove them first), while a lock
 // is held or a transaction is interrupted. It never deletes the project directory.
-import { lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { linkSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { legacyGlobalSidecar } from './scope.mjs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { inspectInstallation, sha256 } from './installation.mjs';
@@ -276,11 +277,25 @@ export function applyGlobalAdoption(input) {
   if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Root state changed since the plan; re-plan') };
   if (input.consent?.harness !== input.harness || input.consent?.root !== plan.root) return { ...plan, ...refused('consent-required', 'Adoption requires consent naming the explicit harness and root') };
   const home = join(plan.root, '.aee');
-  try { atomicWrite(join(home, GLOBAL_MARKER), adoptionMarker(input.harness), 0o600); }
-  catch (error) { return { ...plan, status: 'failed', errors: [diag('marker-failed', 'Global-scope marker not written: ' + /** @type {Error} */ (error).message)] }; }
-  const marker = readGlobalMarker(home);
-  if (marker === null || marker === 'invalid' || marker.harness !== input.harness || sidecarTreeDigest(home) !== plan.tree) {
-    return { ...plan, status: 'failed', errors: [diag('verification-failed', 'Adoption verification failed; inspect ROOT/.aee (rollbackGlobalAdoption removes an unchanged adopted marker)')] };
+  const file = join(home, GLOBAL_MARKER);
+  const bytes = adoptionMarker(input.harness);
+  if (sha256(bytes) !== plan.marker) return { ...plan, ...refused('stale-plan', 'Marker content differs from the plan; re-plan') };
+  input.beforeWrite?.();  // test seam: simulates a concurrent change between the final re-plan and the write
+  // INT-09Z-FIN-P2b: no-clobber creation (hard link of a private temporary file): a marker that appeared
+  // concurrently makes the apply fail instead of being replaced.
+  const temp = join(home, `.global-scope.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
+    try { linkSync(temp, file); } finally { unlinkSync(temp); }
+  } catch (error) {
+    const code = /** @type {any} */ (error).code;
+    return { ...plan, status: 'failed', errors: [diag(code === 'EEXIST' ? 'concurrent-change' : 'marker-failed', code === 'EEXIST' ? 'A global-scope marker appeared after the plan; nothing replaced' : 'Global-scope marker not written: ' + /** @type {Error} */ (error).message)] };
+  }
+  const written = (() => { try { return readFileSync(file); } catch { return null; } })();
+  if (!written?.equals(bytes) || sidecarTreeDigest(home) !== plan.tree) {
+    // Concurrent change detected after the write: remove only our own, unchanged marker.
+    if (written?.equals(bytes)) { try { unlinkSync(file); } catch { /* reported below */ } }
+    return { ...plan, status: 'failed', errors: [diag('concurrent-change', 'ROOT/.aee changed during adoption; own marker removed when unchanged, nothing else touched; re-plan')] };
   }
   return { ...plan, status: 'applied' };
 }
@@ -294,7 +309,7 @@ export function rollbackGlobalAdoption({ harness, root, consent, env = process.e
   const file = join(base, '.aee', GLOBAL_MARKER);
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return refused('not-adopted', 'No global-scope marker to roll back');
-  if (!stat.isFile() || stat.isSymbolicLink() || !readFileSync(file).equals(adoptionMarker(harness))) {
+  if (!stat.isFile() || stat.isSymbolicLink() || sha256(readFileSync(file)) !== sha256(adoptionMarker(harness))) {
     return refused('not-adopted', 'The marker was not written by adoption for this harness or has changed; it is left in place');
   }
   unlinkSync(file);

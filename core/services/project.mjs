@@ -364,16 +364,18 @@ export function planConfigChange({ directory, changes }) {
 /**
  * Plans explicit project registration (rc.1 project sidecar install). Collision
  * with an unmanaged `.aee`, managed drift or invalid state refuses.
- * @param {{ directory: string }} input
+ * INT-09Z-FIN-P2b: `isGlobal` is the caller-supplied scope predicate (callers pass scope.isGlobalSidecar, which
+ * recognizes legacy global sidecars at a harness native home); this module stays environment-free (C1-08).
+ * @param {{ directory: string, isGlobal?: (dir: string) => boolean }} input
  */
-export function planProjectRegistration({ directory }) {
+export function planProjectRegistration({ directory, isGlobal = dir => !!lstat(join(dir, '.aee', 'global-scope.json')) }) {
   const dir = projectDirectory(directory);
   if (!dir.ok) return { status: 'refused', action: null, precondition: null, errors: [dir.error] };
   const installation = inspectInstallation(join(dir.path, '.aee'));
   const version = readFileSync(join(ROOT, 'VERSION'), 'utf8').trim();
   const base = { directory: dir.path, precondition: installation.fingerprint, installed: installation.version, version };
   if (installation.status === 'unmanaged') return { ...base, status: 'refused', action: null, errors: [{ code: 'collision-unmanaged', message: 'Existing .aee is not managed by AEE; not taken over' }] };
-  if (lstat(join(dir.path, '.aee', 'global-scope.json'))) return { ...base, status: 'refused', action: null, errors: [{ code: 'global-sidecar', message: 'This directory holds a global harness sidecar; it is not a project' }] };
+  if (isGlobal(dir.path)) return { ...base, status: 'refused', action: null, errors: [{ code: 'global-sidecar', message: 'This directory holds a global harness sidecar; it is not a project' }] };
   if (installation.status === 'invalid') return { ...base, status: 'refused', action: null, errors: installation.errors };
   if (installation.drifted.length) return { ...base, status: 'refused', action: null, errors: [{ code: 'managed-drift', message: 'Managed files changed: ' + installation.drifted.join(', ') }] };
   if (installation.status === 'installed') {

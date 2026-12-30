@@ -231,8 +231,17 @@ managed sidecar for that harness and it holds no project state (`core/services/s
 refuse it like a marked one. Its migration is prepared, not automatic: the service functions
 `planGlobalAdoption` / `applyGlobalAdoption` / `rollbackGlobalAdoption` (`core/services/sidecar.mjs`) write
 only an adopted `.aee/global-scope.json` (0600) after a plan precondition and consent naming harness and root,
-leave every other byte of the root unchanged, and roll back only an unchanged adopted marker. No CLI command
-exposes adoption yet; the real migration belongs to the final installation.
+leave every other byte of the root unchanged, and roll back only an unchanged adopted marker. The marker is
+created without clobbering and the sidecar is re-verified after the write: a concurrent change fails the apply and
+removes only its own marker (INT-09Z-FIN-P2b). CLI (consent-gated; review with `--dry-run` first):
+
+```sh
+node cli/aee.mjs harness adopt claude-code --root "$CLAUDE_ROOT" --dry-run
+node cli/aee.mjs harness adopt claude-code --root "$CLAUDE_ROOT" --yes
+node cli/aee.mjs harness unadopt claude-code --root "$CLAUDE_ROOT" --yes   # exact rollback
+```
+
+The real migration of existing installations belongs to the final installation.
 
 Migrate a reviewed AEE selection from a project or another global sidecar using its
 `.aee` directory. This imports configuration only, into the current distribution;
