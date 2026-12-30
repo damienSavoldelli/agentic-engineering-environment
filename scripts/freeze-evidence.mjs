@@ -1,34 +1,45 @@
 #!/usr/bin/env node
 // INT-09Z-Z33b: technical evidence bound to a frozen commit candidate, for the gate-view verification plan
 // (INT-09G.3 `planVerification`). It records the author's full-suite run (kind test, candidate scope, observable
-// environment, duration, the run log hashed as an input) and the mandatory structural check (never reusable).
-// It reuses technical evidence only: gate verdicts are never recorded or reused, and both gates stay mandatory.
-// Usage: node scripts/freeze-evidence.mjs --candidate SHA --suite-log FILE --suite-exit CODE --duration-ms N --out DIR
+// environment, duration, the run log hashed as an input) and the author's mandatory structural check result (kind
+// structural: always required again, never reusable). It reuses technical evidence only: gate verdicts are never
+// recorded or reused, and both gates stay mandatory.
+// Usage: node scripts/freeze-evidence.mjs --candidate SHA --suite-log FILE --suite-exit CODE --duration-ms N
+//          --check-exit CODE --out DIR
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MANIFEST_KIND, MANIFEST_VERSION, planVerification } from '../core/verification-plan.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
-// Top-level areas whose change after the freeze invalidates the suite evidence (any tracked source, tests or docs).
-export const WATCHED = Object.freeze(['cli/', 'core/', 'orchestration/', 'services/', 'integrations/', 'scripts/', 'tests/', 'docs/', 'agents/', 'distribution/']);
+const SUITE = 'full test suite (node --test tests/*.test.mjs, isolated AEE_STATE_DIR)';
+
+/** Every top-level entry of the candidate tree: any change anywhere in the tracked tree invalidates the evidence. */
+export function watchedPaths(root, candidate) {
+  const out = execFileSync('git', ['ls-tree', '--name-only', candidate], { cwd: root, encoding: 'utf8' });
+  const types = execFileSync('git', ['ls-tree', candidate], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
+    .map(line => { const [meta, name] = line.split('\t'); return [name, meta.split(' ')[1]]; });
+  const kind = new Map(types);
+  return out.split('\n').filter(Boolean).map(name => (kind.get(name) === 'tree' ? `${name}/` : name));
+}
 
 /** Pure manifest construction (no I/O). */
-export function freezeManifest({ candidate, suite, environment, root = '.' }) {
-  void root;
+export function freezeManifest({ candidate, suite, check, environment, watch }) {
   const passed = suite.exitCode === 0 && /^# fail 0$/m.test(suite.log) && /^# pass [1-9]\d*$/m.test(suite.log);
+  const scope = { since: candidate, paths: [...watch] };
   return {
     kind: MANIFEST_KIND, version: MANIFEST_VERSION, candidate,
     criteria: [{ id: 'no-regression', class: 'mandatory' }],
     evidence: [
-      { id: 'full-suite', kind: 'test', activity: 'full test suite (node --test tests/*.test.mjs, isolated AEE_STATE_DIR)', covers: ['no-regression'],
-        result: passed ? 'pass' : 'fail', scope: 'candidate', candidate, environment, durationMs: suite.durationMs,
-        inputs: [{ path: suite.logPath, sha256: sha(suite.log) }], watch: { since: candidate, paths: [...WATCHED] } },
-      { id: 'structural', kind: 'structural', activity: 'python3 scripts/check-applicable.py', covers: ['no-regression'], result: 'pass',
-        scope: 'candidate', candidate, watch: { since: candidate, paths: [...WATCHED] } },
+      { id: 'full-suite', kind: 'test', activity: SUITE, covers: ['no-regression'], result: passed ? 'pass' : 'fail', scope: 'candidate', candidate,
+        environment, durationMs: suite.durationMs, inputs: [{ path: suite.logPath, sha256: sha(suite.log) }], watch: scope },
+      // The author's structural check result as recorded; mandatory, so it is always required again from the gate.
+      { id: 'structural', kind: 'structural', activity: 'python3 scripts/check-applicable.py', covers: ['no-regression'],
+        result: check.exitCode === 0 ? 'pass' : 'fail', scope: 'candidate', candidate, watch: scope },
     ],
-    executed: [{ activity: 'full test suite (node --test tests/*.test.mjs, isolated AEE_STATE_DIR)', result: passed ? 'pass' : 'fail', durationMs: suite.durationMs }],
+    executed: [{ activity: SUITE, result: passed ? 'pass' : 'fail', durationMs: suite.durationMs }],
   };
 }
 
@@ -53,25 +64,35 @@ export function observe({ root, manifest, now = Date.now() }) {
   return { files, changes, environment: { node: process.version, platform: process.platform, arch: process.arch }, now };
 }
 
-function main(argv) {
+const integer = (value, name) => {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error(`--${name} must be a non-negative integer`);
+  return n;
+};
+
+export function main(argv, { cwd = process.cwd() } = {}) {
   const o = {};
   for (let i = 0; i < argv.length; i += 2) o[argv[i].replace(/^--/, '')] = argv[i + 1];
-  for (const k of ['candidate', 'suite-log', 'suite-exit', 'duration-ms', 'out']) if (o[k] === undefined) throw new Error(`missing --${k}`);
+  for (const k of ['candidate', 'suite-log', 'suite-exit', 'duration-ms', 'check-exit', 'out']) if (o[k] === undefined) throw new Error(`missing --${k}`);
   if (!/^[0-9a-f]{40}$/.test(o.candidate)) throw new Error('--candidate must be a full commit id');
-  const root = process.cwd();
-  const logPath = path.relative(root, path.resolve(o['suite-log']));
+  const root = realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' }).trim());
+  const logPath = path.relative(root, realpathSync(path.resolve(cwd, o['suite-log'])));
   if (logPath.startsWith('..') || path.isAbsolute(logPath)) throw new Error('--suite-log must be inside the repository (for example under .aee/)');
   const environment = { node: process.version, platform: process.platform, arch: process.arch };
-  const manifest = freezeManifest({ candidate: o.candidate, environment,
-    suite: { log: readFileSync(o['suite-log'], 'utf8'), logPath, exitCode: Number(o['suite-exit']), durationMs: Number(o['duration-ms']) } });
+  const manifest = freezeManifest({ candidate: o.candidate, environment, watch: watchedPaths(root, o.candidate),
+    suite: { log: readFileSync(path.join(root, logPath), 'utf8'), logPath, exitCode: integer(o['suite-exit'], 'suite-exit'), durationMs: integer(o['duration-ms'], 'duration-ms') },
+    check: { exitCode: integer(o['check-exit'], 'check-exit') } });
   const plan = planVerification(manifest, observe({ root, manifest }), { gateView: true });
-  mkdirSync(o.out, { recursive: true });
-  const write = (name, value) => { const text = `${JSON.stringify(value, null, 2)}\n`; writeFileSync(path.join(o.out, name), text, { mode: 0o600 }); return sha(text); };
-  const result = { manifest: { path: path.join(o.out, 'freeze-evidence-manifest.json'), sha256: write('freeze-evidence-manifest.json', manifest) },
-    plan: { path: path.join(o.out, 'verification-plan.json'), sha256: write('verification-plan.json', plan) },
+  const out = path.resolve(cwd, o.out);
+  mkdirSync(out, { recursive: true });
+  const write = (name, value) => { const text = `${JSON.stringify(value, null, 2)}\n`; writeFileSync(path.join(out, name), text, { mode: 0o600 }); return sha(text); };
+  return { manifest: { path: path.join(out, 'freeze-evidence-manifest.json'), sha256: write('freeze-evidence-manifest.json', manifest) },
+    plan: { path: path.join(out, 'verification-plan.json'), sha256: write('verification-plan.json', plan) },
     required: plan.activities.required.map(r => r.activity), avoided: plan.activities.avoided.map(a => a.activity) };
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
 
-const invoked = (() => { try { return path.resolve(process.argv[1] ?? '') === new URL(import.meta.url).pathname; } catch { return false; } })();
-if (invoked) try { main(process.argv.slice(2)); } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 2; }
+const invoked = (() => { try { return realpathSync(process.argv[1] ?? '') === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (invoked) {
+  try { process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)), null, 2)}\n`); }
+  catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 2; }
+}

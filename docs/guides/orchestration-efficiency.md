@@ -81,9 +81,10 @@ On this machine the suite takes about 32 s. The share of the rerun in the valida
 
 From now on:
 
-1. **Evidence at freeze.** `node scripts/freeze-evidence.mjs --candidate SHA --suite-log .aee/…/suite.tap --suite-exit 0 --duration-ms N --out DIR` writes a G.3 evidence manifest bound to the frozen commit. It records:
+1. **Evidence at freeze.** `node scripts/freeze-evidence.mjs --candidate SHA --suite-log .aee/…/suite.tap --suite-exit 0 --duration-ms N --check-exit 0 --out DIR` writes a G.3 evidence manifest bound to the frozen commit. It records:
    - the author's suite run: kind `test`, candidate scope, observable environment, duration, and the log hashed as an input;
-   - the mandatory structural check.
+   - the author's mandatory structural check result (always required again from the gate);
+   - a watch scope covering every top-level entry of the candidate tree, so any later change invalidates the evidence.
 
    It also writes the gate-view verification plan, using the existing `planVerification`.
 2. **Brief.** The validator brief carries the plan path and its SHA-256, as `agents/validator.md` already provides. The validator:

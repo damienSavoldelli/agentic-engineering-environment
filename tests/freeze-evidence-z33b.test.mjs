@@ -3,64 +3,87 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { freezeManifest, observe, WATCHED } from '../scripts/freeze-evidence.mjs';
+import { freezeManifest, main, observe, watchedPaths } from '../scripts/freeze-evidence.mjs';
 import { planVerification } from '../core/verification-plan.mjs';
 
 const PASS = 'TAP version 13\n# tests 700\n# pass 693\n# fail 0\n';
 const env = { node: process.version, platform: process.platform, arch: process.arch };
+const SCRIPT = new URL('../scripts/freeze-evidence.mjs', import.meta.url).pathname;
 
 async function repo(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'aee-z33b-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' });
   git('init', '-q'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 't');
-  for (const dir of WATCHED) { await mkdir(path.join(root, dir), { recursive: true }); await writeFile(path.join(root, dir, 'x.txt'), `${dir}\n`); }
+  for (const dir of ['core', 'bin', 'tests']) { await mkdir(path.join(root, dir), { recursive: true }); await writeFile(path.join(root, dir, 'x.txt'), `${dir}\n`); }
+  await writeFile(path.join(root, 'README.md'), 'readme\n');
+  await writeFile(path.join(root, 'VERSION'), '0.1.0\n');
   await writeFile(path.join(root, '.gitignore'), '.aee/\n');
   git('add', '-A'); git('commit', '-qm', 'c');
   await mkdir(path.join(root, '.aee'), { recursive: true });
   return { root, git, head: git('rev-parse', 'HEAD').trim() };
 }
-async function plan(root, candidate, { log = PASS, exitCode = 0, environment = env } = {}) {
-  await writeFile(path.join(root, '.aee', 'suite.tap'), log);
-  const manifest = freezeManifest({ candidate, environment, suite: { log, logPath: '.aee/suite.tap', exitCode, durationMs: 32000 } });
+const build = (root, candidate, { log = PASS, exitCode = 0, checkExit = 0, environment = env } = {}) =>
+  freezeManifest({ candidate, environment, watch: watchedPaths(root, candidate), check: { exitCode: checkExit },
+    suite: { log, logPath: '.aee/suite.tap', exitCode, durationMs: 32000 } });
+async function plan(root, candidate, options = {}) {
+  await writeFile(path.join(root, '.aee', 'suite.tap'), options.log ?? PASS);
+  const manifest = build(root, candidate, options);
   return planVerification(manifest, observe({ root, manifest }), { gateView: true });
 }
-const activities = list => list.map(x => x.activity);
+const suiteRequired = p => p.activities.required.some(a => a.activity.startsWith('full test suite'));
+
+test('Z33b: the watch scope is every top-level entry of the candidate (files and directories)', async t => {
+  const { root, head } = await repo(t);
+  assert.deepEqual(watchedPaths(root, head).sort(), ['.gitignore', 'README.md', 'VERSION', 'bin/', 'core/', 'tests/'].sort());
+});
 
 test('Z33b: a passing author run bound to the unchanged frozen commit is avoidable; the structural check stays mandatory', async t => {
   const { root, head } = await repo(t);
   const p = await plan(root, head);
-  assert.ok(activities(p.activities.avoided).some(a => a.startsWith('full test suite')), JSON.stringify(p.activities.avoided));
-  assert.ok(activities(p.activities.required).includes('python3 scripts/check-applicable.py'));
-  assert.ok(p.activities.required.find(r => r.activity === 'python3 scripts/check-applicable.py').reasons.some(r => /mandatory control/.test(r)));
+  assert.equal(suiteRequired(p), false, JSON.stringify(p.activities));
+  const structural = p.activities.required.find(r => r.activity === 'python3 scripts/check-applicable.py');
+  assert.ok(structural && structural.reasons.some(r => /mandatory control/.test(r)));
 });
 
-test('Z33b: changed content, another candidate, a failed run, a modified log or another environment require the suite', async t => {
+test('Z33b: any change in the tracked tree, a failed or tampered run, another environment or candidate require the suite', async t => {
   const { root, head, git } = await repo(t);
-  const suiteRequired = p => activities(p.activities.required).some(a => a.startsWith('full test suite'));
   assert.equal(suiteRequired(await plan(root, head, { log: PASS.replace('# fail 0', '# fail 2'), exitCode: 1 })), true, 'failed run');
+  assert.equal(suiteRequired(await plan(root, head, { log: 'TAP version 13\n# pass 0\n# fail 0\n' })), true, 'no test passed');
   assert.equal(suiteRequired(await plan(root, head, { environment: { ...env, node: 'v0.0.0' } })), true, 'other environment');
-  // Log tampered after the manifest: the hashed input no longer matches.
-  const manifest = freezeManifest({ candidate: head, environment: env, suite: { log: PASS, logPath: '.aee/suite.tap', exitCode: 0, durationMs: 1 } });
+  const manifest = build(root, head);
   await writeFile(path.join(root, '.aee', 'suite.tap'), PASS.replace('693', '694'));
   assert.equal(suiteRequired(planVerification(manifest, observe({ root, manifest }), { gateView: true })), true, 'modified log');
-  // Content changed after the freeze, and a later candidate.
-  await writeFile(path.join(root, 'core', 'x.txt'), 'changed\n');
-  assert.equal(suiteRequired(await plan(root, head)), true, 'content changed since the freeze');
-  git('commit', '-qam', 'd');
+  for (const [file, content] of [['README.md', 'changed\n'], ['VERSION', '0.2.0\n'], ['bin/x.txt', 'changed\n']]) {
+    await writeFile(path.join(root, file), content);
+    assert.equal(suiteRequired(await plan(root, head)), true, `root or former out-of-list change: ${file}`);
+    git('checkout', '--', file);
+  }
+  await writeFile(path.join(root, 'core', 'new.mjs'), 'export {}\n');
+  assert.equal(suiteRequired(await plan(root, head)), true, 'untracked file');
+  await rm(path.join(root, 'core', 'new.mjs'));
+  git('update-index', '--assume-unchanged', 'core/x.txt');
+  assert.equal(suiteRequired(await plan(root, head)), true, 'index flag may conceal a change');
+  git('update-index', '--no-assume-unchanged', 'core/x.txt');
+  await writeFile(path.join(root, 'core', 'x.txt'), 'changed\n'); git('commit', '-qam', 'd');
   const next = git('rev-parse', 'HEAD').trim();
-  const stale = freezeManifest({ candidate: head, environment: env, suite: { log: PASS, logPath: '.aee/suite.tap', exitCode: 0, durationMs: 1 } });
+  const stale = build(root, head);
   await writeFile(path.join(root, '.aee', 'suite.tap'), PASS);
-  const p = planVerification({ ...stale, candidate: next }, observe({ root, manifest: stale }), { gateView: true });
-  assert.equal(suiteRequired(p), true, 'evidence bound to another candidate');
+  assert.equal(suiteRequired(planVerification({ ...stale, candidate: next }, observe({ root, manifest: stale }), { gateView: true })), true, 'another candidate');
 });
 
-test('Z33b: no gate verdict is recorded or reused by the manifest', async t => {
-  const { head } = await repo(t);
-  const m = freezeManifest({ candidate: head, environment: env, suite: { log: PASS, logPath: '.aee/suite.tap', exitCode: 0, durationMs: 1 } });
-  assert.deepEqual(m.evidence.map(e => e.kind).sort(), ['structural', 'test']);
-  assert.equal(m.acceptance, undefined);
+test('Z33b: CLI from a subdirectory writes plan files; invalid numbers refused; no verdict recorded', async t => {
+  const { root, head } = await repo(t);
+  await writeFile(path.join(root, '.aee', 'suite.tap'), PASS);
+  const result = main(['--candidate', head, '--suite-log', '../.aee/suite.tap', '--suite-exit', '0', '--duration-ms', '1000', '--check-exit', '0', '--out', '../.aee/ev'], { cwd: path.join(root, 'core') });
+  assert.deepEqual([result.required, result.avoided.length], [['python3 scripts/check-applicable.py'], 1]);
+  const manifest = JSON.parse(await readFile(path.join(root, '.aee', 'ev', 'freeze-evidence-manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.evidence.map(e => e.kind).sort(), ['structural', 'test']);
+  assert.equal(manifest.acceptance, undefined);
+  assert.throws(() => main(['--candidate', head, '--suite-log', '.aee/suite.tap', '--suite-exit', 'x', '--duration-ms', '1', '--check-exit', '0', '--out', '.aee/ev'], { cwd: root }), /non-negative integer/);
+  const out = execFileSync(process.execPath, [SCRIPT, '--candidate', head, '--suite-log', '.aee/suite.tap', '--suite-exit', '0', '--duration-ms', '5', '--check-exit', '0', '--out', '.aee/ev2'], { cwd: root, encoding: 'utf8' });
+  assert.match(out, /"avoided"/, 'the script runs when invoked directly');
 });
