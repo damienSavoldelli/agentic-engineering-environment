@@ -57,6 +57,15 @@ export async function runMission(plan, { cwd = process.cwd(), journalDir = '.orc
   await workspaceGuard(cwd);
   validatePlan(plan);
   if (typeof recoverAbandoned !== 'boolean') throw new Error('invalid recoverAbandoned option');
+  // INT-09Z-B3 (Z-38): common pre-start sandbox authorization. A native mission declaring a Codex sandbox runs only
+  // through the owner-authorized isolated adapter (its identity hook re-checks the authorization, the protected
+  // state and the native probe before the start event). Without it, refuse here, before session admission: no
+  // journal, no start event, nothing to reconcile.
+  const unauthorized = plan.missions.filter(m => m.executionConfig?.sandbox !== undefined && (m.executionBackend ?? 'native') === 'native'
+    && typeof options.adapters?.[m.adapter]?.identity !== 'function');
+  if (unauthorized.length) {
+    throw new Error(`missions ${unauthorized.map(m => m.id).join(', ')} declare a Codex sandbox that this entry point cannot authorize; use \`aee workflow run --authorize-codex-sandbox\`; nothing launched`);
+  }
   if (options.requireGates === true && !(plan.correction?.checks?.length > 0)) throw new Error('plan declares no mandatory independent gates');
   // Validate budget options before any recovery side effect; the runner re-validates fully.
   if (options.budget !== undefined) {
