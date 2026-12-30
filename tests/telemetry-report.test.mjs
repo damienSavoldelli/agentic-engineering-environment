@@ -47,7 +47,7 @@ test('caller-acquired snapshots carry the caller strategy; superseded and missin
   const { dir } = await nativeMission(t);
   const r = await missionAdmit({ dir, phase: 'execution', exec: { timeoutMs: 10000, onSpawn: () => {} } });
   assert.equal(r.status, 'admitted');
-  await admit(dir, 'execution', { snapshot: snapshot(13), acquisitionStrategy: { strategy: 'native', origin: 'begun', sequence: null, hash: 'stale-head' } });
+  await admit(dir, 'execution', { snapshot: snapshot(13), acquisitionStrategy: { strategy: 'native', origin: 'strategy-journal', sequence: 1, hash: 'a'.repeat(64) } });  // a valid but stale journal head (INT-09Z-B4 validates descriptor values)
   await admit(dir, 'execution', { snapshot: snapshot(13) });
   const [canonical, superseded, bare] = await rows(dir);
   assert.deepEqual(canonical.acquisition, { strategy: 'native', origin: 'begun', sequence: null, hash: null, acquiredBy: 'caller' });

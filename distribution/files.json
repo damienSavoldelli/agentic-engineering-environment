@@ -344,6 +344,7 @@
   "tests/segmented-accounting.test.mjs",
   "tests/session-automation.test.mjs",
   "tests/session-lifecycle.test.mjs",
+  "tests/strategy-b4.test.mjs",
   "tests/structural_checks_test.py",
   "tests/telemetry-claude.test.cjs",
   "tests/telemetry-coverage.test.cjs",

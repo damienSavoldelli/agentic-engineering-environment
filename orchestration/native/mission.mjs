@@ -465,17 +465,37 @@ export async function strategyDescriptor(dir, mission) {
   try { strategy = nativeArgs(command).strategy; } catch { /* custom begun command */ }
   return { strategy, origin: head ? 'strategy-journal' : 'begun', sequence: head?.sequence ?? null, hash: head?.hash ?? null };
 }
+// INT-09Z-B4 (Z-08): every record is validated semantically, not only by its recomputable hash chain: exact shape,
+// owner authorization, `from` equal to the previous effective strategy, and a command derivable from the previous
+// effective command (same executable, same delivered script, same native arguments; native or prefer-manual form
+// only). A record with a recomputed hash but an arbitrary command is refused before anything is executed.
+const STRATEGY_KEYS = ['at', 'authorizedBy', 'command', 'from', 'hash', 'original', 'previous', 'reason', 'sequence', 'to', 'type', 'version'];
+function strategyCommand(parts, to, manualFile) {
+  return to === 'native' ? [parts.exe, parts.script, ...parts.native] : [parts.exe, parts.script, 'prefer-manual', '--file', manualFile, '--', ...parts.native];
+}
 export async function effectiveSnapshotCommand(dir, mission) {
   await privateRecord(files(dir).strategies);
   const events = await lines(files(dir).strategies);
-  let previous = null;
+  let previous = null, current = mission.snapshotCommand;
   for (const [index, event] of events.entries()) {
+    const invalid = () => new Error(`invalid acquisition strategy record ${index + 1}; preserve strategies.jsonl and inspect manually`);
+    if (!event || typeof event !== 'object' || Array.isArray(event)) throw invalid();
     const { hash: recorded, ...body } = event;
     if (event.type !== 'acquisition-strategy' || event.sequence !== index + 1 || event.previous !== previous || hash(canonical(body)) !== recorded ||
-        event.original !== hash(canonical(mission.snapshotCommand))) throw new Error(`invalid acquisition strategy record ${index + 1}; preserve strategies.jsonl and inspect manually`);
+        event.original !== hash(canonical(mission.snapshotCommand))) throw invalid();
+    if (Object.keys(event).sort().join() !== STRATEGY_KEYS.join() || event.version !== 1 || event.authorizedBy !== 'owner' ||
+        typeof event.reason !== 'string' || !event.reason.trim() || event.reason.length > 500 || typeof event.at !== 'string' ||
+        !Number.isFinite(Date.parse(event.at)) || new Date(Date.parse(event.at)).toISOString() !== event.at || !STRATEGIES.includes(event.to) ||
+        !Array.isArray(event.command) || !event.command.every(a => typeof a === 'string')) throw invalid();
+    let parts;
+    try { parts = nativeArgs(current); } catch { throw invalid(); }
+    const manualFile = event.to === 'prefer-manual' ? event.command[4] : null;
+    if (event.from !== parts.strategy || (event.to === 'prefer-manual' && !(typeof manualFile === 'string' && path.isAbsolute(manualFile))) ||
+        JSON.stringify(event.command) !== JSON.stringify(strategyCommand(parts, event.to, manualFile))) throw invalid();
     previous = recorded;
+    current = event.command;
   }
-  return events.at(-1)?.command ?? mission.snapshotCommand;
+  return current;
 }
 async function changeStrategyLocked(dir, options) {
   const { to, manualFile = null, reason, authorizedBy, now = Date.now() } = options ?? {};
@@ -486,7 +506,7 @@ async function changeStrategyLocked(dir, options) {
   if (await privateRecord(files(dir).closure)) throw new Error('strategy refused: mission already closed');
   const current = await effectiveSnapshotCommand(dir, mission);
   const parts = nativeArgs(current);
-  const command = to === 'native' ? [parts.exe, parts.script, ...parts.native] : [parts.exe, parts.script, 'prefer-manual', '--file', manualFile, '--', ...parts.native];
+  const command = strategyCommand(parts, to, manualFile);
   if (JSON.stringify(command) === JSON.stringify(current)) return { status: 'unchanged', strategy: to, admission: false };
   const events = await lines(files(dir).strategies);
   const accepted = mission.policy.overrides?.filter(o => o.snapshotSources).at(-1)?.snapshotSources ?? mission.policy.snapshotSources;
@@ -695,6 +715,12 @@ export const applyGovernanceOverride = (dir, { plan, ownerAuthorized = false, no
 });
 
 // One admission decision at a native boundary; every decision is recorded, including refusals.
+function callerDescriptor(d) {
+  const valid = d && typeof d === 'object' && !Array.isArray(d) && Object.keys(d).sort().join() === 'hash,origin,sequence,strategy'
+    && ['native', 'prefer-manual', 'custom'].includes(d.strategy) && ['begun', 'strategy-journal'].includes(d.origin)
+    && (d.origin === 'begun' ? d.sequence === null && d.hash === null : Number.isSafeInteger(d.sequence) && d.sequence > 0 && /^[a-f0-9]{64}$/.test(d.hash ?? ''));
+  return valid ? { strategy: d.strategy, origin: d.origin, sequence: d.sequence, hash: d.hash } : null;
+}
 async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy, capture } = {}) {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
   const mission = await readAccountingMission(dir);
@@ -709,7 +735,10 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
     ({ snapshot: current, error: acquisitionError, category } = await acquire(await effectiveSnapshotCommand(dir, mission)));
     acquisition = { ...effective, acquiredBy: 'native-helper', ...(category ? { category } : {}) };
   } else if (acquisitionStrategy) {
-    acquisition = { ...acquisitionStrategy, acquiredBy: 'caller', ...(acquisitionStrategy.hash !== effective.hash ? { superseded: true } : {}) };
+    // INT-09Z-B4 (Z-09): only a whitelisted, validated descriptor is persisted; anything else is never recorded.
+    const described = callerDescriptor(acquisitionStrategy);
+    acquisition = described ? { ...described, acquiredBy: 'caller', ...(described.hash !== effective.hash ? { superseded: true } : {}) }
+      : { strategy: 'unknown', acquiredBy: 'caller', reason: 'invalid caller strategy descriptor (not persisted)' };
   } else acquisition = { strategy: 'unknown', acquiredBy: 'caller', reason: 'snapshot supplied without strategy provenance' };
   if (capture) capture.snapshot = current ?? false;
   const at = now ?? Date.now();
