@@ -299,7 +299,9 @@ export function applyGlobalAdoption(input) {
   const written = (() => { try { return readFileSync(file); } catch { return null; } })();
   if (identity() !== own || !written?.equals(bytes) || sidecarTreeDigest(home) !== plan.tree) {
     // Concurrent change detected after the write: remove only our own (same inode), unchanged marker.
-    if (identity() === own && written?.equals(bytes)) { try { unlinkSync(file); } catch { /* reported below */ } }
+    // Bytes re-read immediately before the removal (INT-09Z-FIN-P1b correction, P2b reserve).
+    const current = (() => { try { return readFileSync(file); } catch { return null; } })();
+    if (identity() === own && current?.equals(bytes)) { try { unlinkSync(file); } catch { /* reported below */ } }
     return { ...plan, status: 'failed', errors: [diag('concurrent-change', 'ROOT/.aee changed during adoption; own marker removed when unchanged, nothing else touched; re-plan')] };
   }
   return { ...plan, status: 'applied' };
@@ -321,14 +323,18 @@ export function planGlobalUnadoption({ harness, root }) {
 }
 
 /** Removes an adopted, unchanged marker. @param {{ harness: string, root: string, consent?: { harness: string, root: string }, env?: NodeJS.ProcessEnv }} input */
-export function rollbackGlobalAdoption({ harness, root, consent, env = process.env }) {
+export function rollbackGlobalAdoption({ harness, root, consent, env = process.env, beforeRemove }) {
   const plan = planGlobalUnadoption({ harness, root });
   if (plan.status !== 'ready') return plan;
   const base = plan.root;
   if (consent?.harness !== harness || consent?.root !== base) return refused('consent-required', 'Rollback requires consent naming the explicit harness and root');
   const file = join(base, '.aee', GLOBAL_MARKER);
+  beforeRemove?.();  // test seam: concurrent change between the rollback plan and the removal
+  // Identity and exact bytes are both re-verified immediately before the removal (INT-09Z-FIN-P1b correction, P2b
+  // reserve); the remaining lstat-to-unlink gap is inherent to POSIX (no unlink-if-unchanged).
   const now = lstatSync(file, { throwIfNoEntry: false });
-  if (!now || `${now.dev}:${now.ino}` !== plan.identity) return refused('concurrent-change', 'The marker changed since the rollback plan; nothing removed');
+  const bytes = (() => { try { return readFileSync(file); } catch { return null; } })();
+  if (!now || `${now.dev}:${now.ino}` !== plan.identity || !bytes || sha256(bytes) !== plan.marker) return refused('concurrent-change', 'The marker changed since the rollback plan; nothing removed');
   unlinkSync(file);
   const legacy = legacyGlobalSidecar(base, env);
   return legacy?.harness === harness ? { status: 'rolled-back', harness, root: base, errors: [] }

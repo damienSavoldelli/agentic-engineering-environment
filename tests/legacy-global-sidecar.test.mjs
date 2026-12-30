@@ -198,3 +198,18 @@ test('CLI harness adopt / unadopt: dry run writes nothing, --yes applies, rollba
     assert.notEqual(elsewhere.code, 0);
   } finally { tmp.cleanup(); }
 });
+
+test('rollback re-verifies the exact bytes before removal (in-place rewrite of the same inode is kept)', () => {
+  const { tmp, home, env } = legacyClaudeHome();
+  try {
+    const plan = planGlobalAdoption({ harness: 'claude-code', root: home, env });
+    const consent = { harness: 'claude-code', root: plan.root };
+    assert.equal(applyGlobalAdoption({ harness: 'claude-code', root: home, env, expected: plan.precondition, consent }).status, 'applied');
+    const marker = join(home, '.aee', 'global-scope.json');
+    const before = lstatSync(marker).ino;
+    const r = rollbackGlobalAdoption({ harness: 'claude-code', root: home, env, consent, beforeRemove: () => writeFileSync(marker, '{"schemaVersion":1,"harness":"claude-code","adopted":"other"}\n') });
+    assert.equal(lstatSync(marker).ino, before, 'same inode, rewritten in place');
+    assert.equal(r.errors[0].code, 'concurrent-change');
+    assert.ok(lstatSync(marker), 'changed marker kept');
+  } finally { tmp.cleanup(); }
+});

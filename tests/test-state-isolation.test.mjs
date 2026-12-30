@@ -135,3 +135,40 @@ test('clean-test-state removes only old private roots, dry run by default', asyn
     } finally { other.cleanup(); }
   } finally { tmp.cleanup(); }
 });
+
+// ---- INT-09Z-FIN-P1b correction 1 ----
+test('cleanup: canonical AEE_STATE_DIR (symlink alias), concurrent replacement and new activity keep the entry', async () => {
+  const { plan, remove } = await import('../scripts/clean-test-state.mjs');
+  const tmp = createTempRoot('aee-fin-p1b-');
+  try {
+    const base = path.join(tmp.root, '.aee', 'test-state');
+    const old = Date.now() / 1000 - 4 * 3600;
+    const make = name => { mkdirSync(path.join(base, name, 'q'), { recursive: true }); writeFileSync(path.join(base, name, 'q', 'x'), 'x');
+      for (const p of [path.join(base, name, 'q', 'x'), path.join(base, name, 'q'), path.join(base, name)]) utimesSync(p, old, old); };
+    for (const name of ['run-AAAAAA', 'run-BBBBBB', 'run-CCCCCC', 'run-DDDDDD']) make(name);
+    const alias = path.join(tmp.root, 'alias'); symlinkSync(path.join(base, 'run-AAAAAA'), alias);
+    const planned = plan({ repo: tmp.root, minutes: 120, env: { AEE_STATE_DIR: path.join(alias, 'nested') } });
+    assert.deepEqual(planned.kept.find(k => k.name === 'run-AAAAAA')?.reason, 'current-state-dir', 'symlink alias recognized');
+    assert.deepEqual(plan({ repo: tmp.root, minutes: 120, env: { AEE_STATE_DIR: 'relative' } }).removable, [], 'undecidable AEE_STATE_DIR: nothing removable');
+    assert.deepEqual(planned.removable, ['run-BBBBBB', 'run-CCCCCC', 'run-DDDDDD']);
+    const result = remove(planned, { minutes: 120, beforeRemove: name => {
+      if (name === 'run-BBBBBB') { execFileSync('rm', ['-r', path.join(base, name)]); make(name); }  // replaced: new inode
+      if (name === 'run-CCCCCC') writeFileSync(path.join(base, name, 'q', 'fresh'), 'y');              // active again
+    } });
+    assert.deepEqual(result.removed, ['run-DDDDDD']);
+    assert.deepEqual(Object.fromEntries(result.skipped.map(s => [s.name, s.reason])), { 'run-BBBBBB': 'changed', 'run-CCCCCC': 'recent' });
+    assert.deepEqual(readdirSync(base).sort(), ['run-AAAAAA', 'run-BBBBBB', 'run-CCCCCC'], 'nothing else removed, no aside residue');
+  } finally { tmp.cleanup(); }
+});
+
+test('direct run detection follows the file system case (case-insensitive volumes)', () => {
+  // Directory case variant (Node itself refuses an upper-case `.MJS` extension before any AEE code runs).
+  const upper = path.join(repo, 'TESTS', 'state-root-direct.test.mjs');
+  let caseInsensitive = false; try { statSync(upper); caseInsensitive = true; } catch { /* case-sensitive volume */ }
+  if (!caseInsensitive) return;
+  const fakeHome = createTempRoot('aee-fin-p1b-');
+  try {
+    execFileSync(process.execPath, [upper], { env: { PATH: process.env.PATH, HOME: fakeHome.root }, encoding: 'utf8' });
+    assert.deepEqual(readdirSync(fakeHome.root), []);
+  } finally { fakeHome.cleanup(); }
+});

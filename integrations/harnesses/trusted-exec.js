@@ -264,9 +264,10 @@ let directTest;
 function directTestRun() {
   if (directTest === undefined) {
     try {
-      const entry = process.argv[1] ? realpathSync(process.argv[1]) : '';
-      const tests = path.join(realpathSync(fileURLToPath(new URL('../..', import.meta.url))), 'tests');
-      directTest = path.dirname(entry) === tests && /\.test\.(?:mjs|cjs|js)$/.test(entry);
+      // Native real paths return the file system's stored case (case-insensitive volumes: `TESTS/X.TEST.MJS`).
+      const entry = process.argv[1] ? realpathSync.native(process.argv[1]) : '';
+      const tests = path.join(realpathSync.native(fileURLToPath(new URL('../..', import.meta.url))), 'tests');
+      directTest = path.dirname(entry) === tests && /\.test\.(?:mjs|cjs|js)$/i.test(entry);
     } catch { directTest = false; }
   }
   return directTest;
