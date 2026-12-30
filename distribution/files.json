@@ -305,6 +305,7 @@
   "tests/generation-store.test.mjs",
   "tests/generation-workflow.test.mjs",
   "tests/governance-control.test.mjs",
+  "tests/governance-recovery.test.mjs",
   "tests/harness-rules-services.test.mjs",
   "tests/int08-integration.test.mjs",
   "tests/integrated_test.py",

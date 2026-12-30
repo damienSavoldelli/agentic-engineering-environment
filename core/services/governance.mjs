@@ -9,7 +9,7 @@ import { fileState, runTransaction } from './transaction.mjs';
 
 const MODES = { advisory: 0, adaptive: 1, strict: 2 };
 // requireVerifiedCeiling is valid only for governance schema 3 (validation refuses it otherwise).
-const KEYS = ['budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling', 'windows', 'snapshotSources'];
+const KEYS = ['budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling', 'windows', 'snapshotSources', 'correctionMaxCycles'];
 const PHASES = ['execution', 'correction', 'validation', 'closure'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const clone = value => structuredClone(value);
@@ -84,9 +84,14 @@ export function planGovernanceChange({ policy, changes, reason, now = Date.now()
   const at = new Date(now).toISOString(), overrides = [];
   const effective = governanceAt(policy, now);
   const governance = { schemaVersion: policy.schemaVersion === 3 ? 3 : 2 };
-  for (const key of KEYS.filter(k => !['windows', 'snapshotSources'].includes(k))) if (Object.hasOwn(changes, key)) governance[key] = ['phaseDeadlines', 'timeTargetsMs', 'userReserve'].includes(key) ? { ...effective[key], ...clone(changes[key]) } : clone(changes[key]);
+  for (const key of KEYS.filter(k => !['windows', 'snapshotSources', 'correctionMaxCycles'].includes(k))) if (Object.hasOwn(changes, key)) governance[key] = ['phaseDeadlines', 'timeTargetsMs', 'userReserve'].includes(key) ? { ...effective[key], ...clone(changes[key]) } : clone(changes[key]);
   if (Object.keys(governance).length > 1 || !governed(policy.schemaVersion)) overrides.push({ at, governance, authorizedBy: 'owner', reason: reason.trim() });
   if (changes.snapshotSources) overrides.push({ at, snapshotSources: clone(changes.snapshotSources), reason: reason.trim() });
+  // INT-09Z-A1 (Z-32): owner correction allowance adjustment (dated, reasoned; used corrections are never reset).
+  if (Object.hasOwn(changes, 'correctionMaxCycles')) {
+    if (!Number.isSafeInteger(changes.correctionMaxCycles) || changes.correctionMaxCycles < 0) throw new Error('invalid correction allowance');
+    overrides.push({ at, correction: { maxCycles: changes.correctionMaxCycles }, reason: reason.trim(), authorizedBy: 'owner' });
+  }
   const current = phaseCapacity(policy, 'closure', now);
   for (const [window, patch] of Object.entries(changes.windows ?? {})) {
     if (!object(patch) || Object.keys(patch).some(k => !['ceiling', 'reserve', 'hardCeiling'].includes(k)) || !current.windows[window]) throw new Error('invalid window adjustment');

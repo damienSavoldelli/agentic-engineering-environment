@@ -87,6 +87,12 @@ export function validateBudgetPolicy(policy) {
       if (!validGovernance(o.governance, true) || (policy.schemaVersion === 3 && o.governance.schemaVersion !== 3) || o.authorizedBy !== 'owner' || typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous)) throw new Error('invalid owner governance override');
       previous = time(o.at); continue;
     }
+    // INT-09Z-A1 (Z-32): dated owner adjustment of the correction allowance; history and used corrections stay.
+    if (exact(o, ['at', 'correction', 'reason', 'authorizedBy'])) {
+      if (!exact(o.correction, ['maxCycles']) || !points(o.correction.maxCycles) || o.authorizedBy !== 'owner' || typeof o.reason !== 'string' || !o.reason.trim() ||
+          o.reason.length > 500 || !(time(o.at) >= previous)) throw new Error('invalid owner correction allowance override');
+      previous = time(o.at); continue;
+    }
     // Source exceptions (for example an explicit manual fallback) are appended owner records too.
     if (exact(o, ['at', 'snapshotSources', 'reason'])) {
       if (!sources(o.snapshotSources) || typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous)) {
@@ -336,7 +342,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
   }
   const deadline = capacity.deadline === null ? Infinity : time(capacity.deadline);
   if (!(now < deadline)) reasons.push(`${phase} deadline expired`);
-  if (phase === 'correction' && !(correctionsUsed < policy.correction.maxCycles)) reasons.push('correction allowance exhausted');
+  if (phase === 'correction' && !(correctionsUsed < correctionAllowance(policy, now))) reasons.push('correction allowance exhausted');
   return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null, ...(governed(capacity.governance.schemaVersion) ? { governance: { schemaVersion: capacity.governance.schemaVersion, budgetMode: capacity.governance.budgetMode, ...(capacity.governance.requireVerifiedCeiling ? { requireVerifiedCeiling: true } : {}) }, warnings } : {}), at: new Date(now).toISOString(),
     ...(reasons.length ? { next: nextActions(reasons, { segmented }) } : {}) };
 }
@@ -352,7 +358,7 @@ const NEXT = [
   [/usage limit reached|provider capacity exhausted/, 'wait for the provider window reset shown in windows[].resetsAt; no override creates provider capacity'],
   [/budget exhausted/, 'stop, or append a dated owner ceiling override with a reason (reserves stay mandatory)'],
   [/deadline expired/, 'stop; prepare an explicit owner-authorized governance deadline adjustment, then obtain fresh admission (historical refusals remain)'],
-  [/correction allowance exhausted/, 'owner review: corrections beyond the policy allowance are not admitted'],
+  [/correction allowance exhausted/, 'owner review: corrections beyond the allowance are not admitted; the owner may record a dated correction allowance adjustment (governance correctionMaxCycles) with a reason'],
   [/account capacity reserved by peer missions/, 'other active missions on the same provider account hold reservations (protected reserves and remaining envelopes); wait for their closure or abandonment, or have the owner record a motivated release for a vanished mission — nothing is reset'],
   [/older than the latest account observation/, 'obtain a fresh native observation: another mission on the account has already observed a later state'],
   [/account registry unavailable/, 'inspect the account registry (busy lock, truncated, corrupt or unknown version); it fails closed and is never repaired automatically'],
@@ -361,6 +367,11 @@ const NEXT = [
 // INT-09Z-Q.3: under the segmented renewal contract v2 an unexpected reset is reconciled automatically at the
 // next admission once its evidence is valid; no new mission or baseline is needed.
 const NEXT_V2 = [[/unexpected reset|reset time passed/, 'renewal contract v2: the window reset could not yet be reconciled from valid evidence (stale, premature or ambiguous); obtain a fresh native observation after the reset and admit again (reconciliation is automatic), or run renew; nothing is reset or granted']];
+/** Effective correction allowance at `now`: the latest applied owner adjustment, else the policy. */
+export function correctionAllowance(policy, now = Date.now()) {
+  const last = (policy.overrides ?? []).filter(o => o.correction && time(o.at) <= now).at(-1);
+  return last ? last.correction.maxCycles : policy.correction.maxCycles;
+}
 export function nextActions(reasons, { segmented = false } = {}) {
   const table = segmented ? [...NEXT_V2, ...NEXT.filter(([pattern]) => !NEXT_V2.some(([v2]) => String(v2) === String(pattern)))] : NEXT;
   return [...new Set(reasons.flatMap(r => table.filter(([pattern]) => pattern.test(r)).map(([, action]) => action)))];

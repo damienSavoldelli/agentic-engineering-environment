@@ -61,10 +61,13 @@ account. Manual readings never become native and never produce a measured consum
 `quotaMovement` in the budget gate reports `measured` deltas only when both ends are
 native, otherwise `observed` with `delta: null`. The native mission closure
 (`mission.mjs close`) delegates to it, so a closure with a manual end reports `observed`.
-A mission begun without `prefer-manual` does not need to be replaced: the owner
-switches its acquisition strategy with `mission.mjs strategy --to prefer-manual
---manual-file ABS --reason TEXT --authorized-by owner` (appended to `strategies.jsonl`;
-`snapshotCommand` and policy unchanged), see the native mission guide
+A mission begun without `prefer-manual` does not need to be replaced: one audited
+owner operation, `mission.mjs manual-recovery --manual-file ABS --reason TEXT
+--authorized-by owner`, accepts the manual source (dated owner exception) when the
+policy does not and switches the acquisition strategy (appended to `strategies.jsonl`;
+the begun `snapshotCommand` is unchanged). A correction allowance can likewise be
+adjusted by a dated owner governance record (`correctionMaxCycles`); used corrections
+and refusals are never reset. See the native mission guide
 ([Strategy](../../orchestration/native/README.md#acquisition-reliability-strategy-and-window-identity-int-09d43)).
 
 ## Budget semantics retained

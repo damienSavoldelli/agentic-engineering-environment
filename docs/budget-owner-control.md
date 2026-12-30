@@ -18,6 +18,11 @@ Time targets are estimates, not deadlines. Phase target elapsed time is unavaila
 unless separately measured; it must not be inferred from total mission elapsed time.
 `timeReserveMs` remains the protected allocation subtracted from a hard mission deadline.
 An explicit phase deadline and the derived mission deadline both apply; the earlier wins.
+Version 3 (INT-09Z-Q.5) adds the strict-only `requireVerifiedCeiling` (default off).
+The correction allowance is adjustable by a dated, reasoned owner record
+(`{ at, correction: { maxCycles }, reason, authorizedBy: "owner" }`, planned with the
+governance change key `correctionMaxCycles`, INT-09Z-A1); admission uses the allowance
+in effect at its clock, and used corrections and earlier refusals are never reset.
 
 | Policy | Mission estimate exhausted | Explicit hard ceiling | Evidence/security controls |
 | --- | --- | --- | --- |

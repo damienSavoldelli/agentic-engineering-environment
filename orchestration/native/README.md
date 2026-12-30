@@ -227,12 +227,15 @@ to refresh a reading.
    different or approximate reset time (for example one copied from `/usage`,
    or `…Z` versus `….000Z`), no lower-bound comparison happens. Copy reset
    times exactly. Broader comparison is an INT-09D4.3 requirement.
-3. If the mission was begun without `prefer-manual`, the owner switches its
-   acquisition strategy instead of beginning a new mission (INT-09D4.3, see
-   **Strategy** below): `node orchestration/native/mission.mjs strategy --dir DIR
-   --to prefer-manual --manual-file M --reason TEXT --authorized-by owner`. The
-   begun `snapshotCommand` and policy stay unchanged; the manual reading is admitted
-   only if the policy accepts `manual` (step 2), then continue with steps 2.1–2.4.
+3. If the mission was begun without `prefer-manual`, one audited owner operation
+   recovers it (INT-09Z-A1): `node orchestration/native/mission.mjs manual-recovery
+   --dir DIR --manual-file M --reason TEXT --authorized-by owner`. Under one lock it
+   appends a dated owner source exception accepting `manual` when the policy does not,
+   and records the `prefer-manual` strategy (see **Strategy** below); the begun
+   `snapshotCommand` is never rewritten, a manual reading stays manual and native
+   observations are preferred when fresher. Then continue with steps 2.1–2.4.
+   (`strategy --to prefer-manual` alone remains available when the policy already
+   accepts `manual`.)
 
 ## Acquisition reliability, strategy and window identity (INT-09D4.3)
 

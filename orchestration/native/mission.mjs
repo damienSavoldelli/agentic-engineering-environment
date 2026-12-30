@@ -477,7 +477,7 @@ export async function effectiveSnapshotCommand(dir, mission) {
   }
   return events.at(-1)?.command ?? mission.snapshotCommand;
 }
-export const changeStrategy = (dir, options) => transition(dir, async () => {
+async function changeStrategyLocked(dir, options) {
   const { to, manualFile = null, reason, authorizedBy, now = Date.now() } = options ?? {};
   if (!STRATEGIES.includes(to)) throw new Error(`strategy refused: --to must be one of ${STRATEGIES.join(', ')}`);
   if (typeof reason !== 'string' || !reason.trim() || authorizedBy !== 'owner') throw new Error('strategy refused: explicit owner authorization (--authorized-by owner) and a reason are required');
@@ -497,6 +497,30 @@ export const changeStrategy = (dir, options) => transition(dir, async () => {
   await append(files(dir).strategies, event);
   return { status: 'changed', from: parts.strategy, to, sequence: event.sequence, hash: event.hash, admission: false,
     ...(to === 'prefer-manual' && accepted && !accepted.includes('manual') ? { note: 'policy does not accept manual: manual observations will be refused; no source permission was added' } : {}) };
+}
+export const changeStrategy = (dir, options) => transition(dir, () => changeStrategyLocked(dir, options));
+
+// INT-09Z-A1 (Z-31): one audited owner recovery operation replacing the two-step policy override + strategy change.
+// Under one transition lock it (1) appends a dated owner source exception accepting `manual` when the policy does
+// not already accept it, and (2) records the prefer-manual strategy. Guarantees are unchanged: a manual reading
+// stays manual (never measured, never native), native observations are preferred when fresher, invalid or
+// forged manual files are refused by acquisition. Re-running it is idempotent.
+export const manualRecovery = (dir, { manualFile, reason, authorizedBy, now = Date.now() } = {}) => transition(dir, async () => {
+  if (typeof reason !== 'string' || !reason.trim() || reason.length > 500 || authorizedBy !== 'owner' || !(typeof manualFile === 'string' && path.isAbsolute(manualFile))) {
+    throw new Error('manual recovery refused: explicit owner authorization, a reason and one absolute --manual-file are required');
+  }
+  const mission = await readMission(dir);
+  if (await privateRecord(files(dir).closure)) throw new Error('manual recovery refused: mission already closed');
+  const accepted = mission.policy.overrides?.filter(o => o.snapshotSources && Date.parse(o.at) <= now).at(-1)?.snapshotSources ?? mission.policy.snapshotSources;
+  let source = 'unchanged';
+  if (accepted && !accepted.includes('manual')) {
+    const policy = { ...mission.policy, overrides: [...(mission.policy.overrides ?? []), { at: new Date(now).toISOString(), snapshotSources: [...accepted, 'manual'], reason: `manual recovery: ${reason.trim()}`.slice(0, 500) }] };
+    await overrideLocked(dir, policy);
+    source = 'manual-accepted';
+  }
+  const strategy = await changeStrategyLocked(dir, { to: 'prefer-manual', manualFile, reason, authorizedBy, now });
+  return { status: source === 'unchanged' && strategy.status === 'unchanged' ? 'unchanged' : 'recovered', source, strategy, admission: false,
+    next: 'Write the owner manual observation file (Claude /usage or Codex display), then admit as usual; the reading stays manual.' };
 });
 
 // Private state: a real 0700 directory (never a symbolic link) holding 0600 files.
@@ -1222,6 +1246,7 @@ const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
   adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
+  manual-recovery --manual-file ABS --reason TEXT --authorized-by owner  (one audited step: accept manual if needed + prefer-manual)
   account-release --provider P --mission KEY --reason TEXT --authorized-by owner [--missing-pointer]  (no --dir; anomaly only: vanished/unreadable mission)
   intervention --kind native-approval-request|manual-terminal-intervention|recovery --actor owner|agent [--preparation-ms N]
   complete-analysis --evidence FILE.json  (array of absolute path + sha256 references; closure admission required)
@@ -1295,6 +1320,10 @@ async function main([command, ...rest]) {
   if (command === 'renew') {
     if (Object.keys(o).some(key => key !== 'dir')) throw new Error('renew accepts only --dir DIR');
     try { print(await renew(dir)); return 0; }
+    catch (error) { print({ status: 'refused', admission: false, reason: error.message }); return 3; }
+  }
+  if (command === 'manual-recovery') {
+    try { print(await manualRecovery(dir, { manualFile: o['manual-file'], reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
     catch (error) { print({ status: 'refused', admission: false, reason: error.message }); return 3; }
   }
   if (command === 'strategy') {
