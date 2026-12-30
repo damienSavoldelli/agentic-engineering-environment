@@ -314,6 +314,7 @@
   "tests/governance-control.test.mjs",
   "tests/governance-recovery.test.mjs",
   "tests/harness-rules-services.test.mjs",
+  "tests/hook-pointer-q10.test.mjs",
   "tests/int08-integration.test.mjs",
   "tests/integrated_test.py",
   "tests/integration.test.mjs",

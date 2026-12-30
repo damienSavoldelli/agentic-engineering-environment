@@ -5,7 +5,7 @@
 // It records and decides; only a registered native hook (Claude Code PreToolUse) can block.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -331,7 +331,52 @@ export const adoptRenewal = (dir, { version, reason, authorizedBy } = {}) => tra
 // Preserve same-process parallel hook classification: claim and admission are
 // serialized together. A conflicting external transition still refuses immediately.
 const hookQueue = new Map();
-export async function hook(dir, input, options) {
+// INT-09Z-Q.10: explicit hook-to-mission association. The hook directory holds either a mission (legacy layout) or a
+// private pointer designating one admitted mission; the hook then applies exactly that mission's budget.
+const POINTER = 'pointer.json';
+const isTerminal = async dir => readFile(files(dir).closure, 'utf8').then(text => TERMINAL.has(JSON.parse(text).status), () => false);
+export async function resolveHookDir(dir) {
+  if (await lstat(files(dir).mission).then(() => true, error => (error.code === 'ENOENT' ? false : Promise.reject(error)))) return { dir, via: 'legacy' };
+  const file = path.join(dir, POINTER);
+  let info;
+  try { info = await lstat(file); } catch (error) { if (error.code === 'ENOENT') return { dir, via: 'none' }; throw error; }
+  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077) || info.size > 4096) throw new Error('unsafe hook pointer');
+  let pointer;
+  try { pointer = JSON.parse(await readFile(file, 'utf8')); } catch { throw new Error('invalid hook pointer'); }
+  if (pointer?.version !== 1 || typeof pointer.mission !== 'string' || !path.isAbsolute(pointer.mission)) throw new Error('invalid hook pointer');
+  if (!(await lstat(files(pointer.mission).mission).then(() => true, () => false))) throw new Error('hook pointer designates a missing mission');
+  return { dir: pointer.mission, via: 'pointer' };
+}
+export async function selectHookMission(hookDir, { mission, reason, authorizedBy } = {}) {
+  hookDir = path.resolve(hookDir);
+  if (typeof mission !== 'string' || !mission) throw new Error('select requires --mission DIR');
+  const target = path.resolve(mission);
+  if (await lstat(files(hookDir).mission).then(() => true, () => false)) throw new Error('select refused: the hook directory holds a mission (legacy layout); close it and move it first');
+  await readMission(target);
+  if (await isTerminal(target)) throw new Error('select refused: the designated mission is terminal');
+  let current = null, unreadable = false;
+  try { const r = await resolveHookDir(hookDir); if (r.via === 'pointer') current = r.dir; } catch { unreadable = true; }
+  const owner = authorizedBy === 'owner' && typeof reason === 'string' && reason.trim() && reason.length <= 500;
+  let detached = null;
+  if (unreadable && !owner) throw new Error('select refused: the current hook pointer is unreadable; explicit owner authorization and a reason are required to replace it');
+  if (current && current !== target && !(await isTerminal(current))) {
+    // A still-active mission is detached only by the owner, on the record: it stays active and keeps its refusals.
+    if (!owner) throw new Error('select refused: the currently designated mission is still active; explicit owner authorization (--authorized-by owner) and a reason are required to detach it (it stays active)');
+    await transition(current, () => event(current, 'recovery', { kind: 'hook-detach', reason: reason.trim(), authorizedBy: 'owner', to: hash(target) }, 'owner'));
+    detached = current;
+  }
+  await mkdir(hookDir, { recursive: true, mode: 0o700 });
+  const temporary = path.join(hookDir, `.pointer.${process.pid}.${Date.now()}.tmp`);
+  await writeFile(temporary, `${JSON.stringify({ version: 1, mission: target, at: new Date().toISOString() })}\n`, { mode: 0o600, flag: 'wx' });
+  await rename(temporary, path.join(hookDir, POINTER));
+  return { status: 'selected', mission: target, ...(detached ? { detached } : {}), admission: false };
+}
+export async function hook(hookDir, input, options) {
+  let resolved;
+  try { resolved = await resolveHookDir(path.resolve(hookDir)); }
+  catch (error) { return { code: 2, message: `AEE budget admission unavailable (${error.message}); delegation refused (fail closed).` }; }
+  if (resolved.via === 'none') return { code: 0, message: '' };
+  const dir = resolved.dir;
   const key = path.resolve(dir);
   const pending = (hookQueue.get(key) ?? Promise.resolve()).then(async () => {
     try {
@@ -1387,6 +1432,7 @@ const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
   adopt-continuity --version 2|3 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
+  select   --mission DIR [--reason TEXT --authorized-by owner]  (--dir is the hook directory: designate the mission the hook governs; detaching an active one needs the owner)
   strategy-recover --reason TEXT --authorized-by owner  (quarantine an invalid strategies.jsonl, preserved and hashed; acquisition returns to the begun command)
   manual-recovery --manual-file ABS --reason TEXT --authorized-by owner  (one audited step: accept manual if needed + prefer-manual)
   account-release --provider P --mission KEY --reason TEXT --authorized-by owner [--missing-pointer]  (no --dir; anomaly only: vanished/unreadable mission)
@@ -1492,6 +1538,10 @@ async function main([command, ...rest]) {
     const c = await close(dir, { candidate: o.candidate, snapshot: o['no-quota'] ? null : undefined, measurement: o.measurement ? await json(o.measurement) : null, admitClosure: Boolean(o.admit) });
     print(c);
     return c.status === 'closed' ? 0 : 3;
+  }
+  if (command === 'select') {
+    try { print(await selectHookMission(dir, { mission: o.mission, reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
+    catch (error) { print({ status: 'refused', admission: false, reason: error.message }); return 3; }
   }
   if (command === 'hook') {
     let data = '';
