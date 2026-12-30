@@ -187,7 +187,8 @@ def main(argv=None):
                ("int09z-b10-publication-provenance.json", "INT-09Z-B10 publication", {"integrations/harnesses/native-adapters.js",
                 "orchestration/programmatic/src/orchestrator.js"}),
                ("int09z-b10-recovery-provenance.json", "INT-09Z-B10 recovery", {"orchestration/programmatic/src/orchestrator.js",
-                "orchestration/programmatic/src/cli.js"})]
+                "orchestration/programmatic/src/cli.js"}),
+               ("int09z-b10-preflight-provenance.json", "INT-09Z-B10 preflight", {"integrations/harnesses/native-adapters.js"})]
     errors += provenance_errors(provenance, records)
     codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
     server = codex["mcp_servers"]["context-mode"]

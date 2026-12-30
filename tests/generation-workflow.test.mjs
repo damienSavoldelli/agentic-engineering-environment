@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { nativeAdapter } from '../integrations/harnesses/native-adapters.js';
 import { orchestrate } from '../orchestration/programmatic/src/orchestrator.js';
 import { quarantineClear, quarantineStatus, workspaceGuard } from '../integrations/harnesses/trusted-exec.js';
@@ -50,12 +51,13 @@ async function declarations(cwd, approval = 'never') {
   return { roots, text };
 }
 
-function fakeTransport(f, { execute, approval = 'never', traceApproval = 'never', malformed = false } = {}) {
+function fakeTransport(f, { execute, approval = 'never', traceApproval = 'never', malformed = false, cliVersion = 'codex-cli 0.180.0' } = {}) {
   const calls = [];
   const transport = async (command, args, options) => {
     const kind = args[0];
     const cwd = args.includes('-C') ? args[args.indexOf('-C') + 1] : options.cwd;
     calls.push({ kind, cwd, args: [...args], hostCwd: options.cwd });
+    if (kind === '--version') return { stdout: cliVersion, stderr: '' };
     if (kind === 'login') return { stdout: 'Logged in using ChatGPT', stderr: '' };
     if (kind === 'mcp') return { stdout: '[]', stderr: '' };
     if (kind === 'debug') {
@@ -97,7 +99,9 @@ function mission(id, inputs, output, dependsOn = []) {
     prompt: 'Write the declared fixture data.', acceptance: ['Produce the exact declared data.'], dependsOn, inputs, outputs: [output] };
 }
 function adapterFor(f, transport, extra = {}) {
-  return nativeAdapter('codex', { ...extra, authorizedSandbox: 'workspace-write', codexPath: '/usr/bin/false', run: transport,
+  const ref = path.join(f.generationRoot, 'refs/aee/generations/current');
+  return nativeAdapter('codex', { viewGeneration: existsSync(ref) ? readFileSync(ref, 'utf8').trim() : null,
+    ...extra, authorizedSandbox: 'workspace-write', codexPath: '/usr/bin/false', run: transport,
     env: { ...process.env, CODEX_HOME: f.codexHome, PATH: `${path.dirname(f.gitPath)}:/usr/bin:/bin` }, stateDir: f.stateDir,
     realProject: f.root, isolationRoot: f.isolationRoot, receiptRoot: f.receiptRoot, generationRoot: f.generationRoot, gitPath: f.gitPath,
     protect: [f.root, f.view, f.journal, f.receiptRoot, f.generationRoot, f.stateDir, f.codexHome] });
@@ -111,6 +115,39 @@ async function output(cwd, name, bytes) {
   await mkdir(path.dirname(path.join(cwd, name)), { recursive: true, mode: 0o700 });
   await writeFile(path.join(cwd, name), bytes, { mode: 0o600 });
 }
+
+test('isolated adapter requires an explicit valid data-view generation before setup', () => {
+  const options = { authorizedSandbox: 'workspace-write', codexPath: '/usr/bin/false' };
+  for (const viewGeneration of [undefined, '', 'HEAD', '0'.repeat(39), 0]) {
+    assert.throws(() => nativeAdapter('codex', { ...options, viewGeneration }), /viewGeneration/);
+  }
+  assert.doesNotThrow(() => nativeAdapter('codex', { ...options, viewGeneration: null }));
+});
+
+test('an unqualified native CLI version refuses before sandbox execution', async t => {
+  for (const cliVersion of ['codex-cli 0.181.0', '', 'malformed version', 'codex-cli 0.180.0\nextra']) {
+    const f = await fixture(t);
+    const fake = fakeTransport(f, { cliVersion, execute: async ({ cwd }) => output(cwd, 'out/first.data', 'must not run\n') });
+    const report = await executePlan(f, adapterFor(f, fake.transport), [mission('first', ['seed.txt'], 'out/first.data')]);
+    assert.equal(report.status, 'failed');
+    assert.match(report.error.message, /unqualified Codex version/);
+    assert.equal(fake.calls.filter(c => c.kind === 'exec').length, 0);
+    await assert.rejects(access(path.join(f.generationRoot, 'refs/aee/generations/current')), { code: 'ENOENT' });
+  }
+});
+
+test('a cached native preflight rechecks CLI version before authentication or execution', async t => {
+  const f = await fixture(t), m = mission('first', ['seed.txt'], 'out/first.data');
+  let version = 'codex-cli 0.180.0';
+  const fake = fakeTransport(f);
+  const transport = (file, args, options) => args[0] === '--version' ? Promise.resolve({ stdout: version, stderr: '' }) : fake.transport(file, args, options);
+  const adapter = adapterFor(f, transport), context = { mission: m, cwd: f.root, inputRoot: f.view, timeoutMs: 30000 };
+  const identity = await adapter.identity(context);
+  assert.equal(identity.probe.cliVersion, version);
+  version = 'codex-cli 0.181.0';
+  await assert.rejects(adapter({ ...context, prompt: JSON.stringify({ mission: m }) }), /unqualified Codex version/);
+  assert.equal(fake.calls.filter(c => ['login', 'exec'].includes(c.kind)).length, 0);
+});
 
 test('isolated generations chain exact pinned outputs without changing owner configuration, HEAD or index', async t => {
   const f = await fixture(t);

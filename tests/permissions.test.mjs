@@ -252,6 +252,7 @@ test('Codex workspace-write runs only when declared and owner-authorized, with p
   const fake = ({ probeOut = probe(), write = async () => writeFile(path.join(ws, 'out', 'a.md'), 'done\n'), rendered = session, mcp = '[{"name":"node_repl","enabled":true},{"name":"off","enabled":false}]', trace = {} } = {}) => async (cmd, args, opts) => {
     calls.push(args);
     cmds.push(cmd);
+    if (args[0] === '--version') return { stdout: 'codex-cli 0.180.0', stderr: '' };
     if (args[0] === 'login') return { stdout: 'Logged in using ChatGPT', stderr: '' };
     if (args[0] === 'mcp') return { stdout: mcp, stderr: '' };
     if (args[0] === 'debug') return { stdout: rendered, stderr: '' };
@@ -280,11 +281,11 @@ test('Codex workspace-write runs only when declared and owner-authorized, with p
     calls.length = 0;
     const ok = await call(nativeAdapter('codex', { run: fake(), ...auth() }));
     assert.equal(ok.status, 'completed');
-    assert.deepEqual(calls.map(a => a[0]), ['login', 'mcp', 'debug', 'sandbox', 'exec']);
-    assert(cmds.slice(-5).every(c => c === CODEX), 'every invocation uses the resolved absolute codex');
-    for (const flag of ['--ignore-rules', 'web_search="disabled"', 'notify=[]', 'agents.enabled=false', 'sandbox_workspace_write.writable_roots=[]', 'image_generation', 'remote_plugin', 'in_app_browser']) assert(calls[4].includes(flag), flag);
-    assert.deepEqual(calls[4].slice(calls[4].indexOf('--web-search'), calls[4].indexOf('--web-search') + 2), ['--web-search', 'disabled']);
-    const exec = calls[4];
+    assert.deepEqual(calls.map(a => a[0]), ['--version', 'mcp', 'debug', 'sandbox', 'login', 'exec']);
+    assert(cmds.slice(-calls.length).every(c => c === CODEX), 'every invocation uses the resolved absolute codex');
+    const exec = calls.find(a => a[0] === 'exec');
+    for (const flag of ['--ignore-rules', 'web_search="disabled"', 'notify=[]', 'agents.enabled=false', 'sandbox_workspace_write.writable_roots=[]', 'image_generation', 'remote_plugin', 'in_app_browser']) assert(exec.includes(flag), flag);
+    assert.deepEqual(exec.slice(exec.indexOf('--web-search'), exec.indexOf('--web-search') + 2), ['--web-search', 'disabled']);
     assert.deepEqual(exec.slice(0, 5), ['exec', '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false']);
     for (const flag of ['approval_policy="never"', 'apps', 'plugins', 'hooks', 'browser_use', 'computer_use', 'mcp_servers.node_repl.enabled=false', 'sandbox_workspace_write.network_access=false']) {
       assert(exec.includes(flag), flag);
@@ -590,6 +591,7 @@ test('INT-09E E-19-R3: quarantine, Paseo and concurrency refusal, Git metadata a
     const probe = JSON.stringify({ workspace: 'allowed', home: 'denied:EPERM', network: 'denied:EPERM', protected: {} });
     const fake = execBehavior => async (cmd, args) => {
       calls.push(args[0]);
+      if (args[0] === '--version') return { stdout: 'codex-cli 0.180.0', stderr: '' };
       if (args[0] === 'login') return { stdout: 'Logged in using ChatGPT', stderr: '' };
       if (args[0] === 'mcp') return { stdout: '[]', stderr: '' };
       if (args[0] === 'debug') return { stdout: rendered, stderr: '' };

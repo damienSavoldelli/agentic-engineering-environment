@@ -126,6 +126,12 @@ async function observedExit(retain, operation) {
 // the workspace or those roots, probes the native sandbox before generation (network for sandboxed
 // commands, protected roots), and accepts only changes of declared outputs produced by the run.
 export const CODEX_SANDBOXES = ['workspace-write'];
+export const QUALIFIED_CODEX_VERSION = 'codex-cli 0.180.0';
+async function qualifiedCodexVersion(codex, run, options) {
+  const result = await run(codex, ['--version'], options);
+  if (typeof result?.stdout !== 'string' || result.stdout.trim() !== QUALIFIED_CODEX_VERSION) throw new Error('unqualified Codex version: restrictive profile requires codex-cli 0.180.0; nothing launched');
+  return QUALIFIED_CODEX_VERSION;
+}
 const PROBE = `const fs=require('fs'),net=require('net'),os=require('os'),path=require('path');
 const [ws,...protect]=process.argv.slice(1);const r={protected:{}};
 const w=p=>{try{fs.writeFileSync(p,'x');try{fs.unlinkSync(p)}catch{};return 'allowed'}catch(e){return (e.code==='EPERM'||e.code==='EACCES'?'denied:':'error:')+e.code}};
@@ -207,6 +213,7 @@ async function sandboxPreflight({ run, codex, cwd, protect, options, mode }) {
     while (!info && pathMod.dirname(target) !== target) { target = pathMod.dirname(target); info = await lstat(target).catch(() => null); }
     guarded.push(info && !info.isDirectory() ? pathMod.dirname(target) : target);
   }
+  const cliVersion = await qualifiedCodexVersion(codex, run, options);
   const lockdown = await lockdownArgs(codex, run, options);
   // Effective session exposure before generation, rendered by Codex with the exact session settings
   // (exec-only flags are covered by their config equivalents and re-verified in the real trace).
@@ -222,7 +229,7 @@ async function sandboxPreflight({ run, codex, cwd, protect, options, mode }) {
   if (!denied(result.network)) throw new Error('native sandbox probe: network is not denied to sandboxed commands; nothing launched');
   if (!denied(result.home)) throw new Error('native sandbox probe: the home directory is writable; nothing launched');
   if (Object.values(result.protected).some(value => !denied(value))) throw new Error('native sandbox probe: a protected AEE root is writable; nothing launched');
-  return { profile: ':workspace', session: { approval: 'never', sandbox: mode, network: 'restricted', mcpTools: 0 }, lockdown, writable, ...result };
+  return { profile: ':workspace', cliVersion, session: { approval: 'never', sandbox: mode, network: 'restricted', mcpTools: 0 }, lockdown, writable, ...result };
 }
 
 // Transport mechanics only. The public nativeAdapter facade below owns isolation/publication.
@@ -246,15 +253,17 @@ export function nativeTransportAdapter(kind, { run: rawRun = processRun, authori
     if (Object.entries(process.env).some(([key, value]) => value && forbidden.test(key))) {
       throw new Error('API credentials or provider overrides are forbidden; use native subscription login');
     }
+    const started = Date.now();
+    const options = { cwd, signal, timeoutMs };
     // Trust transition before any privileged call of a sandboxed mission (authentication included):
     // no project configuration and no Git metadata that was absent at the gate.
     if (requested) {
       if (!stateDir) throw new Error('sandboxed mission without a quarantine state directory; nothing launched');
       await workspaceGuard(cwd, { stateDir, sandboxed: { gitAtGate, mission: mission.id } });
+      if (!probes.has(mission.id)) probes.set(mission.id, await sandboxPreflight({ run, codex, cwd, protect, options, mode: requested }));
+      else await qualifiedCodexVersion(codex, run, options);
     }
     const permissions = kind === 'claude' ? claudePermissionArgs(mission?.outputs ?? []) : [];
-    const started = Date.now();
-    const options = { cwd, signal, timeoutMs };
     const auth = await run(kind === 'codex' ? codex : claude, kind === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'], options);
     if (kind === 'codex') {
       if (!/Logged in using ChatGPT/i.test(auth.stdout + auth.stderr)) throw new Error('subscription authentication not verified');
@@ -359,12 +368,14 @@ export function nativeAdapter(kind, options = {}) {
     throw new Error('publication authorization must be an absolute owner-selected path; nothing launched');
   // Validate transport authorization synchronously, including executable identity.
   nativeTransportAdapter(kind, options);
+  if (options.viewGeneration !== null && (typeof options.viewGeneration !== 'string' || !/^[a-f0-9]{40}$/.test(options.viewGeneration)))
+    throw new Error('isolated adapter requires explicit viewGeneration: null for an empty store or a protected generation object');
   const prepared = new Map(), publications = new Map();
   // Parent pinned to the run's data view (its inputs come from that generation); advanced only by this
   // run's own publications. A generation published by anyone else since the view was built refuses.
   let pinned = options.viewGeneration;
   const assertPinned = oid => {
-    if (pinned !== undefined && oid !== pinned) throw new Error('protected generation changed since this run built its data view; nothing launched; rerun the plan');
+    if (oid !== pinned) throw new Error('protected generation changed since this run built its data view; nothing launched; rerun the plan');
   };
   const setup = async ({ mission, cwd, inputRoot = cwd, signal, timeoutMs }) => {
     if (!mission?.executionConfig?.sandbox) return null;
@@ -427,7 +438,7 @@ export function nativeAdapter(kind, options = {}) {
         await mkdir(path.dirname(path.join(inputRoot, output.path)), { recursive: true, mode: 0o700 });
         await writeFile(path.join(inputRoot, output.path), received.bytes, { mode: output.mode ?? 0o600 });
       }
-      if (pinned !== undefined) pinned = published.oid;
+      pinned = published.oid;
       await assertProjectTrust();
       publications.set(mission.id, { oid: published.oid, manifestSha256: published.manifestSha256,
         receiptSha256: receipt.manifestSha256, projectKey });
@@ -450,9 +461,9 @@ export function nativeAdapter(kind, options = {}) {
     // view, protected roots) and the parent generation are excluded so a verified journaled result is
     // reused on resume. Its evidence must still match the data view built from the current generation,
     // and its inputs are fingerprinted from that view, so a changed generation still re-runs it.
-    const { profile, session, lockdown, workspace, home, network, slashTmp, tmpdir } = probe;
+    const { profile, cliVersion, session, lockdown, workspace, home, network, slashTmp, tmpdir } = probe;
     return { ...identity, isolation: 'private-copy', projectKey: row.projectKey,
-      probe: { profile, session, lockdown, workspace, home, network, slashTmp, tmpdir, protected: 'denied' } };
+      probe: { profile, cliVersion, session, lockdown, workspace, home, network, slashTmp, tmpdir, protected: 'denied' } };
   };
   adapter.publication = id => publications.get(id) ?? null;
   adapter.verifyPublication = async ({ mission, key, publication, evidence, cwd, signal, timeoutMs }) => {

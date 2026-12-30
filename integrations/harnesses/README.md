@@ -2,6 +2,19 @@
 
 Status: Native Codex and Claude Code adapters integrated from ORCH-03/04.
 
+The restrictive Codex profile is qualified only for CLI `0.180.0`. Preflight refuses unknown or
+malformed version output before authentication/execution and rechecks the version when reusing a
+cached preflight. Existing rendered-declaration and real-trace checks remain mandatory. The version
+is part of execution identity; legacy unversioned identities are not silently upgraded or relabelled.
+No installed version or owner configuration is changed. A version string does not attest executable
+bytes against same-user replacement between checks and launch.
+
+The isolated adapter requires an explicit `viewGeneration`: `null` for a genuinely empty protected
+store, otherwise the generation object used to build the data view. Missing/invalid pins refuse at
+construction, and a store that differs from the declared pin refuses before launch. The canonical
+workflow already supplies this pin; direct adapter callers must supply it too. Only the run's own
+verified publications advance it. The field declares context; it does not authenticate its caller.
+
 The built-in isolated adapter invokes the programmatic runner's `verifyPublication` callback
 after receiving verified output bytes and before advancing a protected generation. The guard
 checks the current mission key, dependency evidence and declared-input drift; the runner repeats
