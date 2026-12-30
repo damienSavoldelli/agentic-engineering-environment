@@ -6,6 +6,19 @@ User-facing changes are recorded here. No release has been published.
 
 ### Added
 
+- INT-09Z (convergence of three qualified branches, not released): budget and quota hardening (segmented
+  per-window accounting, renewal contract v2 with automatic reconciliation, continuity contracts 2/3, local
+  inter-mission account registry activated per provider by the owner, `aee quota account` management,
+  owner-adjustable corrections and manual recovery); hook-to-mission designation (`mission select`, owner
+  lock recovery); six mission metrics and Z33b frozen-evidence reuse; diagnostics redaction, process-group
+  ownership and runner sandbox gate fixes; test-state isolation (`node --test` never reaches the default AEE
+  state); legacy global sidecar refusal and `aee harness adopt|unadopt`; no source-only links in the user
+  archive and licence evidence; Codex hardening (native approved quota recovery, privileged environment
+  allowlist, generation publication/recovery binding, qualified CLI version pin, verified host-check entry
+  bytes). Convergence fix: renewal keeps a contract-tolerated window continuous during a real reset of
+  another window. The real account registry stays inactive by default. See
+  [glossary](docs/glossary.md) for identifiers.
+
 - INT-09E.7: local daily-use release candidate for macOS arm64. Initial SBOM
   (`distribution/sbom.cdx.json`, CycloneDX 1.5, shipped in both archives: Node.js prerequisite and
   optional externals, no bundled third-party code); documented support scope and limits, reproducible

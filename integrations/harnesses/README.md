@@ -58,6 +58,9 @@ locations are removed. Unknown variables, interpreter loaders, API overrides and
 configuration paths are excluded. Subscription authentication is still verified by the adapter.
 This boundary does not change ordinary unsandboxed workflows or the owner's global environment.
 It may omit a custom environment input; support requires an explicit reviewed allowlist change.
+`NODE_TEST_CONTEXT` is never passed and `AEE_STATE_DIR` is dropped when it lies in a sandbox-writable root, so
+a privileged child must not resolve AEE state itself (`quarantineRoot()` would fall back to the default state
+directory); the parent service resolves the state and refuses when it is sandbox-writable (INT-09Z convergence).
 It does not contain same-user OS processes or prevent a trusted executable/configuration changing
 after verification. E-19's sequential/mixed-plan restrictions, escaped-descendant limitation and
 owner-controlled quarantine recovery remain in force; this change qualifies only environment flow.
