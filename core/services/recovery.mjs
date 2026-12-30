@@ -6,6 +6,7 @@
 // automatically: recovery is an explicit, confirmed outcome over verified state.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { isGlobalSidecar } from './scope.mjs';
 import { inspectInstallation, safePath, sha256 } from './installation.mjs';
 import {
   FINAL_STATES, JOURNALS, LOCK, TRANSACTION_ID, acquireLock, atomicWrite, fileState, interruptedTransactions,
@@ -40,7 +41,7 @@ const NOT_INSTALLED = () => refused('not-installed', 'An explicit absolute direc
  */
 function globalScopeRefusal(base) {
   try {
-    return lstatSync(join(base, '.aee', 'global-scope.json'), { throwIfNoEntry: false })
+    return isGlobalSidecar(base)
       ? refused('global-sidecar', 'This is a global harness sidecar; project transactions are not planned or applied in it') : null;
   } catch { return refused('unsafe-path', 'Sidecar not accessible'); }
 }

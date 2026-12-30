@@ -11,6 +11,8 @@ import {
   chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { dirname } from 'node:path';
+import { isGlobalSidecar } from './scope.mjs';
 import { safePath, sha256 } from './installation.mjs';
 
 export const LOCK = 'lock';
@@ -79,7 +81,7 @@ export function acquireLock(home, operation) {
   // never receives project-side C mutations (transactions, ledger, retention, pins, rules,
   // configuration). Global sidecars are managed only by the `harness` commands.
   try {
-    if (lstatSync(join(home, 'global-scope.json'), { throwIfNoEntry: false })) {
+    if (isGlobalSidecar(dirname(home))) {
       return { ok: false, result: refused('global-sidecar', 'This is a global harness sidecar; project commands do not modify it (use harness update|rollback|remove --root)') };
     }
   } catch { return { ok: false, result: refused('unsafe-path', 'Sidecar not accessible') }; }

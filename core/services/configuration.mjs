@@ -6,6 +6,7 @@
 // environment overrides are never written. Retention stays in `.aee/retention.json`.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { isGlobalSidecar } from './scope.mjs';
 import { CONFIG_KEYS, DEFAULT_CONFIG, inspectInstallation, sha256 } from './installation.mjs';
 import { kitSkew, writeConfiguration } from './integration.mjs';
 import { planConfigChange, resolveConfiguration } from './project.mjs';
@@ -36,7 +37,7 @@ function projectBase(directory) {
 export function planConfigSet({ directory, changes }) {
   const base = projectBase(directory);
   if (!base) return refused('directory-invalid', 'An explicit absolute, non-symlinked project directory is required');
-  if (lstatSync(join(base, '.aee', 'global-scope.json'), { throwIfNoEntry: false })) return refused('global-sidecar', 'This is a global harness sidecar; project commands do not modify it');
+  if (isGlobalSidecar(base)) return refused('global-sidecar', 'This is a global harness sidecar; project commands do not modify it');
   const installation = inspectInstallation(join(base, '.aee'));
   if (installation.status === 'installed') {
     const skew = kitSkew(installation);

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { inspectInstallation, safePath, sha256 } from './installation.mjs';
 import { acquireLock, interruptedTransactions } from './transaction.mjs';
 import { lifecycleChild } from './lifecycle.mjs';
+import { isGlobalSidecar } from './scope.mjs';
 import { LEDGER, inspectRegistrations, planProjectRegistration, readLedger } from './project.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -30,6 +31,8 @@ const refused = (code, message) => ({ status: 'refused', errors: [{ code, messag
  */
 export async function registerProject({ directory, expected, confirmed = false, signal }) {
   const plan = planProjectRegistration({ directory });
+  // INT-09Z-FIN-P2: the read-only plan stays environment-free; a legacy global sidecar (native home) is refused here.
+  if (plan.directory && isGlobalSidecar(plan.directory)) return refused('global-sidecar', 'This directory holds a global harness sidecar; it is not a project');
   if (plan.status === 'registered') return { status: 'unchanged', version: plan.installed, errors: [] };
   if (plan.status !== 'ready') return { status: 'refused', errors: plan.errors };
   if (expected !== plan.precondition) return refused('stale-plan', 'Installation state changed since the plan; re-plan');
