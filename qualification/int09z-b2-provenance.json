@@ -1,0 +1,13 @@
+{
+  "mission": "INT-09Z-B2 protected generations: case, ordering, early authorization",
+  "baseline": "20d52c93500fee38df7a184b73fb40838e23b2b5",
+  "status": "candidate: accepted only after independent Validator/Reviewer gates PASS and native closure of mission int09z-b2-1",
+  "scope": "Early refusal of a relative, unreadable or sandbox-writable publication authorization before the native session runs (synchronous absolute-path check in the factory; protected-location and readability check in setup). Publication, receipt and promotion rules otherwise unchanged. Previous E-19 provenance remains unchanged.",
+  "targets": [
+    {
+      "path": "integrations/harnesses/native-adapters.js",
+      "previousSha256": "27bda940be49ffd86daedbc22a884f0ad500bcd3e7203854b8d730ac0d3d3b3d",
+      "sha256": "46a9daaba26e8d19ec40813d9a41c29bccf6d37641806f3e61e843947a631ca2"
+    }
+  ]
+}
