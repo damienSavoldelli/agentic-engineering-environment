@@ -68,6 +68,21 @@ content of the clean HEAD candidate, byte for byte without Git filters, and is r
 host-bound mission refuses any freeze of another root or check, including one without `--check`
 (`candidateChecks` also fails a foreign candidate). Freeze Git calls disable `core.fsmonitor`.
 
+For host `.mjs` checks, freeze reads the committed blob, compares its hash with the verified check,
+and supplies those bytes through a private stdin pipe to an ephemeral Node loader. The entry is
+not reread from its mutable path; its original URL, relative imports and argv remain unchanged.
+Candidate/check drift still invalidates the freeze afterward. Provenance records
+`sourceExecution: committed-memory`; CJS and ambiguous `.js` retain `path-checked` and do not have
+this stronger entry-byte guarantee. Checks are noninteractive; stdin carries the verified entry.
+This path was checked on Node22.14.0/macOS; source capture is bounded to4MiB. Unsupported loader
+capabilities fail closed. No loader, daemon or configuration is installed globally.
+
+Host Git inspection reuses trusted executable/environment resolution, excludes system/global Git
+configuration and disables the root repository's effective clean/smudge/process filters (including
+required-driver fallback). It does not execute those drivers to establish a clean candidate.
+Submodule-local configuration, imported code and arbitrary same-user host tampering are outside
+this qualification; this is not a general hostile-repository or full dependency-graph guarantee.
+
 C/D convergence retains the native transition lock throughout this tracked freeze;
 its validation admission calls the internal locked path, never reacquiring the lock.
 Canonical mission acquisition uses the same global/per-window split validation as

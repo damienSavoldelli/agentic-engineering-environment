@@ -74,6 +74,7 @@
   "core/session-lifecycle.md",
   "core/session-lifecycle.mjs",
   "core/verification-plan.mjs",
+  "core/verified-host-check.mjs",
   "distribution/files.json",
   "distribution/profiles.json",
   "distribution/sbom.cdx.json",

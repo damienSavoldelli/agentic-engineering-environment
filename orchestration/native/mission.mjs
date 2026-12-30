@@ -8,7 +8,8 @@ import { promisify } from 'node:util';
 import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
+import { workspaceGuard, trustedEnv, writableRoots, resolveTrustedGit } from '../../integrations/harnesses/trusted-exec.js';
+import { verifiedHostMjs } from '../../core/verified-host-check.mjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
@@ -876,12 +877,29 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   // Optional direct-child tracking (INT-09C.6D3): each child is handed to the caller's supervisor
   // (`onSpawn`), bounded by its timeout and cancellable by its signal. Never process-group tracking.
   const spawn = (file, args, options) => {
-    const pending = run(file, args, { ...options, ...(exec?.signal ? { signal: exec.signal } : {}), ...(exec?.timeoutMs ? { timeout: exec.timeoutMs } : {}) });
+    const { input, ...settings } = options;
+    const pending = run(file, args, { ...settings, ...(exec?.signal ? { signal: exec.signal } : {}), ...(exec?.timeoutMs ? { timeout: exec.timeoutMs } : {}) });
     if (exec?.onSpawn && pending.child) exec.onSpawn(pending.child);
+    if (input !== undefined && pending.child?.stdin) { pending.child.stdin.on('error', () => {}); pending.child.stdin.end(input); }
     return pending;
   };
   // Locally configured fsmonitor commands never run during freeze (INT-09D3-R1 rule); paths are unquoted.
-  const git = async (...args) => (await spawn('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], { cwd: root, maxBuffer: 1 << 24 })).stdout;
+  const gitFlags = ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false'];
+  let gitBin = 'git', gitEnv;
+  if (host) {
+    const roots = await writableRoots(root);
+    gitEnv = await trustedEnv(roots);
+    Object.assign(gitEnv, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
+      GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' });
+    gitBin = await resolveTrustedGit({ roots, env: gitEnv });
+    let names = '';
+    try { names = (await spawn(gitBin, [...gitFlags, 'config', '--includes', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process)$'], { cwd: root, env: gitEnv, maxBuffer: 1 << 20 })).stdout; }
+    catch (error) { if (error.code !== 1) throw error; }
+    for (const key of names.split('\0').filter(Boolean)) {
+      gitFlags.push('-c', `${key}=`, '-c', `${key.slice(0, key.lastIndexOf('.'))}.required=false`);
+    }
+  }
+  const git = async (...args) => (await spawn(gitBin, [...gitFlags, ...args], { cwd: root, ...(gitEnv ? { env: gitEnv } : {}), maxBuffer: 1 << 24 })).stdout;
   if (host) {
     // The host root must be exactly the Git top level: a subdirectory root is ambiguous.
     const top = await git('rev-parse', '--show-toplevel').then(out => realpath(out.trim()), () => null).catch(() => null);
@@ -919,6 +937,10 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
     // (ident, eol, clean drivers), so a converted working copy is never taken for the candidate.
     if ((await git('hash-object', '--no-filters', '--', host.check)).trim() !== blob) throw new Error('freeze refused: the declared check differs from the committed candidate bytes; nothing recorded');
     host.blob = blob;
+    if (host.check.endsWith('.mjs')) {
+      host.source = (await spawn(gitBin, [...gitFlags, 'cat-file', 'blob', blob], { cwd: root, env: gitEnv, encoding: 'buffer', maxBuffer: 1 << 22 })).stdout;
+      if (hash(host.source) !== host.sha256) throw new Error('freeze refused: committed check bytes differ from the verified source; nothing recorded');
+    }
   }
   const markers = [...new Set([path.relative(root, dir), dir].filter(m => m && !m.startsWith('..')))];
   const exclude = markers.filter(m => !path.isAbsolute(m));
@@ -928,7 +950,9 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   let result;
   // A host check runs without inherited Node preload options (NODE_OPTIONS/NODE_PATH could inject unbound code).
   const checkEnv = host ? Object.fromEntries(Object.entries(process.env).filter(([key]) => !['NODE_OPTIONS', 'NODE_PATH'].includes(key))) : undefined;
-  try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22, ...(checkEnv ? { env: checkEnv } : {}) })).stdout }; }
+  const verified = host?.source ? verifiedHostMjs(host.checkFile, host.source) : null;
+  try { result = { code: 0, out: (await spawn(check[0], verified?.args ?? check.slice(1), { cwd: root, maxBuffer: 1 << 22,
+    ...(verified ? { input: verified.input } : {}), ...(checkEnv ? { env: checkEnv } : {}) })).stdout }; }
   catch (error) {
     result = { code: typeof error.code === 'number' ? error.code : 1, out: `${error.stdout ?? ''}${error.stderr ?? error.message}`,
       timedOut: error.killed === true && error.signal === 'SIGTERM' && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' };
@@ -961,7 +985,8 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   const binding = commit ? { kind: 'commit', commit } : { kind: 'worktree-content', ...before };
   const provenance = { baseline: { ref: base, mergeBase }, binding, hooks: await hookFingerprint(root),
     flags: { admitValidation, check: host ? 'host-declared' : check.length === 3 && check[1] === path.join(root, 'scripts/check-applicable.py') ? 'check-applicable' : 'custom' },
-    ...(host ? { hostCheck: { path: host.check, sha256: host.sha256, blob: host.blob, runtime: 'node' } } : {}),
+    ...(host ? { hostCheck: { path: host.check, sha256: host.sha256, blob: host.blob, runtime: 'node',
+      sourceExecution: verified ? 'committed-memory' : 'path-checked', gitFilters: 'root-drivers-disabled' } } : {}),
     evidence: { structuralOutputSha256: structural.outputSha256 },
     scope: 'tracked and untracked non-ignored files at freeze; ignored files and the mission state excluded' };
   // The root is stored relative to the private mission directory, not as an absolute path.
