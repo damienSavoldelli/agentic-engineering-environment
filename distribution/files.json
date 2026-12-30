@@ -362,6 +362,7 @@
   "tests/telemetry-reliability.test.cjs",
   "tests/telemetry-report.test.mjs",
   "tests/temp-root.mjs",
+  "tests/test-state-isolation.test.mjs",
   "tests/verification-plan.test.mjs",
   "tests/window-identity-q7.test.mjs",
   "tests/workflow-mission-services.test.mjs",

@@ -442,9 +442,13 @@ Concurrent missions on one provider account share a local registry
 user-level `quotas/accounts.json` in 0600; `aee quota account status` and `verify` are read-only;
 `disable --yes` is refused while an enrolled mission is active and never deletes journals). Activation is **per provider**
 (INT-09Z-Q.8): a provider absent from `accounts.json` is not active, so enabling Claude never enrols Codex missions.
-Without activation nothing is written. While a real registry is active, run test suites and gates with a protected
-temporary `AEE_STATE_DIR` (for example under the worktree's `.aee/`): the suite is not hermetic toward the default
-state directory (INT-09Z O3 incident). A v2 mission begun while it is active freezes its account
+Without activation nothing is written. Test processes never reach the default state directory (INT-09Z O3
+incident, fixed in INT-09Z-FIN-P1): under the Node test runner (`NODE_TEST_CONTEXT`, inherited by children) and
+without an explicit `AEE_STATE_DIR`, `quarantineRoot()` resolves one private directory (0700) under the repository's
+git-ignored `.aee/test-state/` (outside the sandbox-writable temporary roots), exported to the children it spawns,
+and fails closed if it cannot be created. A test file run directly with `node file.test.mjs` (no test runner) is not
+covered: run it with `node --test` or an explicit protected `AEE_STATE_DIR`. `.aee/test-state/` may be removed
+between runs. A v2 mission begun while it is active freezes its account
 (`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
 begun before activation are never enrolled.
 

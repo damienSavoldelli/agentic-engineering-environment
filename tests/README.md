@@ -1,5 +1,9 @@
 # Integration checks
 
+State isolation (INT-09Z-FIN-P1): under `node --test`, a process without an explicit `AEE_STATE_DIR` never
+resolves the user's default AEE state; it gets a private directory under the git-ignored `.aee/test-state/`
+(`tests/test-state-isolation.test.mjs`). Run single files with `node --test`, not `node file.test.mjs`.
+
 `node --test tests/integration.test.mjs` exercises packaging, the portable synthetic
 plan with in-process fixtures, and runner/harness/methodology separation. It invokes
 no real CLI, LLM or prior lab suite. Telemetry packaging has its own already-recorded
