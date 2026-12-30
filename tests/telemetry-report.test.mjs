@@ -265,3 +265,31 @@ test('historical budget headroom exposes integer margin and validation correctio
   assert.equal(legacy.headroom.status, 'unavailable');
   assert.equal(legacy.correctionAfterValidation.status, 'unavailable');
 });
+
+test('INT-09Z-A4 (Z-14): six standardized metrics, measured with a basis or unavailable with a reason, never a fabricated zero', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'execution');
+  // Synthetic freeze and verdict records (shapes accepted by the native readers) to measure gate latency.
+  const C = 'a'.repeat(40), t0 = Date.now();
+  await writeFile(path.join(dir, 'candidates.jsonl'), JSON.stringify({ type: 'candidate', candidate: C, structural: { status: 'pass' }, circular: [], at: iso(t0) }) + '\n', { mode: 0o600 });
+  await writeFile(path.join(dir, 'gates.jsonl'), [JSON.stringify({ type: 'gate', role: 'validator', verdict: 'pass', candidate: C, freeze: 1, at: iso(t0 + 90000) }),
+    JSON.stringify({ type: 'gate', role: 'reviewer', verdict: 'pass', candidate: C, freeze: 1, at: iso(t0 + 60000) })].join('\n') + '\n', { mode: 0o600 });
+  await recordIntervention(dir, { kind: 'manual-terminal-intervention', actor: 'owner', preparationMs: 120000 });
+  const report = await telemetryReport({ dir });
+  const m = report.data.metrics;
+  assert.equal(m.missionDuration.status, 'unavailable');            // open mission: no clock read
+  assert.equal(m.nativeApiTime.status, 'unavailable');
+  assert.equal(m.toolsAndTests.status, 'unavailable');
+  assert.deepEqual([m.subagentsAndWaits.gates.count, m.subagentsAndWaits.gates.totalMs, m.subagentsAndWaits.gates.maxMs], [2, 150000, 90000]);
+  assert.deepEqual([m.subagentsAndWaits.waits.status, m.subagentsAndWaits.waits.count], ['measured', 0]);
+  assert.deepEqual([m.humanInterventions.count, m.humanInterventions.byNature, m.humanInterventions.durationMs.valueMs], [1, { 'manual-terminal-intervention': 1 }, 120000]);
+  assert.equal(m.observedConsumption.scope, 'account-level');
+  assert.equal(m.observedConsumption.missionAttribution, 'not-inferred');
+  const text = renderTelemetryReport(report);
+  assert.match(text, /six metrics \(INT-09Z\):/);
+  assert.match(text, /4 sub-agents and waits: gates 2 verdicts, 150s total, max 90s/);
+  // Without lifecycle events, interventions are unknown, not zero.
+  const { dir: bare } = await nativeMission(t);
+  await admit(bare, 'execution');
+  assert.equal((await telemetryReport({ dir: bare })).data.metrics.humanInterventions.status, 'unavailable');
+});

@@ -106,7 +106,7 @@ export async function missionAdmit({ dir, phase, snapshot, directory, now, exec 
       const acquired = await acquireSnapshot(await effectiveSnapshotCommand(dir, mission), exec);
       if (acquired.error === 'acquisition interrupted') return { status: 'refused', errors: [diag('interrupted', 'Acquisition interrupted before any decision was recorded')] };
       snapshot = acquired.snapshot;
-      if (acquired.selection) acquisitionStrategy = { ...acquisitionStrategy, selection: acquired.selection };   // INT-09Z-A3 (Z-12)
+      if (acquired.selection && acquisitionStrategy?.strategy === 'prefer-manual') acquisitionStrategy = { ...acquisitionStrategy, selection: acquired.selection };   // INT-09Z-A3 (Z-12)
       acquisition = { status: acquired.snapshot ? 'acquired' : 'unavailable', error: acquired.error };
     }
     // The acquisition error is recorded in the decision row (native `observation` field); the
@@ -158,7 +158,7 @@ export async function missionFreeze({ dir, candidate, base, root, hostCheck, adm
       const mission = await readMission(dir);
       const described = await strategyDescriptor(dir, mission);
       const acquired = await acquireSnapshot(await effectiveSnapshotCommand(dir, mission), exec);
-      const acquisitionStrategy = acquired.selection ? { ...described, selection: acquired.selection } : described;   // INT-09Z-A3 (Z-12)
+      const acquisitionStrategy = acquired.selection && described.strategy === 'prefer-manual' ? { ...described, selection: acquired.selection } : described;   // INT-09Z-A3 (Z-12)
       if (acquired.error === 'acquisition interrupted') throw new Error('validation acquisition interrupted after the candidate record; no admission recorded');
       return acquired.snapshot ? { snapshot: acquired.snapshot, acquisitionStrategy } : { snapshot: null, acquisitionStrategy, observation: { acquisition: 'unavailable', error: acquired.error } };
     } : undefined;

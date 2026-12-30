@@ -386,6 +386,8 @@ async function reconciliationEligibility(dir, mission, decisions, now) {
   }
   const instrumentation = await lifecycleEvents(dir, mission);
   if (v2) for (const file of [f.candidates, f.gates]) await privateRecord(file);
+  // A quarantined strategy journal is tolerated only when a recorded owner recovery event names it (INT-09Z-A4).
+  const quarantined = new Set(instrumentation.filter(e => e.kind === 'recovery' && e.data?.kind === 'strategy-journal-quarantine').map(e => e.data.quarantined));
   const { overrides = [], ...policyBase } = mission.policy;
   const policyHistory = new Set([digest(policyBase), digest({ ...policyBase, overrides: [] }), ...overrides.map((_, i) => digest({ ...policyBase, overrides: overrides.slice(0, i + 1) }))]);
   for (const row of instrumentation) {
@@ -398,7 +400,7 @@ async function reconciliationEligibility(dir, mission, decisions, now) {
     if ((!v2 && !refusedEntry && !approval && !adoption && !governance) || (v2 && row.kind === 'governance' && !governance)) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
   }
   const known = ['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'events.jsonl', 'transition.lock', ...(v2 ? ['candidates.jsonl', 'gates.jsonl'] : [])];
-  if ((await readdir(dir)).some(name => !known.includes(name) && !QUARANTINE_NAME.test(name) && !(v2 && /^validation-claim-(validator|reviewer)-[a-f0-9]{32}(-f[0-9]+)?$/.test(name)))) {
+  if ((await readdir(dir)).some(name => !known.includes(name) && !(QUARANTINE_NAME.test(name) && quarantined.has(name)) && !(v2 && /^validation-claim-(validator|reviewer)-[a-f0-9]{32}(-f[0-9]+)?$/.test(name)))) {
     throw new Error('renewal refused: active or unknown mission evidence');
   }
   return history;
@@ -651,7 +653,9 @@ export function acquisitionCategory(message) {
 }
 // INT-09Z-A3 (Z-12): the prefer-manual selection reason, read from the tagged stderr line (closed set only).
 export function selectionReason(stderr) {
-  const reason = /^aee-quota-selection: ([a-z-]+)$/m.exec(String(stderr ?? ''))?.[1];
+  // The last exact tagged line, split on LF only (a carriage return inside a diagnostic cannot forge a line).
+  const tagged = String(stderr ?? '').split('\n').filter(line => /^aee-quota-selection: [a-z-]+$/.test(line));
+  const reason = tagged.at(-1)?.slice('aee-quota-selection: '.length);
   return SELECTION_REASONS.includes(reason) ? reason : null;
 }
 export async function acquire(command, { timeout = 30000 } = {}) {
@@ -786,7 +790,7 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   if (current === undefined) {
     let selection;
     ({ snapshot: current, error: acquisitionError, category, selection } = await acquire(await effectiveSnapshotCommand(dir, mission)));
-    acquisition = { ...effective, acquiredBy: 'native-helper', ...(category ? { category } : {}), ...(selection ? { selection } : {}) };
+    acquisition = { ...effective, acquiredBy: 'native-helper', ...(category ? { category } : {}), ...(selection && effective.strategy === 'prefer-manual' ? { selection } : {}) };
   } else if (acquisitionStrategy) {
     // INT-09Z-B4 (Z-09): only a whitelisted, validated descriptor is persisted; anything else is never recorded.
     const described = callerDescriptor(acquisitionStrategy);

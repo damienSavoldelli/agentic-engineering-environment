@@ -151,6 +151,7 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
       permissionRequests: unavailable('not recorded by native mission state'),
       manualInterventions: unavailable('not recorded by native mission state'),
     },
+    metrics: standardMetrics({ mission, closedAt, decisions, candidates, gates, events, closure, tokens }),
     limitations: [
       'Account-level quota includes concurrent sessions and is never mission-attributed usage.',
       'Token counters come only from the native ledger via the mission measurement interface; unknown stays unknown.',
@@ -158,6 +159,62 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
     ],
   };
   return { kind: KIND, version: 1, data };
+}
+
+// INT-09Z-A4 (Z-14): the six standardized metrics. Each is measured from the native journals with its basis, or
+// unavailable with its reason; nothing is reconstructed and unknown is never zero. Admissions, corrections,
+// freezes and verdicts remain complementary indicators (overhead, phases).
+const NATURES = { intervention: e => e.data.kind, governance: () => 'governance-authorization', recovery: e => e.data.kind ?? 'recovery',
+  'continuity-policy': () => 'continuity-adoption', 'renewal-policy': () => 'renewal-adoption' };
+function standardMetrics({ mission, closedAt, decisions, candidates, gates, events, closure, tokens }) {
+  const latency = gates.map(g => {
+    const frozen = [...candidates].reverse().find(c => c.candidate === g.candidate && Date.parse(c.at) <= Date.parse(g.at));
+    return frozen ? ms(frozen.at, g.at) : null;
+  }).filter(Number.isFinite);
+  const waits = [];
+  decisions.forEach((row, i) => {
+    if (row.decision.admit) return;
+    const next = decisions.slice(i + 1).find(n => n.decision.admit && n.decision.phase === row.decision.phase);
+    const wait = next ? ms(row.decision.at, next.decision.at) : null;
+    if (Number.isFinite(wait)) waits.push(wait);
+  });
+  const human = events.filter(e => Object.hasOwn(NATURES, e.kind));
+  const byNature = {};
+  for (const e of human) { const nature = NATURES[e.kind](e); byNature[nature] = (byNature[nature] ?? 0) + 1; }
+  const declared = human.filter(e => e.data.preparationMs !== undefined);
+  const apiMs = tokens?.measurement?.apiDurationMs;
+  return {
+    standard: 'INT-09Z six metrics (duration, native API time, tools and tests, sub-agents and waits, human interventions, observed consumption)',
+    missionDuration: closedAt ? { status: 'measured', valueMs: ms(mission.startedAt, closedAt), basis: 'mission begin to recorded closure (wall clock, native journal)' } : unavailable('mission not closed'),
+    nativeApiTime: Number.isSafeInteger(apiMs) ? { status: 'from-measurement', valueMs: apiMs, basis: 'supplied native measurement' }
+      : unavailable('no per-mission native API time is exposed (Claude reports cumulative session API time to the status line only)'),
+    toolsAndTests: unavailable('not instrumented: freeze checks record their completion time only; tool and test durations are not journaled'),
+    subagentsAndWaits: {
+      gates: latency.length ? { status: 'measured-partial', count: latency.length, totalMs: latency.reduce((a, b) => a + b, 0), maxMs: Math.max(...latency),
+        basis: 'freeze record to each verdict record (wall clock; includes queueing and the independent gate run; parallel gates overlap)' } : unavailable('no gate verdict recorded'),
+      waits: { status: 'measured', count: waits.length, totalMs: waits.reduce((a, b) => a + b, 0), basis: 'refused admission to the next granted admission of the same phase (native journal)' },
+      agentDurations: unavailable('sub-agent run time is not journaled; only verdict times are recorded'),
+    },
+    humanInterventions: events.length ? { status: 'recorded-partial', count: human.length, byNature,
+      durationMs: declared.length ? { status: 'declared-partial', valueMs: declared.reduce((n, e) => n + e.data.preparationMs, 0), count: declared.length } : unavailable('no duration declared'),
+      scope: 'interventions recorded through native lifecycle commands only; actions outside them are not observable' }
+      : unavailable('no lifecycle instrumentation recorded: interventions outside native commands are not observable (unknown, not zero)'),
+    observedConsumption: closure?.quota ? { status: 'measured', scope: 'account-level', missionAttribution: 'not-inferred', windows: Object.fromEntries(Object.entries(closure.quota.windows ?? {}).map(([n, w]) => [n, w.delta ?? null])) }
+      : { scope: 'account-level', missionAttribution: 'not-inferred', ...unavailable(closure ? 'closure recorded no quota movement' : 'mission not closed') },
+  };
+}
+
+const show = m => (m?.valueMs != null ? `${Math.round(m.valueMs / 1000)}s` : `unavailable (${m?.reason ?? 'unknown'})`);
+/** @param {any} m */
+function metricLines(m) {
+  const g = m.subagentsAndWaits.gates, w = m.subagentsAndWaits.waits, h = m.humanInterventions, c = m.observedConsumption;
+  return ['six metrics (INT-09Z):',
+    `  1 mission duration: ${show(m.missionDuration)}`,
+    `  2 native API time: ${show(m.nativeApiTime)}`,
+    `  3 tools and tests: ${show(m.toolsAndTests)}`,
+    `  4 sub-agents and waits: gates ${g.count != null ? `${g.count} verdicts, ${Math.round(g.totalMs / 1000)}s total, max ${Math.round(g.maxMs / 1000)}s (freeze to verdict)` : `unavailable (${g.reason})`}; waits ${w.count} (${Math.round(w.totalMs / 1000)}s)`,
+    `  5 human interventions: ${h.count != null ? `${h.count} recorded (${Object.entries(h.byNature).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'})` : `unavailable (${h.reason})`}`,
+    `  6 observed consumption (account-level, not mission-attributed): ${c.windows ? Object.entries(c.windows).map(([n, v]) => `${n} ${v ?? 'unknown'}`).join(', ') : `unavailable (${c.reason})`}`];
 }
 
 /** Concise human summary. @param {any} report */
@@ -184,6 +241,7 @@ export function renderTelemetryReport(report) {
     `tokens: ${d.tokens.status}${d.tokens.reason ? ` (${d.tokens.reason})` : ''}`,
     `friction (partial instrumentation): native approval requests ${fmt(d.lifecycle?.nativeApprovalRequests?.count)}; manual terminal interventions ${fmt(d.lifecycle?.manualTerminalInterventions?.count)}; preparation ${d.lifecycle?.preparation?.valueMs == null ? 'unknown' : `${d.lifecycle.preparation.valueMs}ms (declared)`}; owner adjustments ${fmt(d.lifecycle?.ownerAdjustments?.count)}`,
     `acquisition strategies: ${Object.entries(d.acquisition.decisions).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}; changes ${d.acquisition.changes.length}`,
+    ...(d.metrics ? metricLines(d.metrics) : []),
     '',
   ].join('\n');
 }

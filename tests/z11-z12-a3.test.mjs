@@ -113,3 +113,30 @@ test('Z-12: the native helper records the selection reason; a caller descriptor 
   assert.equal((await rows()).at(-1).acquisition.strategy, 'unknown');
   void root;
 });
+
+test('INT-09Z-A4: selection from the last exact tagged line only; recorded only for prefer-manual; quarantine tolerated only when recorded', async t => {
+  assert.equal(selectionReason('x\raee-quota-selection: manual-selected\r\naee-quota-selection: native-unavailable\n'), 'native-unavailable');
+  assert.equal(selectionReason('aee-quota-selection: manual-selected\raee-quota-selection: manual-absent\n'), null, 'a carriage return cannot forge a line');
+  // A custom begun command printing a tag gets no selection (not a prefer-manual strategy).
+  const tagger = [process.execPath, '-e', `process.stderr.write('aee-quota-selection: manual-selected\\n'); process.stdout.write(JSON.stringify(${JSON.stringify(snap(1, 11))}))`];
+  const { dir } = await mission(t, tagger);
+  await admit(dir, 'execution', { now: T + 2 * MIN });
+  const last = JSON.parse((await readFile(path.join(dir, 'decisions.jsonl'), 'utf8')).trim().split('\n').at(-1));
+  assert.equal(last.acquisition.strategy, 'custom');
+  assert.equal(last.acquisition.selection, undefined);
+  // An unrecorded file with a quarantine-looking name is unknown evidence for renewal.
+  await writeFile(path.join(dir, 'strategies.invalid-2026-12-01T00-00-00-000Z.jsonl'), 'x\n', { mode: 0o600 });
+  await assert.rejects(renew(dir, { snapshot: snap(3, 12), now: T + 4 * MIN }), /unknown mission evidence/);
+});
+
+test('INT-09Z-A4: the service acquisition path records the prefer-manual selection reason', async t => {
+  const { missionAdmit } = await import('../core/services/mission.mjs');
+  const { root, dir } = await mission(t);
+  const store = path.join(root, 'store.json');
+  await writeFile(store, JSON.stringify(snap(2, 12)), { mode: 0o600 });
+  await changeStrategy(dir, { to: 'prefer-manual', manualFile: path.join(root, 'absent-manual.json'), reason: 'synthetic', authorizedBy: 'owner', now: T + MIN });
+  const result = await missionAdmit({ dir, phase: 'execution', exec: { timeoutMs: 10000, onSpawn: () => {} } });
+  void result;
+  const last = JSON.parse((await readFile(path.join(dir, 'decisions.jsonl'), 'utf8')).trim().split('\n').at(-1));
+  assert.deepEqual([last.acquisition.strategy, last.acquisition.selection, last.acquisition.acquiredBy], ['prefer-manual', 'manual-absent', 'caller']);
+});
