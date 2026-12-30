@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { admitDispatch, quotaMovement, resetIdentity, APPROXIMATE_RESET_MS } from '../core/budget-gate.mjs';
 import { acquire, acquisitionCategory, admit, begin, changeStrategy, effectiveSnapshotCommand, readMission, renew } from '../orchestration/native/mission.mjs';
-import { redactDiagnostic, classifyCodexFailure } from '../scripts/quota-snapshot.mjs';
+import { redactDiagnostic, classifyCodexFailure, codexFailure } from '../scripts/quota-snapshot.mjs';
 import { missionRenew } from '../core/services/mission.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -67,10 +67,30 @@ test('codex acquisition failure: bounded, redacted, classified stderr; exit non-
   assert.doesNotMatch(line, /abcd1234secret|me@example\.com/);
   assert.ok(line.length < 1000, `bounded: ${line.length}`);
   assert.match(line, /sandbox permissions are not widened/);
+  assert.match(line, /request native approval for the same acquisition command/);
+  assert.doesNotMatch(line, /ordinary terminal/);
   const native = await acquire([process.execPath, SCRIPT, 'codex', '--codex-bin', bin]);
   assert.equal(native.snapshot, undefined);
   assert.equal(native.category, 'acquisition-failed');
   assert.match(native.error, /cause: state-database/);
+});
+
+test('Codex recovery advice preserves the observed cause and requires owner authority and native approval', () => {
+  for (const [evidence, cause] of [
+    ['failed to open goals DB: unable to open database file', 'state-database'],
+    ['failed to connect to control socket: Operation not permitted', 'permission'],
+    ['unexpected startup failure', 'other'],
+    ['', 'no-diagnostic'],
+  ]) {
+    const message = codexFailure('exited (1) before answering', evidence).message;
+    assert.match(message, new RegExp(`cause: ${cause}`));
+    assert.match(message, /native approval/);
+    assert.match(message, /authorized by the owner and supported by the harness/);
+    assert.match(message, /stop if refused/);
+    assert.doesNotMatch(message, /ordinary terminal/);
+  }
+  assert.match(codexFailure('exited (1)', 'authentication required').message, /cause: authentication/);
+  assert.match(codexFailure('exited (1)', 'network unavailable').message, /cause: network/);
 });
 
 test('acquisition classes distinguish failure, unavailable native evidence, stale and invalid evidence', async t => {

@@ -96,12 +96,12 @@ export function classifyCodexFailure(stderr) {
   return stderr ? 'other' : 'no-diagnostic';
 }
 const CODEX_NEXT = {
-  'state-database': 'the app-server could not use its local state database (observed inside restrictive sandboxes): run the snapshot from an ordinary terminal, or switch the mission to prefer-manual with an owner observation (mission strategy); sandbox permissions are not widened',
-  permission: 'a sandbox or file permission refused the app-server: run from an ordinary terminal or use an owner manual observation; permissions are not widened',
+  'state-database': 'the app-server could not use its local state database: request native approval for the same acquisition command when authorized by the owner and supported by the harness; stop if refused; sandbox permissions are not widened. Otherwise use the owner-authorized manual-recovery path',
+  permission: 'a sandbox or file permission refused the app-server: request native approval for the same acquisition command when authorized by the owner and supported by the harness; stop if refused; sandbox permissions are not widened. Otherwise use the owner-authorized manual-recovery path',
   authentication: 'sign in with the Codex CLI in an ordinary terminal, then retry',
   network: 'the app-server could not reach the provider: retry when connectivity is restored',
-  other: 'inspect the diagnostic; retry from an ordinary terminal or use an owner manual observation',
-  'no-diagnostic': 'retry from an ordinary terminal or use an owner manual observation',
+  other: 'inspect the diagnostic before retrying; use native approval only when authorized by the owner and supported by the harness, or owner-authorized manual-recovery; stop if refused',
+  'no-diagnostic': 'no cause established: inspect the native command before retrying; use native approval only when authorized by the owner and supported by the harness, or owner-authorized manual-recovery; stop if refused',
 };
 export function codexFailure(reason, stderr) {
   const diagnostic = redactDiagnostic(stderr);

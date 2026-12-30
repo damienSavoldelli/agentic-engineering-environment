@@ -54,6 +54,19 @@ the user archive ships the runtime scripts only
   quota snapshot from a supported native interface or an owner file; see
   [native quota acquisition](../orchestration/programmatic/README.md#native-quota-acquisition)
   and [quota admission](../docs/guides/quota-admission.md).
+  For a sandbox refusal, classify the current redacted diagnostic before choosing recovery.
+  When the owner authorizes it and the harness supports it, request native approval for the
+  same immutable-controller acquisition or mission phase command before asking for an external
+  terminal operation. A refusal stops that path. The helper never escalates itself, retries
+  automatically, changes permissions or configuration, or turns a manual observation into native
+  evidence. The existing owner-authorized `manual-recovery` remains the bounded fallback.
+  On macOS with Codex CLI 0.180.0 (INT-09Z Z-01, 2026-12-30), the default sandbox refused
+  `app-server` opening `goals_1.sqlite`; the local `proxy` and `daemon version` interfaces also
+  failed with a socket permission error. Native approval of the unchanged controller command
+  acquired fresh quotas and admitted a real mission. This qualifies the approved path in that
+  environment; acquisition entirely inside the sandbox and automatic approval remain unqualified.
+  Do not redirect Codex's home, copy credentials/history, disable state features, start a daemon,
+  or edit global settings as an acquisition workaround. Raw databases and diagnostics stay private.
 - `node scripts/telemetry-context.cjs ...`: explicit private preflight/declaration/report/coverage
   entry point; see [prerequisites and authorization](../observability/telemetry/README.md).
 
