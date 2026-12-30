@@ -502,7 +502,8 @@ export const changeStrategy = (dir, options) => transition(dir, () => changeStra
 
 // INT-09Z-A1 (Z-31): one audited owner recovery operation replacing the two-step policy override + strategy change.
 // Under one transition lock it (1) appends a dated owner source exception accepting `manual` when the policy does
-// not already accept it, and (2) records the prefer-manual strategy. Guarantees are unchanged: a manual reading
+// not already accept it, and (2) records the prefer-manual strategy, after validating the strategy journal and
+// the delivered snapshot command first (a refusal changes nothing). Guarantees are unchanged: a manual reading
 // stays manual (never measured, never native), native observations are preferred when fresher, invalid or
 // forged manual files are refused by acquisition. Re-running it is idempotent.
 export const manualRecovery = (dir, { manualFile, reason, authorizedBy, now = Date.now() } = {}) => transition(dir, async () => {
@@ -511,6 +512,10 @@ export const manualRecovery = (dir, { manualFile, reason, authorizedBy, now = Da
   }
   const mission = await readMission(dir);
   if (await privateRecord(files(dir).closure)) throw new Error('manual recovery refused: mission already closed');
+  // Validate everything the strategy step needs before any write (atomic refusal): a valid strategy journal and
+  // the delivered snapshot command; a refusal leaves the policy and the strategy unchanged.
+  try { nativeArgs(await effectiveSnapshotCommand(dir, mission)); }
+  catch (error) { throw new Error(`manual recovery refused: ${String(error.message).replace(/^strategy refused: /, '')}; nothing changed`); }
   const accepted = mission.policy.overrides?.filter(o => o.snapshotSources && Date.parse(o.at) <= now).at(-1)?.snapshotSources ?? mission.policy.snapshotSources;
   let source = 'unchanged';
   if (accepted && !accepted.includes('manual')) {

@@ -75,3 +75,17 @@ test('Z-31: one audited owner operation accepts manual and selects prefer-manual
   const closure = await open(path.join(m, 'closure.json'), 'wx', 0o600); await closure.writeFile('{}\n'); await closure.close();
   await assert.rejects(manualRecovery(m, { manualFile, reason: 'late', authorizedBy: 'owner' }), /already closed/);
 });
+
+test('Z-31: a refused recovery changes nothing (non-delivered snapshot command, corrupt strategy journal)', async t => {
+  const dir = await mission(t);   // begun with a non-delivered snapshot command
+  const before = await readFile(path.join(dir, 'mission.json'), 'utf8');
+  await assert.rejects(manualRecovery(dir, { manualFile: '/abs/manual.json', reason: 'x', authorizedBy: 'owner', now: T + MIN }), /manual recovery refused: .*nothing changed/);
+  assert.equal(await readFile(path.join(dir, 'mission.json'), 'utf8'), before, 'policy unchanged');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-a1-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const m = path.join(root, 'm');
+  await begin(m, { policy, baseline: snap(0, 10), snapshotCommand: [process.execPath, SCRIPT, 'claude', '--store', path.join(root, 'store.json')] }, { now: T, task: 'synthetic' });
+  const record = await readFile(path.join(m, 'mission.json'), 'utf8');
+  await writeFile(path.join(m, 'strategies.jsonl'), '{"type":"acquisition-strategy","broken":true}\n', { mode: 0o600 });
+  await assert.rejects(manualRecovery(m, { manualFile: '/abs/manual.json', reason: 'x', authorizedBy: 'owner', now: T + MIN }), /manual recovery refused/);
+  assert.equal(await readFile(path.join(m, 'mission.json'), 'utf8'), record, 'policy unchanged');
+});

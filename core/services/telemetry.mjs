@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import { digest } from '../../orchestration/native/renewal.mjs';
 import { missionEvidence } from '../../orchestration/native/mission.mjs';
 import { sanitize } from './workflow.mjs';
-import { strictHeadroom, phaseWindowCapacity } from '../budget-gate.mjs';
+import { correctionAllowance, strictHeadroom, phaseWindowCapacity } from '../budget-gate.mjs';
 
 const require = createRequire(import.meta.url);
 const KIND = 'aee.telemetry.report';
@@ -121,7 +121,8 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
     budget: recordedBudget(decisions, mission.policy),
     overhead: {
       freezes, gateVerdicts: verdicts, correctionsUsed,
-      correctionAllowance: mission.policy?.correction?.maxCycles ?? null,
+      // Effective allowance (owner adjustments included, INT-09Z-A1) at closure, or now for an open mission.
+      correctionAllowance: mission.policy?.correction ? correctionAllowance(mission.policy, closedAt ? Date.parse(closedAt) : Date.now()) : null,
     },
     quota: closure?.quota
       ? { scope: 'account-level', missionAttribution: 'not-inferred', ...closure.quota }
