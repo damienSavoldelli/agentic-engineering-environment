@@ -67,3 +67,36 @@ This guide reports what was measured during the INT-09Z campaigns of 2026-12-30 
 - **No reduction of mandatory gates or verdicts.** Independence and the two-verdict rule take priority over cost.
 - **No change of model, effort or caching configuration.** These remain owner decisions, outside AEE.
 - **No new scheduler or context engine.** The gains above come from how existing commands and briefs are used.
+
+## 4. Technical evidence for gates (Z-33, lot 2)
+
+The author already runs the full suite before every commit, through the gated chain. Before Z33b, the validator ran it again on the same frozen commit. The baseline below covers the first freezes of seven lots on 2026-12-30.
+
+| Gate | Tokens | Tool calls | Duration |
+|---|---|---|---|
+| Validator | 76 k | 19 | 142 s |
+| Reviewer | 60 k | 11 | 92 s |
+
+On this machine the suite takes about 32 s. The share of the rerun in the validator cost cannot be separated from the rest.
+
+From now on:
+
+1. **Evidence at freeze.** `node scripts/freeze-evidence.mjs --candidate SHA --suite-log .aee/…/suite.tap --suite-exit 0 --duration-ms N --out DIR` writes a G.3 evidence manifest bound to the frozen commit. It records:
+   - the author's suite run: kind `test`, candidate scope, observable environment, duration, and the log hashed as an input;
+   - the mandatory structural check.
+
+   It also writes the gate-view verification plan, using the existing `planVerification`.
+2. **Brief.** The validator brief carries the plan path and its SHA-256, as `agents/validator.md` already provides. The validator:
+   - confirms the candidate;
+   - runs the required activities (the structural check, which is always mandatory);
+   - runs its own criterion probes and the tests targeted by the delta.
+
+   It reruns the full suite only when the plan requires it or when it finds the evidence insufficient, for example a failing log, a different environment, content changed since the freeze, or a material risk. It states why.
+3. **What is never reused.**
+   - Verdicts: no verdict is recorded in the manifest.
+   - Review evidence in a gate view.
+   - Mandatory controls.
+
+   Both independent gates remain mandatory.
+
+**Limit.** The author's run is evidence supplied by the author. It is verifiable (log hash, candidate binding, environment), not independently re-executed. That is why the validator keeps the right to rerun the suite, and does so whenever the plan or its own judgement requires it.
