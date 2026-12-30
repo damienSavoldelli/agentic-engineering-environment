@@ -432,13 +432,24 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   await retainObservation(dir, mission, decisions, prior, snapshot, now, 'renew');
   const retained = (await lines(files(dir).observations)).at(-1);
   prior = await readRenewals(dir, mission, decisions);
-  const result = await recordReconciliation(dir, mission, decisions, prior, snapshot, now);
+  // INT-09Z-A2 (Q.6 residuals): the account observation is recorded whether reconciliation succeeds or refuses after
+  // retention (an admission records it in both cases too), and a recording error is reported, never swallowed.
+  let result, refusal;
+  try { result = await recordReconciliation(dir, mission, decisions, prior, snapshot, now); } catch (error) { refusal = error; }
   // INT-09Z-Q.4/Q.6: an explicit renew observation is also an account observation, recorded after reconciliation
   // with the same windows as an admission: the retained reading's accepted windows plus the renewed ones.
   const account = await missionAccount(mission);
-  if (account) await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now,
-    accepted: [...new Set([...(retained?.accepted ?? []), ...(result.renewed ?? [])])] }).catch(() => null);
-  return { ...result, admission: false };
+  let accountObservation;
+  if (account) {
+    accountObservation = await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now,
+      accepted: [...new Set([...(retained?.accepted ?? []), ...(result?.renewed ?? [])])] })
+      .then(() => ({ status: 'recorded' }), error => ({ status: 'unavailable', reason: String(error?.message ?? error).slice(0, 300) }));
+  }
+  if (refusal) {
+    if (accountObservation?.status === 'unavailable') refusal.message += `; account observation unavailable: ${accountObservation.reason}`;
+    throw refusal;
+  }
+  return { ...result, admission: false, ...(accountObservation ? { accountObservation } : {}) };
 });
 
 // Acquisition strategy (INT-09D4.3). The begun `snapshotCommand` stays unchanged in mission.json; an

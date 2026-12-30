@@ -99,6 +99,8 @@ deadline or strategy override is implied. See the [event and concurrency contrac
 
 ## Claude status line path
 
+What Claude can and cannot prove about freshness, the operational path and the night-mission reserve calibration: [quota freshness and reserves](quota-freshness-and-reserves.md) (INT-09Z-A2).
+
 `aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit
 (`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`, installed by `aee harness install claude-code`) when it
 supports capture. From a program version directory (an extracted archive) without that kit, enabling is
