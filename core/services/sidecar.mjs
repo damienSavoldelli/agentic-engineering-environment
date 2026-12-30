@@ -284,34 +284,51 @@ export function applyGlobalAdoption(input) {
   // INT-09Z-FIN-P2b: no-clobber creation (hard link of a private temporary file): a marker that appeared
   // concurrently makes the apply fail instead of being replaced.
   const temp = join(home, `.global-scope.${randomBytes(6).toString('hex')}.tmp`);
+  let own;
   try {
-    writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
-    try { linkSync(temp, file); } finally { unlinkSync(temp); }
+    try {
+      writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
+      const t = lstatSync(temp); own = `${t.dev}:${t.ino}`;
+      linkSync(temp, file);
+    } finally { try { unlinkSync(temp); } catch { /* absent */ } }
   } catch (error) {
     const code = /** @type {any} */ (error).code;
     return { ...plan, status: 'failed', errors: [diag(code === 'EEXIST' ? 'concurrent-change' : 'marker-failed', code === 'EEXIST' ? 'A global-scope marker appeared after the plan; nothing replaced' : 'Global-scope marker not written: ' + /** @type {Error} */ (error).message)] };
   }
+  const identity = () => { const m = lstatSync(file, { throwIfNoEntry: false }); return m ? `${m.dev}:${m.ino}` : null; };
   const written = (() => { try { return readFileSync(file); } catch { return null; } })();
-  if (!written?.equals(bytes) || sidecarTreeDigest(home) !== plan.tree) {
-    // Concurrent change detected after the write: remove only our own, unchanged marker.
-    if (written?.equals(bytes)) { try { unlinkSync(file); } catch { /* reported below */ } }
+  if (identity() !== own || !written?.equals(bytes) || sidecarTreeDigest(home) !== plan.tree) {
+    // Concurrent change detected after the write: remove only our own (same inode), unchanged marker.
+    if (identity() === own && written?.equals(bytes)) { try { unlinkSync(file); } catch { /* reported below */ } }
     return { ...plan, status: 'failed', errors: [diag('concurrent-change', 'ROOT/.aee changed during adoption; own marker removed when unchanged, nothing else touched; re-plan')] };
   }
   return { ...plan, status: 'applied' };
 }
 
-/** Removes an adopted, unchanged marker. @param {{ harness: string, root: string, consent?: { harness: string, root: string }, env?: NodeJS.ProcessEnv }} input */
-export function rollbackGlobalAdoption({ harness, root, consent, env = process.env }) {
+/** Read-only rollback plan (dry run and apply share it). @param {{ harness: string, root: string }} input */
+export function planGlobalUnadoption({ harness, root }) {
   if (!GLOBAL_HARNESSES.includes(harness)) return refused('harness-unsupported', 'Unsupported harness');
   const base = realDirectory(root);
   if (!base) return refused('root-invalid', 'An explicit absolute, non-symlinked existing root is required');
-  if (consent?.harness !== harness || consent?.root !== base) return refused('consent-required', 'Rollback requires consent naming the explicit harness and root');
   const file = join(base, '.aee', GLOBAL_MARKER);
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return refused('not-adopted', 'No global-scope marker to roll back');
   if (!stat.isFile() || stat.isSymbolicLink() || sha256(readFileSync(file)) !== sha256(adoptionMarker(harness))) {
     return refused('not-adopted', 'The marker was not written by adoption for this harness or has changed; it is left in place');
   }
+  return { status: 'ready', gate: 'consent', operation: 'unadopt', harness, root: base, write: [], remove: [join('.aee', GLOBAL_MARKER)],
+    marker: sha256(adoptionMarker(harness)), identity: `${stat.dev}:${stat.ino}`, errors: [] };
+}
+
+/** Removes an adopted, unchanged marker. @param {{ harness: string, root: string, consent?: { harness: string, root: string }, env?: NodeJS.ProcessEnv }} input */
+export function rollbackGlobalAdoption({ harness, root, consent, env = process.env }) {
+  const plan = planGlobalUnadoption({ harness, root });
+  if (plan.status !== 'ready') return plan;
+  const base = plan.root;
+  if (consent?.harness !== harness || consent?.root !== base) return refused('consent-required', 'Rollback requires consent naming the explicit harness and root');
+  const file = join(base, '.aee', GLOBAL_MARKER);
+  const now = lstatSync(file, { throwIfNoEntry: false });
+  if (!now || `${now.dev}:${now.ino}` !== plan.identity) return refused('concurrent-change', 'The marker changed since the rollback plan; nothing removed');
   unlinkSync(file);
   const legacy = legacyGlobalSidecar(base, env);
   return legacy?.harness === harness ? { status: 'rolled-back', harness, root: base, errors: [] }

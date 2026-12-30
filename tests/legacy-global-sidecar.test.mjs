@@ -189,6 +189,11 @@ test('CLI harness adopt / unadopt: dry run writes nothing, --yes applies, rollba
     const undone = aee(['harness', 'unadopt', 'claude-code', '--root', home, '--yes']);
     assert.equal(undone.code, 0, JSON.stringify(undone.out)); assert.equal(undone.out.data.status, 'rolled-back');
     assert.deepEqual(snapshot(home), before, 'exact previous state');
+    const nothing = aee(['harness', 'unadopt', 'claude-code', '--root', home, '--dry-run']);
+    assert.equal(nothing.out.error.details.code, 'not-adopted', 'dry run plans truthfully: nothing to roll back');
+    writeFileSync(join(home, '.aee', 'global-scope.json'), '{"schemaVersion":1,"harness":"claude-code"}\n', { mode: 0o600 });
+    assert.equal(aee(['harness', 'unadopt', 'claude-code', '--root', home, '--dry-run']).out.error.details.code, 'not-adopted', 'foreign marker: refused in dry run too');
+    execFileSync('rm', [join(home, '.aee', 'global-scope.json')]);
     const elsewhere = aee(['harness', 'adopt', 'claude-code', '--root', tmp.root, '--dry-run']);
     assert.notEqual(elsewhere.code, 0);
   } finally { tmp.cleanup(); }

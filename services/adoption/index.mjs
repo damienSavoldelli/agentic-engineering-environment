@@ -15,7 +15,7 @@ import { fail, ok } from '../../cli/result.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { CONFIG_KEYS, inspectInstallation, validateConfig } from '../../core/services/installation.mjs';
 import { discoverProject, inspectRegistrations, planConfigChange, planProjectRegistration, resolveConfiguration, HOOK_ID } from '../../core/services/project.mjs';
-import { applyGlobalAdoption, applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalAdoption, planGlobalHarness, planProjectLifecycle, readGlobalMarker, rollbackGlobalAdoption } from '../../core/services/sidecar.mjs';
+import { applyGlobalAdoption, applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalAdoption, planGlobalHarness, planGlobalUnadoption, planProjectLifecycle, readGlobalMarker, rollbackGlobalAdoption } from '../../core/services/sidecar.mjs';
 // INT-09D2.2 shared resource contracts (D-owned): reused exactly, never duplicated.
 import { authorizeResourcePlan, createRecoveryHandler, snapshotUnpinInput } from '../../cli/resource-contracts.mjs';
 import { registerProject } from '../../core/services/project-apply.mjs';
@@ -539,7 +539,8 @@ export function createDailyHandlers({ home, env }) {
     run: (request, context) => {
       if (!context.root) return fail('usage', 'harness unadopt requires an explicit --root');
       const harness = request.arguments.harness; const root = context.root.real ?? context.root.path;
-      if (context.dryRun) return respond('aee.harness.unadopt', { status: 'ready', harness, root, remove: ['.aee/global-scope.json'], dryRun: true, errors: [] }, ['ready']);
+      const plan = planGlobalUnadoption({ harness, root });
+      if (context.dryRun || plan.status !== 'ready') return respond('aee.harness.unadopt', { ...plan, dryRun: context.dryRun }, ['ready']);
       const consent = gateSatisfied(context) ? { harness, root } : undefined;
       return respond('aee.harness.unadopt', rollbackGlobalAdoption({ harness, root, consent }), ['rolled-back']);
     },
