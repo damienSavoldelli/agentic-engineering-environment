@@ -343,6 +343,7 @@
   "tests/quota-snapshot.test.mjs",
   "tests/recovery-integration-services.test.mjs",
   "tests/redaction-b1.test.mjs",
+  "tests/registry-management-q9.test.mjs",
   "tests/renew-account-a2.test.mjs",
   "tests/renewal-q3.test.mjs",
   "tests/renewal-q5.test.mjs",

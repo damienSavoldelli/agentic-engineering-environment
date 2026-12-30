@@ -397,6 +397,10 @@
     "missing-pointer": {
       "summary": "Confirm a release when the private mission pointer is missing",
       "type": "boolean"
+    },
+    "registry-key": {
+      "summary": "Account registry key (64 hex), to manage a registry whatever the current configuration",
+      "type": "string"
     }
   },
   "commands": [
@@ -2279,7 +2283,8 @@
       "summary": "Replay an account registry journal and compare it with its checkpoint; read-only",
       "effect": "read",
       "options": [
-        "provider"
+        "provider",
+        "registry-key"
       ],
       "handler": "quota.account.verify",
       "owner": "INT-09Z",
@@ -2346,7 +2351,8 @@
         "provider",
         "mission",
         "reason",
-        "missing-pointer"
+        "missing-pointer",
+        "registry-key"
       ],
       "handler": "quota.account.release",
       "owner": "INT-09Z",

@@ -80,6 +80,23 @@ export const missionKey = mission => {
   return digest({ enrolment: mission.account.enrolment, baseline: mission.baseline, startedAt: mission.startedAt });
 };
 const accountDir = (key, env) => path.join(quotasRoot(env), key);
+export const accountDirByKey = accountDir;
+// INT-09Z-Q.9: each registry records its provider and alias (private, written once) so it stays identifiable and
+// manageable after its provider leaves accounts.json; replay reads only registry-*.jsonl segments.
+const META = 'account.json';
+async function ensureAccountMeta(dir, account) {
+  if (!account?.provider || !account?.alias) return;
+  try { await writeFile(path.join(dir, META), `${JSON.stringify({ version: 1, provider: account.provider, alias: account.alias, key: account.key })}\n`, { mode: 0o600, flag: 'wx' }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+}
+export async function readAccountMeta(dir) {
+  try {
+    const info = await lstat(path.join(dir, META));
+    if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077)) return null;
+    const meta = JSON.parse(await readFile(path.join(dir, META), 'utf8'));
+    return meta?.version === 1 && ['claude', 'codex'].includes(meta.provider) && typeof meta.alias === 'string' ? meta : null;
+  } catch { return null; }
+}
 
 async function writePrivateAtomic(file, text) {
   const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -279,6 +296,7 @@ async function enrol(dir, state, mission, self, missionDir, at, options) {
 export async function registerEnrolment({ account, mission, missionDir, at, env = process.env, rotateEvery }) {
   const dir = accountDir(account.key, env), self = missionKey(mission);
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
+    await ensureAccountMeta(dir, account);
     const state = await readRegistry(dir);
     if (state.missions[self]) return { status: 'already-enrolled' };
     const { state: next } = await enrol(dir, await replayRegistry(dir), mission, self, missionDir, at, { rotateEvery });
@@ -316,6 +334,7 @@ export async function registerAdmission({ account, mission, missionDir, decision
   rotateEvery, provedTerminal, counters }) {
   const dir = accountDir(account.key, env), self = missionKey(mission);
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
+    await ensureAccountMeta(dir, account);
     let state = await readRegistry(dir, counters);
     const atIso = new Date(at).toISOString(), options = { rotateEvery };
     // A new enrolment (once per mission) re-verifies the whole journal: a resealed tail with a matching
@@ -359,6 +378,7 @@ export async function registerObservation({ account, mission, missionDir, snapsh
   const observation = credibleObservation(snapshot, mission, at, accepted);
   if (!observation) return { status: 'not-recorded' };
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
+    await ensureAccountMeta(dir, account);
     let state = await readRegistry(dir);
     if (state.lastCapturedAt && Date.parse(observation.capturedAt) < Date.parse(state.lastCapturedAt)) return { status: 'stale' };
     const atIso = new Date(at).toISOString();
@@ -373,6 +393,7 @@ export async function registerObservation({ account, mission, missionDir, snapsh
 export async function registerRelease({ account, mission, reason, at, env = process.env, rotateEvery }) {
   const dir = accountDir(account.key, env), self = missionKey(mission);
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
+    await ensureAccountMeta(dir, account);
     const state = await readRegistry(dir);
     if (state.missions[self]?.status !== 'active') return { status: 'not-active' };
     const { line } = await appendRegistry(dir, state, { kind: 'release', mission: self, at: new Date(at).toISOString(), data: { reason } }, { rotateEvery });
@@ -384,12 +405,22 @@ export async function registerRelease({ account, mission, reason, at, env = proc
  * Motivated owner release for an anomaly (mission directory gone or unreadable). An active readable mission is
  * refused: it must be closed or abandoned natively. Recorded with its reason; nothing else changes.
  */
-export async function ownerRelease({ provider, missionKey: key, reason, authorizedBy, missingPointer = false, env = process.env, at = Date.now(), inspect }) {
+export async function ownerRelease({ provider, registryKey, missionKey: key, reason, authorizedBy, missingPointer = false, env = process.env, at = Date.now(), inspect }) {
   if (authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500 || !/^[a-f0-9]{64}$/.test(key ?? '')) fail('explicit owner release with a reason required');
-  const account = await resolveAccount(provider, { env });
-  if (!account) fail('not active (no owner accounts configuration)');
-  const dir = accountDir(account.key, env);
-  return withAccountLock(dir, account.lockWaitMs, async () => {
+  // INT-09Z-Q.9: an explicit registry key reaches a registry whatever the current configuration (for example the
+  // registry of a provider removed from accounts.json that still holds active reservations).
+  let dir, lockWaitMs;
+  if (registryKey !== undefined) {
+    if (!/^[a-f0-9]{64}$/.test(registryKey)) fail('invalid registry key');
+    dir = accountDir(registryKey, env);
+    if (!(await lstat(dir).then(info => info.isDirectory() && !info.isSymbolicLink(), () => false))) fail('no account registry with this key');
+    lockWaitMs = DEFAULT_LOCK_WAIT_MS;
+  } else {
+    const account = await resolveAccount(provider, { env });
+    if (!account) fail('not active (no owner accounts configuration for this provider); use the registry key');
+    dir = accountDir(account.key, env); lockWaitMs = account.lockWaitMs;
+  }
+  return withAccountLock(dir, lockWaitMs, async () => {
     const state = await readRegistry(dir);
     if (state.missions[key]?.status !== 'active') fail('no active reservation for this mission');
     const pointer = (await readPointers(dir))[key];

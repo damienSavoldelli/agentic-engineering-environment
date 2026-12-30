@@ -440,7 +440,7 @@ export function createDailyHandlers({ home, env }) {
     'quota.status': { run: () => ok(envelopeData('aee.quota.status', quotaStatus({ claudeDir: claudeDir() }))), render: renderJson },
     // INT-09Z-Q.6 C4: local account registry (read-only status/verify; enable, disable and release behind the confirmation gate, --yes).
     'quota.account.status': { run: async () => respond('aee.quota.account.status', await accountStatus()), render: renderJson },
-    'quota.account.verify': { run: async request => respond('aee.quota.account.verify', await accountVerify({ provider: request.options.provider })), render: renderJson },
+    'quota.account.verify': { run: async request => respond('aee.quota.account.verify', await accountVerify({ provider: request.options.provider, key: request.options['registry-key'] })), render: renderJson },
     'quota.account.enable': {
       run: async (request, context) => respond('aee.quota.account.enable', await accountEnable({ provider: request.options.provider, alias: request.options.alias ?? 'default',
         lockWaitMs: request.options['lock-wait-ms'], dryRun: context.dryRun || !gateSatisfied(context) })),
@@ -448,7 +448,7 @@ export function createDailyHandlers({ home, env }) {
     },
     'quota.account.disable': { run: async (request, context) => respond('aee.quota.account.disable', await accountDisable({ dryRun: context.dryRun || !gateSatisfied(context) })), render: renderJson },
     'quota.account.release': {
-      run: async (request, context) => respond('aee.quota.account.release', await accountRelease({ provider: request.options.provider, mission: request.options.mission,
+      run: async (request, context) => respond('aee.quota.account.release', await accountRelease({ provider: request.options.provider, key: request.options['registry-key'], mission: request.options.mission,
         reason: request.options.reason, missingPointer: request.options['missing-pointer'] === true, dryRun: context.dryRun || !gateSatisfied(context) })),
       render: renderJson,
     },

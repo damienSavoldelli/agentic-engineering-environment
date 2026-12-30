@@ -7,7 +7,7 @@
 // a reservation other than an explicit owner release.
 import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_LOCK_WAIT_MS, LOCK_WAIT_BOUNDS, quotasRoot, readRegistry, registryDirectory, replayRegistry, resolveAccount } from '../../orchestration/native/account-registry.mjs';
+import { DEFAULT_LOCK_WAIT_MS, LOCK_WAIT_BOUNDS, accountDirByKey, quotasRoot, readAccountMeta, readRegistry, registryDirectory, replayRegistry, resolveAccount } from '../../orchestration/native/account-registry.mjs';
 import { releaseAccountMission } from '../../orchestration/native/mission.mjs';
 
 const PROVIDERS = ['claude', 'codex'];
@@ -42,15 +42,38 @@ async function accountView(provider, env) {
   } catch (error) { return { ...view, registry: 'invalid', error: String(error.message) }; }
 }
 
+// INT-09Z-Q.9: registries present under quotas/ whose key is not configured (a provider removed from accounts.json,
+// or journals kept after disable): listed with their missions so active reservations stay visible and manageable.
+async function unconfiguredRegistries(env, configuredKeys) {
+  const root = quotasRoot(env), out = [];
+  for (const key of (await readdir(root).catch(() => [])).filter(n => /^[a-f0-9]{64}$/.test(n) && !configuredKeys.has(n)).sort()) {
+    const dir = accountDirByKey(key, env), meta = await readAccountMeta(dir);
+    const view = { key, provider: meta?.provider ?? null, alias: meta?.alias ?? null, configured: false };
+    try {
+      const missions = Object.values((await readRegistry(dir)).missions);
+      out.push({ ...view, missions: { active: missions.filter(m => m.status === 'active').length, reserving: missions.filter(m => m.status === 'active' && m.claim).length,
+        released: missions.filter(m => m.status === 'released').length },
+        next: 'manage with --key: aee quota account verify --registry-key KEY; aee quota account release --registry-key KEY --mission M --reason TEXT --yes' });
+    } catch (error) { out.push({ ...view, registry: 'invalid', error: String(error.message) }); }
+  }
+  return out;
+}
+
 /** Read-only status of activation, accounts and registries. */
 export async function accountStatus({ env = process.env } = {}) {
   try {
     const { file, config } = await readConfig(env);
-    if (!config) return { status: 'ok', active: false, configuration: file, next: 'aee quota account enable --provider claude --yes (explicit owner activation)' };
-    const providers = PROVIDERS.filter(p => config.accounts?.[p] !== undefined);
+    const providers = PROVIDERS.filter(p => config?.accounts?.[p] !== undefined);
     const accounts = [];
-    for (const provider of providers.length ? providers : PROVIDERS) accounts.push(await accountView(provider, env));
-    return { status: 'ok', active: true, configuration: file, accounts: accounts.filter(Boolean) };
+    for (const provider of providers) accounts.push(await accountView(provider, env));
+    const configuredKeys = new Set(accounts.filter(Boolean).map(a => a.key));
+    const registries = await unconfiguredRegistries(env, configuredKeys);
+    if (!config) return { status: 'ok', active: false, configuration: file, ...(registries.length ? { registries } : {}),
+      next: 'aee quota account enable --provider claude --yes (explicit owner activation)' };
+    // A configuration naming no provider activates nothing (Q.8 per-provider activation).
+    if (!providers.length) return { status: 'ok', active: false, configuration: file, providers: [], ...(registries.length ? { registries } : {}),
+      note: 'configuration present but no provider is enabled: no mission enrols', next: 'aee quota account enable --provider claude --yes, or aee quota account disable --yes' };
+    return { status: 'ok', active: true, configuration: file, accounts: accounts.filter(Boolean), ...(registries.length ? { registries } : {}) };
   } catch (error) { return err('account-config-invalid', String(error.message)); }
 }
 
@@ -89,12 +112,20 @@ export async function accountDisable({ dryRun = false, env = process.env } = {})
 }
 
 /** Full deterministic replay compared with the checkpoint (read-only). */
-export async function accountVerify({ provider, env = process.env } = {}) {
-  if (!PROVIDERS.includes(provider)) return err('usage', 'verify requires --provider claude|codex');
+export async function accountVerify({ provider, key, env = process.env } = {}) {
   let account;
-  try { account = await resolveAccount(provider, { env }); } catch (error) { return err('account-config-invalid', String(error.message)); }
-  if (!account) return err('account-inactive', 'the account registry is not active (no owner configuration)');
-  const dir = registryDirectory(account, env);
+  if (key !== undefined) {
+    // INT-09Z-Q.9: verify any registry by its key, whatever the current configuration.
+    if (!/^[a-f0-9]{64}$/.test(key)) return err('usage', '--registry-key must be a 64-character registry key');
+    if (!(await lstat(accountDirByKey(key, env)).then(i => i.isDirectory() && !i.isSymbolicLink(), () => false))) return err('account-registry-absent', 'no account registry with this key');
+    account = { key, provider: (await readAccountMeta(accountDirByKey(key, env)))?.provider ?? null };
+  } else {
+    if (!PROVIDERS.includes(provider)) return err('usage', 'verify requires --provider claude|codex or --registry-key KEY');
+    try { account = await resolveAccount(provider, { env }); } catch (error) { return err('account-config-invalid', String(error.message)); }
+    if (!account) return err('account-inactive', 'the account registry is not active for this provider; use --registry-key KEY for an unconfigured registry');
+  }
+  provider = account.provider ?? provider ?? null;
+  const dir = key !== undefined ? accountDirByKey(key, env) : registryDirectory(account, env);
   try {
     const replayed = await replayRegistry(dir);
     const counters = { checkpoint: 0, replay: 0 };
@@ -106,9 +137,11 @@ export async function accountVerify({ provider, env = process.env } = {}) {
 }
 
 /** Motivated owner release (anomaly only). */
-export async function accountRelease({ provider, mission, reason, missingPointer = false, dryRun = false, env = process.env } = {}) {
-  if (!PROVIDERS.includes(provider) || !/^[a-f0-9]{64}$/.test(mission ?? '') || typeof reason !== 'string' || !reason.trim()) return err('usage', 'release requires --provider, --mission KEY and --reason TEXT');
-  if (dryRun) return { status: 'ok', dryRun, provider, mission, note: 'An active readable mission is refused; without a private pointer --missing-pointer is required.' };
-  try { return { ...(await releaseAccountMission({ provider, missionKey: mission, reason, authorizedBy: 'owner', missingPointer, env })), status: 'updated' }; }
+export async function accountRelease({ provider, key, mission, reason, missingPointer = false, dryRun = false, env = process.env } = {}) {
+  if ((key === undefined ? !PROVIDERS.includes(provider) : !/^[a-f0-9]{64}$/.test(key)) || !/^[a-f0-9]{64}$/.test(mission ?? '') || typeof reason !== 'string' || !reason.trim()) {
+    return err('usage', 'release requires --provider (or --registry-key KEY), --mission KEY and --reason TEXT');
+  }
+  if (dryRun) return { status: 'ok', dryRun, provider: provider ?? null, ...(key ? { key } : {}), mission, note: 'An active readable mission is refused; without a private pointer --missing-pointer is required.' };
+  try { return { ...(await releaseAccountMission({ provider, ...(key ? { registryKey: key } : {}), missionKey: mission, reason, authorizedBy: 'owner', missingPointer, env })), status: 'updated' }; }
   catch (error) { return err('account-release-refused', String(error.message)); }
 }
