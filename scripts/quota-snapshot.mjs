@@ -21,11 +21,20 @@ let active;
 // anything else keeps its own class. Diagnostics never change the outcome: failure still exits non-zero.
 const STDERR_TAIL = 2048, DIAGNOSTIC_MAX = 240;
 export function redactDiagnostic(text, home = process.env.HOME) {
-  let out = String(text ?? '').slice(-STDERR_TAIL);
+  const full = String(text ?? '');
+  let out = full.slice(-STDERR_TAIL);
+  // INT-09Z-B1 (Z-10): a tail cut may start inside a secret whose label was cut away; drop that leading partial
+  // token so no unlabelled fragment survives (redaction still runs on everything kept).
+  if (full.length > STDERR_TAIL) { const space = out.search(/\s/); out = space === -1 ? '' : out.slice(space + 1); }
   if (home && home.length > 1) out = out.split(home).join('~');
   out = out.replace(/\/(Users|home)\/[^/\s]+/g, '/$1/~')
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
-    .replace(/\b(bearer|token|authorization|api[_-]?key|secret)\b([\s:="']+)\S+/gi, '$1$2[redacted]')
+    // INT-09Z-B1 (Z-06): authorization headers keep their scheme name but never their credential.
+    .replace(/\b((?:proxy-)?authorization)\b(\s*[:=]\s*["']?)(?:(bearer|basic|digest|token|negotiate)\s+)?\S+/gi, (m, label, sep, scheme) => `${label}${sep}${scheme ? `${scheme} ` : ''}[redacted]`)
+    .replace(/\b(bearer|basic|digest|negotiate)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [redacted]')
+    // Attached short password flags (mysql -pSECRET) and labelled passwords.
+    .replace(/(^|\s)-p(?=[^\s-])(?!\[redacted\])\S+/g, '$1-p[redacted]')
+    .replace(/\b(bearer|token|api[_-]?key|secret|password|passwd|pwd)\b([\s:="']+)(?!\[redacted\])\S+/gi, '$1$2[redacted]')
     .replace(/\b(sk|rt|ey)[A-Za-z0-9_-]{16,}/g, '[redacted]')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[id]')
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[redacted]')
@@ -71,7 +80,9 @@ function readCodex(bin) {
     const timer = setTimeout(() => finish(codexFailure('did not answer in time', stderr)), TIMEOUT_MS);
     const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
     child.on('error', error => finish(codexFailure(`unavailable (${error.code ?? 'spawn error'})`, stderr)));
-    child.on('exit', code => setImmediate(() => finish(codexFailure(`exited (${code}) before answering`, stderr))));
+    // INT-09Z-B1 (Z-10): 'close' fires after the stdio streams end, so the final stderr chunk is drained (within
+    // the bounded tail) before the diagnostic is built; 'exit' could precede the last data event.
+    child.on('close', code => finish(codexFailure(`exited (${code}) before answering`, stderr)));
     child.stdin.on('error', () => {});
     child.stdout.on('data', chunk => {
       buffer += chunk;

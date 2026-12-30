@@ -334,6 +334,7 @@
   "tests/quota-freshness.test.mjs",
   "tests/quota-snapshot.test.mjs",
   "tests/recovery-integration-services.test.mjs",
+  "tests/redaction-b1.test.mjs",
   "tests/renewal-q3.test.mjs",
   "tests/renewal-q5.test.mjs",
   "tests/renewal-v2.test.mjs",

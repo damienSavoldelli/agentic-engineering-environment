@@ -153,6 +153,8 @@ const TEXT_RULES = [
   [new RegExp(String.raw`(["']?\b${KEY_NAME}["']?\s*[:=]\s*)${ALREADY}${VALUE}`, 'gi'), '$1[redacted]'],
   // Command-line flags: --token VALUE, --api-key VALUE, --password VALUE.
   [new RegExp(String.raw`((?:^|\s)--${KEY_NAME}\s+)${ALREADY}(?!-)${VALUE}`, 'gi'), '$1[redacted]'],
+  // INT-09Z-B1 (Z-06): attached short password flags of MySQL-family clients (`mysql -pSECRET`, quoted or not).
+  [/\b((?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n]*?\s-p)(?!\[redacted\])("[^"]*"|'[^']*'|[^\s'"]+)/g, '$1[redacted]'],
   // Well-known credential shapes.
   [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
   // JSON Web Tokens.

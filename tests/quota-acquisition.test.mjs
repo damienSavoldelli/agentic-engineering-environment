@@ -85,7 +85,7 @@ test('acquisition classes distinguish failure, unavailable native evidence, stal
   assert.match(bad.error, /^invalid evidence/);
   assert.equal(classifyCodexFailure(''), 'no-diagnostic');
   assert.equal(classifyCodexFailure('Operation not permitted'), 'permission');
-  assert.equal(redactDiagnostic('Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz /Users/someone/x', '/nonexistent'), 'Authorization: [redacted] [redacted] /Users/~/x');
+  assert.equal(redactDiagnostic('Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz /Users/someone/x', '/nonexistent'), 'Authorization: Bearer [redacted] /Users/~/x');
   void dir;
 });
 
