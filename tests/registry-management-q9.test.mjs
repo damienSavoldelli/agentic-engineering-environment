@@ -77,3 +77,29 @@ test('Q.9: the canonical CLI accepts --registry-key for verify and release', asy
   const dry = await run(['quota', 'account', 'release', '--registry-key', 'b'.repeat(64), '--mission', 'a'.repeat(64), '--reason', 'x', '--dry-run']);
   assert.equal(dry.data.dryRun, true);
 });
+
+test('Q.8b-2: journals stay listed after disable; a symlinked registry directory is never followed', async t => {
+  const s = await state(t, { claude: 'default', codex: 'personal' });
+  const dir = path.join(s.root, 'm');
+  await begin(dir, { policy, baseline: snap(0, 10), snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: T, task: 'synthetic codex' });
+  await admit(dir, 'execution', { snapshot: snap(5, 12), now: T + 6 * MIN });
+  const key = accountKey('codex', 'personal');
+  await rm(dir, { recursive: true, force: true });
+  const missionKeyOf = (await import('../orchestration/native/account-registry.mjs')).readRegistry;
+  const state0 = await missionKeyOf(path.join(s.quotas, key));
+  const [mk] = Object.keys(state0.missions);
+  assert.equal((await accountRelease({ provider: 'codex', mission: mk, reason: 'gone', env: s.env })).status, 'updated');
+  assert.equal((await accountDisable({ env: s.env })).status, 'updated');
+  const after = await accountStatus({ env: s.env });
+  assert.equal(after.active, false);
+  const listed = after.registries.find(r => r.key === key);
+  assert.deepEqual([listed.provider, listed.missions.active, listed.missions.released], ['codex', 0, 1], 'journals kept after disable stay listed');
+  assert.match(listed.next, /giving this registry key to --registry-key\.$/);
+  const { redactText } = await import('../cli/result.mjs');
+  assert.equal(redactText(listed.next), listed.next, 'the hint survives the CLI redaction');
+  const { symlink } = await import('node:fs/promises');
+  const fake = 'c'.repeat(64);
+  await symlink(path.join(s.quotas, key), path.join(s.quotas, fake));
+  const unsafe = (await accountStatus({ env: s.env })).registries.find(r => r.key === fake);
+  assert.deepEqual([unsafe.registry, unsafe.missions], ['unsafe', undefined], 'symlink listed as unsafe, never read');
+});

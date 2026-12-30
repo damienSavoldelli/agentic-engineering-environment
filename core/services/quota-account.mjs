@@ -47,13 +47,16 @@ async function accountView(provider, env) {
 async function unconfiguredRegistries(env, configuredKeys) {
   const root = quotasRoot(env), out = [];
   for (const key of (await readdir(root).catch(() => [])).filter(n => /^[a-f0-9]{64}$/.test(n) && !configuredKeys.has(n)).sort()) {
-    const dir = accountDirByKey(key, env), meta = await readAccountMeta(dir);
+    const dir = accountDirByKey(key, env);
+    // A symbolic link under quotas/ is never followed (listed as unsafe, never read).
+    if (!(await lstat(dir).then(info => info.isDirectory() && !info.isSymbolicLink(), () => false))) { out.push({ key, configured: false, registry: 'unsafe', error: 'not a regular directory (symbolic link or other): not read' }); continue; }
+    const meta = await readAccountMeta(dir);
     const view = { key, provider: meta?.provider ?? null, alias: meta?.alias ?? null, configured: false };
     try {
       const missions = Object.values((await readRegistry(dir)).missions);
       out.push({ ...view, missions: { active: missions.filter(m => m.status === 'active').length, reserving: missions.filter(m => m.status === 'active' && m.claim).length,
         released: missions.filter(m => m.status === 'released').length },
-        next: 'manage with --key: aee quota account verify --registry-key KEY; aee quota account release --registry-key KEY --mission M --reason TEXT --yes' });
+        next: 'manage it with quota account verify or quota account release (with --mission and --reason), giving this registry key to --registry-key.' });
     } catch (error) { out.push({ ...view, registry: 'invalid', error: String(error.message) }); }
   }
   return out;

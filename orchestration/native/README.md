@@ -446,8 +446,9 @@ Registries stay manageable whatever the current configuration (INT-09Z-Q.9): eac
 alias in a private `account.json`; `aee quota account status` also lists registries under `quotas/` whose key is
 not configured (for example a provider removed from `accounts.json` while its missions still reserve, or journals
 kept after `disable`), and `verify` and `release` accept `--registry-key KEY` to manage them without re-enabling
-the provider; `disable` stays refused while any registry holds an active mission. A configuration naming no
-provider is reported inactive. Without activation nothing is written. While a real registry is active, run test suites and gates with a protected
+the provider; `disable` stays refused while any registry holds an active mission. A mission enrolled for a provider later removed
+from `accounts.json` keeps enforcing through its frozen account with the default lock wait (the configured
+`lockWaitMs` no longer applies to it). A configuration naming no provider is reported inactive. Without activation nothing is written. While a real registry is active, run test suites and gates with a protected
 temporary `AEE_STATE_DIR` (for example under the worktree's `.aee/`): the suite is not hermetic toward the default
 state directory (INT-09Z O3 incident). A v2 mission begun while it is active freezes its account
 (`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
