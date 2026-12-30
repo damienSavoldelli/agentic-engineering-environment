@@ -242,7 +242,7 @@ import { createHash } from 'node:crypto';
 
 export function quarantineRoot(env = process.env) {
   if (env.AEE_STATE_DIR !== undefined) return path.isAbsolute(env.AEE_STATE_DIR) ? path.resolve(env.AEE_STATE_DIR) : null;  // relative refused
-  if (env.NODE_TEST_CONTEXT !== undefined || process.env.NODE_TEST_CONTEXT !== undefined) {
+  if (env.NODE_TEST_CONTEXT !== undefined || process.env.NODE_TEST_CONTEXT !== undefined || directTestRun()) {
     // A caller-supplied environment without AEE_STATE_DIR keeps the process's explicit state directory.
     const own = process.env.AEE_STATE_DIR;
     if (env !== process.env && own !== undefined) return path.isAbsolute(own) ? path.resolve(own) : null;
@@ -256,8 +256,21 @@ export function quarantineRoot(env = process.env) {
 // registry may live. Without an explicit AEE_STATE_DIR it gets one private directory (0700) under the repository's
 // git-ignored `.aee/test-state/` - outside /tmp and the OS temporary directory, which the E-19 sandbox treats as
 // writable - exported to process.env so the children it spawns share it. Fails closed (null: every caller refuses)
-// when that directory cannot be created. Resolution outside the test runner is unchanged.
+// when that directory cannot be created. Resolution outside the test runner (and direct test-file runs) is unchanged.
 let testStateDir;
+// INT-09Z-FIN-P1b: a test file of this repository run directly (`node tests/<name>.test.mjs`, no test runner) is
+// covered too: the entry script resolves (real path) to a `*.test.{mjs,cjs,js}` file directly under `<repo>/tests`.
+let directTest;
+function directTestRun() {
+  if (directTest === undefined) {
+    try {
+      const entry = process.argv[1] ? realpathSync(process.argv[1]) : '';
+      const tests = path.join(realpathSync(fileURLToPath(new URL('../..', import.meta.url))), 'tests');
+      directTest = path.dirname(entry) === tests && /\.test\.(?:mjs|cjs|js)$/.test(entry);
+    } catch { directTest = false; }
+  }
+  return directTest;
+}
 export function testStateRoot() {
   if (testStateDir === undefined) {
     try {

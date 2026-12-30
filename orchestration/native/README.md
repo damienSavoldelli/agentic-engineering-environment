@@ -446,9 +446,10 @@ Without activation nothing is written. Test processes never reach the default st
 incident, fixed in INT-09Z-FIN-P1): under the Node test runner (`NODE_TEST_CONTEXT`, inherited by children) and
 without an explicit `AEE_STATE_DIR`, `quarantineRoot()` resolves one private directory (0700) under the repository's
 git-ignored `.aee/test-state/` (outside the sandbox-writable temporary roots), exported to the children it spawns,
-and fails closed if it cannot be created. A test file run directly with `node file.test.mjs` (no test runner) is not
-covered: run it with `node --test` or an explicit protected `AEE_STATE_DIR`. `.aee/test-state/` may be removed
-between runs. A v2 mission begun while it is active freezes its account
+and fails closed if it cannot be created. A repository test file run directly (`node tests/<name>.test.mjs`) is
+covered too (INT-09Z-FIN-P1b). Old private roots are removed with the source-only maintainer script
+`node scripts/clean-test-state.mjs [--older-than-minutes N] [--yes]` (dry run by default; active and symlinked
+entries and the current `AEE_STATE_DIR` are kept). A v2 mission begun while it is active freezes its account
 (`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
 begun before activation are never enrolled.
 

@@ -17,6 +17,7 @@
         "scripts/check-distribution.py",
         "scripts/check-foundation.py",
         "scripts/check-integration.py",
+        "scripts/clean-test-state.mjs",
         "scripts/freeze-evidence.mjs",
         "scripts/measure-context.mjs",
         "scripts/measure-contracts.mjs",

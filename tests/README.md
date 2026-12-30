@@ -2,7 +2,8 @@
 
 State isolation (INT-09Z-FIN-P1): under `node --test`, a process without an explicit `AEE_STATE_DIR` never
 resolves the user's default AEE state; it gets a private directory under the git-ignored `.aee/test-state/`
-(`tests/test-state-isolation.test.mjs`). Run single files with `node --test`, not `node file.test.mjs`.
+(`tests/test-state-isolation.test.mjs`); a test file run directly (`node tests/<name>.test.mjs`) is covered too.
+Clean old private roots with `node scripts/clean-test-state.mjs` (dry run) then `--yes`.
 
 `node --test tests/integration.test.mjs` exercises packaging, the portable synthetic
 plan with in-process fixtures, and runner/harness/methodology separation. It invokes

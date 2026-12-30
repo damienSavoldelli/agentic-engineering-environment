@@ -810,7 +810,7 @@ class ReleaseArchive(unittest.TestCase):
         self.assertTrue(all(n.startswith(('tests/', 'qualification/', '.github/')) or n in {
             'CONTRIBUTING.md', 'scripts/build-archive.py', 'scripts/candidate.py', 'scripts/measure-contracts.mjs',
             'scripts/measure-context.mjs', 'scripts/measure-delegation.mjs',  # G measurement tools (E/G convergence)
-            'scripts/freeze-evidence.mjs'}  # INT-09Z-FIN-P3: AEE development freeze evidence (invokes the excluded checks)
+            'scripts/freeze-evidence.mjs', 'scripts/clean-test-state.mjs'}  # INT-09Z-FIN-P3/P1b: AEE development freeze evidence (invokes the excluded checks)
             or (n.startswith('scripts/check-') and n.endswith('.py')) for n in excluded))
         # Repository checks need qualification records and only serve AEE development freezes.
         self.assertFalse([n for n in selected if n.startswith(('qualification/', 'scripts/check-'))])

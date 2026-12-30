@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,4 +83,55 @@ console.log(JSON.stringify({ claude: await resolveAccount('claude'), codex: awai
     assert.equal(production.claude?.alias, 'default');
     assert.equal(production.root, quotas);
   } finally { fakeHome.cleanup(); }
+});
+
+// ---- INT-09Z-FIN-P1b ----
+test('a test file run directly (no test runner) is covered; an explicit AEE_STATE_DIR still wins', () => {
+  const fakeHome = createTempRoot('aee-fin-p1b-');
+  try {
+    const direct = path.join(repo, 'tests', 'state-root-direct.test.mjs');
+    execFileSync(process.execPath, [direct], { env: { PATH: process.env.PATH, HOME: fakeHome.root }, encoding: 'utf8' });
+    assert.deepEqual(readdirSync(fakeHome.root), [], 'nothing resolved or written in the simulated home');
+    const explicit = path.join(fakeHome.root, 'state');
+    execFileSync(process.execPath, [direct], { env: { PATH: process.env.PATH, HOME: fakeHome.root, AEE_STATE_DIR: explicit, AEE_STATE_DIR_EXPECTED_EXPLICIT: explicit }, encoding: 'utf8' });
+    // A non-test entry point keeps the production resolution.
+    assert.equal(probe({ HOME: fakeHome.root }, rootCode).root, path.join(fakeHome.root, '.local', 'state', 'aee'));
+  } finally { fakeHome.cleanup(); }
+});
+
+test('clean-test-state removes only old private roots, dry run by default', async () => {
+  const { plan } = await import('../scripts/clean-test-state.mjs');
+  const tmp = createTempRoot('aee-fin-p1b-');
+  try {
+    const base = path.join(tmp.root, '.aee', 'test-state');
+    mkdirSync(base, { recursive: true });
+    const old = Date.now() / 1000 - 4 * 3600;
+    for (const name of ['run-AAAAAA', 'run-BBBBBB', 'run-CCCCCC', 'keep-me', 'run-short']) {
+      mkdirSync(path.join(base, name, 'quotas'), { recursive: true });
+      writeFileSync(path.join(base, name, 'quotas', 'x'), 'x');
+    }
+    for (const name of ['run-AAAAAA', 'run-CCCCCC', 'keep-me', 'run-short']) for (const p of [path.join(base, name, 'quotas', 'x'), path.join(base, name, 'quotas'), path.join(base, name)]) utimesSync(p, old, old);
+    const outside = path.join(tmp.root, 'outside'); mkdirSync(outside);
+    symlinkSync(outside, path.join(base, 'run-LLLLLL'));
+    const result = plan({ repo: tmp.root, minutes: 120, env: { AEE_STATE_DIR: path.join(base, 'run-CCCCCC') } });
+    assert.deepEqual(result.removable, ['run-AAAAAA']);
+    assert.deepEqual(Object.fromEntries(result.kept.map(k => [k.name, k.reason])),
+      { 'keep-me': 'name', 'run-BBBBBB': 'recent', 'run-CCCCCC': 'current-state-dir', 'run-LLLLLL': 'not-directory', 'run-short': 'name' });
+    assert.deepEqual(plan({ repo: tmp.root, minutes: 120, env: {}, uid: -1 }).removable, [], 'other owner kept');
+    // CLI: dry run writes nothing; --yes removes exactly the planned entries.
+    mkdirSync(path.join(tmp.root, 'scripts')); cpSync(path.join(repo, 'scripts', 'clean-test-state.mjs'), path.join(tmp.root, 'scripts', 'clean-test-state.mjs'));
+    const cli = args => JSON.parse(execFileSync(process.execPath, [path.join(tmp.root, 'scripts', 'clean-test-state.mjs'), ...args], { env: { PATH: process.env.PATH }, encoding: 'utf8' }));
+    assert.equal(cli([]).mode, 'dry-run');
+    assert.equal(readdirSync(base).length, 6);
+    const removed = cli(['--yes']);
+    assert.deepEqual(removed.removable, ['run-AAAAAA', 'run-CCCCCC']);
+    assert.deepEqual(readdirSync(base).sort(), ['keep-me', 'run-BBBBBB', 'run-LLLLLL', 'run-short']);
+    assert.deepEqual(readdirSync(outside), [], 'symlink target untouched');
+    // A symlinked .aee/test-state is refused.
+    const other = createTempRoot('aee-fin-p1b-');
+    try {
+      mkdirSync(path.join(other.root, '.aee')); symlinkSync(base, path.join(other.root, '.aee', 'test-state'));
+      assert.throws(() => plan({ repo: other.root, minutes: 0 }), /not a real directory/);
+    } finally { other.cleanup(); }
+  } finally { tmp.cleanup(); }
 });
