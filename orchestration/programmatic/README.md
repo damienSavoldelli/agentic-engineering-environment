@@ -5,7 +5,7 @@ scope. Native execution uses Node.js 22+ standard library only. No package insta
 is required. INT-06A structural integration is accepted; its optional Paseo SDK
 binding remains operationally unqualified and fail-closed, with effective
 subscription verification transferred to INT-06B; see
-[current evidence and closure](../../qualification/int06a.md).
+current evidence and closure (source archive: `qualification/int06a.md`).
 
 The imported engine is in `src/orchestrator.js`; the CLI is `src/cli.js`. Harness
 mechanics live in `integrations/harnesses/`. Core scheduling has no required external
@@ -224,7 +224,7 @@ A future authorized launcher must use it as the entire child environment, with
 owner-reviewed paths and native settings; merging it over `process.env` defeats
 the control. It does not inspect files, permissions, executable identity or auth
 stores and cannot establish effective subscription use. The dedicated daemon
-remains a candidate; see [trust model and evidence](../../qualification/int06b1.md).
+remains a candidate; see trust model and evidence (source archive: `qualification/int06b1.md`).
 
 Further preconditions reject daemon provider command/env/options overrides,
 auxiliary metadata providers, injected MCP, enabled plugins/tools, pending turns,
@@ -491,7 +491,7 @@ the workspace concurrently.
 Verify a previous runner and its children are stopped before manually removing a
 stale lock. Corrupt/truncated journals fail closed; preserve a private copy and
 recover only a reviewed complete prefix. Do not delete journals or edit correction
-policies to evade exhausted budgets. See [reused evidence](../../qualification/orchestration.md).
+policies to evade exhausted budgets. See reused evidence (source archive: `qualification/orchestration.md`).
 
 ## Rejected results and reconciliation
 

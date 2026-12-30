@@ -47,7 +47,7 @@ User-facing changes are recorded here. No release has been published.
   restoration, budget refusal) and covers the distributed facade.
 - INT-09E.6: integrated qualification of the distributed user archive on macOS (installation, harness
   adoption, operations, maintenance, Claude status line) in `tests/integrated_test.py`; consolidated register
-  of INT-09E reserves in [qualification/int09e6.md](qualification/int09e6.md).
+  of INT-09E reserves in `qualification/int09e6.md` (source archive).
 - INT-09E.5: the Claude status line capture is always the harness kit's (`<claude-dir>/.aee/kit`), never a
   program version directory: enabling from an extracted program without the Claude Code harness resources
   is refused, removing or rolling back those resources while the status line uses them is refused, and
@@ -79,7 +79,7 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2-R1: Unicode `Cc` names refused, bounded verification inflate, cleanup limited
   to directories the build created, shipped maintainer references classified.
 - INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
-  [qualification record](qualification/int09c6e.md).
+  qualification record (source archive: `qualification/int09c6e.md`).
   - Live-qualified: Claude Code profile and hook registration, discovery, invocation
     and use, plus two live workflows.
   - Codex: one admitted native read-only check using the AIDD `05-review` skill.
@@ -209,13 +209,13 @@ User-facing changes are recorded here. No release has been published.
   records the measurement's declared `interface`; mission measurement treats
   reordered-key duplicate ledger rows as exact duplicates while value and array-order
   differences still refuse. Scoped inbound links to removed directories are checked.
-  Owner-reported results and deferred findings in [record](qualification/int08f.md).
+  Owner-reported results and deferred findings in record (source archive: `qualification/int08f.md`).
 
 - INT-08E: portable `python3 aee` entry point, deterministic routing for mission,
   runner/session and quota commands, validated `config` inspection, absolute Claude
   configuration roots and prioritized statusline diagnostics. Consolidated daily
   workflow, isolated installation/update/rollback procedures, G-08 protection gaps
-  and owner-reported final INT-08 integration gates; [scope](qualification/int08e.md).
+  and owner-reported final INT-08 integration gates; scope (source archive: `qualification/int08e.md`).
 
 - INT-08 integration: A–D integrated. Native closure uses the core `quotaMovement`
   (manual ends stay `observed`). Supersedes the INT-08A refreshed-unchanged rule: a
@@ -223,7 +223,7 @@ User-facing changes are recorded here. No release has been published.
   is diagnostic). Hook validation requires an intact freeze binding and is claimed once
   per role, candidate and freeze; commit freezes fail if the worktree changes during the
   checks; unreadable settings or mission state keep `doctor` hook state `undetermined`
-  ([record](qualification/int08-integration.md)).
+  (record (source archive: `qualification/int08-integration.md`)).
 - INT-08A: quota observation reliability and operational manual admission. Claude
   status line captures re-date an unchanged reading only on provider-response evidence
   and never store expired windows; a private activity record exposes last change versus

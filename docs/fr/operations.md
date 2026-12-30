@@ -40,4 +40,4 @@ KIT-02 établit une première adoption locale et une qualification comportementa
 partielle ; les missions complètes de développement et les autres qualifications
 restent à réaliser. Aucune qualification de production, de sécurité native complète
 ou d'économie causale de quota n'est annoncée. Voir la [matrice](../compatibility.md)
-et le [bilan d'adoption](../../qualification/README.md#kit-02-initial-real-world-adoption).
+et le bilan d'adoption (source archive: `qualification/README.md`).

@@ -21,10 +21,10 @@ navigation starts at [fr/README.md](fr/README.md). Guides describe the integrate
 | Compatibility and known limitations | [Matrix](compatibility.md) |
 | Glossary and nomenclature (EN/FR) | [Glossary](glossary.md) |
 | Release and maintainer workflow | [Checklist](release-checklist.md) |
-| Contributor workflow | [Contributing](../CONTRIBUTING.md) |
+| Contributor workflow | Contributing (source archive: `CONTRIBUTING.md`) |
 | Governance and proposed branch protections | [Governance](../governance/README.md) |
 | Licensing and attribution | [Third-party policy](../THIRD_PARTY.md) |
-| Qualification evidence | [Qualification](../qualification/README.md) |
+| Qualification evidence | Qualification (source archive: `qualification/README.md`) |
 
 Agent instructions deliberately link to human documentation on demand. Do not
 include this entire documentation tree in every agent's initial context.

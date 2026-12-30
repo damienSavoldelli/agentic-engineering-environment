@@ -9,19 +9,19 @@
 | KIT-02B | Partial real-world behavioral qualification; engineering implementation stopped at unresolved project-specific operational prerequisites |
 | KIT-02C | Documentary consolidation of initial adoption; no extension of runtime qualification |
 | INT-01–INT-05 | Research and laboratory qualification consolidated; INT-05 architectural decisions accepted in ADR 0004; historical laboratory scope preserved |
-| INT-06A | Structurally accepted: explicit backend selection, optional pinned Paseo binding and recorded synthetic checks; operational qualification transferred to INT-06B; execution remains fail-closed; [evidence](qualification/int06a.md) |
-| INT-06B.1 | Closed, partially qualified: controlled environment preparation and verifier/session binding implemented; 21 synthetic tests and 8 disposable experimental tests recorded; operational authentication provenance unresolved; [closure](qualification/int06b1.md) |
-| INT-06B.2 | Closed at validated local scope: exact single-use business permission decisions and synthetically verified Paseo denial routing; remote enforcement, native approvals and atomic SDK session binding remain unqualified; [closure](qualification/int06b2.md) |
-| INT-06B.3 | Closed at validated local lifecycle scope: shared-ledger duplicate prevention and runner restart protection; remote observation, resume and cancellation unimplemented; Paseo disabled and fail-closed; [closure](qualification/int06b3.md) |
-| INT-06B.4 | Closed at validated local observability scope; 37 passing tests retained: correlated journal metrics, deterministic aggregation and explicit measured receipt boundary; automatic provider usage/quota and Paseo normalization unsupported; [closure](qualification/int06b4.md) |
-| INT-06B.5 | Documentary consolidation complete; unresolved security and operational prerequisites retained without new qualification or investigation; [reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) |
-| INT-06C | Closed at validated local policy/evidence separation scope: reusable contracts, evidence keys/checks and bounded correction decisions consumed by the runner; 22 passing synthetic tests retained on Node.js 22.14.0; all INT-06B reservations preserved; no durable engine qualification; [scope and checks](tests/README.md#int-06c-policy-and-engine-separation) |
-| INT-06D | Closed at experimental single-mission synthetic scope; live execution, graphs and corrections remain unqualified; [evidence](qualification/int06d.md) |
-| INT-06E | Closed at validated local installation scope: offline global sidecars, explicit selection migration, optional pinned dependency preparation and runtime capability detection; 17 recorded isolated tests retained; [scope and limits](qualification/int06e.md) |
-| INT-07 | Partial real-world adoption; C/D entry-contract corrections, native telemetry diagnosis and global/local adoption procedures; provider correlation and comparable optimization remain open; [evidence](qualification/int07cd.md) |
-| INT-08A–D | Integrated through PR #23; candidate `b9d211e` Validator and Reviewer pass reported by owner, historical A reservation retained; [provenance](qualification/int08-integration.md#reported-final-integration-gates) |
-| INT-08E | CLI facade, installed resource portability, quota/recovery workflow and operational documentation; [bounded qualification](qualification/int08e.md) |
-| INT-08F | Codex and Claude Code live qualifications consolidated with closure measurement and duplicate-comparison corrections; owner-reported results, reservations and deferred findings in [record](qualification/int08f.md) |
+| INT-06A | Structurally accepted: explicit backend selection, optional pinned Paseo binding and recorded synthetic checks; operational qualification transferred to INT-06B; execution remains fail-closed; evidence (source archive: `qualification/int06a.md`) |
+| INT-06B.1 | Closed, partially qualified: controlled environment preparation and verifier/session binding implemented; 21 synthetic tests and 8 disposable experimental tests recorded; operational authentication provenance unresolved; closure (source archive: `qualification/int06b1.md`) |
+| INT-06B.2 | Closed at validated local scope: exact single-use business permission decisions and synthetically verified Paseo denial routing; remote enforcement, native approvals and atomic SDK session binding remain unqualified; closure (source archive: `qualification/int06b2.md`) |
+| INT-06B.3 | Closed at validated local lifecycle scope: shared-ledger duplicate prevention and runner restart protection; remote observation, resume and cancellation unimplemented; Paseo disabled and fail-closed; closure (source archive: `qualification/int06b3.md`) |
+| INT-06B.4 | Closed at validated local observability scope; 37 passing tests retained: correlated journal metrics, deterministic aggregation and explicit measured receipt boundary; automatic provider usage/quota and Paseo normalization unsupported; closure (source archive: `qualification/int06b4.md`) |
+| INT-06B.5 | Documentary consolidation complete; unresolved security and operational prerequisites retained without new qualification or investigation; reservations (source archive: `qualification/int06b4.md`) |
+| INT-06C | Closed at validated local policy/evidence separation scope: reusable contracts, evidence keys/checks and bounded correction decisions consumed by the runner; 22 passing synthetic tests retained on Node.js 22.14.0; all INT-06B reservations preserved; no durable engine qualification; scope and checks (source archive: `tests/README.md`) |
+| INT-06D | Closed at experimental single-mission synthetic scope; live execution, graphs and corrections remain unqualified; evidence (source archive: `qualification/int06d.md`) |
+| INT-06E | Closed at validated local installation scope: offline global sidecars, explicit selection migration, optional pinned dependency preparation and runtime capability detection; 17 recorded isolated tests retained; scope and limits (source archive: `qualification/int06e.md`) |
+| INT-07 | Partial real-world adoption; C/D entry-contract corrections, native telemetry diagnosis and global/local adoption procedures; provider correlation and comparable optimization remain open; evidence (source archive: `qualification/int07cd.md`) |
+| INT-08A–D | Integrated through PR #23; candidate `b9d211e` Validator and Reviewer pass reported by owner, historical A reservation retained; provenance (source archive: `qualification/int08-integration.md`) |
+| INT-08E | CLI facade, installed resource portability, quota/recovery workflow and operational documentation; bounded qualification (source archive: `qualification/int08e.md`) |
+| INT-08F | Codex and Claude Code live qualifications consolidated with closure measurement and duplicate-comparison corrections; owner-reported results, reservations and deferred findings in record (source archive: `qualification/int08f.md`) |
 | INT-09A/B | Closed at design scope: approved [CLI contract](docs/cli-contract.md), accepted [ADR 0005](docs/adr/0005-cli-and-runtime-architecture.md), [distribution strategy](docs/distribution-strategy.md); no implementation; [stages C–H](#int-09-cli-product-and-v10-preparation) |
 | Remaining qualification | Complete native software development mission, effective AIDD skills, real-world programmatic mission, reliable mission/agent attribution and comparative efficiency |
 | Shared Runtime & Framework Integration | Deferred research direction; no approved implementation architecture |
@@ -31,7 +31,7 @@ Core and runner do not require AIDD; framework-free missions use explicit contra
 Project-local installation and distribution are implemented within KIT-01C's
 recorded scope (historical closure: `qualification/kit-01c.md`). Broader runtime, native security
 and real-world qualification remain incomplete; see the
-[KIT-02 adoption record](qualification/README.md#kit-02-initial-real-world-adoption).
+KIT-02 adoption record (source archive: `qualification/README.md`).
 Existing lab evidence is reusable only for its covered version and behavior;
 remaining limits are not new research missions.
 
@@ -52,7 +52,7 @@ implements an experimental synthetic-only workflow; INT-06E implements the bound
 installation lifecycle described below and is closed at its validated local scope.
 INT-06A–E closure preserves all implementations, recorded evidence and qualification
 reservations; it adds no operational qualification or activation. See the
-[consolidated status](qualification/README.md#int-06ae-consolidated-closure).
+consolidated status (source archive: `qualification/README.md`).
 All unresolved operational qualifications remain open.
 Shared installation research below remains deferred and is not a prerequisite for
 this integration roadmap.
@@ -64,7 +64,7 @@ evidence. The existing adapter contract supports explicit backend selection and
 fail-closed Paseo binding without implicit fallback; native execution, strict
 results, evidence integrity and independent gates are preserved. Operational
 qualification transfers to INT-06B. Preserve the `verifySubscription` guard and
-unqualified, fail-closed operational status; see [closure](qualification/int06a.md).
+unqualified, fail-closed operational status; see closure (source archive: `qualification/int06a.md`).
 
 ### INT-06B — Security, session management and observability
 
@@ -83,7 +83,7 @@ are preserved. Operational authentication provenance remains unresolved. Paseo
 0.22.4 remains adopted as an optional backend, operationally disabled and
 fail-closed; native execution is independent. The containment failures are local
 profile/execution-environment limitations, not a Paseo incompatibility. Activation
-remains NO-GO. See [closure and reservations](qualification/int06b1.md).
+remains NO-GO. See closure and reservations (source archive: `qualification/int06b1.md`).
 
 INT-06B.2 is closed at its validated local scope: harness-independent
 allow/deny/require-owner decisions for explicit single-use operation scopes, with
@@ -91,7 +91,7 @@ native restrictions authoritative. The optional pinned SDK denial routing is
 synthetically verified; remote enforcement, atomic native-session binding and
 acknowledged remote denial remain unqualified. It never sends an automatic allow.
 Production execution and `verifySubscription` remain unchanged and fail-closed.
-All existing evidence is reused. See [closure and reservations](qualification/int06b2.md).
+All existing evidence is reused. See closure and reservations (source archive: `qualification/int06b2.md`).
 
 INT-06B.3 is closed at its validated local lifecycle scope: a reusable ledger with stable opaque identities,
 validated transitions, private metadata persistence, duplicate reservations and
@@ -102,7 +102,7 @@ prevention and restart protection do not implement remote observation, resume or
 cancellation. No Paseo lifecycle mutation, automatic uncertain retry/resume or
 Effect Workflow is implemented. Paseo remains operationally disabled and
 fail-closed. All recorded evidence and reservations are preserved without rerunning
-tests or reopening investigations. See [closure and reservations](qualification/int06b3.md).
+tests or reopening investigations. See closure and reservations (source archive: `qualification/int06b3.md`).
 
 INT-06B.4 is closed at its validated local observability scope, preserving all
 37 passing tests without rerunning them. It implements local observability using
@@ -110,7 +110,7 @@ the existing runner journal and lifecycle ledger: opaque execution correlation, 
 time, reuse/prevention/retry events, and deterministic sanitized mission summaries.
 Explicit measured receipts support tokens, quota snapshots, decisions and human
 intervention events; no delivered adapter yet supplies those receipts. No quota
-savings or remote coverage is claimed. See [closure and recorded checks](qualification/int06b4.md).
+savings or remote coverage is claimed. See closure and recorded checks (source archive: `qualification/int06b4.md`).
 
 INT-06B.5 is consolidated as documentary evidence only. The unresolved effective
 subscription route, containment/mutation protection, native permission enforcement,
@@ -118,7 +118,7 @@ Claude parity, exact-execution remote lifecycle evidence, provider telemetry and
 dependency/isolation requirements remain reservations, not completed capabilities.
 Paseo stays optional, operationally disabled and fail-closed. No investigation,
 experiment or operational activation is reopened by this closure. See the
-[consolidated prerequisites](qualification/int06b4.md#int-06b5-documentary-consolidation).
+consolidated prerequisites (source archive: `qualification/int06b4.md`).
 
 Remote lifecycle qualification and event-driven waiting remain planned.
 Automatic provider usage normalization and persistence when daemon data disappears
@@ -134,14 +134,14 @@ reuse keys, record validation and bounded correction decisions are reusable with
 importing a harness or engine. Scheduling, durable journal writes/replay, lifecycle
 and telemetry remain in the runner. Native execution remains independent of optional
 backends; existing public validation exports and journal key shapes are retained.
-The [22 directly affected checks](tests/README.md#int-06c-policy-and-engine-separation)
+The 22 directly affected checks (source archive: `tests/README.md`)
 cover the shared boundary and runner compatibility. No Effect implementation or
 live qualification is included. All INT-06B reservations remain unchanged.
 
 ### INT-06D — Optional Effect Workflow integration
 
 Implemented at the smallest synthetic scope using Effect 4.2.2 and the reusable
-policy/evidence, lifecycle and telemetry modules. [Focused checks](qualification/int06d.md)
+policy/evidence, lifecycle and telemetry modules. Focused checks (source archive: `qualification/int06d.md`)
 cover SQLite persistence, process death, external receipt reconciliation, controlled
 new attempts and engine exclusion. No failed-activity reset or automatic retry is
 used. Graphs, candidate gates and correction policies are rejected; their existing
@@ -155,7 +155,7 @@ project initialization/update with or without AIDD, explicit selection migration
 optional pinned dependency manifests and read-only Effect runtime capability detection.
 Native configuration stays intact and global resources remain dormant until manually
 referenced. Installation of external packages is a separate owner action; no automatic
-native merge or dependency-tree/database rollback is provided. [INT-06E evidence](qualification/int06e.md)
+native merge or dependency-tree/database rollback is provided. INT-06E evidence (source archive: `qualification/int06e.md`)
 records 17 passing isolated deterministic tests and limitations, retained without
 rerunning tests for closure. Offline native installation
 remains dependency-free; Paseo remains disabled and fail-closed. No shared runtime
@@ -163,7 +163,7 @@ architecture or operational activation is introduced.
 
 ## INT-07: Real-world qualification
 
-[Observability/readiness delivery](qualification/int07-readiness.md) verifies one
+Observability/readiness delivery (source archive: `qualification/int07-readiness.md`) verifies one
 partial post-consent Codex capture and adds read-only missing-response coverage
 to the existing telemetry report. The [A/B/C benchmark protocol](observability/benchmark-protocol.md)
 is prepared, not executed. Full telemetry (including closure and child task
@@ -172,7 +172,7 @@ scopes and comparable real tasks remain acceptance blockers. No savings are clai
 
 INT-07C/D adds a blocker-first native mission contract and practical global/local
 adoption procedures reusing INT-06E. The native AIDD telemetry diagnosis and targeted
-checks are recorded in [INT-07C/D](qualification/int07cd.md). This does not close
+checks are recorded in INT-07C/D (source archive: `qualification/int07cd.md`). This does not close
 INT-07: effective provider correlation, complete development missions, Claude Code
 operational compatibility and comparable quota measurements remain unqualified.
 The adopting project's B2.4 remains NO-GO; B2.5 is not authorized.
@@ -198,8 +198,8 @@ quota savings require actual comparable evidence; the earlier documentary
 closure granted no implementation, live-session or activation authorization. The
 current readiness record states its separate owner-authorized measurement scope. All
 outstanding security and operational prerequisites remain applicable. See the
-[INT-06B.5 reservations](qualification/int06b4.md#int-06b5-documentary-consolidation) and
-[existing OPT evidence](qualification/opt-telemetry.md).
+INT-06B.5 reservations (source archive: `qualification/int06b4.md`) and
+existing OPT evidence (source archive: `qualification/opt-telemetry.md`).
 
 ## INT-09: CLI product and v1.0 preparation
 
@@ -300,7 +300,7 @@ C.6E closed INT-09C:
 - the [French daily guide](docs/fr/utilisation-quotidienne.md).
 
 **INT-09C — accepted with documented operational restrictions**
-([record](qualification/int09c6e.md)).
+(record (source archive: `qualification/int09c6e.md`)).
 
 Follow-ups (not opened as missions):
 - **INT-09D:** read-only runner output and evidence contracts (Codex read-only
@@ -325,7 +325,7 @@ still exposes no measurement time, so automatic native freshness for unchanged
 readings is **not** solved; the supported recovery is the owner manual
 observation. D4.2 implements native renewal for never-admitted missions with
 independent per-window anchors and append-only evidence; see the
-[D4.2 qualification record](qualification/int09d4-2.md). Acquisition strategy
+D4.2 qualification record (source archive: `qualification/int09d4-2.md`). Acquisition strategy
 changes remain open (D4.3).
 
 INT-09D2.1 (execution contract) resolves the four INT-09C.6C dependencies:
@@ -423,12 +423,12 @@ workstream uses its own worktree, branch and candidate.
 | E.3 / E.3.2 | E.3 closed (`82518eb`); E.3.2 closed (`7d924fe`, after R1/R2) | Project and harness lifecycle, configuration apply (E.3) and Claude status line configuration (E.3.2) ported once to Node (`core/services/lifecycle.mjs`, `core/services/statusline.mjs`), qualified differentially, by the Python suites as black-box tests and from the `user` archive with no Python: Node.js 22+ is the only AEE runtime prerequisite of supported canonical user paths |
 | E.4 | closed (`a533255`) | Stable `aee` launcher on `PATH` (implemented: `bin/aee` in the user archive, owner-linked; program update/rollback by link) ([contract](docs/distribution-strategy.md#python-responsibilities-and-node-consolidation-int-09e2-e3)) |
 | E.5 | closed (`42f6ee4`) | Dependencies by category; status line capture bound to the harness kit (survives program versions); archive provenance documented; no channel beyond the local archive |
-| E.6 | closed (`e27aae7`) | Integrated qualification of the distributed archive on macOS ([record](qualification/int09e6.md)); consolidated register of E reserves |
-| E.6.1 | closed (`86a9140`) | Remediation & stabilization: E-08…E-12, E-14…E-17, E-20 resolved (E-12 by a real owner session, 2026-12-28); E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified ([register](qualification/int09e6.md)) |
-| E/G convergence | closed (`e65fa53`, native closure `6c12a6a1`) | Qualified INT-09G foundation (`0714084`) merged into the E branch: both freeze guards kept (G lifecycle guards, E user-kit refusal before any Git child or record), two-parent provenance record for `agents/validator.md` ([record](qualification/int09eg-convergence-provenance.json)), G runtime modules shipped in the `user` profile, G measurement scripts kept in the source distribution only. E-13, E-18 and E-19 unchanged and out of scope |
-| E-18 | closed (`14e0dde`, native closure `1f40fb86`) | Host-project native lifecycle from the user kit: `aee -C PROJECT mission freeze --check FILE` (Git top-level root distinct from the program, declared committed JavaScript check run by Node, recorded identity, candidate and check re-verified), qualified begin → admit → freeze → gates → `closed` ([register](qualification/int09e6.md)). E-19, E-13, E.7 unchanged |
-| E-19 | closed (`2c7b4ca`, native closure `c5e3a83f`; R4: isolated private copies, protected receipts and Git generations; real Codex qualification passed) | Real Codex runner from the user archive and stable launcher with an owner-authorized per-run `workspace-write` sandbox (`--authorize-codex-sandbox`, `--journal-dir`), preventive protection of critical state, native probe and declared-output acceptance; R4: missions run in private copies, accepted outputs become protected Git generations consumed by dependent missions, owner routes `workflow generations`/`publish`/`export` ([register](qualification/int09e6.md)); E-18 reserves addressed. E-13, E.7 unchanged |
-| E.7 | this increment | Local daily-use Release Candidate `0.1.0-rc.1`, macOS arm64 scope ([support scope](docs/compatibility.md#release-candidate-support-scope-int-09e7), [record](qualification/int09e7.md)): dependencies confirmed from existing evidence, initial SBOM, reproducible user and source archives from the release commit, install/update/rollback/removal documentation, INT-09Z capitalization. Release engineering only; no tag, package or remote release. E-13 stays open (INT-09F) |
+| E.6 | closed (`e27aae7`) | Integrated qualification of the distributed archive on macOS (record (source archive: `qualification/int09e6.md`)); consolidated register of E reserves |
+| E.6.1 | closed (`86a9140`) | Remediation & stabilization: E-08…E-12, E-14…E-17, E-20 resolved (E-12 by a real owner session, 2026-12-28); E-18 hand-off to INT-09D/G (blocking for daily adoption on host projects); E-19 deterministic part qualified (register (source archive: `qualification/int09e6.md`)) |
+| E/G convergence | closed (`e65fa53`, native closure `6c12a6a1`) | Qualified INT-09G foundation (`0714084`) merged into the E branch: both freeze guards kept (G lifecycle guards, E user-kit refusal before any Git child or record), two-parent provenance record for `agents/validator.md` (record (source archive: `qualification/int09eg-convergence-provenance.json`)), G runtime modules shipped in the `user` profile, G measurement scripts kept in the source distribution only. E-13, E-18 and E-19 unchanged and out of scope |
+| E-18 | closed (`14e0dde`, native closure `1f40fb86`) | Host-project native lifecycle from the user kit: `aee -C PROJECT mission freeze --check FILE` (Git top-level root distinct from the program, declared committed JavaScript check run by Node, recorded identity, candidate and check re-verified), qualified begin → admit → freeze → gates → `closed` (register (source archive: `qualification/int09e6.md`)). E-19, E-13, E.7 unchanged |
+| E-19 | closed (`2c7b4ca`, native closure `c5e3a83f`; R4: isolated private copies, protected receipts and Git generations; real Codex qualification passed) | Real Codex runner from the user archive and stable launcher with an owner-authorized per-run `workspace-write` sandbox (`--authorize-codex-sandbox`, `--journal-dir`), preventive protection of critical state, native probe and declared-output acceptance; R4: missions run in private copies, accepted outputs become protected Git generations consumed by dependent missions, owner routes `workflow generations`/`publish`/`export` (register (source archive: `qualification/int09e6.md`)); E-18 reserves addressed. E-13, E.7 unchanged |
+| E.7 | this increment | Local daily-use Release Candidate `0.1.0-rc.1`, macOS arm64 scope ([support scope](docs/compatibility.md#release-candidate-support-scope-int-09e7), record (source archive: `qualification/int09e7.md`)): dependencies confirmed from existing evidence, initial SBOM, reproducible user and source archives from the release commit, install/update/rollback/removal documentation, INT-09Z capitalization. Release engineering only; no tag, package or remote release. E-13 stays open (INT-09F) |
 
 **Dependency status at E.7 (2026-12-29, verified by commit ancestry).** G.4.4 (`f33d980`, integrated
 through the G.4.4/G.4.5 convergence `035b6cf`), G.1 (`fb4ce76`), G.1/G.3 convergence (`609fce4`),
@@ -436,7 +436,7 @@ G.6/G.6.1 (`0714084`), E/G convergence (`e65fa53`), E-12 (`12669c2`), E-18 (`14e
 (`2c7b4ca`) are qualified and reachable from the E.7 candidate. The unresolved-dependency statements in
 the transmission and checkpoint paragraphs below are historical.
 
-**INT-09E.6.1 transmission to INT-09G (owner-validated, 2026-12-28).** Reference: [register](qualification/int09e6.md), candidate `86a9140`.
+**INT-09E.6.1 transmission to INT-09G (owner-validated, 2026-12-28).** Reference: register (source archive: `qualification/int09e6.md`), candidate `86a9140`.
 
 - **E-18 — host-project mission lifecycle: P0 dependency on INT-09G**, on the INT-09D native mission
   contract (`orchestration/native/mission.mjs`, `services/orchestration`, `mission freeze` registry option).

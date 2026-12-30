@@ -86,7 +86,7 @@ Trusted host observations are not independently authenticated. An observation ca
 become stale; no atomic observation-and-submit protocol, exactly-once side effects,
 power-loss qualification or quota-savings measurement is claimed. Evidence validity
 and correction policy remain with the existing runner. Effect Workflow is untouched.
-See [qualification](../qualification/int06b3.md).
+See qualification (source archive: `qualification/int06b3.md`).
 
 ## Lock owner metadata (INT-07)
 

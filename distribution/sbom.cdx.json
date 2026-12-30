@@ -24,7 +24,7 @@
       },
       {
         "name": "aee:runtimeImports",
-        "value": "Node.js built-in modules only (node: specifiers, or bare built-in names in integrations/harnesses/native-adapters.js); no third-party static import or require in the user archive"
+        "value": "Node.js built-in modules only (node: specifiers, or bare built-in names in integrations/harnesses/native-adapters.js) through static import, export-from, side-effect import, require and literal dynamic import(); non-literal dynamic import() only in the optional Paseo and Effect adapters, which load owner-supplied excluded packages"
       },
       {
         "name": "aee:supportedPlatform",
@@ -59,7 +59,7 @@
       "type": "application",
       "name": "git",
       "scope": "optional",
-      "description": "Used by mission freeze and protected generations (trusted system Git); installed separately, not bundled.",
+      "description": "External tool executed as a separate process by mission freeze and protected generations (trusted system Git); required only on those paths; never bundled, linked or distributed by AEE.",
       "licenses": [
         {
           "license": {
@@ -70,7 +70,7 @@
       "properties": [
         {
           "name": "aee:licenseEvidence",
-          "value": "Not recorded in this repository: separately installed system tool, upstream terms apply."
+          "value": "Upstream Git licence per the Git project (https://git-scm.com/about; COPYING in git/git: GPL v2 only), recorded in THIRD_PARTY.md; applies to upstream Git; a vendor build carries its distributor terms; not distributed by AEE."
         }
       ]
     },

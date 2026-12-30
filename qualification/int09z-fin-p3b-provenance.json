@@ -1,0 +1,18 @@
+{
+  "mission": "INT-09Z-FIN-P3b user-archive links to source-only records",
+  "baseline": "f69aa729f1ad867278628d6c6a0d7de651aa7090",
+  "status": "candidate: accepted only after independent Validator/Reviewer gates PASS and native closure of mission fin-p3b-1",
+  "scope": "Mechanical rewrite of Markdown links to the source-only qualification/extensions.md into the textual form 'label (source archive: path)', so that the user archive carries no link to an excluded file. Wording, scope and limits otherwise unchanged. Previous provenance remains unchanged.",
+  "targets": [
+    {
+      "path": "extensions/context-mode/README.md",
+      "previousSha256": "c6fdd0ec2b05769f3d41b830415be87da546df49d1768e51ba319f3696f5c96e",
+      "sha256": "d2b557b2dbe7d33a0bed4fbdebd7d7796e6b17aeb7a82f588db75fea2561e203"
+    },
+    {
+      "path": "extensions/rtk/README.md",
+      "previousSha256": "a2707b670c886681597064b81a3e5da735241eb5f7bca0409c4a26ce36235559",
+      "sha256": "a36a02e19a7c3b001a2ec2a9d4ff572d72f73436ad5ac73a524008a23b1f08bc"
+    }
+  ]
+}

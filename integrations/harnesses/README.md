@@ -22,14 +22,14 @@ implementation.
 The installed package declares Apache-2.0; it is external and unbundled. Historical
 dependency audit concerns remain unresolved. No package or daemon is required by
 native execution. [Runner configuration](../../orchestration/programmatic/README.md#optional-paseo-execution)
-and [qualification limits](../../qualification/int06a.md) describe the subscription
+and qualification limits (source archive: `qualification/int06a.md`) describe the subscription
 verification blocker, owner-provisioned agents and unqualified live behavior.
 
 INT-06B.2 adds an optional [Paseo denial binding](paseo-permissions.js) to the
 harness-independent [permission decisions](../../security/permissions.md). It
 inspects the bound pending tool request and submits denials only. No execution
 adapter, native settings or subscription guard changes; see
-[supported scope and SDK limitations](../../qualification/int06b2.md).
+supported scope and SDK limitations (source archive: `qualification/int06b2.md`).
 
 INT-06B.3 adds a [harness-independent session ledger](../../core/session-lifecycle.md),
 used by the runner to reserve execution and block uncertain retries. Existing native

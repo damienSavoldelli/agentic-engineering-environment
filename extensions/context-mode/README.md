@@ -60,7 +60,7 @@ hooks is not authorization to do so.
 
 No collector exports usage automatically. `ctx_stats` reports output-byte proxies;
 these are neither causal subscription quota savings nor verified billable tokens.
-See [reused evidence and limitations](../../qualification/extensions.md).
+See reused evidence and limitations (source archive: `qualification/extensions.md`).
 
 To stop, disable/remove only this project's MCP entry and permission snippet, then
 stop its server normally. Retain private data until the owner authorizes deletion.

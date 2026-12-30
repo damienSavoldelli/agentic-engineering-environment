@@ -97,18 +97,26 @@ class ReleaseArchive(unittest.TestCase):
             if c.get('licenses') and c['scope'] in ('optional', 'excluded'):
                 self.assertTrue(any(p['name'] == 'aee:licenseEvidence' and p['value'].strip() for p in c.get('properties', [])), c['name'])
         self.assertIn('source archive only', props['aee:licenseEvidenceDistribution'])
-        # aee:runtimeImports: the user-profile JavaScript statically imports or requires Node built-ins and local files only.
+        # aee:runtimeImports (INT-09Z-FIN-P3/P3b): user-profile JavaScript loads only Node built-ins and local files through
+        # static import, export-from, side-effect import, require and literal dynamic import(); a non-literal dynamic
+        # import() is allowed only in the optional adapters that resolve an owner-supplied, excluded package.
         import re
         builtins = set(json.loads(subprocess.run([NODE, '-p', 'JSON.stringify(require("module").builtinModules)'], check=True, capture_output=True, text=True).stdout))
-        found = set()
+        forms = re.compile(r"""\bimport\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|\bexport\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|[;\n])\s*import\s*['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\)|\bimport\(\s*['"]([^'"]+)['"]\s*\)""")
+        dynamic_allowed = {'integrations/harnesses/paseo-adapter.js', 'orchestration/effect/workflow.mjs'}
+        found, dynamic = set(), set()
         for name in build_archive.profile_names(ROOT, self.names, 'user'):
             if name.endswith(('.mjs', '.js', '.cjs')):
                 text = (ROOT / name).read_text()
-                for m in re.finditer(r'''(?:^|\n)\s*import\s[^'"]*?from\s+['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)''', text):
-                    spec = m.group(1) or m.group(2)
+                for m in forms.finditer(text):
+                    spec = next(g for g in m.groups() if g is not None)
                     if not (spec.startswith(('node:', '.', '/')) or spec in builtins):
                         found.add((name, spec))
+                if re.search(r"""\bimport\(\s*(?!['"])""", text):
+                    dynamic.add(name)
         self.assertEqual(found, set())
+        self.assertEqual(dynamic - dynamic_allowed, set(), 'non-literal dynamic import() outside the optional adapters')
+        self.assertEqual(dynamic, dynamic_allowed, 'stale allowlist')
 
     def test_reproducible_with_checksums(self):
         again = build_archive.build(self.base / 'out two', EPOCH, release=False, profile='source')
@@ -427,16 +435,15 @@ class ReleaseArchive(unittest.TestCase):
         # runtime code may only name the D-owned freeze default and a descriptive evidence label.
         source_docs = {'CHANGELOG.md', 'ROADMAP.md', 'docs/cli-contract.md',
                        'docs/release-checklist.md', 'orchestration/native/README.md',
-                       'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json',
-                       # INT-09Z-FIN-P3: the Z33 guide documents AEE development freezes (scripts/freeze-evidence.mjs, source only).
-                       'docs/guides/orchestration-efficiency.md'}
+                       'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json'}
         # statusline.mjs names scripts/build-archive.py only as an inventory key for program identity (E-11).
         runtime = {'orchestration/native/mission.mjs', 'services/evidence/index.mjs', 'core/services/statusline.mjs'}
         # Markdown links citing tests as executable evidence; governed by the source-only link policy.
         evidence_links = {'cli/README.md', 'docs/guides/operations.md', 'orchestration/effect/README.md'}
         self.assertEqual(citing - marked, source_docs | runtime | evidence_links)
         # agents/validator.md: reworded in INT-09E.3 with a provenance evolution record.
-        self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md',
+        # INT-09Z-FIN-P3b: the Z33 guide marks its source-only freeze-evidence command as a source checkout step.
+        self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md', 'docs/guides/orchestration-efficiency.md',
                                   'docs/context-engineering.md',
                                   'docs/fr/installation-configuration.md', 'docs/guides/installation-configuration.md'})
 

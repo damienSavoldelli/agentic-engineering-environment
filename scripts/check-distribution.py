@@ -48,7 +48,25 @@ def main():
             target = (p.parent / unquote(parsed.path)).resolve()
             if not target.is_relative_to(ROOT) or not target.exists() or (target.is_file() and target not in public):
                 raise ValueError('Unpackaged link: ' + name + ' -> ' + link)
-    print(f'PASS: {len(listed)} exact public package files; safe paths, local links, {version}, dormant defaults')
+    # INT-09Z-FIN-P3b (Z-43): Markdown shipped in the user archive never links to a file or directory excluded from it;
+    # source-only references use the textual form `label (source archive: path)`.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('build_archive', ROOT / 'scripts/build-archive.py')
+    build_archive = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_archive)
+    user = set(build_archive.profile_names(ROOT, listed, 'user'))
+    for name in sorted(user):
+        if not name.endswith('.md'):
+            continue
+        for link in re.findall(r'\[[^\]\n]*\]\(([^)\s]+)\)', (ROOT / name).read_text()):
+            parsed = urlsplit(link.strip('<>'))
+            if parsed.scheme or parsed.netloc or not parsed.path:
+                continue
+            rel = (ROOT / name).parent.joinpath(unquote(parsed.path)).resolve().relative_to(ROOT).as_posix()
+            inside = [n for n in listed if n == rel or n.startswith(rel.rstrip('/') + '/')]
+            if inside and not any(n in user for n in inside):
+                raise ValueError('Source-only link in the user archive: ' + name + ' -> ' + link + ' (use `label (source archive: path)`)')
+    print(f'PASS: {len(listed)} exact public package files; safe paths, local links (none source-only in the user archive), {version}, dormant defaults')
 
 
 if __name__ == '__main__':

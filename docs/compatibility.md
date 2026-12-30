@@ -24,8 +24,8 @@ missions only, unobserved `/tmp` writes and escaped descendants of a sandboxed r
 | --- | --- | --- |
 | Canonical user paths (INT-09E.3.2, current) | Node.js 22+ only; Python 3.11+ optional (legacy `python3 aee` facade, maintainer checks) | Extracted `user` archive with only `node` on `PATH`, isolated HOME: lifecycles, configuration, Claude status line, status/doctor; Darwin arm64, Node 22.14.0 |
 | Installer and deterministic checks (KIT-01C, historical) | Python 3.11+ standard library (historical; now maintainer checks only) | KIT-01C synthetic lifecycle suite on Darwin arm64, Python 3.14.0 |
-| INT-08E CLI / portability (historical) | Python 3.11+; PATH Node 22+ for delegated routes (historical requirement) | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |
-| INT-06E lifecycle (historical) | Python 3.11+; Node only for explicit `doctor` probe (historical requirement) | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |
+| INT-08E CLI / portability (historical) | Python 3.11+; PATH Node 22+ for delegated routes (historical requirement) | Portable resource lookup; isolated macOS checks and live gaps in INT-08E (source archive: `qualification/int08e.md`). No Linux or Windows qualification added |
+| INT-06E lifecycle (historical) | Python 3.11+; Node only for explicit `doctor` probe (historical requirement) | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; record (source archive: `qualification/int06e.md`) |
 | Effect runtime detection | Explicit Node with `node:sqlite.DatabaseSync` and `backup` | Capability detection only; Node 22.14.0 lacks backup; prior INT-06D synthetic runtime success on 22.22.0 remains separate |
 | First real-world adoption (KIT-02, historical) | AEE `0.1.0-rc.1`; reported Codex `0.180.0`, GPT-6.1 Sol, medium | KIT-02A installation/dry-run/validation/status succeeded; KIT-02B behavioral qualification partial; native configurations preserved |
 | Linux (KIT-01C, historical) | Python 3.11+, Node 22 for tests (historical requirement) | CI configured on Ubuntu; remote execution not observed during KIT-01C |
@@ -39,11 +39,11 @@ missions only, unobserved `/tmp` writes and escaped descendants of a sandboxed r
 | Context Mode | External observed 2.2.24, Node >=24.15.0, Elastic-2.0 | Experimental, disabled; saved consultation probes only |
 
 Historical versions are observations, not current dependency recommendations. No new
-external research or dependency fetching was performed. See [KIT-01A](../qualification/kit-01a.md),
-[KIT-01B](../qualification/kit-01b.md), [orchestration](../qualification/orchestration.md),
-[telemetry](../qualification/opt-telemetry.md), [extensions](../qualification/extensions.md)
-and [provenance](../qualification/provenance.json) for precise reused scopes.
-The [KIT-02 adoption record](../qualification/README.md#kit-02-initial-real-world-adoption)
+external research or dependency fetching was performed. See KIT-01A (source archive: `qualification/kit-01a.md`),
+KIT-01B (source archive: `qualification/kit-01b.md`), orchestration (source archive: `qualification/orchestration.md`),
+telemetry (source archive: `qualification/opt-telemetry.md`), extensions (source archive: `qualification/extensions.md`)
+and provenance (source archive: `qualification/provenance.json`) for precise reused scopes.
+The KIT-02 adoption record (source archive: `qualification/README.md`)
 separates reported outcomes, resource observations and remaining qualifications.
 
 ## INT-01–INT-05 laboratory qualification
@@ -51,8 +51,8 @@ separates reported outcomes, resource observations and remaining qualifications.
 The following records the validated closure summary supplied for this documentation
 mission, without repeating research or experiments. Versions identify the evaluated
 targets, not currently installed AEE dependencies. These are laboratory observations.
-Subsequent integration evidence is separate: [INT-06A](../qualification/int06a.md)
-and the synthetic-only [INT-06D workflow](../qualification/int06d.md). This historical summary adds no new
+Subsequent integration evidence is separate: INT-06A (source archive: `qualification/int06a.md`)
+and the synthetic-only INT-06D workflow (source archive: `qualification/int06d.md`). This historical summary adds no new
 environment, command-level evidence or qualification beyond the supplied results;
 historical evidence is preserved.
 
