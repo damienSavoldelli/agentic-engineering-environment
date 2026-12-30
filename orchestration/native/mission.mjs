@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { accountingMission, accountingObservation, recordedAccountObservations, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
+import { SELECTION_REASONS } from '../../core/quota-snapshot.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
 import { classifyRole, GATE_PROFILES, hookState, nextAction, preflight } from './doctor.mjs';
 
@@ -397,7 +398,7 @@ async function reconciliationEligibility(dir, mission, decisions, now) {
     if ((!v2 && !refusedEntry && !approval && !adoption && !governance) || (v2 && row.kind === 'governance' && !governance)) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
   }
   const known = ['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl', 'strategies.jsonl', 'events.jsonl', 'transition.lock', ...(v2 ? ['candidates.jsonl', 'gates.jsonl'] : [])];
-  if ((await readdir(dir)).some(name => !known.includes(name) && !(v2 && /^validation-claim-(validator|reviewer)-[a-f0-9]{32}(-f[0-9]+)?$/.test(name)))) {
+  if ((await readdir(dir)).some(name => !known.includes(name) && !QUARANTINE_NAME.test(name) && !(v2 && /^validation-claim-(validator|reviewer)-[a-f0-9]{32}(-f[0-9]+)?$/.test(name)))) {
     throw new Error('renewal refused: active or unknown mission evidence');
   }
   return history;
@@ -534,6 +535,35 @@ async function changeStrategyLocked(dir, options) {
 }
 export const changeStrategy = (dir, options) => transition(dir, () => changeStrategyLocked(dir, options));
 
+// INT-09Z-A3 (Z-11): explicit owner recovery from an invalid acquisition strategy journal. Only an invalid regular
+// private journal is quarantined: renamed beside the mission (never deleted or rewritten), hashed, and recorded by a
+// hash-chained lifecycle recovery event; acquisition then uses the begun command. The default stays fail-closed.
+export const QUARANTINE_NAME = /^strategies\.invalid-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.jsonl$/;
+async function recoverStrategyJournalLocked(dir, { reason, authorizedBy, now = Date.now() } = {}) {
+  if (typeof reason !== 'string' || !reason.trim() || reason.length > 500 || authorizedBy !== 'owner') {
+    throw new Error('strategy recovery refused: explicit owner authorization (--authorized-by owner) and a reason are required; nothing changed');
+  }
+  const mission = await readMission(dir);
+  if (await privateRecord(files(dir).closure)) throw new Error('strategy recovery refused: mission already closed; nothing changed');
+  const info = await lstat(files(dir).strategies).catch(error => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+  if (!info) throw new Error('strategy recovery refused: no acquisition strategy journal; nothing changed');
+  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o077)) throw new Error('strategy recovery refused: the strategy journal is not a private regular file; inspect it manually; nothing changed');
+  let cause = null;
+  try { await effectiveSnapshotCommand(dir, mission); } catch (error) { cause = String(error.message).slice(0, 300); }
+  if (!cause) throw new Error('strategy recovery refused: the acquisition strategy journal is valid; nothing changed');
+  const bytes = await readFile(files(dir).strategies);
+  const name = `strategies.invalid-${new Date(now).toISOString().replace(/[:.]/g, '-')}.jsonl`;
+  const target = path.join(dir, name);
+  if (await lstat(target).then(() => true, () => false)) throw new Error('strategy recovery refused: quarantine name already used; retry; nothing changed');
+  await rename(files(dir).strategies, target);
+  try {
+    const record = await event(dir, 'recovery', { kind: 'strategy-journal-quarantine', quarantined: name, sha256: hash(bytes), bytes: bytes.length,
+      cause, reason: reason.trim(), authorizedBy: 'owner' }, 'owner');
+    return { status: 'recovered', quarantined: name, sha256: hash(bytes), effective: 'begun', sequence: record.sequence, admission: false };
+  } catch (error) { await rename(target, files(dir).strategies).catch(() => {}); throw error; }
+}
+export const recoverStrategyJournal = (dir, options) => transition(dir, () => recoverStrategyJournalLocked(dir, options));
+
 // INT-09Z-A1 (Z-31): one audited owner recovery operation replacing the two-step policy override + strategy change.
 // Under one transition lock it (1) appends a dated owner source exception accepting `manual` when the policy does
 // not already accept it, and (2) records the prefer-manual strategy, after validating the strategy journal and
@@ -619,10 +649,15 @@ export function acquisitionCategory(message) {
   if (/^unreliable quota measurement|^invalid |invalid quota snapshot|JSON/.test(message)) return 'invalid';
   return 'acquisition-failed';
 }
+// INT-09Z-A3 (Z-12): the prefer-manual selection reason, read from the tagged stderr line (closed set only).
+export function selectionReason(stderr) {
+  const reason = /^aee-quota-selection: ([a-z-]+)$/m.exec(String(stderr ?? ''))?.[1];
+  return SELECTION_REASONS.includes(reason) ? reason : null;
+}
 export async function acquire(command, { timeout = 30000 } = {}) {
-  let stdout;
+  let stdout, stderr;
   try {
-    ({ stdout } = await promisify(execFile)(command[0], command.slice(1), { timeout, maxBuffer: 1 << 20 }));
+    ({ stdout, stderr } = await promisify(execFile)(command[0], command.slice(1), { timeout, maxBuffer: 1 << 20 }));
   } catch (error) {
     // The snapshot command's own bounded, redacted stderr diagnostic is preferred over the exec wrapper text.
     const detail = String(error.stderr || error.message || error).trim().split('\n').filter(Boolean).at(-1) ?? 'acquisition failed';
@@ -632,7 +667,8 @@ export async function acquire(command, { timeout = 30000 } = {}) {
   try {
     const snapshot = JSON.parse(stdout);
     splitSnapshot(snapshot);
-    return { snapshot, error: null, category: null };
+    const selection = selectionReason(stderr);
+    return { snapshot, error: null, category: null, ...(selection ? { selection } : {}) };
   } catch (error) {
     return { snapshot: undefined, error: `invalid evidence: ${String(error.message ?? error).split('\n')[0].slice(0, 300)}`, category: 'invalid' };
   }
@@ -730,10 +766,12 @@ export const applyGovernanceOverride = (dir, { plan, ownerAuthorized = false, no
 
 // One admission decision at a native boundary; every decision is recorded, including refusals.
 function callerDescriptor(d) {
-  const valid = d && typeof d === 'object' && !Array.isArray(d) && Object.keys(d).sort().join() === 'hash,origin,sequence,strategy'
+  const keys = d && typeof d === 'object' && !Array.isArray(d) ? Object.keys(d).sort().join() : '';
+  const valid = (keys === 'hash,origin,sequence,strategy' || keys === 'hash,origin,selection,sequence,strategy')
     && ['native', 'prefer-manual', 'custom'].includes(d.strategy) && ['begun', 'strategy-journal'].includes(d.origin)
-    && (d.origin === 'begun' ? d.sequence === null && d.hash === null : Number.isSafeInteger(d.sequence) && d.sequence > 0 && /^[a-f0-9]{64}$/.test(d.hash ?? ''));
-  return valid ? { strategy: d.strategy, origin: d.origin, sequence: d.sequence, hash: d.hash } : null;
+    && (d.origin === 'begun' ? d.sequence === null && d.hash === null : Number.isSafeInteger(d.sequence) && d.sequence > 0 && /^[a-f0-9]{64}$/.test(d.hash ?? ''))
+    && (d.selection === undefined || (d.strategy === 'prefer-manual' && SELECTION_REASONS.includes(d.selection)));
+  return valid ? { strategy: d.strategy, origin: d.origin, sequence: d.sequence, hash: d.hash, ...(d.selection !== undefined ? { selection: d.selection } : {}) } : null;
 }
 async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy, capture } = {}) {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
@@ -746,8 +784,9 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   const effective = await strategyDescriptor(dir, mission);
   let acquisition;
   if (current === undefined) {
-    ({ snapshot: current, error: acquisitionError, category } = await acquire(await effectiveSnapshotCommand(dir, mission)));
-    acquisition = { ...effective, acquiredBy: 'native-helper', ...(category ? { category } : {}) };
+    let selection;
+    ({ snapshot: current, error: acquisitionError, category, selection } = await acquire(await effectiveSnapshotCommand(dir, mission)));
+    acquisition = { ...effective, acquiredBy: 'native-helper', ...(category ? { category } : {}), ...(selection ? { selection } : {}) };
   } else if (acquisitionStrategy) {
     // INT-09Z-B4 (Z-09): only a whitelisted, validated descriptor is persisted; anything else is never recorded.
     const described = callerDescriptor(acquisitionStrategy);
@@ -1172,7 +1211,19 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
 
 // Read-only evidence view for reporting (INT-09D4.4): the same validated readers as status, no lock,
 // no acquisition, no write, no repair. Malformed or unsafe records fail closed.
-export async function missionEvidence(dir) {
+// INT-09Z-A3 (Z-11): a lock-free report may meet an append in flight (a last line without its newline). It re-reads
+// a bounded number of times; a truncation that persists, or any other defect, fails closed with the same diagnostic.
+async function settledRead(read, { attempts = 5, delayMs = 20 } = {}) {
+  for (let i = 1; ; i++) {
+    try { return await read(); }
+    catch (error) {
+      if (i >= attempts || !/^truncated record in \S+ line \d+; preserve/.test(String(error?.message))) throw error;
+      await new Promise(resolve => setTimeout(resolve, delayMs * i));
+    }
+  }
+}
+export const missionEvidence = dir => settledRead(() => missionEvidenceOnce(dir));
+async function missionEvidenceOnce(dir) {
   const mission = await readMission(dir);
   const f = files(dir);
   for (const file of [f.decisions, f.gates, f.candidates, f.strategies, f.renewals, f.closure]) await privateRecord(file);
@@ -1180,10 +1231,14 @@ export async function missionEvidence(dir) {
   // The strategy journal is reported only after the same hash-chain validation acquisition uses.
   await effectiveSnapshotCommand(dir, mission);
   return { mission, events: await lifecycleEvents(dir, mission), decisions, gates: await lines(f.gates), candidates: await lines(f.candidates), strategies: await lines(f.strategies),
-    renewals: (await lines(f.renewals)).length, closure: await readFile(f.closure, 'utf8').then(JSON.parse, () => null) };
+    renewals: (await lines(f.renewals)).length, closure: await readFile(f.closure, 'utf8').then(JSON.parse, () => null),
+    quarantinedStrategies: strategyQuarantines(await lifecycleEvents(dir, mission)) };
 }
+const strategyQuarantines = events => events.filter(e => e.kind === 'recovery' && e.data?.kind === 'strategy-journal-quarantine')
+  .map(e => ({ file: e.data.quarantined, sha256: e.data.sha256, at: e.at, reason: e.data.reason }));
 
-export async function status(dir, { now = Date.now() } = {}) {
+export const status = (dir, options) => settledRead(() => statusOnce(dir, options));
+async function statusOnce(dir, { now = Date.now() } = {}) {
   const mission = await readAccountingMission(dir);
   const decisions = await lines(files(dir).decisions);
   const renewal = await readRenewals(dir, mission, decisions);
@@ -1206,7 +1261,8 @@ export async function status(dir, { now = Date.now() } = {}) {
     remainingMs, admissions: decisions.length, contracts, ...(accounting ? { accounting, compliance: Object.fromEntries(Object.entries(compliance).map(([name, c]) => [name, c.state])),
       segmentClosing: segmentClosingHints(compliance, retainedState) } : {}),
     lastDecision: decisions.at(-1)?.decision ?? null, gates: gateRows.slice(-4), prerequisites: mission.prerequisites,
-    closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs: remainingMs ?? Infinity }) };
+    closure: closure?.status ?? null, next: nextAction({ decisions, candidates, gates: gateRows, declared: mission.gates, closure, remainingMs: remainingMs ?? Infinity }),
+    ...(await lifecycleEvents(dir, mission).then(strategyQuarantines).then(q => (q.length ? { quarantinedStrategies: q } : {}))) };
 }
 
 // Synchronous name-only view kept for callers: validation only for an exact gate profile name whose
@@ -1294,6 +1350,7 @@ const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
   adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
+  strategy-recover --reason TEXT --authorized-by owner  (quarantine an invalid strategies.jsonl, preserved and hashed; acquisition returns to the begun command)
   manual-recovery --manual-file ABS --reason TEXT --authorized-by owner  (one audited step: accept manual if needed + prefer-manual)
   account-release --provider P --mission KEY --reason TEXT --authorized-by owner [--missing-pointer]  (no --dir; anomaly only: vanished/unreadable mission)
   intervention --kind native-approval-request|manual-terminal-intervention|recovery --actor owner|agent [--preparation-ms N]
@@ -1372,6 +1429,10 @@ async function main([command, ...rest]) {
   }
   if (command === 'manual-recovery') {
     try { print(await manualRecovery(dir, { manualFile: o['manual-file'], reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
+    catch (error) { print({ status: 'refused', admission: false, reason: error.message }); return 3; }
+  }
+  if (command === 'strategy-recover') {
+    try { print(await recoverStrategyJournal(dir, { reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
     catch (error) { print({ status: 'refused', admission: false, reason: error.message }); return 3; }
   }
   if (command === 'strategy') {

@@ -236,6 +236,21 @@ to refresh a reading.
    observations are preferred when fresher. Then continue with steps 2.1–2.4.
    (`strategy --to prefer-manual` alone remains available when the policy already
    accepts `manual`.)
+4. An invalid `strategies.jsonl` (hash chain or semantic check, INT-09Z-B4) keeps every
+   admission fail-closed, even with a supplied snapshot. After inspection, the owner may
+   quarantine it explicitly (INT-09Z-A3): `node orchestration/native/mission.mjs
+   strategy-recover --dir DIR --reason TEXT --authorized-by owner`. Only an invalid,
+   private, regular journal is accepted; it is renamed `strategies.invalid-<time>.jsonl`
+   beside the mission (never deleted or rewritten), hashed into a hash-chained lifecycle
+   `recovery` event, and acquisition returns to the begun command. `missionEvidence` and
+   `status` list the quarantine. A valid journal or a non-owner request is refused.
+
+In `prefer-manual` mode each decision records the configured strategy, the source actually
+used (`decision.source`) and the selection reason (`acquisition.selection`: `manual-absent`,
+`manual-selected`, `manual-not-newer`, `manual-below-native`, `native-limit-reached`,
+`native-unavailable`), emitted by the snapshot script on a tagged stderr line (INT-09Z-A3).
+Lock-free reports re-read a bounded number of times when only the last line of a journal is
+incomplete (an append in flight); a persistent or other defect still fails closed.
 
 ## Acquisition reliability, strategy and window identity (INT-09D4.3)
 

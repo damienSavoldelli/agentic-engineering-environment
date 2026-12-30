@@ -39,7 +39,8 @@ test('new decisions record the effective strategy; changes are traced by sequenc
   await admit(dir, 'execution');
   const [first, second] = await rows(dir);
   assert.deepEqual(first.acquisition, { strategy: 'native', origin: 'begun', sequence: null, hash: null, acquiredBy: 'native-helper' });
-  assert.deepEqual(second.acquisition, { strategy: 'prefer-manual', origin: 'strategy-journal', sequence: 1, hash: changed.hash, acquiredBy: 'native-helper' });
+  // INT-09Z-A3 (Z-12): the selection reason (manual file absent: native used) is part of the provenance.
+  assert.deepEqual(second.acquisition, { strategy: 'prefer-manual', origin: 'strategy-journal', sequence: 1, hash: changed.hash, acquiredBy: 'native-helper', selection: 'manual-absent' });
   assert.doesNotMatch(JSON.stringify(second.acquisition), /\//);
 });
 

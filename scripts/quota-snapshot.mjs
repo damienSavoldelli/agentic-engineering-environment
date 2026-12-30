@@ -6,7 +6,7 @@ import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeObservation, claudeActivity, advanceActivity, preferManual, storedClaudeSnapshot, claudeFreshness } from '../core/quota-snapshot.mjs';
+import { fromCodexRateLimits, fromClaudeStatusline, manualSnapshot, claudeObservation, claudeActivity, advanceActivity, preferManualSelection, storedClaudeSnapshot, claudeFreshness } from '../core/quota-snapshot.mjs';
 
 const TIMEOUT_MS = 20000;
 const USAGE = 'usage: quota-snapshot.mjs codex [--codex-bin ABSOLUTE_PATH] | claude --store STORE.json [--max-age-seconds N] | claude-statusline --file STATUSLINE.json | manual --file SNAPSHOT.json | prefer-manual --file SNAPSHOT.json -- <codex|claude ...> | claude-capture --store ABSOLUTE_STORE.json';
@@ -263,11 +263,14 @@ async function main(args) {
   if (mode === 'prefer-manual' && flag === '--file' && value && rest[0] === '--' && ['codex', 'claude'].includes(rest[1])) {
     let text;
     try { text = await readFile(value, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (text === undefined) return main(rest.slice(1));
+    // INT-09Z-A3 (Z-12): one tagged stderr line carries the selection reason; stdout stays the snapshot alone.
+    if (text === undefined) { const native = await main(rest.slice(1)); process.stderr.write('aee-quota-selection: manual-absent\n'); return native; }
     const manual = manualSnapshot(JSON.parse(text));
     let native;
     try { native = await main(rest.slice(1)); } catch (error) { process.stderr.write(`native acquisition failed (${error.message.split('\n')[0]}); using the owner manual observation\n`); }
-    return preferManual({ native, manual, now: Date.now() });
+    const selection = preferManualSelection({ native, manual, now: Date.now() });
+    process.stderr.write(`aee-quota-selection: ${selection.reason}\n`);
+    return selection.snapshot;
   }
   throw new Error(USAGE);
 }
