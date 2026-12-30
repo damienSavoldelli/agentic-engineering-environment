@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { governed, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { accountingMission, accountingObservation, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { contentFingerprint, hookFingerprint, UNBOUND, verifyBinding } from '../../core/evidence-provenance.mjs';
@@ -28,6 +28,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const files = dir => ({ mission: path.join(dir, 'mission.json'), decisions: path.join(dir, 'decisions.jsonl'),
   gates: path.join(dir, 'gates.jsonl'), candidates: path.join(dir, 'candidates.jsonl'), closure: path.join(dir, 'closure.json'), renewals: path.join(dir, 'renewals.jsonl'), observations: path.join(dir, 'observations.jsonl'), strategies: path.join(dir, 'strategies.jsonl'), events: path.join(dir, 'events.jsonl') });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+import { missionKey, newEnrolment, ownerRelease, readRegistry, registerAdmission, registerObservation, registerRelease, registryDirectory, resolveAccount, DEFAULT_LOCK_WAIT_MS } from './account-registry.mjs';
 const run = promisify(execFile);
 
 // Exclusive native transition lock. Never wait, steal or expire it: an interrupted
@@ -117,6 +118,7 @@ export const completeAnalysis = (dir, { evidence, now } = {}) => transition(dir,
     limitations: ['Analysis completion is not implementation qualification; no implementation gates were attested.'] };
   const closure = { ...body, fingerprint: digest(body) };
   await writeAtomic(files(dir).closure, JSON.stringify(closure, null, 2) + '\n');
+  await releaseOnTerminal(dir, mission, closure.status);
   return closure;
 });
 export const abandon = (dir, { reason, authorizedBy } = {}) => transition(dir, async () => {
@@ -130,6 +132,7 @@ export const abandon = (dir, { reason, authorizedBy } = {}) => transition(dir, a
     limitations: ['Administrative termination only; historical refusals and unresolved qualification obligations remain.'] };
   const closure = { ...body, fingerprint: digest(body) };
   await writeAtomic(files(dir).closure, JSON.stringify(closure, null, 2) + '\n');
+  await releaseOnTerminal(dir, mission, closure.status);
   return closure;
 });
 
@@ -214,6 +217,32 @@ export async function advance(dir, { phase, budget, beginOptions, candidate, bas
     });
   }
 }
+
+// INT-09Z-Q.4 account registry: frozen account of the mission, with the current owner lock wait when configured.
+const missionAccount = async mission => mission.accountRegistryVersion === 1
+  ? { provider: mission.account.provider, alias: mission.account.alias, key: mission.account.key, lockWaitMs: (await resolveAccount(mission.account.provider).catch(() => null))?.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS } : null;
+// A peer is proved terminal only by its own sealed terminal closure, for the mission identity it was enrolled with.
+async function provedTerminal(pointer, key) {
+  const peer = JSON.parse(await readFile(path.join(pointer, 'mission.json'), 'utf8'));
+  if (missionKey(peer) !== key) return null;
+  const closure = JSON.parse(await readFile(path.join(pointer, 'closure.json'), 'utf8'));
+  if (!TERMINAL.has(closure.status)) return null;
+  const { fingerprint, ...withTime } = closure, { closedAt, next, ...body } = withTime;
+  return fingerprint === digest(withTime) || fingerprint === hash(canonical(body)) ? closure.status : null;
+}
+async function releaseOnTerminal(dir, mission, status) {
+  const account = await missionAccount(mission);
+  if (!account || !TERMINAL.has(status)) return;
+  await registerRelease({ account, mission, reason: status, at: Date.now() }).catch(() => null);   // unreleased: proved lazily
+}
+// Owner-release inspection: a readable mission of this identity is `active` unless proved terminal.
+export async function inspectPeer(pointer, key) {
+  let peer;
+  try { peer = JSON.parse(await readFile(path.join(pointer, 'mission.json'), 'utf8')); } catch { return 'unreadable'; }
+  try { if (missionKey(peer) !== key) return 'unreadable'; } catch { return 'unreadable'; }
+  try { return (await provedTerminal(pointer, key)) ? 'terminal' : 'active'; } catch { return 'active'; }
+}
+export const releaseAccountMission = options => ownerRelease({ ...options, inspect: inspectPeer });
 
 // Owner continuity adoptions, in recorded order (validated lifecycle chain).
 const continuityAdoptions = async (dir, mission) => (await lifecycleEvents(dir, mission)).filter(r => POLICY_ADOPTIONS.includes(r.kind));
@@ -389,6 +418,9 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   }
   const now = options.now ?? Date.now();
   await retainObservation(dir, mission, decisions, prior, snapshot, now, 'renew');
+  // INT-09Z-Q.4: an explicit renew observation is also an account observation (it can close peers' segments).
+  const account = await missionAccount(mission);
+  if (account) await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now }).catch(() => null);
   prior = await readRenewals(dir, mission, decisions);
   const result = await recordReconciliation(dir, mission, decisions, prior, snapshot, now);
   return { ...result, admission: false };
@@ -577,6 +609,9 @@ export async function begin(dir, budget, { task = null, gates, mode = 'implement
     snapshotCommand: budget.snapshotCommand, baseline, prerequisites,
     // Missions begun with this version accept a candidate only with passing freeze evidence.
     requireFreeze: true, renewalVersion, observationVersion: 1 };
+  // INT-09Z-Q.4: v2 missions enrol in the local account registry only when the owner activated it; frozen here.
+  const account = renewalVersion === 2 ? await resolveAccount(normalizeSnapshot(baseline).provider) : null;
+  if (account) Object.assign(record, { accountRegistryVersion: 1, account: { provider: account.provider, alias: account.alias, key: account.key, enrolment: newEnrolment() } });
   for (const file of [f.decisions, f.renewals, f.observations, f.events]) { const handle = await open(file, 'wx', 0o600); await handle.close(); }
   await writeAtomic(f.mission, `${JSON.stringify(record, null, 2)}\n`);
   return record;
@@ -658,13 +693,31 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
     }
     if (reconciliation.status === 'renewed') renewal = await readRenewals(dir, mission, prior);
   }
-  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, at, continuityVersion);
+  const account = await missionAccount(mission);
+  // Read-only account observations (no lock): they can only verify more segments under the Q.5 rule; any
+  // registry problem leaves none (conservative). The locked registry step below decides constraints.
+  let accountObservations = {};
+  if (account) try { const registry = await readRegistry(registryDirectory(account));
+    accountObservations = Object.fromEntries(Object.entries(registry.windows).map(([name, ids]) => [name, Object.entries(ids).map(([resetsAt, o]) => ({ resetsAt, capturedAt: o.capturedAt }))])); } catch { accountObservations = {}; }
+  const decision = evaluateAccountingAdmission(mission, prior, renewal, current, phase, at, continuityVersion, { accountObservations });
   if (acquisitionError) decision.reasons.push(`acquisition: ${acquisitionError}`);
   if (!reconciliation) await retainObservation(dir, mission, prior, renewal, current, at, 'admit');
+  // INT-09Z-Q.4 (order: mission observation/renewal -> registry record + checkpoint -> mission decision). The
+  // registry only adds refusals; an unavailable registry refuses (fail closed).
+  let registry = null;
+  if (account) {
+    try {
+      const lastReference = prior.filter(r => r.registry).at(-1)?.registry ?? null;
+      registry = await registerAdmission({ account, mission, missionDir: path.resolve(dir), decision, snapshot: current, phase, at, lastReference, provedTerminal });
+      if (registry.reasons.length) { decision.admit = false; decision.reasons.push(...registry.reasons); }
+    } catch (error) { decision.admit = false; decision.reasons.push(`account registry unavailable: ${error.message}`); }
+    if (!decision.admit) decision.next = nextActions(decision.reasons, { segmented: segmentedContract(mission) });
+  }
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
   await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition, continuityVersion,
     ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}),
-    ...(reconciliation ? { reconciliation } : {}), ...(observation ? { observation } : {}) });
+    ...(reconciliation ? { reconciliation } : {}), ...(registry ? { registry: { ...registry.reference, ...(registry.recovered ? { recovered: registry.recovered } : {}) } } : {}),
+    ...(observation ? { observation } : {}) });
   return reconciliation ? { ...decision, reconciliation } : decision;
 }
 
@@ -1020,6 +1073,7 @@ async function closeLocked(dir, { candidate, snapshot, measurement = null, admit
   const closure = { ...body, fingerprint: hash(canonical(body)), closedAt: new Date(observationClock()).toISOString() };
   closure.next = nextAction({ decisions, candidates: await lines(files(dir).candidates), gates: gateRows, declared: mission.gates, closure, remainingMs: Date.parse(mission.policy.deadline) - now });
   await writeAtomic(files(dir).closure, `${JSON.stringify(closure, null, 2)}\n`);
+  await releaseOnTerminal(dir, mission, closure.status);
   return closure;
 }
 
@@ -1147,6 +1201,7 @@ const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
   adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
+  account-release --provider P --mission KEY --reason TEXT --authorized-by owner  (no --dir; anomaly only: vanished/unreadable mission)
   intervention --kind native-approval-request|manual-terminal-intervention|recovery --actor owner|agent [--preparation-ms N]
   complete-analysis --evidence FILE.json  (array of absolute path + sha256 references; closure admission required)
   abandon  --reason TEXT --authorized-by owner  (unqualified terminal outcome)
@@ -1185,6 +1240,7 @@ async function main([command, ...rest]) {
     process.stdout.write(`${JSON.stringify(d, null, 2)}\n`);
     return 0;
   }
+  if (command === 'account-release') { process.stdout.write(`${JSON.stringify(await releaseAccountMission({ provider: o.provider, missionKey: o.mission, reason: o.reason, authorizedBy: o['authorized-by'] }), null, 2)}\n`); return 0; }
   if (!o.dir) { if (command === 'hook') { process.stderr.write('AEE hook requires --dir; delegation refused (fail closed).\n'); return 2; } throw new Error(USAGE); }
   const dir = path.resolve(o.dir);
   const json = async file => JSON.parse(await readFile(file, 'utf8'));

@@ -353,6 +353,9 @@ const NEXT = [
   [/budget exhausted/, 'stop, or append a dated owner ceiling override with a reason (reserves stay mandatory)'],
   [/deadline expired/, 'stop; prepare an explicit owner-authorized governance deadline adjustment, then obtain fresh admission (historical refusals remain)'],
   [/correction allowance exhausted/, 'owner review: corrections beyond the policy allowance are not admitted'],
+  [/account capacity reserved by peer missions/, 'other active missions on the same provider account hold reservations (protected reserves and remaining envelopes); wait for their closure or abandonment, or have the owner record a motivated release for a vanished mission — nothing is reset'],
+  [/older than the latest account observation/, 'obtain a fresh native observation: another mission on the account has already observed a later state'],
+  [/account registry unavailable/, 'inspect the account registry (busy lock, truncated, corrupt or unknown version); it fails closed and is never repaired automatically'],
   [/ceiling compliance unverifiable/, 'strict requireVerifiedCeiling: a closed segment lacks an observation after its last admission; nothing is estimated — the owner may record a dated governance override disabling the option, or stop'],
 ];
 // INT-09Z-Q.3: under the segmented renewal contract v2 an unexpected reset is reconciled automatically at the

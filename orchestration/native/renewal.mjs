@@ -123,7 +123,7 @@ export function checkHistory(mission, decisions, now) {
   validateBudgetPolicy(mission.policy);
   normalizeSnapshot(mission.baseline);
   let previous = Date.parse(mission.startedAt);
-  const fields = ['version', 'startedAt', 'task', 'gates', 'policy', 'snapshotCommand', 'baseline', 'prerequisites', 'requireFreeze', 'renewalVersion', 'observationVersion', 'mode', 'criteriaHash', 'reliabilityVersion', 'recovery', 'continuityVersion'];
+  const fields = ['version', 'startedAt', 'task', 'gates', 'policy', 'snapshotCommand', 'baseline', 'prerequisites', 'requireFreeze', 'renewalVersion', 'observationVersion', 'mode', 'criteriaHash', 'reliabilityVersion', 'recovery', 'continuityVersion', 'accountRegistryVersion', 'account'];
   if (mission.version !== 1 || !Number.isFinite(previous) || previous > now || !Array.isArray(mission.gates) || (mission.mode === 'analysis' ? mission.gates.length !== 0 : !mission.gates.length) ||
       new Set(mission.gates).size !== mission.gates.length || mission.gates.some(g => !['validator', 'reviewer'].includes(g)) ||
       mission.prerequisites?.budget !== 'ready' || mission.prerequisites?.snapshot !== 'ready' ||
@@ -469,7 +469,7 @@ export function conservativeAccounting(mission, decisions, events, readings = []
 // decision clocks never date an observation (a decision may reuse an older snapshot); `exceeded-at-observation` compares the observed cumulative consumption with the mode's limit;
 // `not-applicable` only where no ceiling applies (advisory without a hard ceiling). Windows are independent:
 // a verified weekly window is reported as `coveredBy` for an unverifiable five-hour window, never as its proof.
-function windowSegments(name, decisions, events, readings) {
+function windowSegments(name, decisions, events, readings, extra = []) {
   const closing = events.map((e, index) => ({ e, index })).filter(({ e }) => e.renewed.includes(name));
   const bounds = [{ decisions: 0, renewals: 0 }, ...closing.map(({ e, index }) => ({ decisions: e.decisions.count, renewals: index + 1, event: e }))];
   return bounds.map((start, i) => {
@@ -479,9 +479,14 @@ function windowSegments(name, decisions, events, readings) {
     const lastAdmission = admissions.length ? Math.max(...admissions) : null;
     const inSegment = readings.filter(r => r.renewals.count >= start.renewals && (!end || r.renewals.count < end.renewals));
     const observed = inSegment.filter(r => r.accepted.includes(name)).map(r => Date.parse(r.snapshot.capturedAt));
+    // INT-09Z-Q.4: account observations of the same window identity (any mission on the account) close a segment too.
+    const identity = end ? end.event.segments?.[name]?.closed.reset : null;
+    if (identity) for (const o of extra) if (o.resetsAt && Date.parse(o.resetsAt) === Date.parse(identity)) observed.push(Date.parse(o.capturedAt));
     // The reading that established the closing renewal belongs to the next window, not to this segment's uncertainty.
-    const closingCapture = end ? end.event.snapshot.capturedAt : null;
-    const unaccepted = inSegment.filter(r => r.snapshot?.windows?.[name] && !r.accepted.includes(name) && r.snapshot.capturedAt !== closingCapture).length;
+    // It is identified by position (retained just before the event) and snapshot digest, never by capture time alone.
+    const closing = end ? digest(end.event.snapshot) : null;
+    const isClosing = r => closing !== null && r.renewals.count === end.renewals - 1 && digest(r.snapshot) === closing;
+    const unaccepted = inSegment.filter(r => r.snapshot?.windows?.[name] && !r.accepted.includes(name) && !isClosing(r)).length;
     const lastObservation = observed.length ? Math.max(...observed) : null;
     return { closed: Boolean(end), reset: end ? end.event.segments?.[name]?.closed.reset ?? null : null,
       lastAdmissionAt: lastAdmission === null ? null : new Date(lastAdmission).toISOString(),
@@ -490,14 +495,14 @@ function windowSegments(name, decisions, events, readings) {
   });
 }
 export const COMPLIANCE_VERSION = 1;
-export function windowCompliance({ mission, decisions, events = [], readings = [], consumed = {}, now }) {
+export function windowCompliance({ mission, decisions, events = [], readings = [], consumed = {}, now, accountObservations = {} }) {
   const governance = governanceAt(mission.policy, now);
   const limits = phaseCapacity(mission.policy, 'closure', now).windows;
   const result = {};
   for (const name of Object.keys(mission.policy.windows)) {
     const limit = limits[name].limit;
     const applicable = governance.budgetMode === 'strict' ? limit.ceiling : limit.hardCeiling ?? null;
-    const segments = windowSegments(name, decisions, events, readings);
+    const segments = windowSegments(name, decisions, events, readings, accountObservations[name] ?? []);
     const closed = segments.filter(s => s.closed);
     const value = consumed[name];
     const state = applicable === null ? 'not-applicable' : !Number.isSafeInteger(value) ? 'unverifiable'
@@ -517,7 +522,7 @@ export function segmentClosingHints(compliance, state) {
       action: 'take a native closing observation of this window before its reset (no extra acquisition is performed automatically)' }));
 }
 
-export function evaluateAccountingAdmission(mission, decisions, state, current, phase, now, continuityVersion = mission.continuityVersion ?? 1) {
+export function evaluateAccountingAdmission(mission, decisions, state, current, phase, now, continuityVersion = mission.continuityVersion ?? 1, { accountObservations = {} } = {}) {
   const correctionsUsed = decisions.filter(r => r.decision.phase === 'correction' && r.decision.admit).length;
   const segmented = segmentedContract(mission);
   const conservative = conservativeAccounting(mission, decisions, state.events, state.readings, continuityVersion, { segmented });
@@ -528,7 +533,7 @@ export function evaluateAccountingAdmission(mission, decisions, state, current, 
   if (segmented) {
     // INT-09Z-Q.5: ceiling compliance per window; with the explicit strict option, an unverifiable window refuses.
     const compliance = windowCompliance({ mission, decisions, events: state.events, readings: state.readings,
-      consumed: Object.fromEntries(Object.entries(decision.windows).map(([name, w]) => [name, w.consumed])), now });
+      consumed: Object.fromEntries(Object.entries(decision.windows).map(([name, w]) => [name, w.consumed])), now, accountObservations });
     const governance = governanceAt(mission.policy, now);
     for (const [name, c] of Object.entries(compliance)) {
       if (decision.windows[name]) decision.windows[name].ceilingCompliance = c.state;

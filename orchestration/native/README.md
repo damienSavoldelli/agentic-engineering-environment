@@ -394,9 +394,11 @@ possible skipped windows, unaccepted readings, account-level scope). Unavailable
   decisions carry `ceilingCompliance` per window; existing mode semantics are unchanged.
 - **`requireVerifiedCeiling`** (governance `schemaVersion: 3`, strict only, default off):
   an unverifiable window refuses admission (renewals are still recorded). The owner may
-  enable or disable it through a dated governance override (`requireVerifiedCeiling`), which
-  is schema 3: a schema-2 policy may be raised to schema 3 that way (stricter only), while
-  schema-3 policies refuse governance overrides of a lower schema; unknown schemas refuse.
+  enable or disable it through a dated governance override (`requireVerifiedCeiling`) on a
+  schema-3 policy. The governance service does not migrate a schema-2 policy: it emits
+  schema-2 overrides for it, so the option is refused there; only an owner-authored policy
+  may carry a schema-3 override on a schema-2 base (stricter only). Schema-3 policies refuse
+  governance overrides of a lower schema; unknown schemas refuse.
 - **Closure axes** stay independent: technical result (gates, candidate checks), lifecycle
   (`status`), `budgetCompliance` (per window, or `unavailable` with its reason) and
   `measurementQuality` (source, bound, unobserved intervals, unaccepted observations,
@@ -412,6 +414,49 @@ possible skipped windows, unaccepted readings, account-level scope). Unavailable
   callers with explicit clocks are accepted history: v1 still refuses renewal (`admission
   history out of order`), v2 reconciles and records `historyOrder: out-of-order` in the
   decision's reconciliation, rewriting and dropping nothing.
+
+### Inter-mission account registry (INT-09Z-Q.4)
+
+Concurrent missions on one provider account share a local registry
+(`orchestration/native/account-registry.mjs`) under `quarantineRoot()/quotas/<accountKey>/`
+(`$AEE_STATE_DIR` or `~/.local/state/aee`). It is **activated by the owner** with the user-level
+file `quotas/accounts.json` (`{ "version": 1, "accounts": { "claude": "personal" }, "lockWaitMs": 2000 }`,
+not group/world writable; an undeclared provider uses the alias `default`; `lockWaitMs` 500–10000).
+Without it nothing is written. A v2 mission begun while it is active freezes its account
+(`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
+begun before activation are never enrolled.
+
+- **Identity and privacy**: `accountKey` hashes provider and alias; the mission key hashes a random
+  enrolment identifier with the mission start and baseline. The journal holds no secret, provider
+  identifier or local path; the private `pointers.json` (0600, outside the hashed chain) maps a mission
+  key to its local directory only for terminal proofs.
+- **Journal**: append-only, hash-chained, versioned records (`enrol`, `admission`, `observation`,
+  `release`) in `registry-<first sequence>.jsonl` segments rotated every 10 000 records and never deleted
+  automatically; `head.json` is an atomic checkpoint trusted only when it matches the journal tail
+  (bounded read), otherwise rebuilt by replay. Truncated, corrupt, gapped or unknown-version journals
+  refuse; nothing is repaired.
+- **Reservations** (policy quantities, never consumption): each admitted mission records its claim:
+  protected later-phase reserves plus its remaining envelope by its own mode (strict soft threshold,
+  adaptive hard threshold, advisory none), so protected + envelope never double counts. An admission
+  is refused when `max(capture, account high-water of the same window identity)` is not below
+  `100 − max owner reserve − own protected reserves − Σ active peers' claims`, or when its capture is
+  older than the latest account observation. Windows are independent; one mission is one peer.
+- **Authorization**: the registry never authorizes; it can only add refusals. Order: mission
+  observation/renewal → registry record + checkpoint → mission decision (with its registry reference).
+  Locks: mission then account, never the reverse; no acquisition under the account lock; bounded wait,
+  never stolen or expired; a busy or invalid registry refuses the admission (`account registry
+  unavailable`). A registry admission left without a mission decision grants nothing and is reported as
+  `recovered` by the next admission.
+- **Release**: terminal closure (`closed`, `completed-analysis`) or recorded abandonment; a terminal peer
+  whose release was not written is proved from its sealed closure when it blocks; otherwise only a
+  motivated owner release (`account-release --provider P --mission KEY --reason TEXT --authorized-by owner`)
+  for a vanished or unreadable mission. Expiry, inactivity or a vanished process never release. The
+  programmatic runner journal has no link to native missions, so a runner stop cannot reduce a claim.
+- **Peers' observations** of the same window identity can close another mission's segment under the
+  Q.5 rule; explicit `renew` records an account observation.
+- **Limits**: sessions outside AEE, old controllers, missions not enrolled and other machines are
+  invisible to the registry and covered only by absolute observation; a network-mounted state directory
+  is unsupported (exclusive creation is not reliable there).
 
 ### Private event schema and accounting
 
