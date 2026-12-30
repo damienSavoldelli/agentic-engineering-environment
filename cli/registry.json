@@ -3317,6 +3317,7 @@
       "--project",
       "--provider",
       "--reason",
+      "--recover-lock",
       "--role",
       "--session",
       "--task",

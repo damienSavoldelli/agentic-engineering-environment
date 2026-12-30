@@ -347,7 +347,68 @@ export async function resolveHookDir(dir) {
   if (!(await lstat(files(pointer.mission).mission).then(() => true, () => false))) throw new Error('hook pointer designates a missing mission');
   return { dir: pointer.mission, via: 'pointer' };
 }
-export async function selectHookMission(hookDir, { mission, reason, authorizedBy } = {}) {
+// INT-09Z-Q.10c: designations are transactional on the private history (append-only journal pattern): an intent
+// precedes the detachment event and the pointer switch, a commit or abort follows. An interrupted designation is
+// reconciled at the next select from the effective pointer, so no switch is declared that did not happen.
+const HISTORY = 'pointer-history.jsonl';
+async function readDesignations(hookDir) {
+  let text;
+  try { text = await readFile(path.join(hookDir, HISTORY), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  if (text && !text.endsWith('\n')) throw new Error('hook designation history truncated; preserve pointer-history.jsonl and inspect it with the owner');
+  return text.split('\n').filter(Boolean).map((line, i) => {
+    try { return JSON.parse(line); } catch { throw new Error(`hook designation history malformed at line ${i + 1}; preserve it and inspect it with the owner`); }
+  });
+}
+const appendDesignation = (hookDir, record) => appendFile(path.join(hookDir, HISTORY), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+async function pointedMission(hookDir) {
+  try { const r = await resolveHookDir(hookDir); return r.via === 'pointer' ? await realpath(r.dir).catch(() => r.dir) : null; } catch { return null; }
+}
+async function voidDetachment(intent) {
+  const rows = await lifecycleEvents(intent.previous).catch(() => []);
+  const recorded = rows.some(e => e.data?.kind === 'hook-detach' && e.data.intent === intent.id);
+  const voided = rows.some(e => e.data?.kind === 'hook-detach-void' && e.data.intent === intent.id);
+  if (recorded && !voided) await transition(intent.previous, () => event(intent.previous, 'recovery', { kind: 'hook-detach-void', intent: intent.id, reason: 'designation aborted: the hook pointer was not switched' }, null));
+}
+export async function reconcileDesignations(hookDir, { now = Date.now() } = {}) {
+  const rows = await readDesignations(hookDir);
+  const settled = new Set(rows.filter(r => r.type === 'commit' || r.type === 'abort').map(r => r.id));
+  const open = rows.filter(r => r.type === 'intent' && !settled.has(r.id));
+  const pointed = await pointedMission(hookDir), at = new Date(now).toISOString(), out = [];
+  for (const [i, intent] of open.entries()) {
+    // Only the latest open intent can explain the current pointer; earlier ones were superseded.
+    if (i === open.length - 1 && pointed === intent.mission) { await appendDesignation(hookDir, { type: 'commit', id: intent.id, at, reconciled: true }); out.push({ id: intent.id, outcome: 'commit' }); continue; }
+    if (intent.detach && intent.previous) await voidDetachment(intent);
+    await appendDesignation(hookDir, { type: 'abort', id: intent.id, at, reconciled: true });
+    out.push({ id: intent.id, outcome: 'abort' });
+  }
+  return out;
+}
+const pidAlive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+async function selectLock(hookDir) {
+  const lockFile = path.join(hookDir, 'select.lock');
+  const lock = await open(lockFile, 'wx', 0o600).catch(error => {
+    throw new Error(error.code === 'EEXIST' ? 'select refused: select.lock is held or was left by an interrupted select; inspect it, then recover it with select --recover-lock --reason TEXT --authorized-by owner' : error.message);
+  });
+  await lock.writeFile(JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() }));
+  return { release: async () => { await lock.close(); await unlink(lockFile).catch(() => {}); } };
+}
+/** Explicit owner recovery of an interrupted select.lock: preserved by renaming, refused while its process may be live. */
+export async function recoverSelectLock(hookDir, { reason, authorizedBy, now = Date.now() } = {}) {
+  hookDir = path.resolve(hookDir);
+  if (authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('lock recovery refused: explicit owner authorization (--authorized-by owner) and a reason are required');
+  const lockFile = path.join(hookDir, 'select.lock');
+  const info = await lstat(lockFile).catch(() => null);
+  if (!info) throw new Error('lock recovery refused: no select.lock');
+  if (!info.isFile() || info.isSymbolicLink()) throw new Error('lock recovery refused: select.lock is not a regular file; inspect it manually');
+  let holder = null;
+  try { holder = JSON.parse(await readFile(lockFile, 'utf8')); } catch { holder = null; }
+  if (holder && holder.host === os.hostname() && Number.isSafeInteger(holder.pid) && pidAlive(holder.pid)) throw new Error(`lock recovery refused: select.lock is held by a live process (${holder.pid}) on this host`);
+  const preserved = `select.lock.recovered-${new Date(now).toISOString().replace(/[:.]/g, '-')}`;
+  await rename(lockFile, path.join(hookDir, preserved));
+  await appendDesignation(hookDir, { type: 'lock-recovery', at: new Date(now).toISOString(), preserved, holder: holder ?? 'unreadable', reason: reason.trim(), authorizedBy: 'owner' });
+  return { status: 'recovered', preserved, holder: holder ?? 'unreadable' };
+}
+export async function selectHookMission(hookDir, { mission, reason, authorizedBy, faults = {} } = {}) {
   hookDir = path.resolve(hookDir);
   if (typeof mission !== 'string' || !mission) throw new Error('select requires --mission DIR');
   if (await lstat(files(hookDir).mission).then(() => true, () => false)) throw new Error('select refused: the hook directory holds a mission (legacy layout); close it and move it first');
@@ -356,29 +417,42 @@ export async function selectHookMission(hookDir, { mission, reason, authorizedBy
   await readMission(target);
   if (await isTerminal(target)) throw new Error('select refused: the designated mission is terminal');
   await mkdir(hookDir, { recursive: true, mode: 0o700 });
-  // INT-09Z-Q.10b: one select at a time (exclusive lock in the hook directory).
-  const lockFile = path.join(hookDir, 'select.lock');
-  const lock = await open(lockFile, 'wx', 0o600).catch(error => { throw new Error(error.code === 'EEXIST' ? 'select refused: another select is in progress (remove a stale select.lock after checking)' : error.message); });
+  const lock = await selectLock(hookDir);
   try {
+    const reconciled = await reconcileDesignations(hookDir);
     let current = null, unreadable = false;
     try { const r = await resolveHookDir(hookDir); if (r.via === 'pointer') current = await realpath(r.dir).catch(() => r.dir); } catch { unreadable = true; }
     const owner = authorizedBy === 'owner' && typeof reason === 'string' && reason.trim() && reason.length <= 500;
     if (unreadable && !owner) throw new Error('select refused: the current hook pointer is unreadable; explicit owner authorization and a reason are required to replace it');
-    const detach = current && current !== target && !(await isTerminal(current));
+    const detach = Boolean(current && current !== target && !(await isTerminal(current)));
     // A still-active mission is detached only by the owner, on the record: it stays active and keeps its refusals.
     if (detach && !owner) throw new Error('select refused: the currently designated mission is still active; explicit owner authorization (--authorized-by owner) and a reason are required to detach it (it stays active)');
-    const at = new Date().toISOString();
+    const at = new Date().toISOString(), id = createHash('sha256').update(`${at}\0${process.pid}\0${Math.random()}`).digest('hex').slice(0, 32);
+    const intent = { type: 'intent', id, at, mission: target, previous: current, detach, replacedUnreadable: unreadable, ...(owner ? { authorizedBy: 'owner', reason: reason.trim() } : {}) };
+    await appendDesignation(hookDir, intent);
     const temporary = path.join(hookDir, `.pointer.${process.pid}.${Date.now()}.tmp`);
-    await writeFile(temporary, `${JSON.stringify({ version: 1, mission: target, at })}\n`, { mode: 0o600, flag: 'wx' });
     try {
-      if (detach) await transition(current, () => event(current, 'recovery', { kind: 'hook-detach', reason: reason.trim(), authorizedBy: 'owner', to: hash(target) }, 'owner'));
+      await writeFile(temporary, `${JSON.stringify({ version: 1, mission: target, at })}\n`, { mode: 0o600, flag: 'wx' });
+      if (detach) await transition(current, () => event(current, 'recovery', { kind: 'hook-detach', reason: reason.trim(), authorizedBy: 'owner', to: hash(target), intent: id }, 'owner'));
+      if (faults.beforeSwitch) await faults.beforeSwitch();
       await rename(temporary, path.join(hookDir, POINTER));
-    } catch (error) { await unlink(temporary).catch(() => {}); throw error; }
-    // Private history of designations in the hook directory (includes an owner replacement of an unreadable pointer).
-    await appendFile(path.join(hookDir, 'pointer-history.jsonl'), `${JSON.stringify({ at, mission: target, previous: current, detached: Boolean(detach),
-      replacedUnreadable: unreadable, ...(owner ? { authorizedBy: 'owner', reason: reason.trim() } : {}) })}\n`, { mode: 0o600 });
-    return { status: 'selected', mission: target, ...(detach ? { detached: current } : {}), ...(unreadable ? { replacedUnreadable: true } : {}), admission: false };
-  } finally { await lock.close(); await unlink(lockFile).catch(() => {}); }
+    } catch (error) {
+      await unlink(temporary).catch(() => {});
+      // The switch did not happen: void a recorded detachment and settle the intent as aborted.
+      if (detach) await voidDetachment(intent).catch(() => {});
+      await appendDesignation(hookDir, { type: 'abort', id, at: new Date().toISOString() }).catch(() => {});
+      throw error;
+    }
+    const result = { status: 'selected', mission: target, ...(detach ? { detached: current } : {}), ...(unreadable ? { replacedUnreadable: true } : {}), ...(reconciled.length ? { reconciled } : {}), admission: false };
+    try {
+      if (faults.beforeCommit) await faults.beforeCommit();
+      await appendDesignation(hookDir, { type: 'commit', id, at: new Date().toISOString() });
+    } catch (error) {
+      // The switch is effective: never masked. Its commit record is reconciled at the next select.
+      return { ...result, historyPending: true, warning: `pointer switched; history commit pending (${error.message}); reconciled at the next select` };
+    }
+    return result;
+  } finally { await lock.release(); }
 }
 export async function hook(hookDir, input, options) {
   let resolved;
@@ -1447,6 +1521,7 @@ const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   adopt-continuity --version 2|3 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
   select   --mission DIR [--reason TEXT --authorized-by owner]  (--dir is the hook directory: designate the mission the hook governs; detaching an active one needs the owner)
+  select   --recover-lock --reason TEXT --authorized-by owner  (preserve an interrupted select.lock; refused while its process is live on this host)
   strategy-recover --reason TEXT --authorized-by owner  (quarantine an invalid strategies.jsonl, preserved and hashed; acquisition returns to the begun command)
   manual-recovery --manual-file ABS --reason TEXT --authorized-by owner  (one audited step: accept manual if needed + prefer-manual)
   account-release --provider P --mission KEY --reason TEXT --authorized-by owner [--missing-pointer]  (no --dir; anomaly only: vanished/unreadable mission)
@@ -1472,7 +1547,7 @@ function options(args) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (!key.startsWith('--')) throw new Error(`unexpected argument ${key}`);
-    if (['--no-quota', '--no-admit', '--admit', '--missing-pointer'].includes(key)) { out[key.slice(2)] = true; continue; }
+    if (['--no-quota', '--no-admit', '--admit', '--missing-pointer', '--recover-lock'].includes(key)) { out[key.slice(2)] = true; continue; }
     if (i + 1 >= args.length) throw new Error(`${key} requires a value`);
     out[key.slice(2)] = args[++i];
   }
@@ -1554,7 +1629,10 @@ async function main([command, ...rest]) {
     return c.status === 'closed' ? 0 : 3;
   }
   if (command === 'select') {
-    try { print(await selectHookMission(dir, { mission: o.mission, reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
+    try {
+      if (o['recover-lock']) { print(await recoverSelectLock(dir, { reason: o.reason, authorizedBy: o['authorized-by'] })); return 0; }
+      print(await selectHookMission(dir, { mission: o.mission, reason: o.reason, authorizedBy: o['authorized-by'] })); return 0;
+    }
     catch (error) { print({ status: 'refused', admission: false, reason: error.message }); return 3; }
   }
   if (command === 'hook') {

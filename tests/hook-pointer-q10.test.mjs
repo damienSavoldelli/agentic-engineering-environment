@@ -97,8 +97,63 @@ test('Q.10b: unreadable pointer replacement, re-designating a detached mission, 
   await assert.rejects(selectHookMission(s.hookDir, { mission: A }), /still active/);
   assert.equal((await selectHookMission(s.hookDir, { mission: A, reason: 'back to A', authorizedBy: 'owner' })).detached, B);
   const history = (await readFile(path.join(s.hookDir, 'pointer-history.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(history.map(h => [h.mission === A ? 'A' : 'B', h.detached, h.replacedUnreadable]), [['A', false, true], ['A', false, false], ['B', true, false], ['A', true, false]]);
+  const intents = history.filter(h => h.type === 'intent');
+  assert.deepEqual(intents.map(h => [h.mission === A ? 'A' : 'B', h.detach, h.replacedUnreadable]), [['A', false, true], ['A', false, false], ['B', true, false], ['A', true, false]]);
+  assert.deepEqual(history.filter(h => h.type === 'commit').map(h => h.id), intents.map(h => h.id), 'every intent committed');
   // One select at a time.
   await writeFile(path.join(s.hookDir, 'select.lock'), '', { mode: 0o600 });
-  await assert.rejects(selectHookMission(s.hookDir, { mission: A }), /another select is in progress/);
+  await assert.rejects(selectHookMission(s.hookDir, { mission: A }), /held or was left by an interrupted select/);
+});
+
+test('Q.10c: an interrupted select.lock is recovered only by the owner, preserved, and never while its process may be live', async t => {
+  const s = await setup(t);
+  const A = await s.mission('A');
+  const os = await import('node:os');
+  const { recoverSelectLock } = await import('../orchestration/native/mission.mjs');
+  await mkdir(s.hookDir, { recursive: true, mode: 0o700 });
+  const lock = path.join(s.hookDir, 'select.lock');
+  await writeFile(lock, JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() }), { mode: 0o600 });
+  await assert.rejects(recoverSelectLock(s.hookDir, { reason: 'x', authorizedBy: 'owner' }), /live process/);
+  const { execFileSync } = await import('node:child_process');
+  const dead = Number(execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }));
+  await writeFile(lock, JSON.stringify({ pid: dead, host: os.hostname(), at: new Date().toISOString() }), { mode: 0o600 });
+  await assert.rejects(recoverSelectLock(s.hookDir, { reason: 'x' }), /explicit owner authorization/);
+  const r = await recoverSelectLock(s.hookDir, { reason: 'select interrupted by a crash', authorizedBy: 'owner' });
+  assert.match(r.preserved, /^select\.lock\.recovered-/);
+  assert.equal(JSON.parse(await readFile(path.join(s.hookDir, r.preserved), 'utf8')).pid, dead, 'the interrupted lock is preserved');
+  assert.equal((await selectHookMission(s.hookDir, { mission: A })).status, 'selected');
+  const history = (await readFile(path.join(s.hookDir, 'pointer-history.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(history[0].type, 'lock-recovery');
+});
+
+test('Q.10c: a failed switch voids its recorded detachment; orphaned intents are reconciled from the effective pointer', async t => {
+  const s = await setup(t);
+  const A = await s.mission('A'), B = await s.mission('B');
+  await selectHookMission(s.hookDir, { mission: A });
+  await assert.rejects(selectHookMission(s.hookDir, { mission: B, reason: 'switch', authorizedBy: 'owner', faults: { beforeSwitch: () => { throw new Error('injected'); } } }), /injected/);
+  assert.equal((await resolveHookDir(s.hookDir)).dir, A, 'no switch happened');
+  const evs = await events(A);
+  const detach = evs.find(e => e.data.kind === 'hook-detach'), voided = evs.find(e => e.data.kind === 'hook-detach-void');
+  assert.ok(detach && voided && detach.data.intent === voided.data.intent, 'the recorded detachment is voided');
+  // Orphaned intents (as after a crash): the latest matching the pointer commits; the others abort.
+  const history = path.join(s.hookDir, 'pointer-history.jsonl');
+  const { appendFile } = await import('node:fs/promises');
+  await appendFile(history, JSON.stringify({ type: 'intent', id: 'f'.repeat(32), at: new Date().toISOString(), mission: B, previous: A, detach: false }) + '\n');
+  await appendFile(history, JSON.stringify({ type: 'intent', id: 'e'.repeat(32), at: new Date().toISOString(), mission: A, previous: A, detach: false }) + '\n');
+  const r = await selectHookMission(s.hookDir, { mission: A });
+  assert.deepEqual(r.reconciled, [{ id: 'f'.repeat(32), outcome: 'abort' }, { id: 'e'.repeat(32), outcome: 'commit' }]);
+});
+
+test('Q.10c: a switch whose history commit fails is reported, never masked, and reconciled at the next select', async t => {
+  const s = await setup(t);
+  const A = await s.mission('A'), B = await s.mission('B');
+  await selectHookMission(s.hookDir, { mission: A });
+  const r = await selectHookMission(s.hookDir, { mission: B, reason: 'switch', authorizedBy: 'owner', faults: { beforeCommit: () => { throw new Error('disk full'); } } });
+  assert.deepEqual([r.status, r.historyPending, r.detached], ['selected', true, A]);
+  assert.match(r.warning, /pointer switched; history commit pending/);
+  assert.equal((await resolveHookDir(s.hookDir)).dir, B, 'the switch is effective');
+  const next = await selectHookMission(s.hookDir, { mission: B });
+  assert.equal(next.reconciled[0].outcome, 'commit');
+  await writeFile(path.join(s.hookDir, 'pointer-history.jsonl'), '{bad\n', { mode: 0o600 });
+  await assert.rejects(selectHookMission(s.hookDir, { mission: B }), /history malformed/, 'a malformed history fails closed');
 });
