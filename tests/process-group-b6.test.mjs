@@ -18,8 +18,23 @@ test('Z-07: no group signal after the leader is reaped, even when a descendant i
   const leader = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1200)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); c.unref(); process.stdout.write(String(process.pid));`;
   const started = Date.now();
   await assert.rejects(processRun(process.execPath, ['-e', leader], { timeoutMs: 400 }), { code: 'AEE_TIMEOUT' });
-  assert.ok(Date.now() - started >= 1000, 'close waited for the descendant holding stdout');
+  assert.ok(Date.now() - started < 1000, 'the timeout still bounds the run without waiting for the descendant holding stdout');
   assert.deepEqual(calls.filter(c => c.pid < 0), [], 'no signal to a process group the run no longer owns');
+});
+
+test('Z-07: timeout and interruption stay bounded when an in-group descendant holds stdio after the leader exits', { skip: process.platform === 'win32' }, async t => {
+  const calls = observeKills(t);
+  const leader = `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: ['ignore', 'inherit', 'inherit'] }).unref();`;
+  let started = Date.now();
+  await assert.rejects(processRun(process.execPath, ['-e', leader], { timeoutMs: 600 }), { code: 'AEE_TIMEOUT' });
+  assert.ok(Date.now() - started < 2000, `bounded timeout (${Date.now() - started} ms)`);
+  const controller = new AbortController();
+  started = Date.now();
+  setTimeout(() => controller.abort(), 600);
+  await assert.rejects(processRun(process.execPath, ['-e', leader], { timeoutMs: 10000, signal: controller.signal }), /interrupted/);
+  assert.ok(Date.now() - started < 2000, 'bounded interruption');
+  const late = calls.filter(c => c.pid < 0);
+  assert.equal(late.length, 0, 'leader exited before the stop: no group signal');
 });
 
 test('Z-07: an owned group is still terminated on timeout (leader alive)', { skip: process.platform === 'win32' }, async t => {
