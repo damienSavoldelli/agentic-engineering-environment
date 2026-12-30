@@ -14,6 +14,7 @@ import { adoptionMarker, applyGlobalAdoption, planGlobalAdoption, readGlobalMark
 import { planConfigSet } from '../core/services/configuration.mjs';
 import { registerProject } from '../core/services/project-apply.mjs';
 import { acquireLock } from '../core/services/transaction.mjs';
+import { planProjectLifecycle } from '../core/services/sidecar.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const lifecycle = (...args) => execFileSync(process.execPath, [join(repo, 'scripts/lifecycle.mjs'), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -71,6 +72,7 @@ test('project services refuse a legacy global sidecar exactly as a marked one', 
       assert.equal(planConfigSet({ directory: home, changes: { telemetry: false } }).errors[0].code, 'global-sidecar');
       assert.equal((await registerProject({ directory: home, expected: 'x', confirmed: true })).errors[0].code, 'global-sidecar');
       assert.equal(acquireLock(join(home, '.aee'), 'test').result.errors[0].code, 'global-sidecar');
+      for (const operation of ['update', 'remove']) assert.equal((await planProjectLifecycle({ directory: home, operation })).errors[0].code, 'global-sidecar', operation);
     } finally { if (saved.CLAUDE_CONFIG_DIR === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved.CLAUDE_CONFIG_DIR; }
     const before = snapshot(home);
     // Outside its native home the same sidecar is not inferred global (unchanged behaviour).

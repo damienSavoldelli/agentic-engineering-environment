@@ -10,8 +10,7 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isGlobalSidecar } from './scope.mjs';
 import { safePath, sha256 } from './installation.mjs';
 

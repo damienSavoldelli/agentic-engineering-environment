@@ -91,7 +91,7 @@ export async function planProjectLifecycle({ directory, operation, configFile, e
   if (configFile !== undefined && (typeof configFile !== 'string' || !isAbsolute(configFile))) return refused('path-invalid', '--config must resolve to an absolute file');
   if (operation === 'remove' && configFile) return refused('option-invalid', '--config applies to update only');
   const home = join(base, '.aee');
-  if (readGlobalMarker(home) !== null) return refused('global-sidecar', 'This directory holds a global harness sidecar; use harness update|rollback|remove with --root');
+  if (readGlobalMarker(home) !== null || legacyGlobalSidecar(base) !== null) return refused('global-sidecar', 'This directory holds a global harness sidecar; use harness update|rollback|remove with --root');
   const installation = inspectInstallation(home);
   if (installation.status !== 'installed') return refused(installation.status === 'absent' ? 'not-installed' : installation.status === 'uninstalled' ? 'not-installed' : (installation.errors[0]?.code ?? 'invalid'), 'Requires an installed, managed project sidecar');
   if (installation.drifted.length) return refused('managed-drift', 'Managed files changed: ' + installation.drifted.join(', '));

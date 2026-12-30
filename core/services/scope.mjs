@@ -19,7 +19,7 @@ export function nativeHome(harness, env = process.env) {
   return join(homedir(), dir);
 }
 
-const real = p => { try { return realpathSync(p); } catch { return null; } };
+const real = p => { try { return realpathSync.native(p); } catch { return null; } };
 const isFile = p => { const s = lstatSync(p, { throwIfNoEntry: false }); return !!s && s.isFile() && !s.isSymbolicLink(); };
 
 /**
