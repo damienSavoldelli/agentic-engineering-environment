@@ -334,12 +334,22 @@ async function auditChain(stateDir) {
   }
   return { sequence, head: previous ?? auditHash(legacy), legacyFingerprint: auditHash(legacy), legacyUnattested: Boolean(legacy) };
 }
-async function audit(stateDir, entry) {
+// One state-directory lock covers record reads, bindings, audit and final archive.
+// A collision refuses before mutation; interrupted ownership is inspected manually.
+async function quarantineMutation(stateDir, operation, faults = {}) {
   const dir = path.join(stateDir, 'quarantine');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const lockFile = path.join(dir, 'audit.lock');
   const lock = await open(lockFile, 'wx', 0o600).catch(error => { throw new Error(`quarantine audit writer unavailable (${error.code}); preserve state and inspect interrupted writers`); });
   try {
+    await auditChain(stateDir);
+    if (faults.afterLock) await faults.afterLock();
+    return await operation();
+  } finally { await lock.close(); await unlink(lockFile); }
+}
+// Caller holds quarantineMutation; never acquire a nested audit lock.
+async function audit(stateDir, entry) {
+  const dir = path.join(stateDir, 'quarantine');
     const chain = await auditChain(stateDir);
     const body = { ...entry, at: new Date().toISOString(), auditVersion: 2, sequence: chain.sequence + 1, previous: chain.head,
       ...(chain.sequence === 0 ? { legacyFingerprint: chain.legacyFingerprint, legacyUnattested: chain.legacyUnattested } : {}) };
@@ -348,8 +358,8 @@ async function audit(stateDir, entry) {
     const size = await lstat(file).then(info => info.size, error => error.code === 'ENOENT' ? 0 : Promise.reject(error));
     if (size + Buffer.byteLength(line) > 8 * 1024 * 1024) throw new Error('quarantine audit capacity exceeded; preserve evidence');
     await appendFile(file, line, { mode: 0o600 });
-  } finally { await lock.close(); await unlink(lockFile); }
 }
+
 
 /** Read-only evidence; the digest binds an owner decision to this exact inspected state. */
 export async function inspectQuarantine(stateDir, workspace) {
@@ -362,7 +372,10 @@ export async function inspectQuarantine(stateDir, workspace) {
 }
 
 /** Explicit rebind of the current path only; moving state/project identity is not inferred. */
-export async function rebindQuarantine(stateDir, workspace, { owner = false, reason, inspectionHash } = {}) {
+export async function rebindQuarantine(stateDir, workspace, options = {}) {
+  return quarantineMutation(stateDir, () => rebindQuarantineLocked(stateDir, workspace, options), options.faults);
+}
+async function rebindQuarantineLocked(stateDir, workspace, { owner = false, reason, inspectionHash } = {}) {
   if (!owner || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('quarantine rebind requires owner attestation and a reason');
   const inspected = await inspectQuarantine(stateDir, workspace);
   if (!/^[a-f0-9]{64}$/.test(inspectionHash ?? '') || inspectionHash !== inspected.inspectionHash) throw new Error('quarantine rebind requires matching fresh inspection evidence');
@@ -378,7 +391,10 @@ export async function rebindQuarantine(stateDir, workspace, { owner = false, rea
 }
 
 // `pending` is exclusive (another run's record, live or stale, refuses); `rejected` always records.
-export async function quarantineWrite(stateDir, workspace, data) {
+export async function quarantineWrite(stateDir, workspace, data, { faults } = {}) {
+  return quarantineMutation(stateDir, () => quarantineWriteLocked(stateDir, workspace, data), faults);
+}
+async function quarantineWriteLocked(stateDir, workspace, data) {
   const file = await recordPath(stateDir, workspace);
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const record = { workspace: await realPathOf(workspace), ...data, at: new Date().toISOString() };
@@ -386,13 +402,19 @@ export async function quarantineWrite(stateDir, workspace, data) {
     try { await writeFile(file, JSON.stringify(record, null, 1), { flag: 'wx', mode: 0o600 }); }
     catch (error) { if (error.code === 'EEXIST') throw new Error('workspace quarantined or used by another sandboxed run; nothing launched'); throw error; }
   } else {
-    await writeFile(`${file}.tmp`, JSON.stringify(record, null, 1), { mode: 0o600 });
-    await rename(`${file}.tmp`, file);
+    const temporary = `${file}.${process.pid}.${createHash('sha256').update(String(Math.random())).digest('hex').slice(0, 16)}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(record, null, 1), { mode: 0o600, flag: 'wx' });
+      await rename(temporary, file);
+    } finally { await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
   }
   await audit(stateDir, { event: data.status, workspace: record.workspace, mission: data.mission ?? null, run: data.run ?? null, reason: data.reason ?? null, undeclared: data.undeclared ?? [] });
 }
 
-export async function quarantineClear(stateDir, workspace, { event, mission, run, reason = null, owner = false, binding = null }) {
+export async function quarantineClear(stateDir, workspace, options) {
+  return quarantineMutation(stateDir, () => quarantineClearLocked(stateDir, workspace, options), options?.faults);
+}
+async function quarantineClearLocked(stateDir, workspace, { event, mission, run, reason = null, owner = false, binding = null }) {
   const file = await recordPath(stateDir, workspace);
   const current = await quarantineStatus(stateDir, workspace);
   if (!current) return false;

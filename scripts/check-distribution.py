@@ -23,7 +23,7 @@ def runtime_imports(text):
     """Conservative lexical screen, not JavaScript evaluation or a universal SBOM.
 
     Literal direct import/require forms are enumerated. Computed calls and any
-    createRequire use require explicit review; aliases/eval/general JS are not
+    createRequire use require explicit review; other aliases/general JS are not
     statically decidable by this screen. Optional reviewed files are pinned below.
     """
     import re
@@ -32,6 +32,13 @@ def runtime_imports(text):
     clean = tokens.sub(lambda m: ' ' * len(m[0]) if m[0].startswith(('//', '/*')) else m[0], text)
     code = tokens.sub(lambda m: ' ' * len(m[0]), clean)
     refs, unknown = [], []
+    # Code evaluation and loader rebinding cannot establish a literal closure.
+    # Refuse even a captured identifier: evaluating the string is not this check's job.
+    if re.search(r'\b(?:eval|Function)\b(?=\s*(?:[\[(.,;)}]|$))', code):
+        unknown.append('code evaluation requires review')
+    if (re.search(r'\bmodule\s*(?:\.\s*require\b|\[)', code)
+            or re.search(r'\brequire\s*(?:\.\s*(?:bind|call|apply)\b|\[)', code)):
+        unknown.append('indirect runtime loader requires review')
     # Locate calls in code (string/comment contents cannot masquerade as calls).
     for match in re.finditer(r'\b(import|require)\s*\(', code):
         start = match.end()
@@ -59,7 +66,9 @@ def runtime_errors(root, selected, builtins):
     reviewed_optional = {
         # External owner-supplied AIDD helper resolution; no helper is bundled.
         'scripts/telemetry-context.cjs': '1fa60bf47c758a8db3e002e3d30152bcb9806c7e9e7748b1893ed4a26689dfe7',
+        # Owner-selected Paseo SDK resolved from an explicit external SDK root.
         'integrations/harnesses/paseo-adapter.js': '62cd82164de60011fdab1baf00cc427a2492be9e6aefe31733f833026fbd3df3',
+        # Optional Effect packages resolved from the owner's external SDK root.
         'orchestration/effect/workflow.mjs': '93dfebdae1c4278fd158e336ca1ebbb94119a575544795e759c3c762df531174',
     }
     errors = []

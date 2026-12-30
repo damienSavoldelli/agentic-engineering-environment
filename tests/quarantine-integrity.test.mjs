@@ -104,5 +104,54 @@ test('audit writer collision fails closed and never clears quarantine', async ()
   await writeFile(path.join(state, 'quarantine', 'audit.lock'), 'interrupted writer');
   await assert.rejects(quarantineClear(state, workspace, { event: 'accepted', run: 'r' }), /audit writer unavailable/);
   assert.equal((await quarantineStatus(state, workspace)).status, 'pending');
+  await rm(path.join(state, 'quarantine', 'audit.lock'));
   await assert.rejects(quarantineClear(state, workspace, { event: 'released', owner: false }), /owner attestation/);
+}));
+
+test('complete quarantine mutation lock refuses competing rejection before mutation', async () => fixture(async ({ workspace, state }) => {
+  let entered, resume;
+  const started = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { resume = resolve; });
+  const first = quarantineWrite(state, workspace, { status: 'rejected', run: 'first' }, { faults: { afterLock: async () => { entered(); await held; } } });
+  await started;
+  try {
+    await assert.rejects(quarantineWrite(state, workspace, { status: 'rejected', run: 'second' }), /writer unavailable/);
+    assert.equal(await quarantineStatus(state, workspace), null, 'competitor made no record before ownership');
+  } finally { resume(); await first; }
+  assert.equal((await quarantineStatus(state, workspace)).run, 'first');
+  const rows = (await readFile(path.join(state, 'quarantine', 'audit.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(row => row.run), ['first']);
+}));
+
+test('old acceptance cannot archive a newer rejection while mutation ownership is held', async () => fixture(async ({ workspace, state }) => {
+  await quarantineWrite(state, workspace, { status: 'pending', run: 'old' });
+  let entered, resume;
+  const started = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { resume = resolve; });
+  const rejection = quarantineWrite(state, workspace, { status: 'rejected', run: 'new' }, { faults: { afterLock: async () => { entered(); await held; } } });
+  await started;
+  try {
+    await assert.rejects(quarantineClear(state, workspace, { event: 'accepted', run: 'old' }), /writer unavailable/);
+  } finally { resume(); await rejection; }
+  assert.equal(await quarantineClear(state, workspace, { event: 'accepted', run: 'old' }), false);
+  assert.equal((await quarantineStatus(state, workspace)).run, 'new');
+  const rows = (await readFile(path.join(state, 'quarantine', 'audit.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(row => [row.event, row.run]), [['pending', 'old'], ['rejected', 'new']]);
+}));
+
+test('acceptance ownership refuses a new rejection before mutation, whose retry remains blocking', async () => fixture(async ({ workspace, state }) => {
+  await quarantineWrite(state, workspace, { status: 'pending', run: 'old' });
+  let entered, resume;
+  const started = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { resume = resolve; });
+  const acceptance = quarantineClear(state, workspace, { event: 'accepted', run: 'old', faults: { afterLock: async () => { entered(); await held; } } });
+  await started;
+  try {
+    await assert.rejects(quarantineWrite(state, workspace, { status: 'rejected', run: 'new' }), /writer unavailable/);
+    assert.equal((await quarantineStatus(state, workspace)).run, 'old');
+  } finally { resume(); await acceptance; }
+  await quarantineWrite(state, workspace, { status: 'rejected', run: 'new' });
+  assert.equal((await quarantineStatus(state, workspace)).run, 'new');
+  const rows = (await readFile(path.join(state, 'quarantine', 'audit.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(row => [row.event, row.run]), [['pending', 'old'], ['accepted', 'old'], ['rejected', 'new']]);
 }));

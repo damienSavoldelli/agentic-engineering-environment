@@ -89,6 +89,27 @@ class RuntimeImports(unittest.TestCase):
             _, unknown = self.check.runtime_imports(text)
             self.assertTrue(unknown, text)
 
+    def test_evaluation_and_bound_loader_aliases_refuse_closure(self):
+        cases = [
+            'eval("import(\'missing-package\')")',
+            '(0, eval)("require(\'missing-package\')")',
+            'const evaluate = eval; evaluate(source)',
+            'new Function("return import(\'missing-package\')")()',
+            'const build = Function; build(source)()',
+            'const load = module.require.bind(module); load("missing-package")',
+            'const load = module["require"].bind(module); load("missing-package")',
+            'const load = require.bind(null); load("missing-package")',
+            'require.call(null, "missing-package")',
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'fixture.cjs'
+            for text in cases:
+                with self.subTest(text=text):
+                    source.write_text(text)
+                    errors = self.check.runtime_errors(root, {'fixture.cjs'}, set())
+                    self.assertTrue(any('Unknown runtime import closure' in error for error in errors))
+
     def test_literal_forms_and_comments(self):
         refs, unknown = self.check.runtime_imports("// require(variable)\nimport 'node:fs'; const fs = require ('fs'); import('./local.mjs')")
         self.assertEqual(set(refs), {'node:fs', 'fs', './local.mjs'})
