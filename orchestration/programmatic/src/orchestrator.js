@@ -239,6 +239,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         // adapter identity/configuration or launching a new provider probe.
         const reconciliationKey = identities.has(m.id) ? await missionKey(evidenceRoot, m, done, undefined, inputEvidence) : undefined;
         await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)), ...provenance,
+          ...(m.executionConfig?.sandbox ? { publicationMode: 'isolated-generation' } : {}),
           ...(reconciliationKey === undefined ? {} : { reconciliationKey }) }, contextFor(m, execution));
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id

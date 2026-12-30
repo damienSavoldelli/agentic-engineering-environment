@@ -1389,6 +1389,7 @@
         "owner-attested",
         "journaled",
         "result",
+        "generation",
         "journal-dir"
       ],
       "handler": "session.reconcile"

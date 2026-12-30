@@ -25,9 +25,18 @@ the unchanged execution key. Existing `session reconcile --result` verifies it, 
 diagnostic and output evidence, then preserves the original identity-bearing key; the next run
 still checks its live adapter identity before reusing a result. Raw adapter configuration is not
 stored. Legacy identity-bearing starts lacking that evidence remain unqualified for this recovery.
-This does not promote an unpublished isolated receipt into a runner result. A deferred owner
-publication or interruption between generation publication and result journaling still requires
-separate reconciliation; no automatic upstream redispatch/recovery guarantee is added for that gap.
+An unpublished isolated receipt cannot establish a runner result. After a deferred owner publication
+or interruption between publication and result journaling, use
+`aee session reconcile PLAN.json --mission ID --generation OID --journal-dir DIR`.
+The recorded process must have completed and the protected generation must bind the original
+execution and mission; current input/dependency evidence must still match. The existing journal
+lock, durable append and lifecycle reconciliation retain the identity-bearing key, so a normal
+resume can reuse the upstream result. No provider call, execution permission, checkout write or
+automatic retry is introduced. Dry-run creates no data view or journal record. A crash after the
+result/reconciliation append completes idempotently; if only a result is already journaled, use
+`--journaled`. Missing completion, legacy unbound receipts, changed context or ambiguous history
+refuse. Data views and generation reads do not provide an atomic transaction against same-user OS
+writes between checks; those containment limits remain explicit.
 
 For owner-authorized sandboxed workflows, [trusted execution](trusted-exec.js) passes only
 named locale, terminal, proxy and absolute home/configuration/certificate inputs to privileged

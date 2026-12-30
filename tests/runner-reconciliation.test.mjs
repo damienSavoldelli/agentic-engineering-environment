@@ -166,7 +166,7 @@ test('missing, changed or ambiguous evidence keeps the execution unknown', async
   assert.match(await refused({ plan: changed, outcome: 'succeeded', result: valid(deliver) }), /no outstanding execution|contract changed/);
   await writeFile(path.join(cwd, 'candidate.md'), 'tampered\n');
   assert.match(await refused({ outcome: 'succeeded', result: valid(deliver) }), /outputs missing or changed/);
-  await assert.rejects(reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'succeeded' }), /--failed or --result/);
+  await assert.rejects(reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'succeeded' }), /--failed.*--result.*--generation/);
   // Observed process completion is enough to record failure; a relaunch is then an explicit, journaled retry.
   assert.equal((await reconcileExecution({ cwd, plan, missionId: 'deliver', outcome: 'failed' })).reconciled, true);
   const calls = [];

@@ -9,6 +9,8 @@ import os from 'node:os';
 import { nativeAdapter } from '../integrations/harnesses/native-adapters.js';
 import { orchestrate } from '../orchestration/programmatic/src/orchestrator.js';
 import { quarantineClear, quarantineStatus, workspaceGuard } from '../integrations/harnesses/trusted-exec.js';
+import { reconcile as reconcileSession } from '../services/session/index.mjs';
+import { publishProjectReceipt } from '../core/services/generation.mjs';
 
 const run = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -340,6 +342,111 @@ test('altered publication evidence refuses resume without reuse, dispatch or ref
     }
     assert.equal(fake.calls.filter(c => c.kind === 'exec').length, calls, change);
     assert.equal(await readFile(ref, 'utf8'), before, change);
+  }
+});
+
+test('a published generation recovers an interrupted result without upstream redispatch', async t => {
+  const f = await fixture(t);
+  f.generationRoot = path.join(f.stateDir, 'generations', `${digest(await realpath(f.root))}.git`);
+  const previous = process.env.AEE_STATE_DIR;
+  process.env.AEE_STATE_DIR = f.stateDir;
+  t.after(() => previous === undefined ? delete process.env.AEE_STATE_DIR : process.env.AEE_STATE_DIR = previous);
+  const fake = fakeTransport(f, { execute: async ({ cwd }) => output(cwd, 'out/first.data', 'published before interruption\n') });
+  const base = adapterFor(f, fake.transport);
+  const interrupted = Object.assign(async context => {
+    await base(context);
+    throw new Error('simulated interruption after publication, before result journal');
+  }, { identity: base.identity, publication: base.publication, verifyPublication: base.verifyPublication });
+  const missions = [mission('first', ['seed.txt'], 'out/first.data')];
+  const failed = await executePlan(f, interrupted, missions);
+  assert.equal(failed.status, 'failed');
+  const publication = base.publication('first');
+  assert(publication?.oid);
+  const planFile = path.join(f.base, 'recovery-plan.json');
+  await writeFile(planFile, JSON.stringify({ concurrency: 1, deadlineMs: 60000, timeoutMs: 30000, missions }));
+  const args = { cwd: f.root, journalDir: f.journal, planFile, missionId: 'first', outcome: 'published', generation: publication.oid };
+  const journalBefore = await readFile(failed.journal, 'utf8');
+  assert.equal(journalBefore.split('\n').filter(Boolean).map(JSON.parse).filter(r => r.type === 'result').length, 0);
+  const dry = await reconcileSession({ ...args, dryRun: true });
+  assert.equal(dry.wouldAttempt, 'published');
+  assert.equal(await readFile(failed.journal, 'utf8'), journalBefore);
+  await assert.rejects(access(path.join(f.journal, 'views')), { code: 'ENOENT' });
+  assert.equal((await reconcileSession({ ...args, generation: '0'.repeat(40) })).reconciled, false);
+  const missingExit = journalBefore.split('\n').filter(Boolean).map(JSON.parse).filter(r => r.type !== 'process-exit');
+  await writeFile(failed.journal, missingExit.map(r => JSON.stringify(r)).join('\n') + '\n');
+  assert.match((await reconcileSession(args)).reason, /no single recorded process completion/);
+  await writeFile(failed.journal, journalBefore);
+  const changedPlan = path.join(f.base, 'changed-plan.json');
+  const changed = JSON.parse(await readFile(planFile, 'utf8'));
+  changed.missions[0].prompt = 'Changed after execution';
+  await writeFile(changedPlan, JSON.stringify(changed));
+  assert.match((await reconcileSession({ ...args, planFile: changedPlan })).reason, /contract changed/);
+  await writeFile(path.join(f.root, 'seed.txt'), 'concurrent input change\n');
+  const drift = await reconcileSession(args);
+  assert.equal(drift.reconciled, false);
+  assert.match(drift.reason, /inputs or dependencies changed/);
+  await writeFile(path.join(f.root, 'seed.txt'), 'owner seed\n');
+  assert.equal(await readFile(failed.journal, 'utf8'), journalBefore, 'refusals never append accepted results');
+  const ledger = path.join(f.journal, 'lifecycle/sessions.jsonl'), beforeLedger = await readFile(ledger, 'utf8');
+  const recovered = await reconcileSession(args);
+  assert.equal(recovered.reconciled, true, JSON.stringify(recovered));
+  const acceptedJournal = await readFile(failed.journal, 'utf8');
+  await writeFile(ledger, beforeLedger); // Crash after durable result/reconciliation, before lifecycle completion.
+  const cli = await run(process.execPath, [path.resolve('cli/aee.mjs'), '--json', '-C', f.root, 'session', 'reconcile', planFile,
+    '--mission', 'first', '--generation', publication.oid, '--journal-dir', f.journal]);
+  assert.equal(JSON.parse(cli.stdout).data.reconciled, true);
+  assert.equal(await readFile(failed.journal, 'utf8'), acceptedJournal, 'restarted reconciliation is idempotent');
+  const calls = fake.calls.filter(c => c.kind === 'exec').length;
+  const resumed = await executePlan(f, adapterFor(f, fake.transport), missions);
+  assert.equal(resumed.status, 'completed', JSON.stringify(resumed));
+  assert.equal(fake.calls.filter(c => c.kind === 'exec').length, calls);
+  await f.assertOwnerUnchanged();
+});
+
+test('owner-deferred publication recovers its stopped execution without upstream redispatch', async t => {
+  const previous = process.env.AEE_STATE_DIR;
+  t.after(() => previous === undefined ? delete process.env.AEE_STATE_DIR : process.env.AEE_STATE_DIR = previous);
+  for (const bound of [true, false]) {
+    const f = await fixture(t);
+    f.generationRoot = path.join(f.stateDir, 'generations', `${digest(await realpath(f.root))}.git`);
+    process.env.AEE_STATE_DIR = f.stateDir;
+    const file = 'scripts/build.sh', m = mission('first', ['seed.txt'], file);
+    const fake = fakeTransport(f, { execute: async ({ cwd }) => output(cwd, file, '#!/bin/sh\necho fixture\n') });
+    const failed = await executePlan(f, adapterFor(f, fake.transport), [m]);
+    assert.equal(failed.status, 'failed');
+    assert.match(failed.error.message, /batch authorization/);
+    const pending = await quarantineStatus(f.stateDir, f.root);
+    assert.equal(pending.status, 'rejected');
+    let manifestBytes = await readFile(path.join(pending.receiptDir, 'manifest.json'));
+    if (!bound) {
+      const legacy = JSON.parse(manifestBytes);
+      delete legacy.executionKey;
+      manifestBytes = Buffer.from(JSON.stringify(legacy) + '\n');
+      await writeFile(path.join(pending.receiptDir, 'manifest.json'), manifestBytes);
+    }
+    const review = path.join(f.base, 'review.md'), authorization = path.join(f.base, 'authorization.json');
+    await writeFile(review, 'Reviewed fixture output.\n');
+    await writeFile(authorization, JSON.stringify({ manifestSha256: digest(manifestBytes), ownerAttested: true,
+      review: { path: review, sha256: digest('Reviewed fixture output.\n') } }));
+    const published = await publishProjectReceipt({ cwd: f.root, receiptDir: pending.receiptDir, authorizationFile: authorization, ownerAttested: true });
+    assert.equal(published.status, 'published', JSON.stringify(published));
+    const planFile = path.join(f.base, 'deferred-plan.json');
+    await writeFile(planFile, JSON.stringify({ concurrency: 1, deadlineMs: 60000, timeoutMs: 30000, missions: [m] }));
+    const recovered = await reconcileSession({ cwd: f.root, journalDir: f.journal, planFile, missionId: 'first', outcome: 'published', generation: published.generation });
+    if (!bound) {
+      assert.equal(recovered.reconciled, false);
+      assert.match(recovered.reason, /does not bind this execution/);
+      assert.equal(fake.calls.filter(c => c.kind === 'exec').length, 1);
+      continue;
+    }
+    assert.equal(recovered.reconciled, true, JSON.stringify(recovered));
+    // The actual workflow builds a fresh protected data view after deferred publication.
+    await output(f.view, file, '#!/bin/sh\necho fixture\n');
+    const calls = fake.calls.filter(c => c.kind === 'exec').length;
+    const resumed = await executePlan(f, adapterFor(f, fake.transport), [m]);
+    assert.equal(resumed.status, 'completed', JSON.stringify(resumed));
+    assert.equal(fake.calls.filter(c => c.kind === 'exec').length, calls);
+    await f.assertOwnerUnchanged();
   }
 });
 

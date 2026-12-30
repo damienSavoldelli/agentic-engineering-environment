@@ -157,15 +157,15 @@ export function createHandlers(deps = {}) {
     'session.reconcile': {
       run: async (request, context) => {
         const o = request.options;
-        const chosen = [o.failed && 'failed', o.journaled && 'journaled', o.result !== undefined && 'succeeded'].filter(Boolean);
-        if (chosen.length !== 1) return fail('usage', 'session reconcile requires exactly one of --failed, --journaled or --result FILE');
+        const chosen = [o.failed && 'failed', o.journaled && 'journaled', o.result !== undefined && 'succeeded', o.generation !== undefined && 'published'].filter(Boolean);
+        if (chosen.length !== 1) return fail('usage', 'session reconcile requires exactly one of --failed, --journaled, --result FILE or --generation OID');
         if (o['owner-attested'] && chosen[0] !== 'failed') return fail('usage', '--owner-attested applies only to --failed');
         if (!o.mission) return fail('usage', 'session reconcile requires --mission ID');
-        const r = await session.reconcile({ cwd: context.cwd, ...journal(request, context), planFile: request.arguments.plan, missionId: o.mission, outcome: chosen[0], resultFile: o.result,
+        const r = await session.reconcile({ cwd: context.cwd, ...journal(request, context), planFile: request.arguments.plan, missionId: o.mission, outcome: chosen[0], resultFile: o.result, generation: o.generation,
           ownerAttested: o['owner-attested'] === true, dryRun: context.dryRun });
         const data = { kind: 'aee.session.reconcile', version: 1, ...r, dryRun: Boolean(r.dryRun) };
         if (r.reconciled || r.wouldAttempt) return ok(data);
-        return fail('refused', `reconciliation refused: ${r.reason}`, {}, [{ command: 'aee session status', reason: 'Review recorded evidence; nothing was changed' }], [], data);
+        return fail('refused', `reconciliation refused: ${r.reason}`, {}, [{ command: 'aee session status', reason: 'Review recorded evidence before choosing recovery' }], [], data);
       },
       render: renderJson,
     },
