@@ -34,9 +34,20 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     if (signal?.aborted) return reject(new Error('interrupted'));
     const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     let stdout = '', stderr = '', failure, killTimer;
+    // INT-09Z-B6 (Z-07): the group is signalled only while owned, i.e. before the leader is reaped (its pid, the PGID,
+    // cannot be reallocated until then). At the exit checkpoint a group whose termination was requested (or a reaped
+    // sandboxed run) gets one synchronous SIGKILL; afterwards no timer or later stop ever signals -pid again, since
+    // PGID existence alone is not proof of ownership (same rule as services/execution createSupervisor).
+    let owned = true;
     const kill = (sig) => {
-      try { process.platform === 'win32' ? child.kill(sig) : process.kill(-child.pid, sig); } catch { /* Already exited. */ }
+      if (process.platform === 'win32') { try { child.kill(sig); } catch { /* Already exited. */ } return; }
+      if (!owned) return;
+      try { process.kill(-child.pid, sig); } catch { /* Group already gone. */ }
     };
+    child.once('exit', () => {
+      if (process.platform !== 'win32' && owned && (failure || reap)) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Group already gone. */ } }
+      owned = false;
+    });
     const stop = (reason) => {
       if (failure) return;
       failure = reason;
@@ -58,9 +69,10 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     const cleanup = () => { clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener('abort', abort); };
     child.once('error', error => { cleanup(); reject(error); });
     child.once('close', code => {
-      // A sandboxed run leaves no member of its process group behind (descendants that left the group
-      // are a native limitation recorded for INT-09Z).
-      if (failure || reap) kill('SIGKILL');
+      // A sandboxed run leaves no member of its process group behind: the remaining members were killed at the exit
+      // checkpoint while the group was still owned (descendants that left the group are a native limitation recorded
+      // for INT-09Z). No group signal is sent here: the leader is already reaped.
+      if (process.platform === 'win32' && (failure || reap)) kill('SIGKILL');
       cleanup();
       if (failure) reject(Object.assign(new Error(failure), { code: failure === 'timeout' ? 'AEE_TIMEOUT' : 'AEE_EXECUTION_FAILED' }));
       else if (code !== 0) reject(Object.assign(new Error(`CLI exited with code ${code}`), { exitCode: code }));
