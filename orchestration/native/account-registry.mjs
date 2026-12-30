@@ -14,7 +14,9 @@ import path from 'node:path';
 import { quarantineRoot } from '../../integrations/harnesses/trusted-exec.js';
 import { accountingSnapshot, governanceAt, normalizeSnapshot, phaseCapacity } from '../../core/budget-gate.mjs';
 
-export const REGISTRY_VERSION = 1;
+// Version 2 (INT-09Z-Q.6): each record carries the digest of the state it produces, binding the checkpoint to the
+// chain. Version-1 registries (pre-Q.6, never activated outside tests) are refused as unknown.
+export const REGISTRY_VERSION = 2;
 export const DEFAULT_LOCK_WAIT_MS = 2000;
 export const LOCK_WAIT_BOUNDS = [500, 10000];
 export const DEFAULT_ROTATE_EVERY = 10000;
@@ -102,6 +104,8 @@ export async function withAccountLock(dir, waitMs, operation) {
   try { return await operation(); } finally { await handle.close(); await unlink(file); }
 }
 
+// The derived state bound to the chain (bookkeeping fields excluded: they depend on the record hash itself).
+const stateCore = s => ({ lastCapturedAt: s.lastCapturedAt, windows: s.windows, missions: s.missions });
 const emptyState = () => ({ registryVersion: REGISTRY_VERSION, sequence: 0, hash: null, segment: null, segmentLines: 0,
   lastCapturedAt: null, windows: {}, missions: {} });
 const segmentName = first => `registry-${String(first).padStart(12, '0')}.jsonl`;
@@ -111,7 +115,8 @@ function applyLine(state, line) {
   const m = next.missions[line.mission];
   if (line.kind === 'enrol') {
     if (m) fail('duplicate enrolment');
-    next.missions[line.mission] = { status: 'active', mode: line.data.mode, claim: line.data.claim, userReserve: line.data.userReserve,
+    // INT-09Z-Q.6 C1: enrolment reserves nothing; only a granted admission creates the claim.
+    next.missions[line.mission] = { status: 'active', mode: line.data.mode, claim: null, userReserve: line.data.userReserve,
       lastPhase: null, lastSequence: line.sequence, enrolledAt: line.at };
   } else if (line.kind === 'admission') {
     if (!m || m.status !== 'active') fail('admission for an unknown or released mission');
@@ -139,6 +144,7 @@ function applyLine(state, line) {
 function validLine(line, sequence, previous) {
   const { hash, ...body } = line ?? {};
   return line?.type === 'aee-quota-account' && line.version === REGISTRY_VERSION && line.sequence === sequence && line.previous === previous &&
+    /^[a-f0-9]{64}$/.test(line.stateDigest ?? '') &&
     /^[a-f0-9]{64}$/.test(line.mission ?? '') && ['enrol', 'admission', 'observation', 'release'].includes(line.kind) &&
     Number.isFinite(Date.parse(line.at)) && line.data && typeof line.data === 'object' && hash === digest(body);
 }
@@ -160,13 +166,14 @@ export async function replayRegistry(dir) {
       if (line?.version !== REGISTRY_VERSION) fail('unknown registry version');
       if (!validLine(line, state.sequence + 1, state.hash)) fail(`corrupt or unchained journal ${name}`);
       state = { ...applyLine(state, line), sequence: line.sequence, hash: line.hash, segment: name, segmentLines: state.segment === name ? state.segmentLines + 1 : 1 };
+      if (digest(stateCore(state)) !== line.stateDigest) fail(`journal state digest mismatch at sequence ${line.sequence}`);
     }
   }
   return state;
 }
 
-// Bounded tail read of the current segment: the checkpoint is trusted only if its sequence and hash are the last line.
-async function tailLine(file) {
+// Bounded tail read of the current segment (last 64 KiB): its last two complete records.
+async function tailLines(file) {
   const handle = await open(file, 'r');
   try {
     const { size } = await handle.stat();
@@ -175,8 +182,21 @@ async function tailLine(file) {
     const text = buffer.toString('utf8');
     if (size && !text.endsWith('\n')) fail(`truncated journal ${path.basename(file)}`);
     const lines = text.split('\n').filter(Boolean);
-    try { return JSON.parse(lines.at(-1)); } catch { fail(`corrupt journal ${path.basename(file)}`); }
+    // The first line of a partial buffer may be cut; only the last two complete lines are used.
+    const parse = raw => { try { return JSON.parse(raw); } catch { return undefined; } };
+    const last = parse(lines.at(-1));
+    if (last === undefined) fail(`corrupt journal ${path.basename(file)}`);
+    return { last, previous: lines.length > 1 && (size <= length || lines.length > 2) ? parse(lines.at(-2)) : null };
   } finally { await handle.close(); }
+}
+// INT-09Z-Q.6 C2 bounded validation: the checkpoint is trusted only if (1) its sequence and hash are those of the
+// last record, (2) that record (and the one before it in the same segment) re-hash correctly and chain, and (3) the
+// digest of the checkpoint state equals the state digest sealed in the last record. Otherwise: full replay.
+function checkpointMatches(head, { last, previous }) {
+  const rehash = line => { const { hash, ...body } = line; return hash === digest(body); };
+  if (!last || last.version !== REGISTRY_VERSION || last.sequence !== head.sequence || last.hash !== head.hash || !rehash(last)) return false;
+  if (previous && (previous.version !== REGISTRY_VERSION || !rehash(previous) || previous.hash !== last.previous || previous.sequence !== last.sequence - 1)) return false;
+  return digest(stateCore(head)) === last.stateDigest;
 }
 
 /** Current state: the checkpoint when it matches the journal tail (bounded reads), otherwise a full replay. */
@@ -190,9 +210,9 @@ export async function readRegistry(dir, counters) {
       const names = (await readdir(dir)).filter(n => /^registry-\d{12}\.jsonl$/.test(n)).sort();
       if (names.at(-1) === head.segment) {
         await privateFile(path.join(dir, head.segment));
-        const last = await tailLine(path.join(dir, head.segment));
-        if (last?.version !== REGISTRY_VERSION) fail('unknown registry version');
-        if (last.sequence === head.sequence && last.hash === head.hash) { if (counters) counters.checkpoint += 1; return head; }
+        const tail = await tailLines(path.join(dir, head.segment));
+        if (tail.last?.version !== REGISTRY_VERSION) fail('unknown registry version');
+        if (checkpointMatches(head, tail)) { if (counters) counters.checkpoint += 1; return head; }
       }
     }
   }
@@ -202,7 +222,8 @@ export async function readRegistry(dir, counters) {
 
 /** Appends one chained record, rotating to a new segment every `rotateEvery` lines, then rewrites the checkpoint. */
 export async function appendRegistry(dir, state, { kind, mission, at, data }, { rotateEvery = DEFAULT_ROTATE_EVERY } = {}) {
-  const body = { type: 'aee-quota-account', version: REGISTRY_VERSION, sequence: state.sequence + 1, previous: state.hash, kind, mission, at, data };
+  const draft = { type: 'aee-quota-account', version: REGISTRY_VERSION, sequence: state.sequence + 1, previous: state.hash, kind, mission, at, data };
+  const body = { ...draft, stateDigest: digest(stateCore(applyLine(state, draft))) };
   const line = { ...body, hash: digest(body) };
   const segment = !state.segment || state.segmentLines >= rotateEvery ? segmentName(line.sequence) : state.segment;
   const file = path.join(dir, segment);
@@ -242,17 +263,37 @@ export function reservationClaim(policy, phase, consumed = {}, now = Date.now())
   return { mode: governance.budgetMode, claim, userReserve };
 }
 
+// Enrolment (no claim, C1) and the private pointer used for terminal proofs.
+async function enrol(dir, state, mission, self, missionDir, at, options) {
+  const { mode, userReserve } = reservationClaim(mission.policy, null, {}, at);
+  const result = await appendRegistry(dir, state, { kind: 'enrol', mission: self, at: new Date(at).toISOString(), data: { mode, userReserve } }, options);
+  await writePointer(dir, self, missionDir);
+  return result;
+}
+/** Explicit enrolment (v1 -> v2 owner adoption, C5): idempotent, reserves nothing. */
+export async function registerEnrolment({ account, mission, missionDir, at, env = process.env, rotateEvery }) {
+  const dir = accountDir(account.key, env), self = missionKey(mission);
+  return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
+    const state = await readRegistry(dir);
+    if (state.missions[self]) return { status: 'already-enrolled' };
+    const { state: next } = await enrol(dir, state, mission, self, missionDir, at, { rotateEvery });
+    return { status: 'enrolled', sequence: next.sequence };
+  });
+}
+
 /** Account constraints on one admission: refusals only (stale capture, peers' reservations, owner reserve maximum). */
 export function accountConstraints(state, self, snapshot, protectedPoints, userReserve) {
   const reasons = [], blocking = new Set(), current = normalizeSnapshot(snapshot);
   if (state.lastCapturedAt && Date.parse(current.capturedAt) < Date.parse(state.lastCapturedAt)) reasons.push('snapshot older than the latest account observation');
-  const peers = Object.entries(state.missions).filter(([key, m]) => key !== self && m.status === 'active');
+  // Owner reserve: maximum over every active mission; reservations: only peers holding a granted claim (C1).
+  const active = Object.entries(state.missions).filter(([key, m]) => key !== self && m.status === 'active');
+  const peers = active.filter(([, m]) => m.claim);
   for (const [name, w] of Object.entries(current.windows)) {
     const high = state.windows[name]?.[w.resetsAt]?.used ?? 0;
     const used = Math.max(w.used, high);
     const claims = peers.map(([key, m]) => [key, (m.claim?.[name]?.protected ?? 0) + (m.claim?.[name]?.envelope ?? 0)]);
     const reserved = claims.reduce((n, [, c]) => n + c, 0);
-    const owner = Math.max(userReserve[name] ?? 0, ...peers.map(([, m]) => m.userReserve?.[name] ?? 0));
+    const owner = Math.max(userReserve[name] ?? 0, ...active.map(([, m]) => m.userReserve?.[name] ?? 0));
     if (!(used < 100 - owner - (protectedPoints[name] ?? 0) - reserved)) {
       reasons.push(`${name}: account capacity reserved by peer missions (${used}% used, ${reserved} reserved by ${peers.length} peer(s), owner reserve ${owner})`);
       for (const [key, c] of claims) if (c > 0) blocking.add(key);
@@ -266,22 +307,19 @@ export function accountConstraints(state, self, snapshot, protectedPoints, userR
  * releases peers proved terminal when they block, applies the constraints (refusals only), appends the admission
  * record with its observation and claim, and returns the registry reference for the mission decision.
  */
-export async function registerAdmission({ account, mission, missionDir, decision, snapshot, phase, at, lastReference, env = process.env,
+export async function registerAdmission({ account, mission, missionDir, decision, snapshot, accepted = [], phase, at, lastReference, env = process.env,
   rotateEvery, provedTerminal, counters }) {
   const dir = accountDir(account.key, env), self = missionKey(mission);
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
     let state = await readRegistry(dir, counters);
     const atIso = new Date(at).toISOString(), options = { rotateEvery };
-    if (!state.missions[self]) {
-      const initial = reservationClaim(mission.policy, null, {}, at);
-      ({ state } = await appendRegistry(dir, state, { kind: 'enrol', mission: self, at: atIso, data: { mode: initial.mode, claim: initial.claim, userReserve: initial.userReserve } }, options));
-      await writePointer(dir, self, missionDir);
-    }
+    if (!state.missions[self]) ({ state } = await enrol(dir, state, mission, self, missionDir, at, options));
     if (state.missions[self].status !== 'active') fail('mission reservation already released');
     // An earlier registry admission without a matching mission decision (interruption) is recorded, never trusted.
     const previous = state.missions[self].lastAdmission ?? null;
     const recovered = previous !== null && previous !== (lastReference?.sequence ?? null) ? previous : null;
-    const observation = credibleObservation(snapshot, mission, at, Object.keys(decision.windows ?? {}));
+    // C3: the same acceptance as renew — the windows the retained reading accepted.
+    const observation = credibleObservation(snapshot, mission, at, accepted);
     const own = reservationClaim(mission.policy, phase, {}, at);
     const protectedPoints = Object.fromEntries(Object.entries(own.claim).map(([name, c]) => [name, c.protected]));
     let constraints = { reasons: [], blocking: [] };
@@ -316,11 +354,7 @@ export async function registerObservation({ account, mission, missionDir, snapsh
     let state = await readRegistry(dir);
     if (state.lastCapturedAt && Date.parse(observation.capturedAt) < Date.parse(state.lastCapturedAt)) return { status: 'stale' };
     const atIso = new Date(at).toISOString();
-    if (!state.missions[self]) {
-      const initial = reservationClaim(mission.policy, null, {}, at);
-      ({ state } = await appendRegistry(dir, state, { kind: 'enrol', mission: self, at: atIso, data: { mode: initial.mode, claim: initial.claim, userReserve: initial.userReserve } }, { rotateEvery }));
-      await writePointer(dir, self, missionDir);
-    }
+    if (!state.missions[self]) ({ state } = await enrol(dir, state, mission, self, missionDir, at, { rotateEvery }));
     if (state.missions[self].status !== 'active') return { status: 'released' };
     const { line } = await appendRegistry(dir, state, { kind: 'observation', mission: self, at: atIso, data: { observation } }, { rotateEvery });
     return { status: 'recorded', sequence: line.sequence };

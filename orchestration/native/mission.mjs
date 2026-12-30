@@ -28,7 +28,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const files = dir => ({ mission: path.join(dir, 'mission.json'), decisions: path.join(dir, 'decisions.jsonl'),
   gates: path.join(dir, 'gates.jsonl'), candidates: path.join(dir, 'candidates.jsonl'), closure: path.join(dir, 'closure.json'), renewals: path.join(dir, 'renewals.jsonl'), observations: path.join(dir, 'observations.jsonl'), strategies: path.join(dir, 'strategies.jsonl'), events: path.join(dir, 'events.jsonl') });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-import { accountKey, missionKey, newEnrolment, ownerRelease, readRegistry, registerAdmission, registerObservation, registerRelease, registryDirectory, resolveAccount, DEFAULT_LOCK_WAIT_MS } from './account-registry.mjs';
+import { accountKey, missionKey, newEnrolment, ownerRelease, readRegistry, registerAdmission, registerEnrolment, registerObservation, registerRelease, registryDirectory, resolveAccount, DEFAULT_LOCK_WAIT_MS } from './account-registry.mjs';
 const run = promisify(execFile);
 
 // Exclusive native transition lock. Never wait, steal or expire it: an interrupted
@@ -227,22 +227,23 @@ const missionAccount = async mission => {
 };
 // A peer is proved terminal only by its own sealed terminal closure, for the mission identity it was enrolled with.
 async function provedTerminal(pointer, key) {
-  const peer = JSON.parse(await readFile(path.join(pointer, 'mission.json'), 'utf8'));
+  const peer = await readAccountingMission(pointer);
   if (missionKey(peer) !== key) return null;
   const closure = JSON.parse(await readFile(path.join(pointer, 'closure.json'), 'utf8'));
   if (!TERMINAL.has(closure.status)) return null;
   const { fingerprint, ...withTime } = closure, { closedAt, next, ...body } = withTime;
   return fingerprint === digest(withTime) || fingerprint === hash(canonical(body)) ? closure.status : null;
 }
-async function releaseOnTerminal(dir, mission, status) {
-  const account = await missionAccount(mission);
+async function releaseOnTerminal(dir, raw, status) {
+  const mission = await readAccountingMission(dir).catch(() => raw);
+  const account = await missionAccount(mission).catch(() => null);
   if (!account || !TERMINAL.has(status)) return;
   await registerRelease({ account, mission, reason: status, at: Date.now() }).catch(() => null);   // unreleased: proved lazily
 }
 // Owner-release inspection: a readable mission of this identity is `active` unless proved terminal.
 export async function inspectPeer(pointer, key) {
   let peer;
-  try { peer = JSON.parse(await readFile(path.join(pointer, 'mission.json'), 'utf8')); } catch { return 'unreadable'; }
+  try { peer = await readAccountingMission(pointer); } catch { return 'unreadable'; }
   try { if (missionKey(peer) !== key) return 'unreadable'; } catch { return 'unreadable'; }
   try { return (await provedTerminal(pointer, key)) ? 'terminal' : 'active'; } catch { return 'active'; }
 }
@@ -307,9 +308,16 @@ export const adoptRenewal = (dir, { version, reason, authorizedBy } = {}) => tra
   if (prior.events.length) throw new Error('renewal contract adoption requires a mission without renewal events');
   const history = { decisions, observations: prior.readings, renewals: prior.events };
   continuityContract(mission, adoptions, history).adoptable(Date.now());
+  // INT-09Z-Q.6 C5: with an active registry, the account is frozen in the adoption event and the mission enrols
+  // (without any reservation, C1); mission.json is never rewritten.
+  const resolved = await resolveAccount(normalizeSnapshot(mission.baseline).provider);
+  const account = resolved ? { provider: resolved.provider, alias: resolved.alias, key: resolved.key, enrolment: newEnrolment() } : null;
   const record = await event(dir, 'renewal-policy', { version, authorizedBy, reason, previousVersion: 1,
-    historicalEvidence: digest(history), historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: 0 } }, 'owner');
-  return { status: 'adopted', version, admission: false, event: record.hash, next: 'Prospective: later renewals are reconciled under contract v2; fresh native admission required.' };
+    historicalEvidence: digest(history), historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: 0 }, ...(account ? { account } : {}) }, 'owner');
+  // Enrolment failure (e.g. busy account lock) leaves enrolment to the first admission; the adoption stands.
+  const enrolment = account ? await registerEnrolment({ account: { ...account, lockWaitMs: resolved.lockWaitMs }, mission: await readAccountingMission(dir), missionDir: path.resolve(dir), at: Date.now() })
+    .then(r => r.status, error => `pending (${error.message})`) : null;
+  return { status: 'adopted', version, admission: false, event: record.hash, ...(enrolment ? { enrolment } : {}), next: 'Prospective: later renewals are reconciled under contract v2; fresh native admission required.' };
 });
 
 // Preserve same-process parallel hook classification: claim and admission are
@@ -713,7 +721,9 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
   if (account) {
     try {
       const lastReference = prior.filter(r => r.registry).at(-1)?.registry ?? null;
-      registry = await registerAdmission({ account, mission, missionDir: path.resolve(dir), decision, snapshot: current, phase, at, lastReference, provedTerminal });
+      const retained = (await lines(files(dir).observations)).at(-1);
+      const accepted = retained && current && digest(retained.snapshot) === digest(current) ? retained.accepted : [];
+      registry = await registerAdmission({ account, mission, missionDir: path.resolve(dir), decision, snapshot: current, accepted, phase, at, lastReference, provedTerminal });
       if (registry.reasons.length) { decision.admit = false; decision.reasons.push(...registry.reasons); }
     } catch (error) { decision.admit = false; decision.reasons.push(`account registry unavailable: ${error.message}`); }
     if (!decision.admit) decision.next = nextActions(decision.reasons, { segmented: segmentedContract(mission) });

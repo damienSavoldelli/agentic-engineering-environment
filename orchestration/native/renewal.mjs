@@ -101,7 +101,9 @@ const effectiveRecords = new WeakSet();
 export function accountingMission(mission, adoptions = []) {
   if (effectiveRecords.has(mission)) return mission;
   if (effectiveRenewalContract(mission, adoptions) === renewalContract(mission)) return mission;
-  const effective = { ...mission, renewalVersion: 2 };
+  // INT-09Z-Q.6 C5: an adoption made while the account registry was active freezes the account in its event.
+  const account = adoptions.find(a => a.kind === 'renewal-policy')?.data.account;
+  const effective = { ...mission, renewalVersion: 2, ...(account ? { accountRegistryVersion: 1, account } : {}) };
   effectiveRecords.add(effective);
   return effective;
 }

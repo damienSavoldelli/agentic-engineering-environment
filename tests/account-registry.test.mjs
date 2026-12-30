@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { chmod, mkdtemp, readFile, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { begin, admit, abandon, close, renew, releaseAccountMission, status } from '../orchestration/native/mission.mjs';
+import { begin, admit, abandon, adoptRenewal, close, renew, releaseAccountMission, status } from '../orchestration/native/mission.mjs';
 import { windowCompliance } from '../orchestration/native/renewal.mjs';
-import { appendRegistry, missionKey, readRegistry, replayRegistry, reservationClaim, resolveAccount } from '../orchestration/native/account-registry.mjs';
+import { appendRegistry, missionKey, readRegistry, registryDirectory, replayRegistry, reservationClaim, resolveAccount } from '../orchestration/native/account-registry.mjs';
 
 const T = Date.parse('2026-12-01T00:00:00Z');
 const MIN = 60000;
@@ -111,8 +111,8 @@ test('Q.4 owner reserve maximum, stale captures and conservative absolute observ
   // A lower reading of the same window identity is evaluated at the account high-water mark (conservative).
   const C = await a.mission(governed('advisory'), snap(0, 20));
   const low = await admit(C, 'execution', { snapshot: snap(64, 30), now: T + 65 * MIN });
-  // D, enrolled by its refused attempt, is an active peer with its prospective protected reserves (17).
-  assert.match(low.reasons.join(), /fiveHour: account capacity reserved by peer missions \(50% used, 51 reserved by 3 peer\(s\), owner reserve 10\)/);
+  // D, enrolled by its refused attempt, reserves nothing (INT-09Z-Q.6 C1): only A and B hold claims.
+  assert.match(low.reasons.join(), /fiveHour: account capacity reserved by peer missions \(50% used, 34 reserved by 2 peer\(s\), owner reserve 10\)/);
   assert.ok(!low.reasons.some(r => r.startsWith('weekly:')), 'the weekly window is evaluated independently');
 });
 
@@ -166,7 +166,7 @@ test('Q.4 checkpoint: bounded reads normally, deterministic rebuild when lost or
   assert.match(refused.reasons.join(), /account registry unavailable: .*truncated/);
   await writeFile(file, text.replace('"kind":"enrol"', '"kind":"enrol","x":1'));
   await assert.rejects(replayRegistry(reg), /corrupt or unchained/);
-  await writeFile(file, text.replace(/"version":1/g, '"version":2'));
+  await writeFile(file, text.replace(/"version":2/g, '"version":3'));
   await assert.rejects(replayRegistry(reg), /unknown registry version/);
 });
 
@@ -275,4 +275,90 @@ test('Q.4 correction: a tampered account key refuses; owner release without a po
   const key = missionKey(record);
   await assert.rejects(releaseAccountMission({ provider: 'codex', missionKey: key, reason: 'no pointer', authorizedBy: 'owner' }), /confirm explicitly/);
   assert.equal((await releaseAccountMission({ provider: 'codex', missionKey: key, reason: 'checked: not active', authorizedBy: 'owner', missingPointer: true })).status, 'released');
+});
+
+// ---- INT-09Z-Q.6 ----
+
+test('Q.6 C1: a mission never admitted reserves nothing; refused newcomers cannot block a running mission or each other', async t => {
+  const a = await account(t);
+  const tight = { ...strict, windows: { fiveHour: { ceiling: 30, reserve: { correction: 4, validation: 6, closure: 2 } }, weekly: strict.windows.weekly } };
+  const A = await a.mission(tight, snap(0, 60)), B = await a.mission(tight, snap(0, 60));
+  assert.equal((await admit(A, 'execution', { snapshot: snap(60, 60), now: T + 61 * MIN })).admit, true);
+  const refused = await admit(B, 'execution', { snapshot: snap(61, 60), now: T + 62 * MIN });
+  assert.equal(refused.admit, false);
+  const { dir: reg } = await registryOf(B);
+  assert.equal((await readRegistry(reg)).missions[missionKey(await json(path.join(B, 'mission.json')))].claim, null);
+  // Without the fix, B's prospective claim refused A's validation at 70 %.
+  assert.equal((await admit(A, 'validation', { snapshot: snap(62, 70), now: T + 63 * MIN })).admit, true);
+  // Two newcomers refused at their first attempt do not block each other afterwards.
+  const b = await account(t);
+  const C = await b.mission(tight, snap(0, 60)), D = await b.mission(tight, snap(0, 60));
+  assert.equal((await admit(C, 'execution', { snapshot: snap(70, 97), now: T + 71 * MIN })).admit, false);
+  assert.equal((await admit(D, 'execution', { snapshot: snap(72, 97), now: T + 73 * MIN })).admit, false);
+  const cReg = (await registryOf(C)).dir;
+  assert.deepEqual(Object.values((await readRegistry(cReg)).missions).map(m => m.claim), [null, null]);
+});
+
+test('Q.6 C2: a falsified checkpoint is never trusted; bounded validation otherwise; journal state digests are checked on replay', async t => {
+  const a = await account(t);
+  const A = await a.mission(), B = await a.mission();
+  await admit(A, 'execution', { snapshot: snap(60, 40), now: T + 61 * MIN });
+  const { m, dir: reg } = await registryOf(A);
+  const counters = { checkpoint: 0, replay: 0 };
+  await readRegistry(reg, counters);
+  assert.deepEqual(counters, { checkpoint: 1, replay: 0 }, 'bounded validation on the normal path');
+  // Falsification: drop A from the checkpoint state, keep sequence and hash.
+  const head = await json(path.join(reg, 'head.json'));
+  const key = missionKey(m); delete head.missions[key];
+  await writeFile(path.join(reg, 'head.json'), JSON.stringify(head), { mode: 0o600 });
+  const state = await readRegistry(reg, counters);
+  assert.equal(counters.replay, 1, 'falsified checkpoint → replay');
+  assert.ok(state.missions[key], 'the replayed state keeps the peer');
+  // The admission therefore still sees A's reservation.
+  const second = await admit(B, 'execution', { snapshot: snap(62, 60), now: T + 63 * MIN });
+  assert.match(second.reasons.join(), /reserved by 1 peer/);
+  // A record whose sealed state digest no longer matches its events is refused on replay.
+  const [segment] = await journal(reg), file = path.join(reg, segment);
+  const rows = (await readFile(file, 'utf8')).trim().split('\n').map(JSON.parse);
+  const forged = { ...rows[1], data: { ...rows[1].data, mode: 'advisory' } };
+  const { hash, ...body } = forged;
+  const { createHash } = await import('node:crypto');
+  const canon = v => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
+  rows[1] = { ...body, hash: createHash('sha256').update(canon(body)).digest('hex') };
+  await writeFile(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  await assert.rejects(replayRegistry(reg), /corrupt or unchained|state digest mismatch/);
+});
+
+test('Q.6 C3: admissions record exactly the windows the retained reading accepted', async t => {
+  const a = await account(t);
+  const A = await a.mission(strict, snap(0, 10));
+  await admit(A, 'execution', { snapshot: snap(60, 20), now: T + 61 * MIN });
+  // fiveHour identity ambiguous (reset 30 s away, premature): refused for that window, weekly accepted.
+  const ambiguous = { ...snap(100, 26), windows: { fiveHour: { usedPercent: 26, resetsAt: new Date(T + 300 * MIN + 30000).toISOString() }, weekly: { usedPercent: 4, resetsAt: at(WEEK) } } };
+  await admit(A, 'correction', { snapshot: ambiguous, now: T + 101 * MIN });
+  const { dir: reg } = await registryOf(A);
+  const state = await readRegistry(reg);
+  assert.equal(state.windows.fiveHour[new Date(T + 300 * MIN + 30000).toISOString()], undefined, 'the refused fiveHour identity is not recorded');
+  assert.equal(state.windows.weekly[at(WEEK)].capturedAt, at(100), 'the accepted weekly window is recorded');
+});
+
+test('Q.6 C5: owner adoption of a v1 mission enrols it without a reservation; its terminal closure releases it', async t => {
+  const a = await account(t);
+  const R = Date.now() - 100 * MIN, m = n => new Date(R + n * MIN).toISOString();
+  const real = (minute, five) => ({ provider: 'codex', source: 'native', capturedAt: m(minute), windows: { fiveHour: { usedPercent: five, resetsAt: m(300) }, weekly: { usedPercent: 3, resetsAt: m(WEEK) } } });
+  const dir = path.join(a.root, 'v1');
+  await begin(dir, { policy: { ...strict, deadline: m(50000) }, baseline: real(0, 10), snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: R, renewalVersion: 1 });
+  await admit(dir, 'execution', { snapshot: real(60, 20), now: R + 61 * MIN });
+  assert.equal((await json(path.join(dir, 'mission.json'))).accountRegistryVersion, undefined);
+  const adopted = await adoptRenewal(dir, { version: 2, authorizedBy: 'owner', reason: 'prospective v2 with registry' });
+  assert.equal(adopted.enrolment, 'enrolled');
+  const [event] = (await readFile(path.join(dir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  const reg = registryDirectory({ key: event.data.account.key });
+  const key = missionKey({ ...(await json(path.join(dir, 'mission.json'))), account: event.data.account });
+  assert.equal((await readRegistry(reg)).missions[key].claim, null, 'no reservation before a granted admission (C1)');
+  const later = await admit(dir, 'execution', { snapshot: real(99, 21), now: Date.now() + 1000 });
+  assert.equal(later.admit, true, JSON.stringify(later.reasons));
+  assert.ok((await readRegistry(reg)).missions[key].claim, 'the granted admission creates the claim');
+  await abandon(dir, { reason: 'synthetic end', authorizedBy: 'owner' });
+  assert.equal((await readRegistry(reg)).missions[key].status, 'released');
 });

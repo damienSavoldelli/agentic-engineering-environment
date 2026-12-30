@@ -25,6 +25,7 @@ import { applyIntegrationChange, applyProjectRollback, listIntegrations, planInt
 import { applyPrune, applyRecovery, applyRollback, listSnapshots, planPrune, planRecovery, planRollback, setPin, setRetention } from '../../core/services/recovery.mjs';
 import { applyConfigSet, applyKeyRollback, diffConfiguration, listConfigSnapshots, planConfigSet, planKeyRollback } from '../../core/services/configuration.mjs';
 import { quotaStatus, readClaudeQuota, readCodexQuota, validateManualObservation } from '../../core/services/quota.mjs';
+import { accountDisable, accountEnable, accountRelease, accountStatus, accountVerify } from '../../core/services/quota-account.mjs';
 import { checkBudget, showBudget, validateBudget } from '../../core/services/budget.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -437,6 +438,20 @@ export function createDailyHandlers({ home, env }) {
 
   Object.assign(table, {
     'quota.status': { run: () => ok(envelopeData('aee.quota.status', quotaStatus({ claudeDir: claudeDir() }))), render: renderJson },
+    // INT-09Z-Q.6 C4: local account registry (read-only status/verify; consent-gated enable/release; confirmed disable).
+    'quota.account.status': { run: async () => respond('aee.quota.account.status', await accountStatus()), render: renderJson },
+    'quota.account.verify': { run: async request => respond('aee.quota.account.verify', await accountVerify({ provider: request.options.provider })), render: renderJson },
+    'quota.account.enable': {
+      run: async (request, context) => respond('aee.quota.account.enable', await accountEnable({ provider: request.options.provider, alias: request.options.alias ?? 'default',
+        lockWaitMs: request.options['lock-wait-ms'], dryRun: context.dryRun || !gateSatisfied(context) })),
+      render: renderJson,
+    },
+    'quota.account.disable': { run: async (request, context) => respond('aee.quota.account.disable', await accountDisable({ dryRun: context.dryRun || !gateSatisfied(context) })), render: renderJson },
+    'quota.account.release': {
+      run: async (request, context) => respond('aee.quota.account.release', await accountRelease({ provider: request.options.provider, mission: request.options.mission,
+        reason: request.options.reason, missingPointer: request.options['missing-pointer'] === true, dryRun: context.dryRun || !gateSatisfied(context) })),
+      render: renderJson,
+    },
     'quota.read': {
       run: async (request, context) => {
         if (request.options['prefer-manual']) return unsupported('--prefer-manual', 'quota prefer-manual --file FILE -- codex|claude');

@@ -373,6 +373,30 @@
       "summary": "Protected owner batch authorization bound to received fingerprints",
       "type": "path",
       "absolute": true
+    },
+    "provider": {
+      "summary": "Quota provider account (claude or codex)",
+      "type": "string",
+      "values": [
+        "claude",
+        "codex"
+      ]
+    },
+    "alias": {
+      "summary": "User-level account alias (lowercase; default: default)",
+      "type": "string"
+    },
+    "lock-wait-ms": {
+      "summary": "Bounded account lock wait in milliseconds (500-10000)",
+      "type": "integer"
+    },
+    "reason": {
+      "summary": "Owner reason recorded with the operation",
+      "type": "string"
+    },
+    "missing-pointer": {
+      "summary": "Confirm a release when the private mission pointer is missing",
+      "type": "boolean"
     }
   },
   "commands": [
@@ -2230,6 +2254,105 @@
       ],
       "legacy": "quota claude-capture --store S",
       "handler": "quota.capture"
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "status"
+      ],
+      "summary": "Show the local account registry (activation, accounts, reservations); read-only",
+      "effect": "read",
+      "options": [],
+      "handler": "quota.account.status",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "verify"
+      ],
+      "summary": "Replay an account registry journal and compare it with its checkpoint; read-only",
+      "effect": "read",
+      "options": [
+        "provider"
+      ],
+      "handler": "quota.account.verify",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "enable"
+      ],
+      "summary": "Activate the local account registry or update an alias (user-level owner configuration)",
+      "effect": "write",
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes",
+        "provider",
+        "alias",
+        "lock-wait-ms"
+      ],
+      "examples": [
+        "aee quota account enable --provider claude --yes"
+      ],
+      "handler": "quota.account.enable",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "disable"
+      ],
+      "summary": "Remove the registry activation when no enrolled mission is active (journals preserved)",
+      "effect": "write",
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "handler": "quota.account.disable",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "release"
+      ],
+      "summary": "Owner release of a vanished or unreadable mission's reservation (anomaly only)",
+      "effect": "write",
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes",
+        "provider",
+        "mission",
+        "reason",
+        "missing-pointer"
+      ],
+      "handler": "quota.account.release",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
     },
     {
       "path": [

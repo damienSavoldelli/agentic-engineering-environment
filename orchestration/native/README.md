@@ -419,10 +419,11 @@ possible skipped windows, unaccepted readings, account-level scope). Unavailable
 
 Concurrent missions on one provider account share a local registry
 (`orchestration/native/account-registry.mjs`) under `quarantineRoot()/quotas/<accountKey>/`
-(`$AEE_STATE_DIR` or `~/.local/state/aee`). It is **activated by the owner** with the user-level
-file `quotas/accounts.json` (`{ "version": 1, "accounts": { "claude": "personal" }, "lockWaitMs": 2000 }`,
-not group/world writable; an undeclared provider uses the alias `default`; `lockWaitMs` 500–10000).
-Without it nothing is written. A v2 mission begun while it is active freezes its account
+(`$AEE_STATE_DIR` or `~/.local/state/aee`). It is **activated by the owner** through the CLI
+(`aee quota account enable --provider claude|codex [--alias A] [--lock-wait-ms N] --yes`, which writes the
+user-level `quotas/accounts.json` in 0600; `aee quota account status` and `verify` are read-only;
+`disable --yes` is refused while an enrolled mission is active and never deletes journals; an undeclared
+provider uses the alias `default`). Without activation nothing is written. A v2 mission begun while it is active freezes its account
 (`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
 begun before activation are never enrolled.
 
@@ -430,12 +431,19 @@ begun before activation are never enrolled.
   enrolment identifier with the mission start and baseline. The journal holds no secret, provider
   identifier or local path; the private `pointers.json` (0600, outside the hashed chain) maps a mission
   key to its local directory only for terminal proofs.
-- **Journal**: append-only, hash-chained, versioned records (`enrol`, `admission`, `observation`,
-  `release`) in `registry-<first sequence>.jsonl` segments rotated every 10 000 records and never deleted
-  automatically; `head.json` is an atomic checkpoint trusted only when it matches the journal tail
-  (bounded read), otherwise rebuilt by replay. Truncated, corrupt, gapped or unknown-version journals
-  refuse; nothing is repaired.
-- **Reservations** (policy quantities, never consumption): each admitted mission records its claim:
+- **Journal** (registry version 2, INT-09Z-Q.6): append-only, hash-chained records (`enrol`, `admission`,
+  `observation`, `release`) in `registry-<first sequence>.jsonl` segments rotated every 10 000 records and
+  never deleted automatically. Each record seals the digest of the state it produces. `head.json` (atomic
+  checkpoint) is trusted only when its sequence and hash are the last record's, the last two records
+  re-hash and chain, and the digest of its state equals the last record's sealed digest (bounded read);
+  otherwise the state is rebuilt by full replay, which re-checks every sealed digest. So accidental
+  corruption and a falsified checkpoint are detected and never make an admission more permissive; a
+  complete, consistent rewrite of the journal by the local user is not authenticated (same limit as
+  mission journals). Truncated, corrupt, gapped, digest-inconsistent or unknown-version journals refuse
+  (version-1 registries, never activated outside tests, are refused); nothing is repaired.
+- **Reservations** (policy quantities, never consumption): a mission reserves nothing until an admission
+  is granted (enrolment and refused attempts carry no claim, so refused missions cannot block others);
+  each admitted mission records its claim:
   protected later-phase reserves plus its remaining envelope by its own mode (strict soft threshold,
   adaptive hard threshold, advisory none), so protected + envelope never double counts. An admission
   is refused when `max(capture, account high-water of the same window identity)` is not below
@@ -452,14 +460,16 @@ begun before activation are never enrolled.
   motivated owner release (`account-release --provider P --mission KEY --reason TEXT --authorized-by owner`)
   for a vanished or unreadable mission (without a private pointer the owner must add `--missing-pointer`
   after checking the mission is not active). A mission whose frozen account key does not match its provider
-  and alias refuses. Expiry, inactivity or a vanished process never release. The
+  and alias refuses. A v1 mission adopting v2 (`adopt-renewal`) while the registry is active freezes its
+  account in the adoption event and enrols without any reservation. Expiry, inactivity or a vanished process never release. The
   programmatic runner journal has no link to native missions, so a runner stop cannot reduce a claim.
 - **Observations**: only a capture the mission itself accepts enters the registry (credible: same
   provider, captured no later than the transition clock, fresh, accepted source, unexpired window; limited
   to the windows the mission accounted for); a refused or untrusted capture never does. Peers' past
   observations of the same window identity, captured before its reset, can close another mission's
   segment under the Q.5 rule; each decision records the account observations it used, and closure,
-  status and the advisory preview replay exactly those. Explicit `renew` records an account observation.
+  status and the advisory preview replay the union of those recorded observations (filtered by their
+  clock). Admissions and `renew` record the same windows: those the retained reading accepted. Explicit `renew` records an account observation.
 - **Limits**: sessions outside AEE, old controllers, missions not enrolled and other machines are
   invisible to the registry and covered only by absolute observation; a network-mounted state directory
   is unsupported (exclusive creation is not reliable there).
