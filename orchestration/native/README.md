@@ -50,7 +50,7 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Begin | `begin --budget B.json --task NAME [--gates validator,reviewer] [--telemetry declared\|unavailable\|not-authorized --telemetry-reason TEXT]` | Validates policy, acquires the baseline (unavailable → `blocked`, exit 1), records prerequisites; refuses a restart |
 | Boundary | `admit --phase execution\|correction\|validation\|closure` | Budget gate decision on a fresh snapshot, appended to `decisions.jsonl`; exit 0 admitted, 3 refused |
 | Renewal | `renew` | Fresh acquisition through the recorded strategy; renews only proven reset windows of a never-admitted mission. Exit 0 renewed/unchanged, 3 refused; never grants admission |
-| Candidate | `freeze [--candidate ID] [--base main] [--no-admit]` | Runs the [applicable structural checks](../../scripts/check-applicable.py) (distribution inventory when paths are added or removed) and the circular-evidence check, records the result, then `admit --phase validation`; exit 0 only when ready and admitted. Default candidate: `HEAD` of a clean worktree. A kit without the repository checks (`user` distribution profile) refuses as unavailable before any record |
+| Candidate | `freeze [--candidate ID] [--base main] [--no-admit]` | Runs the applicable structural checks (source archive: `scripts/check-applicable.py`) (distribution inventory when paths are added or removed) and the circular-evidence check, records the result, then `admit --phase validation`; exit 0 only when ready and admitted. Default candidate: `HEAD` of a clean worktree. A kit without the repository checks (`user` distribution profile) refuses as unavailable before any record |
 | Gates | `gate --role validator\|reviewer --verdict pass\|fail\|blocked --candidate ID` | Records each independent verdict |
 | Override | `override --policy P.json` | Owner overrides, appended only |
 | Status | `status` | Deadline remaining, last decision, recent gates, closure status and one `next` action |
@@ -448,9 +448,14 @@ not configured (for example a provider removed from `accounts.json` while its mi
 kept after `disable`), and `verify` and `release` accept `--registry-key KEY` to manage them without re-enabling
 the provider; `disable` stays refused while any registry holds an active mission. A mission enrolled for a provider later removed
 from `accounts.json` keeps enforcing through its frozen account with the default lock wait (the configured
-`lockWaitMs` no longer applies to it). A configuration naming no provider is reported inactive. Without activation nothing is written. While a real registry is active, run test suites and gates with a protected
-temporary `AEE_STATE_DIR` (for example under the worktree's `.aee/`): the suite is not hermetic toward the default
-state directory (INT-09Z O3 incident). A v2 mission begun while it is active freezes its account
+`lockWaitMs` no longer applies to it). A configuration naming no provider is reported inactive. Without activation nothing is written. Test processes never reach the default state directory (INT-09Z O3
+incident, fixed in INT-09Z-FIN-P1): under the Node test runner (`NODE_TEST_CONTEXT`, inherited by children) and
+without an explicit `AEE_STATE_DIR`, `quarantineRoot()` resolves one private directory (0700) under the repository's
+git-ignored `.aee/test-state/` (outside the sandbox-writable temporary roots), exported to the children it spawns,
+and fails closed if it cannot be created. A repository test file run directly (`node tests/<name>.test.mjs`) is
+covered too (INT-09Z-FIN-P1b). Old private roots are removed with the source-only maintainer script
+`node scripts/clean-test-state.mjs [--older-than-minutes N] [--yes]` (dry run by default; active and symlinked
+entries and the current `AEE_STATE_DIR` are kept). A v2 mission begun while the registry is active freezes its account
 (`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
 begun before activation are never enrolled.
 

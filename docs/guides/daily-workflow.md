@@ -133,7 +133,7 @@ use remains included; no mission-specific quota savings are demonstrated.
 ## Canonical daily adoption (INT-09C)
 
 French equivalent: [utilisation quotidienne](../fr/utilisation-quotidienne.md). Evidence
-and limits: [INT-09C.6E record](../../qualification/int09c6e.md). The exact syntax is
+and limits: INT-09C.6E record (source archive: `qualification/int09c6e.md`). The exact syntax is
 in the [CLI contract](../cli-contract.md) and `aee help`. The observed environment
 (Claude Code 2.1.326, codex-cli 0.180.0, AIDD 5.9.0, macOS) is not a universal
 compatibility guarantee.

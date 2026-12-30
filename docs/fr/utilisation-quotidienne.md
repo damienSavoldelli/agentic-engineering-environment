@@ -2,7 +2,7 @@
 
 Guide pratique en français pour un usage quotidien, personnel ou professionnel. Il
 porte sur l'état INT-09C (86 commandes canoniques implémentées) et sur les
-restrictions établies par la [qualification INT-09C.6E](../../qualification/int09c6e.md).
+restrictions établies par la qualification INT-09C.6E (source archive: `qualification/int09c6e.md`).
 La référence exacte reste le [contrat CLI](../cli-contract.md) (anglais) et
 `aee help`. Ce guide ne duplique pas la référence complète.
 

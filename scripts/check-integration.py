@@ -180,6 +180,7 @@ def main(argv=None):
                ("int09eg-convergence-provenance.json", "INT-09E/G convergence", {"agents/validator.md"}),
                ("int09e19-provenance.json", "INT-09E E-19", {"integrations/harnesses/native-adapters.js",
                 "orchestration/programmatic/src/orchestrator.js"}),
+               ("int09z-fin-p3b-provenance.json", "INT-09Z-FIN-P3b", {"extensions/context-mode/README.md", "extensions/rtk/README.md"}),
                ("int09e19-r4-provenance.json", "INT-09E E-19-R4", {"integrations/harnesses/native-adapters.js",
                 "orchestration/programmatic/src/orchestrator.js"}),
                ("int09z-b2-provenance.json", "INT-09Z-B2", {"integrations/harnesses/native-adapters.js"}),

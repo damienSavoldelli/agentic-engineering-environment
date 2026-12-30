@@ -25,4 +25,4 @@ restrictions; no runtime consumes it or grants permissions from it.
 The ignore file is a convenience, not a secret detector. A module must state what
 it reads, writes and transmits, retention and removal. Sensitive disclosures follow
 [SECURITY.md](../SECURITY.md); integration evidence is in
-[OPT and telemetry qualification](../qualification/opt-telemetry.md).
+OPT and telemetry qualification (source archive: `qualification/opt-telemetry.md`).

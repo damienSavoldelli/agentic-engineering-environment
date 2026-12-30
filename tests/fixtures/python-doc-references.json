@@ -403,14 +403,14 @@
  },
  {
   "file": "docs/compatibility.md",
-  "text": "| INT-08E CLI / portability (historical) | Python 3.11+; PATH Node 22+ for delegated routes (historical requirement) | Portable resource lookup; isolated macOS checks and live gaps in [INT-08E](../qualification/int08e.md). No Linux or Windows qualification added |",
+  "text": "| INT-08E CLI / portability (historical) | Python 3.11+; PATH Node 22+ for delegated routes (historical requirement) | Portable resource lookup; isolated macOS checks and live gaps in INT-08E (source archive: `qualification/int08e.md`). No Linux or Windows qualification added |",
   "category": "D",
   "reason": "dated INT-08E qualification row",
   "count": 1
  },
  {
   "file": "docs/compatibility.md",
-  "text": "| INT-06E lifecycle (historical) | Python 3.11+; Node only for explicit `doctor` probe (historical requirement) | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; [record](../qualification/int06e.md) |",
+  "text": "| INT-06E lifecycle (historical) | Python 3.11+; Node only for explicit `doctor` probe (historical requirement) | Isolated Codex/Claude global sidecars, selection migration and pinned manifest lifecycle; record (source archive: `qualification/int06e.md`) |",
   "category": "D",
   "reason": "dated INT-06E qualification row",
   "count": 1
@@ -1088,6 +1088,13 @@
   "text": "| Runtime | Node.js 22+ (qualified with 22.14.0); no npm install; Python 3.11+ only for the optional legacy facade and maintainer tools |",
   "category": "B",
   "reason": "explicitly qualified legacy facade and maintainer tools (same line)",
+  "count": 1
+ },
+ {
+  "file": "docs/glossary.md",
+  "text": "| harness resources | ressources du harness | What AEE installs into a harness root: the kit copy, status-line capture, hooks and agent profiles. This is the canonical prose term for the \"kit du harness\". | `aee harness install\\|update\\|rollback\\|remove H --root R` ([distribution strategy](distribution-strategy.md)) |",
+  "category": "E",
+  "reason": "glossary prose \"What AEE installs\" (canonical harness resources), not a legacy command form",
   "count": 1
  }
 ]

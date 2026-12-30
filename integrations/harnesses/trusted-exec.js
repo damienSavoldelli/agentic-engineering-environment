@@ -6,7 +6,8 @@
 // directories, code-loading variables removed); (3) session declarations are read structurally, never from
 // content the model may have read. No configuration, model, effort or login is changed.
 import { lstat, open, readlink, realpath, access } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -241,7 +242,46 @@ import { createHash } from 'node:crypto';
 
 export function quarantineRoot(env = process.env) {
   if (env.AEE_STATE_DIR !== undefined) return path.isAbsolute(env.AEE_STATE_DIR) ? path.resolve(env.AEE_STATE_DIR) : null;  // relative refused
+  if (env.NODE_TEST_CONTEXT !== undefined || process.env.NODE_TEST_CONTEXT !== undefined || directTestRun()) {
+    // A caller-supplied environment without AEE_STATE_DIR keeps the process's explicit state directory.
+    const own = process.env.AEE_STATE_DIR;
+    if (env !== process.env && own !== undefined) return path.isAbsolute(own) ? path.resolve(own) : null;
+    return testStateRoot();
+  }
   return path.join(os.homedir(), '.local', 'state', 'aee');
+}
+
+// INT-09Z-FIN-P1 (O3 incident): a process run by the Node test runner (`node --test` sets NODE_TEST_CONTEXT, which
+// its children inherit) never resolves the user's default state directory, where an owner-activated account
+// registry may live. Without an explicit AEE_STATE_DIR it gets one private directory (0700) under the repository's
+// git-ignored `.aee/test-state/` - outside /tmp and the OS temporary directory, which the E-19 sandbox treats as
+// writable - exported to process.env so the children it spawns share it. Fails closed (null: every caller refuses)
+// when that directory cannot be created. Resolution outside the test runner (and direct test-file runs) is unchanged.
+let testStateDir;
+// INT-09Z-FIN-P1b: a test file of this repository run directly (`node tests/<name>.test.mjs`, no test runner) is
+// covered too: the entry script resolves (real path) to a `*.test.{mjs,cjs,js}` file directly under `<repo>/tests`.
+let directTest;
+function directTestRun() {
+  if (directTest === undefined) {
+    try {
+      // Native real paths return the file system's stored case (case-insensitive volumes: `TESTS/X.TEST.MJS`).
+      const entry = process.argv[1] ? realpathSync.native(process.argv[1]) : '';
+      const tests = path.join(realpathSync.native(fileURLToPath(new URL('../..', import.meta.url))), 'tests');
+      directTest = path.dirname(entry) === tests && /\.test\.(?:mjs|cjs|js)$/i.test(entry);
+    } catch { directTest = false; }
+  }
+  return directTest;
+}
+export function testStateRoot() {
+  if (testStateDir === undefined) {
+    try {
+      const base = path.join(fileURLToPath(new URL('../..', import.meta.url)), '.aee', 'test-state');
+      mkdirSync(base, { recursive: true, mode: 0o700 });
+      testStateDir = realpathSync(mkdtempSync(path.join(base, 'run-')));
+    } catch { testStateDir = null; }
+  }
+  if (testStateDir && process.env.AEE_STATE_DIR === undefined) process.env.AEE_STATE_DIR = testStateDir;  // never overrides an explicit value
+  return testStateDir;
 }
 const keyOf = async workspace => createHash('sha256').update(await realPathOf(workspace)).digest('hex');
 const recordPath = async (stateDir, workspace) => path.join(stateDir, 'quarantine', `${await keyOf(workspace)}.json`);

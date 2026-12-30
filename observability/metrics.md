@@ -133,4 +133,4 @@ unsupported. No new SDK/authentication investigation is required. Paseo remains
 operationally disabled and fail-closed under INT-06B.1.
 
 Qualification covers synthetic local behavior only. See
-[checks and limits](../qualification/int06b4.md).
+checks and limits (source archive: `qualification/int06b4.md`).

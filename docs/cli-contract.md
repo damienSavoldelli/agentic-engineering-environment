@@ -365,7 +365,7 @@ share write paths, and neither changes model, effort or native approvals.
 Implemented in [`cli/`](../cli/README.md). [registry.json](../cli/registry.json) is the
 single normative source for the command inventory, the gate class of every mutation
 and the legacy option inventory. Tests:
-[foundation tests](../tests/cli-foundation.test.mjs).
+foundation tests (source archive: `tests/cli-foundation.test.mjs`).
 
 - **Gate classes.** Every write carries one of `none`, `confirmation`, `consent`,
   `authorization` or `refused`. Argument-dependent rules are allowed, for example
@@ -548,7 +548,7 @@ Confirmation, technical consent and business authorization remain separate.
 - **Deadline journal.** `workflow run` deadline aborts are journaled as
   `deadline`. The owner authorized the change to the provenance-pinned
   orchestrator; see
-  [INT-09D2.1 record](../qualification/int09d2-1.md).
+  INT-09D2.1 record (source archive: `qualification/int09d2-1.md`).
 
 ## 9. INT-09C reconciliation (C.6A, C.6B, C.6C)
 

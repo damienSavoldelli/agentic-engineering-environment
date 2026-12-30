@@ -86,7 +86,7 @@ replace them.
    - `interrupted` with `{reason: 'deadline'}` → 3. This is the
      `workflow run --timeout` deadline (contract §4.6): no retry, never success.
 5. **Tests.** Add the canonical/legacy pair tests next to
-   [the foundation tests](../tests/cli-foundation.test.mjs). Legacy commands keep
+   the foundation tests (source archive: `tests/cli-foundation.test.mjs`). Legacy commands keep
    their parsers, raw JSON output and exit codes.
 
 Not yet implemented (INT-09D work):

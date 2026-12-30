@@ -839,6 +839,77 @@
     {
       "path": [
         "harness",
+        "adopt"
+      ],
+      "summary": "Adopt a legacy global sidecar at the harness native home (writes only the global-scope marker)",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "examples": [
+        "aee harness adopt claude-code --root ~/.claude --dry-run"
+      ],
+      "handler": "harness.adopt"
+    },
+    {
+      "path": [
+        "harness",
+        "unadopt"
+      ],
+      "summary": "Roll back an adoption: remove an unchanged adopted global-scope marker",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "handler": "harness.unadopt"
+    },
+    {
+      "path": [
+        "harness",
         "doctor"
       ],
       "summary": "Native configuration and trust diagnostics",

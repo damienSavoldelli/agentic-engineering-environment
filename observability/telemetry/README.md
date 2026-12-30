@@ -1,7 +1,7 @@
 # Opt-in telemetry attribution
 
 Status: Implemented portable entry point; attribution is prospectively qualified
-only within the [inherited scope](../../qualification/opt-telemetry.md).
+only within the inherited scope (source archive: `qualification/opt-telemetry.md`).
 
 The dependency-free Node.js script [telemetry-context.cjs](../../scripts/telemetry-context.cjs)
 reads an existing native AIDD ledger and supplied Codex usage/context events. It
@@ -121,7 +121,7 @@ with an AEE collector, fabricate a partition or backdate declarations.
 At mission entry record available / unavailable / not authorized with evidence and
 the exact external action needed. If telemetry is an acceptance prerequisite,
 stop that qualification; independent authorized work can continue with the gap
-explicit. The [INT-07C/D diagnosis](../../qualification/int07cd.md) records the
+explicit. The INT-07C/D diagnosis (source archive: `qualification/int07cd.md`) records the
 observed installed-version findings without extending earlier attribution claims.
 
 ## Native consent and post-usage verification (AIDD 5.9.0)
@@ -207,7 +207,7 @@ native helper threads must not be hidden. For repeatable snapshots, predeclare a
 eligible threads, freeze `[from, until)` and private inputs, ingest after final usage
 and reconcile again after closure where authorized. See the
 [benchmark protocol](../benchmark-protocol.md) and
-[INT-07 readiness evidence](../../qualification/int07-readiness.md).
+INT-07 readiness evidence (source archive: `qualification/int07-readiness.md`).
 
 ## Claude Code native session attribution
 
@@ -241,7 +241,7 @@ per-role sums. Null is unavailable, never zero. No cross-field total is computed
 Codex fields gain the same `measured` sums. `subscriptionQuota` is `unavailable`
 and `estimatedApiCost` is `not-computed`: ledger tokens are neither. Native `foldUsage`
 and ledger-key deduplication prevent double counting; conflicting duplicates fail.
-See the [INT-07 Claude Code qualification](../../qualification/int07-claude.md).
+See the INT-07 Claude Code qualification (source archive: `qualification/int07-claude.md`).
 
 ## Canonical mission report (INT-09D4.4)
 

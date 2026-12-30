@@ -21,7 +21,7 @@ Release candidate procedure (INT-09E.7, release engineering only):
 Before proposing a release:
 
 - Review scope, VERSION, changelog, [compatibility](compatibility.md), known limits,
-  [provenance](../qualification/provenance.json) and [third-party rights](../THIRD_PARTY.md).
+  provenance (source archive: `qualification/provenance.json`) and [third-party rights](../THIRD_PARTY.md).
 - Run `python3 scripts/check-distribution.py`, `python3 scripts/check-foundation.py`,
   `python3 scripts/check-integration.py`, `python3 -m unittest discover -s tests -p '*_test.py'`
   and `node --test tests/integration.test.mjs`. Review whitespace and new files for secrets.

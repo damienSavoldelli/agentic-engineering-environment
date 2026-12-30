@@ -12,4 +12,4 @@ experimental optional Effect workflow for a single synthetic mission.
 
 Harness execution and permissions remain in harness integrations. Methodology
 sequencing/artifacts remain in methodology integrations. The imported engine's
-historical qualification and remaining limits are [recorded separately](../qualification/orchestration.md).
+historical qualification and remaining limits are recorded separately (source archive: `qualification/orchestration.md`).

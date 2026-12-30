@@ -225,6 +225,24 @@ global sidecars created with `aee harness install HARNESS --root ROOT` carry
 `.aee/global-scope.json`, and project commands refuse them. See the
 [restriction](../cli-contract.md#int-09c6e2-legacy-global-sidecars-operational-restriction).
 
+INT-09Z-FIN-P2 (Z-24): a legacy global sidecar is now identified when its root is the harness's native
+configuration home (`CLAUDE_CONFIG_DIR` or `~/.claude`; `CODEX_HOME` or `~/.codex`, by real path), it is a
+managed sidecar for that harness and it holds no project state (`core/services/scope.mjs`); project commands
+refuse it like a marked one. Its migration is prepared, not automatic: the service functions
+`planGlobalAdoption` / `applyGlobalAdoption` / `rollbackGlobalAdoption` (`core/services/sidecar.mjs`) write
+only an adopted `.aee/global-scope.json` (0600) after a plan precondition and consent naming harness and root,
+leave every other byte of the root unchanged, and roll back only an unchanged adopted marker. The marker is
+created without clobbering and the sidecar is re-verified after the write: a concurrent change fails the apply and
+removes only its own marker (INT-09Z-FIN-P2b). CLI (consent-gated; review with `--dry-run` first):
+
+```sh
+node cli/aee.mjs harness adopt claude-code --root "$CLAUDE_ROOT" --dry-run
+node cli/aee.mjs harness adopt claude-code --root "$CLAUDE_ROOT" --yes
+node cli/aee.mjs harness unadopt claude-code --root "$CLAUDE_ROOT" --yes   # exact rollback
+```
+
+The real migration of existing installations belongs to the final installation.
+
 Migrate a reviewed AEE selection from a project or another global sidecar using its
 `.aee` directory. This imports configuration only, into the current distribution;
 it leaves the source, native settings, private history and runtime data untouched:

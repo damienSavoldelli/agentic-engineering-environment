@@ -24,7 +24,7 @@
       },
       {
         "name": "aee:runtimeImports",
-        "value": "Node.js built-in modules only (node:*)"
+        "value": "Node.js built-in modules only (node: specifiers, or bare built-in names in integrations/harnesses/native-adapters.js) through static import, export-from, side-effect import, require and literal dynamic import(); non-literal dynamic import() only in the optional Paseo and Effect adapters, which load owner-supplied excluded packages"
       },
       {
         "name": "aee:supportedPlatform",
@@ -33,6 +33,10 @@
       {
         "name": "aee:sbomScope",
         "value": "Initial handwritten SBOM: components listed with scope required are prerequisites installed separately; scope optional are separately installed tools used only by optional paths; scope excluded are optional externals never bundled. No transitive dependency tree is distributed."
+      },
+      {
+        "name": "aee:licenseEvidenceDistribution",
+        "value": "Licence evidence records (qualification/) ship in the source archive only; the user archive carries LICENSE, THIRD_PARTY.md and this SBOM."
       }
     ]
   },
@@ -55,12 +59,18 @@
       "type": "application",
       "name": "git",
       "scope": "optional",
-      "description": "Used by mission freeze and protected generations (trusted system Git); installed separately, not bundled.",
+      "description": "External tool executed as a separate process by mission freeze and protected generations (trusted system Git); required only on those paths; never bundled, linked or distributed by AEE.",
       "licenses": [
         {
           "license": {
             "id": "GPL-2.0-only"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Upstream Git licence per the Git project (https://git-scm.com/about; COPYING in git/git: GPL v2 only), recorded in THIRD_PARTY.md; applies to upstream Git; a vendor build carries its distributor terms; not distributed by AEE."
         }
       ]
     },
@@ -108,6 +118,12 @@
             "id": "MIT"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Inspected installed package metadata (THIRD_PARTY.md, INT-06D; orchestration/effect/README.md); not bundled."
+        }
       ]
     },
     {
@@ -121,6 +137,12 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Inspected installed package metadata (THIRD_PARTY.md, INT-06D; orchestration/effect/README.md); not bundled."
         }
       ]
     },
@@ -136,6 +158,12 @@
             "id": "Apache-2.0"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Local version, help and package licence inspected (qualification/extensions.md); not bundled."
+        }
       ]
     },
     {
@@ -149,6 +177,12 @@
           "license": {
             "id": "Elastic-2.0"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Package 2.2.24 licence observed (qualification/extensions.md, extensions/context-mode/README.md); not bundled."
         }
       ]
     },

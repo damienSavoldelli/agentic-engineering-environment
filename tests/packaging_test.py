@@ -91,6 +91,32 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual(shipped, [])
         with tarfile.open(self.user_archive, 'r:gz') as tar:
             self.assertIn(f'aee-{self.version}/distribution/sbom.cdx.json', tar.getnames())
+        # INT-09Z-FIN-P3 (Z-43): every asserted licence of an optional or excluded component names its evidence,
+        # whose records ship with the source archive only.
+        for c in sbom['components']:
+            if c.get('licenses') and c['scope'] in ('optional', 'excluded'):
+                self.assertTrue(any(p['name'] == 'aee:licenseEvidence' and p['value'].strip() for p in c.get('properties', [])), c['name'])
+        self.assertIn('source archive only', props['aee:licenseEvidenceDistribution'])
+        # aee:runtimeImports (INT-09Z-FIN-P3/P3b): user-profile JavaScript loads only Node built-ins and local files through
+        # static import, export-from, side-effect import, require and literal dynamic import(); a non-literal dynamic
+        # import() is allowed only in the optional adapters that resolve an owner-supplied, excluded package.
+        import re
+        builtins = set(json.loads(subprocess.run([NODE, '-p', 'JSON.stringify(require("module").builtinModules)'], check=True, capture_output=True, text=True).stdout))
+        forms = re.compile(r"""\bimport\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|\bexport\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|[;\n])\s*import\s*['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\)|\bimport\(\s*['"]([^'"]+)['"]\s*\)""")
+        dynamic_allowed = {'integrations/harnesses/paseo-adapter.js', 'orchestration/effect/workflow.mjs'}
+        found, dynamic = set(), set()
+        for name in build_archive.profile_names(ROOT, self.names, 'user'):
+            if name.endswith(('.mjs', '.js', '.cjs')):
+                text = (ROOT / name).read_text()
+                for m in forms.finditer(text):
+                    spec = next(g for g in m.groups() if g is not None)
+                    if not (spec.startswith(('node:', '.', '/')) or spec in builtins):
+                        found.add((name, spec))
+                if re.search(r"""\bimport\(\s*(?!['"])""", text):
+                    dynamic.add(name)
+        self.assertEqual(found, set())
+        self.assertEqual(dynamic - dynamic_allowed, set(), 'non-literal dynamic import() outside the optional adapters')
+        self.assertEqual(dynamic, dynamic_allowed, 'stale allowlist')
 
     def test_reproducible_with_checksums(self):
         again = build_archive.build(self.base / 'out two', EPOCH, release=False, profile='source')
@@ -416,7 +442,8 @@ class ReleaseArchive(unittest.TestCase):
         evidence_links = {'cli/README.md', 'docs/guides/operations.md', 'orchestration/effect/README.md'}
         self.assertEqual(citing - marked, source_docs | runtime | evidence_links)
         # agents/validator.md: reworded in INT-09E.3 with a provenance evolution record.
-        self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md',
+        # INT-09Z-FIN-P3b: the Z33 guide marks its source-only freeze-evidence command as a source checkout step.
+        self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md', 'docs/guides/orchestration-efficiency.md',
                                   'docs/context-engineering.md',
                                   'docs/fr/installation-configuration.md', 'docs/guides/installation-configuration.md'})
 
@@ -789,7 +816,8 @@ class ReleaseArchive(unittest.TestCase):
         excluded = set(self.names) - set(selected)
         self.assertTrue(all(n.startswith(('tests/', 'qualification/', '.github/')) or n in {
             'CONTRIBUTING.md', 'scripts/build-archive.py', 'scripts/candidate.py', 'scripts/measure-contracts.mjs',
-            'scripts/measure-context.mjs', 'scripts/measure-delegation.mjs'}  # G measurement tools (E/G convergence)
+            'scripts/measure-context.mjs', 'scripts/measure-delegation.mjs',  # G measurement tools (E/G convergence)
+            'scripts/freeze-evidence.mjs', 'scripts/clean-test-state.mjs'}  # INT-09Z-FIN-P3/P1b: AEE development freeze evidence (invokes the excluded checks)
             or (n.startswith('scripts/check-') and n.endswith('.py')) for n in excluded))
         # Repository checks need qualification records and only serve AEE development freezes.
         self.assertFalse([n for n in selected if n.startswith(('qualification/', 'scripts/check-'))])
