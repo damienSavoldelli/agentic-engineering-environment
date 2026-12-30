@@ -55,7 +55,7 @@ test('Q.4 identity, privacy and journal files', async t => {
   const resolved = await resolveAccount('codex');
   assert.deepEqual({ ...m.account, enrolment: undefined }, { provider: 'codex', alias: 'personal', key: resolved.key, enrolment: undefined });
   assert.match(m.account.enrolment, /^[a-f0-9]{32}$/);
-  assert.equal((await resolveAccount('claude')).alias, 'default');
+  assert.equal(await resolveAccount('claude'), null, 'INT-09Z-Q.8: an unlisted provider is not active');
   assert.equal((await json(path.join(a.root, 'm1', 'mission.json'))).accountRegistryVersion, 1);
   const v1 = await a.mission(strict, snap(0, 40), { renewalVersion: 1 });
   assert.equal((await json(path.join(v1, 'mission.json'))).accountRegistryVersion, undefined, 'v1 missions never enrol');
@@ -423,4 +423,15 @@ test('Q.6 correction: admit and renew record the same windows from the same capt
   const viaAdmit = await recorded('admit'), viaRenew = await recorded('renew');
   assert.deepEqual(viaAdmit, viaRenew);
   assert.deepEqual(viaAdmit, { fiveHour: [at(600)], weekly: [at(WEEK)] });
+});
+
+test('INT-09Z-Q.8: a claude-only activation never enrols a codex mission (O3 finding), and a listed provider still does', async t => {
+  const a = await account(t, { version: 1, accounts: { claude: 'default' } });
+  const codexMission = await a.mission(strict, snap(0, 10));
+  assert.equal((await json(path.join(codexMission, 'mission.json'))).account ?? null, null, 'codex mission not enrolled');
+  await admit(codexMission, 'execution', { snapshot: snap(60, 12), now: T + 61 * MIN });
+  await assert.rejects(stat(path.join(process.env.AEE_STATE_DIR, 'quotas', (await import('../orchestration/native/account-registry.mjs')).accountKey('codex', 'default'))), { code: 'ENOENT' });
+  const both = await account(t, { version: 1, accounts: { claude: 'default', codex: 'personal' } });
+  const listed = await both.mission(strict, snap(0, 10));
+  assert.equal((await json(path.join(listed, 'mission.json'))).account.alias, 'personal');
 });

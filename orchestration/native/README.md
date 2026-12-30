@@ -440,8 +440,11 @@ Concurrent missions on one provider account share a local registry
 (`$AEE_STATE_DIR` or `~/.local/state/aee`). It is **activated by the owner** through the CLI
 (`aee quota account enable --provider claude|codex [--alias A] [--lock-wait-ms N] --yes`, which writes the
 user-level `quotas/accounts.json` in 0600; `aee quota account status` and `verify` are read-only;
-`disable --yes` is refused while an enrolled mission is active and never deletes journals; an undeclared
-provider uses the alias `default`). Without activation nothing is written. A v2 mission begun while it is active freezes its account
+`disable --yes` is refused while an enrolled mission is active and never deletes journals). Activation is **per provider**
+(INT-09Z-Q.8): a provider absent from `accounts.json` is not active, so enabling Claude never enrols Codex missions.
+Without activation nothing is written. While a real registry is active, run test suites and gates with a protected
+temporary `AEE_STATE_DIR` (for example under the worktree's `.aee/`): the suite is not hermetic toward the default
+state directory (INT-09Z O3 incident). A v2 mission begun while it is active freezes its account
 (`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
 begun before activation are never enrolled.
 

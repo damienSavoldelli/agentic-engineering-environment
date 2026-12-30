@@ -51,7 +51,10 @@ export async function resolveAccount(provider, { env = process.env } = {}) {
       (config.accounts !== undefined && (typeof config.accounts !== 'object' || Array.isArray(config.accounts) || Object.values(config.accounts).some(a => typeof a !== 'string' || !ALIAS.test(a)))) ||
       (config.lockWaitMs !== undefined && (!Number.isSafeInteger(config.lockWaitMs) || config.lockWaitMs < LOCK_WAIT_BOUNDS[0] || config.lockWaitMs > LOCK_WAIT_BOUNDS[1]))) fail('invalid accounts configuration');
   if (!['codex', 'claude'].includes(provider)) fail('unsupported provider');
-  const alias = config.accounts?.[provider] ?? 'default';
+  // INT-09Z-Q.8: activation is per provider. A provider absent from `accounts` is not active (no implicit
+  // `default` alias): enabling Claude never enrols Codex missions, and conversely (O3 finding).
+  const alias = config.accounts?.[provider];
+  if (alias === undefined) return null;
   return { provider, alias, key: accountKey(provider, alias), lockWaitMs: config.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS };
 }
 export const accountKey = (provider, alias) => createHash('sha256').update(`aee-quota-account/1\0${provider}\0${alias}`).digest('hex');
