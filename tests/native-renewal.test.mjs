@@ -24,7 +24,8 @@ const p = { deadline: at(500), maxSnapshotAgeMs: 900000, snapshotSources: ['nati
 async function fixture(t, baseline = snap(0), policy = p) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-renewal-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  await begin(dir, { policy, baseline, snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: T, task: 'synthetic' });
+  // This suite qualifies renewal contract v1 (new missions default to v2 since INT-09Z-Q.3).
+  await begin(dir, { policy, baseline, snapshotCommand: [process.execPath, '-e', 'process.exit(1)'] }, { now: T, task: 'synthetic', renewalVersion: 1 });
   return dir;
 }
 const json = async (dir, name) => JSON.parse(await readFile(path.join(dir, name), 'utf8'));

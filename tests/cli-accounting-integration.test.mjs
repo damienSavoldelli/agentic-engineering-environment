@@ -15,30 +15,34 @@ const snapshot = (n, five = 0, week = 0, reset = 300, weeklyReset = 10080) => ({
 const policy = { deadline: at(500), maxSnapshotAgeMs: 900000, snapshotSources: ['native'],
   timeReserveMs: { correction: 900000, validation: 600000, closure: 300000 }, correction: { maxCycles: 1 },
   windows: { fiveHour: { ceiling: 45, reserve: { correction: 6, validation: 8, closure: 3 } }, weekly: { ceiling: 12, reserve: { correction: 1, validation: 2, closure: 1 } } } };
-async function fixture(t, baseline = snapshot(0)) {
+async function fixture(t, baseline = snapshot(0), renewalVersion = 2) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'aee-cd-accounting-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const dir = path.join(root, 'mission'), file = path.join(root, 'snapshot.json');
   const command = [process.execPath, '-e', 'process.stdout.write(require("node:fs").readFileSync(process.argv[1]))', file];
-  await begin(dir, { policy, baseline, snapshotCommand: command }, { now: T });
+  await begin(dir, { policy, baseline, snapshotCommand: command }, { now: T, renewalVersion });
   let children = 0;
   return { dir, set: s => writeFile(file, JSON.stringify(s)), exec: { onSpawn: () => { children++; }, timeoutMs: 3000 }, count: () => children };
 }
 const evidence = dir => Promise.all(['mission.json', 'decisions.jsonl', 'renewals.jsonl', 'observations.jsonl'].map(n => readFile(path.join(dir, n), 'utf8')));
 
-test('C/D advisory uses native renewed anchors, is read-only and matches authoritative admission', async t => {
-  const f = await fixture(t, snapshot(0, 80, 20, 60, 120));
-  await renew(f.dir, { snapshot: snapshot(61, 2, 23, 360, 120), now: T + 61 * 60000 });
-  const current = snapshot(62, 3, 24, 360, 120), before = await evidence(f.dir);
-  const advisory = checkBudget({ missionDir: f.dir, phase: 'execution', current, now: T + 62 * 60000 });
-  assert.equal(advisory.status, 'admissible');
-  assert.equal(advisory.recorded, false);
-  assert.equal(advisory.decision.windows.fiveHour.consumed, 1);
-  assert.equal(advisory.decision.windows.weekly.consumed, 4);
-  assert.deepEqual(await evidence(f.dir), before);
-  const authoritative = await admit(f.dir, 'execution', { snapshot: current, now: T + 62 * 60000 });
-  assert.equal(authoritative.admit, advisory.decision.admit);
-  assert.deepEqual(authoritative.windows, advisory.decision.windows);
+test('C/D advisory uses native renewed anchors, is read-only and matches authoritative admission (renewal contracts v1 and v2)', async t => {
+  // v1: per-anchor consumption from the renewal anchor; v2 (default since INT-09Z-Q.3): the renewed segment counts
+  // from 0, so the 2 points observed at renewal are included. The advisory reader matches the writer in both.
+  for (const [version, fiveHour] of [[1, 1], [2, 3]]) {
+    const f = await fixture(t, snapshot(0, 80, 20, 60, 120), version);
+    await renew(f.dir, { snapshot: snapshot(61, 2, 23, 360, 120), now: T + 61 * 60000 });
+    const current = snapshot(62, 3, 24, 360, 120), before = await evidence(f.dir);
+    const advisory = checkBudget({ missionDir: f.dir, phase: 'execution', current, now: T + 62 * 60000 });
+    assert.equal(advisory.status, 'admissible');
+    assert.equal(advisory.recorded, false);
+    assert.equal(advisory.decision.windows.fiveHour.consumed, fiveHour, `v${version}`);
+    assert.equal(advisory.decision.windows.weekly.consumed, 4);
+    assert.deepEqual(await evidence(f.dir), before);
+    const authoritative = await admit(f.dir, 'execution', { snapshot: current, now: T + 62 * 60000 });
+    assert.equal(authoritative.admit, advisory.decision.admit);
+    assert.deepEqual(authoritative.windows, advisory.decision.windows);
+  }
 });
 
 test('C/D tracked canonical acquisition retains valid windows beside missing or invalid peers', async t => {

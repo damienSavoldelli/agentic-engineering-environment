@@ -10,6 +10,7 @@ antérieures sont réutilisées dans leur périmètre, sans qualification native
 - [Utilisation et méthodologie](utilisation.md)
 - [Utilisation quotidienne (INT-09C)](utilisation-quotidienne.md)
 - [Maintenance et dépannage](operations.md)
+- [Glossaire et nomenclature (anglais, équivalents français)](../glossary.md)
 - [État du projet (anglais)](../../README.md)
 - [Index technique (anglais)](../README.md)
 

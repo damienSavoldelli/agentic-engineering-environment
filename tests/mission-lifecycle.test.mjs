@@ -190,3 +190,35 @@ test('CLI launch refuses an unverified lock before dispatch with an actionable m
   const usage = await promisify(execFile)(process.execPath, [cli, 'plan.json', '--recover-abandoned', '--recover-abandoned'], { cwd }).catch(error => error);
   assert.match(usage.stderr, /usage:/);
 });
+
+test('INT-09Z-B3 (Z-38): a sandboxed plan without the authorized adapter is refused before admission (runMission and low-level CLI)', async t => {
+  const cwd = await workspace(t);
+  const plan = { concurrency: 1, deadlineMs: 5000, timeoutMs: 2000,
+    missions: [{ id: 'm', adapter: 'codex', prompt: 'Synthetic only', acceptance: ['Receipt exists'], dependsOn: [], inputs: [], outputs: ['out.md'], executionConfig: { sandbox: 'workspace-write' } }] };
+  await assert.rejects(runMission(plan, { cwd, adapters: { codex: refuseDispatch } }), /cannot authorize.*--authorize-codex-sandbox.*nothing launched/);
+  await assert.rejects(readFile(path.join(cwd, '.orchestration/journal.jsonl')), { code: 'ENOENT' }, 'no journal, no start event');
+  const planFile = path.join(cwd, 'plan.json'); await writeFile(planFile, JSON.stringify(plan));
+  const result = await promisify(execFile)(process.execPath, [cli, planFile], { cwd }).then(() => null, error => error);
+  assert.ok(result && result.code === 1);
+  assert.match(result.stderr, /nothing launched/);
+  await assert.rejects(readFile(path.join(cwd, '.orchestration/journal.jsonl')), { code: 'ENOENT' });
+  // An inherited adapter is not the one the runner resolves (own properties only): refused as well.
+  const inherited = Object.create({ codex: Object.assign(async () => assert.fail('not reached'), { identity: async () => ({}) }) });
+  await assert.rejects(runMission(plan, { cwd, adapters: inherited }), /nothing launched/);
+  await assert.rejects(readFile(path.join(cwd, '.orchestration/journal.jsonl')), { code: 'ENOENT' });
+  // Mission fields read as the runner reads them: an inherited executionBackend does not hide a native sandbox,
+  // and an inherited sandbox declaration is still refused (fail-safe).
+  const base = plan.missions[0];
+  const inheritedBackend = Object.assign(Object.create({ executionBackend: 'paseo' }), base);
+  const { executionConfig, ...rest } = base;
+  const inheritedConfig = Object.assign(Object.create({ executionConfig }), rest);
+  for (const m of [inheritedBackend, inheritedConfig]) {
+    await assert.rejects(runMission({ ...plan, missions: [m] }, { cwd }), /nothing launched/);
+    await assert.rejects(readFile(path.join(cwd, '.orchestration/journal.jsonl')), { code: 'ENOENT' });
+  }
+  // An adapter carrying the authorized identity hook passes this gate (its own checks then apply before start).
+  const authorized = Object.assign(async () => assert.fail('not reached'), { identity: async () => { throw new Error('identity refused; nothing launched'); } });
+  const report = await runMission(plan, { cwd, adapters: { codex: authorized } });
+  assert.notEqual(report.status, 'completed');
+  assert.equal((await journal(cwd)).filter(row => row.type === 'start').length, 0, 'identity refusal precedes the start event');
+});

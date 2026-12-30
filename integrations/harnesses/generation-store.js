@@ -16,10 +16,27 @@ const sha = data => createHash('sha256').update(data).digest('hex');
 const digest = value => /^[a-f0-9]{64}$/.test(value ?? '');
 const isOid = value => /^[a-f0-9]{40}$/.test(value ?? '');
 const exact = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).sort().join() === [...keys].sort().join();
-const controls = new Set(['.codex', '.claude', '.mcp.json', '.agents', 'AGENTS.md', 'CLAUDE.md', 'package.json', '.envrc', '.npmrc', 'Makefile', '.vscode']);
+// INT-09Z-B2 (Z-41): control names are matched case-insensitively (APFS and other case-insensitive volumes resolve
+// `.Claude` to `.claude`), paths must be NFC and must not collide under case folding or normalization, and every
+// ordering is a locale-independent byte comparison (manifests are identical whatever the locale or ICU data).
+const foldName = name => name.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
+const controls = new Set(['.codex', '.claude', '.mcp.json', '.agents', 'AGENTS.md', 'CLAUDE.md', 'package.json', '.envrc', '.npmrc', 'Makefile', '.vscode'].map(foldName));
+const isControl = part => controls.has(foldName(part));
+const byBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+function assertNoFoldCollisions(paths) {
+  const seen = new Map();
+  for (const file of paths) {
+    const parts = file.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const exactPrefix = parts.slice(0, i).join('/'), key = foldName(exactPrefix), other = seen.get(key);
+      if (other !== undefined && other !== exactPrefix) throw new Error('generation output paths collide on a case-insensitive or normalization-insensitive volume');
+      seen.set(key, exactPrefix);
+    }
+  }
+}
 function safePath(file) {
   if (typeof file !== 'string' || !file || path.posix.isAbsolute(file) || path.posix.normalize(file) !== file || file === '.' || file === '..' || file.startsWith('../') || file.endsWith('/') ||
-      /[\\\x00-\x1f\x7f]/.test(file) || file.split('/').some(p => p.toLowerCase() === '.git') || Buffer.from(file).toString() !== file) throw new Error('invalid generation output path');
+      /[\\\x00-\x1f\x7f]/.test(file) || file.split('/').some(p => p.toLowerCase() === '.git') || Buffer.from(file).toString() !== file || file.normalize('NFC') !== file) throw new Error('invalid generation output path');
   return file;
 }
 async function noLinks(file, missing = false) {
@@ -110,7 +127,7 @@ async function tree(c, files) {
   }
   const build = async entries => {
     const rows = [];
-    for (const [name, value] of [...entries].sort(([a], [b]) => a.localeCompare(b))) rows.push(`${value instanceof Map ? '040000 tree' : value.mode & 0o111 ? '100755 blob' : '100644 blob'} ${value instanceof Map ? await build(value) : value.oid}\t${name}\0`);
+    for (const [name, value] of [...entries].sort(([a], [b]) => byBytes(a, b))) rows.push(`${value instanceof Map ? '040000 tree' : value.mode & 0o111 ? '100755 blob' : '100644 blob'} ${value instanceof Map ? await build(value) : value.oid}\t${name}\0`);
     return (await git(c, 'mktree', ['-z'], Buffer.from(rows.join('')))).toString().trim();
   };
   return build(nodes);
@@ -195,12 +212,22 @@ async function receipt(c, supplied) {
     if (o.classification === 'ordinary') {
       const a = m.ordinaryOutputs.filter(a => a.path === o.path);
       if (a.length !== 1 || !exact(a[0], ['path', 'rationale', 'notLoadedByPrivilegedProcesses']) || a[0].notLoadedByPrivilegedProcesses !== true || typeof a[0].rationale !== 'string' || !a[0].rationale.trim() ||
-          o.path.split('/').some(p => controls.has(p)) || ((baseline.mode ?? 0) & 0o111) || (o.mode & 0o111) || content.subarray(0, 2).toString() === '#!') throw new Error('ordinary output lacks a safe consumption-context attestation');
+          o.path.split('/').some(isControl) || ((baseline.mode ?? 0) & 0o111) || (o.mode & 0o111) || content.subarray(0, 2).toString() === '#!') throw new Error('ordinary output lacks a safe consumption-context attestation');
     }
     files.push({ ...o, content, baseline, original });
   }
+  assertNoFoldCollisions(files.map(f => f.path));
   if (m.baseline.length !== files.length || m.result.evidence.length !== files.length || new Set(m.result.evidence).size !== files.length || m.result.evidence.some(p => !paths.has(p))) throw new Error('receipt contains undeclared or omitted outputs');
   return { manifest: m, files, manifestSha256: supplied.manifestSha256 };
+}
+/** INT-09Z-B2 (Z-41): owner authorization checked before any generation runs: absolute, outside sandbox-writable
+ * storage (the same roots as publication), and a bounded regular file. The binding to the outputs is checked at
+ * publication, as before. */
+export async function assertPublicationAuthorization(authorizationFile, sandboxRoots = []) {
+  if (typeof authorizationFile !== 'string' || !path.isAbsolute(authorizationFile)) throw new Error('publication authorization must be an absolute owner-selected path; nothing launched');
+  const roots = [...new Set([await realPathOf('/tmp'), await realPathOf(os.tmpdir()), ...await Promise.all(sandboxRoots.map(realPathOf))])];
+  if (await untrustedLocation(authorizationFile, roots)) throw new Error('publication authorization is in sandbox-writable storage; nothing launched');
+  await bytes(authorizationFile, 1024 * 1024).catch(e => { throw new Error(`publication authorization unreadable (${e.code ?? e.message}); nothing launched`); });
 }
 async function authority(c, received, authorizationFile) {
   if (!received.files.some(f => f.classification === 'sensitive')) return { promotion: 'ordinary-contract', execution: 'not-authorized' };
@@ -221,6 +248,7 @@ export async function publishGeneration(options) {
     try { await lstat(c.repo); await guard(c); previousOid = await currentOid(c); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     if (previousOid !== options.expectedOid) throw Object.assign(new Error('generation compare-and-swap conflict; no publication'), { code: 'AEE_GENERATION_CONFLICT' });
     const prior = new Map(((previousOid === null ? null : await generation(c, previousOid))?.files ?? []).map(f => [f.path, f]));
+    assertNoFoldCollisions([...new Set([...prior.keys(), ...received.files.map(f => f.path)])]);
     for (const f of received.files) {
       const p = prior.get(f.path);
       if (p && !(f.baseline.kind === 'file' && f.baseline.sha256 === p.sha256 && f.baseline.bytes === p.bytes)) throw new Error('incoming baseline differs from the pinned parent output');
@@ -236,7 +264,8 @@ export async function publishGeneration(options) {
     const baseline = prior?.baseline ?? (f.baseline.kind === 'file' ? { ...f.baseline, blobOid: await blob(c, f.original) } : f.baseline);
     files.set(f.path, { path: f.path, sha256: f.sha256, bytes: f.bytes, blobOid: await blob(c, f.content), mode: f.mode, classification: f.classification, baseline });
   }
-  const cumulative = [...files.values()].sort((a, b) => a.path.localeCompare(b.path));
+  const cumulative = [...files.values()].sort((a, b) => byBytes(a.path, b.path));
+  assertNoFoldCollisions(cumulative.map(f => f.path));
   if (cumulative.length > MAX_FILES || cumulative.reduce((sum, f) => sum + f.bytes, 0) > MAX_BYTES) throw new Error('cumulative generation exceeds limits');
   const outputsTree = await tree(c, cumulative.map(f => ({ path: f.path, oid: f.blobOid, mode: f.mode }))),
     baselineTree = await tree(c, cumulative.filter(f => f.baseline.kind === 'file').map(f => ({ path: f.path, oid: f.baseline.blobOid, mode: f.baseline.mode & 0o111 ? 0o755 : 0o644 })));

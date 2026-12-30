@@ -135,9 +135,23 @@ export function sensitiveKey(key) {
 const KEY_NAME = String.raw`(?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|passphrase|pwd|credentials?|cookie|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|client[-_]?secret|signature|dsn)|[A-Za-z0-9.]*[_-](?:pass|pat|key))`;
 const VALUE = String.raw`(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:Bearer|Basic|Token)\s+)?[^\s,;"'}]+)`;
 const ALREADY = String.raw`(?!(?:(?:Bearer|Basic|Token|Digest)\s+)?\[redacted\](?:[\s,;"'}\]&]|$))`;
+// Same semantics as redactAuthorization in scripts/quota-snapshot.mjs (kept local: CLI modules import no scripts).
+function authorizationValue(m, label, quote, scheme, rest) {
+  if (scheme && /^digest$/i.test(scheme)) return `${label}${quote}${scheme} [redacted]`;
+  if (scheme && !quote && (rest[0] === '"' || rest[0] === "'")) { const i = rest.indexOf(rest[0], 1); return `${label}${scheme} ${rest[0]}[redacted]${i === -1 ? '' : rest.slice(i)}`; }
+  let value, tail;
+  if (quote) { const i = rest.indexOf(quote); value = i === -1 ? rest : rest.slice(0, i); tail = i === -1 ? '' : rest.slice(i); }
+  else { value = /^[^\s"',;}]*/.exec(rest)[0]; tail = rest.slice(value.length); }
+  if (!value || value.includes('[redacted]') || (!scheme && !quote && !(/[0-9._~+/=-]/.test(value) || value.length >= 20))) return m;
+  return `${label}${quote}${scheme ? `${scheme} ` : ''}[redacted]${tail}`;
+}
 const TEXT_RULES = [
   // PEM private key blocks.
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted private key]'],
+  // INT-09Z-B1: authorization header values in any case (scheme kept; Digest parameters to end of line; quoted value
+  // to its closing quote; an unquoted schemeless value only when credential-shaped, so prose stays).
+  [/(\b(?:proxy-)?authorization["']?\s*[:=]\s*)(["']?)(?:(bearer|basic|digest|token|negotiate)\s+)?(?!\[redacted\])([^\n]*)/gi, authorizationValue],
+  [/\bDigest\s+(?=[\w-]+=)(?!\[redacted\])[^\n]*/g, 'Digest [redacted]'],
   // HTTP authorization schemes. `Token` is also an ordinary English word ("Token counters"), so its value
   // must look like a credential: at least one digit or token symbol, or 20+ characters (INT-09D5).
   // Bearer, Basic and Digest values keep the unconditional rule.
@@ -153,6 +167,9 @@ const TEXT_RULES = [
   [new RegExp(String.raw`(["']?\b${KEY_NAME}["']?\s*[:=]\s*)${ALREADY}${VALUE}`, 'gi'), '$1[redacted]'],
   // Command-line flags: --token VALUE, --api-key VALUE, --password VALUE.
   [new RegExp(String.raw`((?:^|\s)--${KEY_NAME}\s+)${ALREADY}(?!-)${VALUE}`, 'gi'), '$1[redacted]'],
+  // INT-09Z-B1 (Z-06): attached short password flags of MySQL-family clients (`mysql -pSECRET`, quoted or not).
+  // From the client name to the end of its line (linear on long lines, whatever the argument length).
+  [/\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n]*/g, line => line.replace(/(\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'"]+)/g, '$1[redacted]')],
   // Well-known credential shapes.
   [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
   // JSON Web Tokens.

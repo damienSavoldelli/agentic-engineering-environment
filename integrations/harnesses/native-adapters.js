@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { prepareIsolation, captureRegularFile, isolatedWorkspaceState } from './isolated-workspace.js';
-import { publishGeneration, readGeneration } from './generation-store.js';
+import { assertPublicationAuthorization, publishGeneration, readGeneration } from './generation-store.js';
 import { projectGenerationKey } from './generation-runtime.js';
 export { realPathOf } from './trusted-exec.js';
 
@@ -34,12 +34,35 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     if (signal?.aborted) return reject(new Error('interrupted'));
     const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     let stdout = '', stderr = '', failure, killTimer;
-    const kill = (sig) => {
-      try { process.platform === 'win32' ? child.kill(sig) : process.kill(-child.pid, sig); } catch { /* Already exited. */ }
+    // INT-09Z-B6 (Z-07): the group is signalled only while owned, i.e. before the leader is reaped (its pid, the PGID,
+    // cannot be reallocated until then). At the exit checkpoint a group whose termination was requested (or a reaped
+    // sandboxed run) gets one synchronous SIGKILL; afterwards no timer or later stop ever signals -pid again, since
+    // PGID existence alone is not proof of ownership (same rule as services/execution createSupervisor).
+    // A failure is still bounded once the group is no longer owned: it settles without waiting for 'close' (a
+    // descendant may keep stdio open indefinitely), by releasing the streams; no signal is sent.
+    let owned = true, settled = false;
+    const failed = () => Object.assign(new Error(failure), { code: failure === 'timeout' ? 'AEE_TIMEOUT' : 'AEE_EXECUTION_FAILED' });
+    const settleFailure = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      for (const stream of [child.stdout, child.stderr, child.stdin]) stream?.destroy();
+      reject(failed());
     };
+    const kill = (sig) => {
+      if (process.platform === 'win32') { try { child.kill(sig); } catch { /* Already exited. */ } return; }
+      if (!owned) return;
+      try { process.kill(-child.pid, sig); } catch { /* Group already gone. */ }
+    };
+    child.once('exit', () => {
+      if (process.platform !== 'win32' && owned && (failure || reap)) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Group already gone. */ } }
+      owned = false;
+      if (failure && process.platform !== 'win32') settleFailure();
+    });
     const stop = (reason) => {
       if (failure) return;
       failure = reason;
+      if (!owned && process.platform !== 'win32') return settleFailure();
       kill('SIGTERM');
       killTimer = setTimeout(() => kill('SIGKILL'), 250);
     };
@@ -56,13 +79,16 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     child.stdin.on('error', () => {});
     child.stdin.end(input);
     const cleanup = () => { clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener('abort', abort); };
-    child.once('error', error => { cleanup(); reject(error); });
+    child.once('error', error => { if (settled) return; settled = true; cleanup(); reject(error); });
     child.once('close', code => {
-      // A sandboxed run leaves no member of its process group behind (descendants that left the group
-      // are a native limitation recorded for INT-09Z).
-      if (failure || reap) kill('SIGKILL');
+      if (settled) return;
+      settled = true;
+      // A sandboxed run leaves no member of its process group behind: the remaining members were killed at the exit
+      // checkpoint while the group was still owned (descendants that left the group are a native limitation recorded
+      // for INT-09Z). No group signal is sent here: the leader is already reaped.
+      if (process.platform === 'win32' && (failure || reap)) kill('SIGKILL');
       cleanup();
-      if (failure) reject(Object.assign(new Error(failure), { code: failure === 'timeout' ? 'AEE_TIMEOUT' : 'AEE_EXECUTION_FAILED' }));
+      if (failure) reject(failed());
       else if (code !== 0) reject(Object.assign(new Error(`CLI exited with code ${code}`), { exitCode: code }));
       else resolve({ stdout, stderr });
     });
@@ -328,6 +354,8 @@ export function nativeTransportAdapter(kind, { run: rawRun = processRun, authori
 
 export function nativeAdapter(kind, options = {}) {
   if (options.authorizedSandbox === undefined) return nativeTransportAdapter(kind, options);
+  if (options.publicationAuthorization !== undefined && (typeof options.publicationAuthorization !== 'string' || !path.isAbsolute(options.publicationAuthorization)))
+    throw new Error('publication authorization must be an absolute owner-selected path; nothing launched');
   // Validate transport authorization synchronously, including executable identity.
   nativeTransportAdapter(kind, options);
   const prepared = new Map(), publications = new Map();
@@ -349,6 +377,8 @@ export function nativeAdapter(kind, options = {}) {
       receiptRoot: options.receiptRoot, protect: [...(options.protect ?? []), project, options.generationRoot],
       projectKey, parentGeneration: parent?.oid ?? null,
       ordinaryOutputs: mission.executionConfig.promotion?.ordinaryOutputs ?? options.ordinaryOutputs ?? [] });
+    // INT-09Z-B2 (Z-41): an unusable publication authorization refuses before the native session runs.
+    if (options.publicationAuthorization !== undefined) await assertPublicationAuthorization(options.publicationAuthorization, await writableRoots(unit.cwd));
     const transport = nativeTransportAdapter(kind, { ...options, gitAtGate: false,
       protect: [...(options.protect ?? []), project, inputRoot, options.receiptRoot, options.generationRoot] });
     const row = { unit, transport, project, projectKey, parent: parent?.oid ?? null, inputRoot };

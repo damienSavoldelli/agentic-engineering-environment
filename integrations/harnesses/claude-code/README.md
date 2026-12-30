@@ -52,6 +52,45 @@ work in the main session, correction phase selection and in-flight interruption
 stay advisory. Its decision logic is tested with synthetic hook input; one live admission and
 one live refusal were recorded in INT-07G ([record](../../../qualification/int07g.md)).
 
+### Explicit hook-to-mission association (INT-09Z-Q.10)
+
+Instead of moving mission directories into `.aee/native/current`, the hook directory may hold a private
+`pointer.json` that designates one admitted mission:
+`node orchestration/native/mission.mjs select --dir .aee/native/current --mission /abs/mission`. The hook then
+applies exactly that mission's budget, with the same classification, claims and fail-closed rules. An unsafe,
+invalid or dangling pointer refuses every launch, and a terminal designated mission passes through. Re-designating
+away from a mission that is still active requires `--authorized-by owner --reason TEXT`. The owner decision is
+recorded in that mission as a hash-chained `recovery` event (`hook-detach`); the mission stays active, keeps its
+refusals and can be designated again later. Without that owner record, a blocked mission's delegated work can never
+run on another mission's budget.
+
+Only one `select` runs at a time: `select.lock` records its process, host and time. An interrupted lock is never
+removed automatically. The owner recovers it with
+`mission.mjs select --dir HOOKDIR --recover-lock --reason TEXT --authorized-by owner`, which preserves it under a
+new name, records the recovery, and refuses while the recorded process is alive on this host.
+
+Designations are transactional in the private `pointer-history.jsonl` (INT-09Z-Q.10c):
+- an intent is recorded before the detachment event and the pointer switch, and a commit or abort after them;
+- a failed switch voids a recorded detachment with a `hook-detach-void` event in that mission;
+- the next `select` reconciles any interrupted designation from the effective pointer, so no switch is declared
+  that did not happen;
+- if the commit record cannot be written after a switch, `select` reports the effective switch with a
+  pending-history warning and the next `select` reconciles it.
+
+A malformed history fails closed. Missions are compared by their real path, so an alias is the same mission. A
+designated mission that disappears after the pointer has been read makes the launch fail closed. Rotating the
+history is a later improvement.
+
+Observed on 2026-12-30: an O1 carrier mission was refused by its weekly envelope while it stayed designated, so
+every sub-agent launch was refused, including other missions' gates. It was resolved by an owner decision; with
+pointers, that decision is a recorded detachment instead of an abandonment. The distinctions seen during that
+qualification:
+- the hook configuration was reloaded within the running session;
+- custom agent profiles in `.claude/agents/` became available only later;
+- the budget admission happens before the tool runs;
+- the agent itself can still fail after a granted admission (for example an unknown agent type), and its
+  validation claim stays consumed.
+
 ### Hook lifecycle and restart
 
 Configuration is read for the next session; a running session may keep its previous
