@@ -6,6 +6,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { orchestrate, validatePlan } from './orchestrator.js';
+import { executionBackend } from './adapters.js';
 import { inspectSession, recoverSession } from './session.js';
 import { validateBudgetPolicy, normalizeSnapshot } from '../../../core/budget-gate.mjs';
 
@@ -61,8 +62,10 @@ export async function runMission(plan, { cwd = process.cwd(), journalDir = '.orc
   // through the owner-authorized isolated adapter (its identity hook re-checks the authorization, the protected
   // state and the native probe before the start event). Without it, refuse here, before session admission: no
   // journal, no start event, nothing to reconcile.
-  const unauthorized = plan.missions.filter(m => m.executionConfig?.sandbox !== undefined && (m.executionBackend ?? 'native') === 'native'
-    && !(options.adapters && Object.hasOwn(options.adapters, m.adapter) && typeof options.adapters[m.adapter]?.identity === 'function'));  // own property: the same rule as resolveAdapter
+  // Same reads as the runner (adapters.js): the backend from executionBackend (own property) and the adapter as an
+  // own property of the injection; the sandbox declaration is detected through any read path (fail-safe).
+  const unauthorized = plan.missions.filter(m => m.executionConfig?.sandbox !== undefined && executionBackend(m) === 'native'
+    && !(options.adapters && Object.hasOwn(options.adapters, m.adapter) && typeof options.adapters[m.adapter]?.identity === 'function'));
   if (unauthorized.length) {
     throw new Error(`missions ${unauthorized.map(m => m.id).join(', ')} declare a Codex sandbox that this entry point cannot authorize; use \`aee workflow run --authorize-codex-sandbox\`; nothing launched`);
   }

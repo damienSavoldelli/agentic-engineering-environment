@@ -206,6 +206,16 @@ test('INT-09Z-B3 (Z-38): a sandboxed plan without the authorized adapter is refu
   const inherited = Object.create({ codex: Object.assign(async () => assert.fail('not reached'), { identity: async () => ({}) }) });
   await assert.rejects(runMission(plan, { cwd, adapters: inherited }), /nothing launched/);
   await assert.rejects(readFile(path.join(cwd, '.orchestration/journal.jsonl')), { code: 'ENOENT' });
+  // Mission fields read as the runner reads them: an inherited executionBackend does not hide a native sandbox,
+  // and an inherited sandbox declaration is still refused (fail-safe).
+  const base = plan.missions[0];
+  const inheritedBackend = Object.assign(Object.create({ executionBackend: 'paseo' }), base);
+  const { executionConfig, ...rest } = base;
+  const inheritedConfig = Object.assign(Object.create({ executionConfig }), rest);
+  for (const m of [inheritedBackend, inheritedConfig]) {
+    await assert.rejects(runMission({ ...plan, missions: [m] }, { cwd }), /nothing launched/);
+    await assert.rejects(readFile(path.join(cwd, '.orchestration/journal.jsonl')), { code: 'ENOENT' });
+  }
   // An adapter carrying the authorized identity hook passes this gate (its own checks then apply before start).
   const authorized = Object.assign(async () => assert.fail('not reached'), { identity: async () => { throw new Error('identity refused; nothing launched'); } });
   const report = await runMission(plan, { cwd, adapters: { codex: authorized } });
