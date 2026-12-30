@@ -167,10 +167,10 @@ export async function telemetryReport({ dir, ledgerDir, nativeBindings, until, f
 const NATURES = { intervention: e => e.data.kind, governance: () => 'governance-authorization', recovery: e => e.data.kind ?? 'recovery',
   'continuity-policy': () => 'continuity-adoption', 'renewal-policy': () => 'renewal-adoption' };
 function standardMetrics({ mission, closedAt, decisions, candidates, gates, events, closure, tokens }) {
-  // Each verdict is stamped with the freeze it judged (1-based count of candidate records): map by that stamp.
+  // Each verdict is stamped with the freeze it judged: the 1-based count of freeze records of that same candidate.
   const latency = gates.map(g => {
-    const frozen = Number.isSafeInteger(g.freeze) && g.freeze >= 1 ? candidates[g.freeze - 1] : undefined;
-    return frozen && frozen.candidate === g.candidate ? ms(frozen.at, g.at) : null;
+    const frozen = Number.isSafeInteger(g.freeze) && g.freeze >= 1 ? candidates.filter(c => c.candidate === g.candidate)[g.freeze - 1] : undefined;
+    return frozen ? ms(frozen.at, g.at) : null;
   }).filter(v => Number.isFinite(v) && v >= 0);
   // One wait per run of consecutive refusals of a phase (first refusal to the next grant); refusals never followed
   // by a grant are reported as unresolved, not dropped.
@@ -223,8 +223,8 @@ function metricLines(m) {
     `  2 native API time: ${show(m.nativeApiTime)}`,
     `  3 tools and tests: ${show(m.toolsAndTests)}`,
     `  4 sub-agents and waits: gates ${g.count != null ? `${g.count} verdicts, ${Math.round(g.totalMs / 1000)}s total, max ${Math.round(g.maxMs / 1000)}s (freeze to verdict)` : `unavailable (${g.reason})`}; waits ${w.count} (${Math.round(w.totalMs / 1000)}s)${w.unresolved ? `, ${w.unresolved} unresolved` : ''}`,
-    `  5 human interventions: ${h.count != null ? `${h.count} recorded (${Object.entries(h.byNature).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'})` : `unavailable (${h.reason})`}`,
-    `  6 observed consumption (account-level, not mission-attributed): ${c.windows ? Object.entries(c.windows).map(([n, v]) => `${n} ${v ?? 'unknown'}`).join(', ') : `unavailable (${c.reason})`}`];
+    `  5 human interventions: ${h.count != null ? `${h.count} recorded (${Object.entries(h.byNature).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}; by actor ${Object.entries(h.byActor ?? {}).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'})` : `unavailable (${h.reason})`}`,
+    `  6 observed consumption (account-level, not mission-attributed): ${c.windows ? Object.entries(c.windows).map(([n, v]) => `${n} ${v ?? `unknown (${c.windowStatus?.[n] ?? 'unavailable'})`}`).join(', ') : `unavailable (${c.reason})`}`];
 }
 
 /** Concise human summary. @param {any} report */

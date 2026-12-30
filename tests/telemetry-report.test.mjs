@@ -307,3 +307,16 @@ test('INT-09Z-A5: waits per refusal run with unresolved runs, interventions by a
   assert.deepEqual([m.subagentsAndWaits.waits.count, m.subagentsAndWaits.waits.totalMs, m.subagentsAndWaits.waits.unresolved], [1, 10000, 1]);
   assert.deepEqual(m.humanInterventions.byActor, { owner: 1, agent: 1 });
 });
+
+test('INT-09Z-A5 correction: verdicts of several candidates map to their own freeze (per-candidate freeze stamp)', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'execution');
+  const A = 'a'.repeat(40), B = 'b'.repeat(40), t0 = Date.now();
+  const cand = (c, s) => JSON.stringify({ type: 'candidate', candidate: c, structural: { status: 'pass' }, circular: [], at: iso(t0 + s * 1000) });
+  const gate = (c, role, freeze, s) => JSON.stringify({ type: 'gate', role, verdict: 'pass', candidate: c, freeze, at: iso(t0 + s * 1000) });
+  // A frozen twice (refreeze), then B once (correction cycle): every verdict names its own candidate's freeze count.
+  await writeFile(path.join(dir, 'candidates.jsonl'), [cand(A, 0), cand(A, 100), cand(B, 200)].join('\n') + '\n', { mode: 0o600 });
+  await writeFile(path.join(dir, 'gates.jsonl'), [gate(A, 'validator', 1, 30), gate(A, 'validator', 2, 160), gate(A, 'reviewer', 2, 150), gate(B, 'validator', 1, 260), gate(B, 'reviewer', 1, 240)].join('\n') + '\n', { mode: 0o600 });
+  const g = (await telemetryReport({ dir })).data.metrics.subagentsAndWaits.gates;
+  assert.deepEqual([g.count, g.totalMs, g.maxMs], [5, (30 + 60 + 50 + 60 + 40) * 1000, 60000]);
+});
