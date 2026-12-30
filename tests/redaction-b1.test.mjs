@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { redactDiagnostic, boundedTail } from '../scripts/quota-snapshot.mjs';
+import { redactDiagnostic, boundedTail, stderrCollector } from '../scripts/quota-snapshot.mjs';
 import { redactText } from '../cli/result.mjs';
 
 const SECRET = 'S3cr3tValue_9f8e7d6c5b4a';
@@ -81,7 +81,37 @@ test('Z-10 acquisition end to end: a cut anywhere in or before a labelled secret
     const message = await fakeCodex(dir, `codex${offset}`, header + 'z\n'.repeat(Math.floor(fill / 2)) + (fill % 2 ? 'z' : ''));
     noFragment(message, secret, `offset ${offset}`);
   }
+  // A chunk that ends inside an over-long line: the next chunk is not taken as a whole line (real path).
+  const chunked = path.join(dir, 'codexchunk');
+  await writeFile(chunked, `#!${process.execPath}
+process.stderr.write('x'.repeat(17000) + ' Authorization: Bearer ');
+setTimeout(() => { process.stderr.write(${JSON.stringify(`${secret} tail\n`)}); process.exitCode = 3; }, 100);\n`);
+  await chmod(chunked, 0o755);
+  const chunkedResult = await promisify(execFile)(process.execPath, [SCRIPT, 'codex', '--codex-bin', chunked]).then(() => null, error => error);
+  const chunkedMessage = `${chunkedResult.stdout}${chunkedResult.stderr}`;
+  noFragment(chunkedMessage, secret, 'chunked');
+  assert.match(chunkedMessage, /\[truncated\]/);
   const message = await fakeCodex(dir, 'codexfinal', `${'x'.repeat(3000)} final-marker password=${SECRET}\n`);
   assert.match(message, /final-marker/);
   noFragment(message, SECRET, 'final chunk');
+});
+
+test('B1 correction 2: scheme with quoted value, MySQL -p after long arguments, --password VALUE, env names, cookies', () => {
+  const longArgs = `mysql ${'--opt=value '.repeat(40)}-p${SECRET} db`;
+  for (const input of [`Authorization: Bearer "${SECRET}"`, longArgs, `tool --password ${SECRET}`, `PGPASSWORD=${SECRET} psql`, `MYSQL_PWD='${SECRET}'`, `Cookie: sid=${SECRET}; theme=dark`]) {
+    noFragment(redactDiagnostic(input, '/nonexistent'), SECRET, `diagnostic ${input}`);
+  }
+  for (const input of [`Authorization: Bearer "${SECRET}"`, `authorization: basic '${SECRET}'`, longArgs]) noFragment(redactText(input), SECRET, `cli ${input}`);
+  assert.equal(redactText(`Authorization: Bearer "${SECRET}" ok`), 'Authorization: Bearer "[redacted]" ok');
+  for (const prose of ['Token counters: 12', 'the secret is out']) assert.equal(redactDiagnostic(prose, '/nonexistent'), prose, prose);
+});
+
+test('Z-10 collector: a line longer than the bound is discarded across chunks until its newline', () => {
+  const c = stderrCollector(100);
+  c.push(`${'x'.repeat(150)} Authorization: Bearer `);
+  c.push(`${SECRET} tail\nnext line\n`);
+  assert.equal(c.text, '[truncated]\nnext line\n');
+  const d = stderrCollector(100);
+  d.push('short\n');
+  assert.equal(d.text, 'short\n');
 });

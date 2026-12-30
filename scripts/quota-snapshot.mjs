@@ -29,6 +29,24 @@ export function boundedTail(text, max = STDERR_TAIL) {
   const tail = s.slice(-max), nl = tail.indexOf('\n');
   return nl === -1 ? '' : tail.slice(nl + 1);
 }
+/** Streaming whole-line tail (Z-10): once a cut falls inside a line, the rest of that line is discarded across
+ * chunks until its newline, so a later chunk is never mistaken for a whole line; a cut is marked `[truncated]`. */
+export function stderrCollector(max = STDERR_TAIL) {
+  let text = '', discarding = false, truncated = false;
+  return {
+    push(chunk) {
+      let s = String(chunk);
+      if (discarding) { const nl = s.indexOf('\n'); if (nl === -1) return; s = s.slice(nl + 1); discarding = false; }
+      text += s;
+      if (text.length > max) {
+        truncated = true;
+        const tail = text.slice(-max), nl = tail.indexOf('\n');
+        if (nl === -1) { text = ''; discarding = true; } else text = tail.slice(nl + 1);
+      }
+    },
+    get text() { return truncated ? `[truncated]\n${text}` : text; },
+  };
+}
 const credentialShaped = v => /[0-9._~+/=-]/.test(v) || v.length >= 20;
 // Authorization header values (Z-06), any case: the scheme name stays, the credential never; Digest parameters are
 // masked to the end of the line; a quoted value is masked to its closing quote; an unquoted value without scheme is
@@ -37,6 +55,7 @@ const AUTH_LINE = /(\b(?:proxy-)?authorization["']?\s*[:=]\s*)(["']?)(?:(bearer|
 export function redactAuthorization(text) {
   return String(text).replace(AUTH_LINE, (m, label, quote, scheme, rest) => {
     if (scheme && /^digest$/i.test(scheme)) return `${label}${quote}${scheme} [redacted]`;
+    if (scheme && !quote && (rest[0] === '"' || rest[0] === "'")) { const i = rest.indexOf(rest[0], 1); return `${label}${scheme} ${rest[0]}[redacted]${i === -1 ? '' : rest.slice(i)}`; }
     let value, tail;
     if (quote) { const i = rest.indexOf(quote); value = i === -1 ? rest : rest.slice(0, i); tail = i === -1 ? '' : rest.slice(i); }
     else { value = /^[^\s"',;}]*/.exec(rest)[0]; tail = rest.slice(value.length); }
@@ -44,6 +63,7 @@ export function redactAuthorization(text) {
     return `${label}${quote}${scheme ? `${scheme} ` : ''}[redacted]${tail}`;
   });
 }
+const maskMysqlPasswords = line => line.replace(/(\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'"]+)/g, '$1[redacted]');
 export function redactDiagnostic(text, home = process.env.HOME) {
   const cut = String(text ?? '').length > STDERR_TAIL;
   let out = boundedTail(text);
@@ -53,10 +73,15 @@ export function redactDiagnostic(text, home = process.env.HOME) {
     .replace(/\bDigest\s+(?=[\w-]+=)(?!\[redacted\])[^\n]*/gi, 'Digest [redacted]')
     .replace(/\b(basic|negotiate)\s+(?!\[redacted\])(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z0-9._~+/=-]{20,})[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [redacted]')
     // Attached passwords of MySQL-family clients only (other tools' -p flags stay), quoted values included.
-    .replace(/\b((?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n]{0,200}?\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'"]+)/g, '$1[redacted]')
+    // (From the client name to the end of its line: linear, whatever the length of the arguments.)
+    .replace(/\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n]*/g, maskMysqlPasswords)
+    .replace(/((?:^|\s)--(?:password|passwd|token|secret|api[-_]?key|access[-_]?token)(?:\s+|=))(?!\[redacted\])(?!-)("[^"\n]*"|'[^'\n]*'|\S+)/gi, '$1[redacted]')
+    .replace(/\b((?:set-)?cookie)(\s*[:=]\s*)(?!\[redacted\])[^\n]+/gi, '$1$2[redacted]')
     // Labelled secrets need an assignment separator (prose such as "password reset required" stays).
-    .replace(/\b(token|api[_-]?key|secret|password|passwd|pwd)\b(\s*[:=]\s*)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, '$1$2[redacted]')
-    .replace(/\b(bearer|token|api[_-]?key|secret)\b(\s+)(?!\[redacted\])\S+/gi, '$1$2[redacted]')
+    // (Environment-style names such as PGPASSWORD or MYSQL_PWD included.)
+    .replace(/\b([A-Za-z0-9_]*?(?:token|api[_-]?key|secret|password|passwd|pwd))\b(\s*[:=]\s*)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, '$1$2[redacted]')
+    .replace(/\b(bearer)(\s+)(?!\[redacted\])\S+/gi, '$1$2[redacted]')
+    .replace(/\b(token|api[_-]?key|secret)(\s+)(?!\[redacted\])(?=\S*[0-9._~+/=-]|\S{20,})\S+/gi, '$1$2[redacted]')
     .replace(/\b(sk|rt|ey)[A-Za-z0-9_-]{16,}/g, '[redacted]')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[id]')
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[redacted]')
@@ -88,24 +113,26 @@ export function codexFailure(reason, stderr) {
 function readCodex(bin) {
   return new Promise((resolve, reject) => {
     const child = active = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'] });
-    let buffer = '', stderr = '', done = false;
-    child.stderr.on('data', chunk => { stderr = boundedTail(stderr + chunk); });
+    let buffer = '', done = false;
+    const stderr = stderrCollector();
+    child.stderr.on('data', chunk => stderr.push(chunk));
     const finish = (error, value) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       child.stdin.end();
       child.kill();
+      child.stderr.destroy();   // an orphaned descendant holding stderr open must not keep this process alive
       setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1000).unref();
       error ? reject(error) : resolve(value);
     };
-    const timer = setTimeout(() => finish(codexFailure('did not answer in time', stderr)), TIMEOUT_MS);
+    const timer = setTimeout(() => finish(codexFailure('did not answer in time', stderr.text)), TIMEOUT_MS);
     const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
-    child.on('error', error => finish(codexFailure(`unavailable (${error.code ?? 'spawn error'})`, stderr)));
+    child.on('error', error => finish(codexFailure(`unavailable (${error.code ?? 'spawn error'})`, stderr.text)));
     // INT-09Z-B1 (Z-10): the final stderr chunk may arrive after 'exit'; wait for 'close' (streams drained), bounded
     // by a short grace so an orphaned descendant holding stderr open does not turn an exit into a timeout.
     child.on('exit', code => {
-      const report = () => finish(codexFailure(`exited (${code}) before answering`, stderr));
+      const report = () => finish(codexFailure(`exited (${code}) before answering`, stderr.text));
       const grace = setTimeout(report, 500);
       child.once('close', () => { clearTimeout(grace); report(); });
     });
@@ -116,10 +143,10 @@ function readCodex(bin) {
         const line = buffer.slice(0, i);
         buffer = buffer.slice(i + 1);
         let message;
-        try { message = JSON.parse(line); } catch { return finish(codexFailure('emitted invalid JSON', stderr)); }
+        try { message = JSON.parse(line); } catch { return finish(codexFailure('emitted invalid JSON', stderr.text)); }
         if ('method' in message) continue; // server notifications and requests are not our responses
         if (message.id === 1) {
-          if (message.error) return finish(codexFailure('initialization refused', stderr));
+          if (message.error) return finish(codexFailure('initialization refused', stderr.text));
           send({ method: 'initialized' });
           send({ id: 2, method: 'account/rateLimits/read' });
         } else if (message.id === 2) {
