@@ -318,6 +318,7 @@
   "tests/g4-convergence.test.mjs",
   "tests/generation-store.test.mjs",
   "tests/generation-workflow.test.mjs",
+  "tests/governance-adaptive-json.test.mjs",
   "tests/governance-control.test.mjs",
   "tests/governance-recovery.test.mjs",
   "tests/harness-rules-services.test.mjs",

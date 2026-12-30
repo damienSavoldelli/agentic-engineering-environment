@@ -98,9 +98,12 @@ Not yet implemented (INT-09D work):
 
 ## Output redaction (INT-09D1)
 
-A successful machine-readable `governance plan` preserves the literal `authorization: owner`
+A successful machine-readable `governance plan` preserves the literal `authorization: owner`, or
+`authorization: preauthorized-adaptive` for a delegable plan (window ceilings only, no hard ceiling),
 only at the root of its recognized version-1 governance-plan schema. This business enum lets the
-serialized plan be reapplied; it grants no authority, and apply still requires owner attestation.
+serialized plan be reapplied; it grants no authority: apply recomputes the plan and refuses any
+difference, an owner plan still requires owner attestation, and only a recomputed delegated adaptive
+plan applies without it.
 HTTP headers, free text, nested authorization values, unknown schemas and other values remain
 redacted. Use `--json` for machine consumption; human-rendered text retains strict text redaction.
 

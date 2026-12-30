@@ -218,15 +218,20 @@ export function envelope(command, result) {
     warnings: result.warnings ?? [], next: result.next ?? [],
     error: result.ok ? null : result.error,
   });
-  // This schema's authorization is a fixed business enum, never an HTTP credential. Restore
-  // only its literal owner value at the successful plan root; generic/text redaction stays strict.
+  // This schema's authorization is a fixed business enum, never an HTTP credential. Restore only
+  // its two literal values at the successful plan root; generic/text redaction stays strict.
+  // 'preauthorized-adaptive' is restored only for a delegable shape (window ceilings only, no
+  // hardCeiling); apply still recomputes the plan and refuses any digest difference (INT-09Z).
   const plan = result.data;
   const fields = ['kind', 'version', 'precondition', 'at', 'changes', 'reason', 'authorization', 'overrides', 'before', 'after', 'admission'];
+  const delegable = p => isObject(p.changes) && Object.keys(p.changes).length === 1 && isObject(p.changes.windows) &&
+    Object.values(p.changes.windows).every(w => isObject(w) && !Object.hasOwn(w, 'hardCeiling'));
+  const authorization = isObject(plan) && (plan.authorization === 'owner' || (plan.authorization === 'preauthorized-adaptive' && delegable(plan))) ? plan.authorization : null;
   if (command === 'governance.plan' && result.ok === true && isObject(plan) &&
       Object.keys(plan).length === fields.length && Object.keys(plan).every(k => fields.includes(k)) &&
-      plan.kind === 'aee.governance.plan' && plan.version === 1 && plan.authorization === 'owner' && plan.admission === false &&
+      plan.kind === 'aee.governance.plan' && plan.version === 1 && authorization !== null && plan.admission === false &&
       typeof plan.precondition === 'string' && /^[a-f0-9]{64}$/.test(plan.precondition) &&
       typeof plan.at === 'string' && Number.isFinite(Date.parse(plan.at)) && typeof plan.reason === 'string' &&
-      isObject(plan.changes) && isObject(plan.before) && isObject(plan.after) && Array.isArray(plan.overrides)) out.data.authorization = 'owner';
+      isObject(plan.changes) && isObject(plan.before) && isObject(plan.after) && Array.isArray(plan.overrides)) out.data.authorization = authorization;
   return out;
 }
