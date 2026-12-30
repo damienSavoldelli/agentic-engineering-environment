@@ -83,6 +83,9 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual(by_name['AIDD resources']['scope'], 'excluded')
         self.assertNotIn('licenses', by_name['AIDD resources'])
         self.assertEqual(by_name['@getpaseo/client']['licenses'], [{'license': {'id': 'Apache-2.0'}}])
+        # INT-09Z-B8: every scope used by a component is defined by aee:sbomScope.
+        for scope in {c['scope'] for c in sbom['components']}:
+            self.assertIn(f'scope {scope}', props['aee:sbomScope'])
         # No third-party package manifest, lockfile or module tree is distributed.
         shipped = [n for n in self.names if n.endswith(('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock')) or '/node_modules/' in n]
         self.assertEqual(shipped, [])

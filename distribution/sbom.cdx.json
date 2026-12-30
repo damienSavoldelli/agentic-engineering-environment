@@ -32,7 +32,7 @@
       },
       {
         "name": "aee:sbomScope",
-        "value": "Initial handwritten SBOM: components listed with scope required are prerequisites installed separately; scope excluded are optional externals never bundled. No transitive dependency tree is distributed."
+        "value": "Initial handwritten SBOM: components listed with scope required are prerequisites installed separately; scope optional are separately installed tools used only by optional paths; scope excluded are optional externals never bundled. No transitive dependency tree is distributed."
       }
     ]
   },

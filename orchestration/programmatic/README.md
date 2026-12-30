@@ -87,6 +87,13 @@ authorizes execution outside the sandbox. Later missions read the pinned generat
 parent of each publication is the generation of the run's data view, advanced only by the run's own
 publications, so a generation published meanwhile by another writer refuses the next mission before
 launch (rerun the plan). An accepted isolated run binds the project trust set.
+Output paths (INT-09Z-B2) must be NFC and must not collide under case folding or Unicode normalization,
+within a receipt or against the cumulative generation; control names (`.claude`, `CLAUDE.md`, `.mcp.json`,
+...) are recognized whatever their case; manifests use a locale-independent byte ordering; an unusable
+`--publication-authorization` (relative, unreadable or sandbox-writable) is refused before the native
+session runs. A generation published before these rules that violates them is refused fail-closed (a
+non-NFC path makes it unreadable for inspection, export and use as a parent; colliding paths refuse any new
+publication on top of it) until the owner resolves it explicitly; nothing is rewritten automatically.
 Owner commands: `workflow generations` (inspect), `workflow publish --receipt DIR --owner-attested`
 (deferred publication, `--dry-run` supported) and `workflow export --output ABS.patch [--generation OID]`
 (binary Git patch of an accepted generation or its ancestry, never overwriting a file). The owner inspects

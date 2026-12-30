@@ -79,6 +79,7 @@ function earlyFailure(code, message, exitCode) {
 
 if (!Number.isInteger(major) || major < 22) {
   earlyFailure('unavailable', `Node.js 22+ is required (found ${process.versions.node})`, EXIT.unavailable);
+  process.exitCode = await settleDelivery(Number(process.exitCode));  // INT-09Z-B8: same delivery rule as every path
 } else {
   let registry = null;
   try {
@@ -86,6 +87,7 @@ if (!Number.isInteger(major) || major < 22) {
   } catch (error) {
     if (error instanceof RegistryError) earlyFailure('conflict', error.message, EXIT.conflict);
     else earlyFailure('failed', `cannot load the CLI: ${error?.message ?? error}`, EXIT.failed);
+    process.exitCode = await settleDelivery(Number(process.exitCode));  // INT-09Z-B8: same delivery rule as every path
   }
   if (registry) {
     // Every SIGINT/SIGTERM is forwarded (the second one forces immediate child termination); listeners
