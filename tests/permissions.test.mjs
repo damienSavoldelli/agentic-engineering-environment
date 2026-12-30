@@ -522,6 +522,26 @@ test('INT-09E E-19-R2: trust boundary for unsandboxed executables, environment a
     // Environment values naming writable locations are not passed on (Validator R2 O1).
     const cleaned = await trustedEnv(roots, { PATH: '/usr/bin', XDG_CONFIG_HOME: path.join(ws, 'cfg'), GIT_CONFIG_GLOBAL: '/etc/gitconfig', BASH_FUNC_x: '() { :; }', HOME: os.homedir() });
     assert.equal(cleaned.XDG_CONFIG_HOME, undefined); assert.equal(cleaned.GIT_CONFIG_GLOBAL, undefined); assert.equal(cleaned.BASH_FUNC_x, undefined); assert.equal(cleaned.HOME, os.homedir());
+    // B10: previously unknown relative loaders and key-log destinations passed the deny-list.
+    const bounded = await trustedEnv(roots, {
+      PATH: '/usr/bin:/bin', HOME: os.homedir(), LANG: 'C', LC_CTYPE: 'UTF-8', NO_COLOR: '1',
+      LUA_INIT: '@relative-init.lua', BUN_OPTIONS: '--preload ./relative-init.js', SSLKEYLOGFILE: 'relative-keylog',
+      UNKNOWN_SETTING: 'arbitrary', NODE_OPTIONS: '--require ./relative-init.js', GIT_CONFIG_COUNT: '1',
+      CODEX_HOME: '.relative-codex', CLAUDE_CONFIG_DIR: path.join(ws, 'config'),
+      XDG_DATA_HOME: path.join(os.homedir(), '.local', 'share'),
+    });
+    assert.deepEqual(bounded, {
+      HOME: os.homedir(), LANG: 'C', LC_CTYPE: 'UTF-8', NO_COLOR: '1',
+      XDG_DATA_HOME: path.join(os.homedir(), '.local', 'share'), PATH: '/usr/bin:/bin',
+    });
+    for (const value of ['/etc/ssl:relative-certs', ':/etc/ssl', '/etc/ssl:', `/etc/ssl:${ws}`]) {
+      assert.equal((await trustedEnv(roots, { SSL_CERT_DIR: value })).SSL_CERT_DIR, undefined);
+    }
+    assert.equal((await trustedEnv(roots, { SSL_CERT_DIR: '/etc/ssl:/usr/share/certs' })).SSL_CERT_DIR, '/etc/ssl:/usr/share/certs');
+    const colonLink = path.join(base, 'trusted:alias');
+    await symlink(ws, colonLink);
+    assert.equal((await trustedEnv(roots, { CODEX_HOME: colonLink })).CODEX_HOME, undefined,
+      'single paths containing a colon are checked as a whole, including symlink hops');
   } finally {
     process.env.PATH = savedPath;
     if (savedOpts === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = savedOpts;
