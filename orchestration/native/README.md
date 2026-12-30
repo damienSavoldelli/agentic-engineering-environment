@@ -827,6 +827,14 @@ At that earliest possible expiry, or for a successor identity, admission refuses
 moves to a subsequent jittered observation; repeated variation cannot accumulate into drift.
 Usage must not regress below the conservative high-water mark. No timestamp is rounded or replaced.
 
+Contract 3 (INT-09Z-Q.7, `begin --continuity-version 3` or adoption) applies exactly the same rule to the native
+Codex `weekly` window. Evidence (Codex mission B9, 2026-12-30): one second after the baseline, both windows'
+`resetsAt` were reported one second earlier (12:27:45 then 12:27:44), the fiveHour identity was accepted by
+contract 2 and the weekly identity refused as an unexpected reset. Contract 3 changes nothing else: same window
+within plus/minus one second only with a positive-use anchor (or an established reset) and capture and decision
+strictly before the fixed reset minus one second; a 2 s difference, a usage regression, a real renewal (the next
+weekly identity) or a manual reading keep their existing outcomes; zero-use windows keep the idle-slide rule.
+
 Admission and retained accounting use the same `windowContinuity` predicate. Every new native
 decision/observation records its continuity version, so historical reads retain their original rules.
 Legacy reporting remains unchanged; version-aware quota reporting retains original raw observations
@@ -837,13 +845,15 @@ and labels counter movement as account-level, never exclusive mission consumptio
 After qualification and separate owner authorization, the native helper supports:
 
 ```sh
-node orchestration/native/mission.mjs adopt-continuity --dir DIR --version 2 --reason TEXT --authorized-by owner
+node orchestration/native/mission.mjs adopt-continuity --dir DIR --version 2|3 --reason TEXT --authorized-by owner
 ```
 
 The flag records explicit owner authorization; it is not an authenticated identity or permission
 bypass. Adoption requires a valid never-admitted mission with no candidate/gate/closure. It appends
 a hash-linked event binding the previous history prefixes, without rewriting the mission baseline,
 observations, acceptance fields or refused decisions. Fresh phase admission remains mandatory.
+Contract 3 may be adopted from 1 or 2 (never downgraded); credible previously rejected weekly readings then
+conservatively constrain the weekly high-water mark, as fiveHour readings do under contract 2.
 Historical prefixes are revalidated on use. A decision clock before adoption uses the original
 contract; no past refusal becomes a pass. Existing credible rejected counter readings conservatively
 raise the future high-water floor without becoming accepted observations. Lower readings never

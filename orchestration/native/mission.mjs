@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
+import { CONTINUITY_VERSIONS, governed, nextActions, accountingSnapshot, defaultBudgetPolicy, governanceAt, admitDispatch, assertPolicyContinuation, normalizeSnapshot, PHASES, quotaMovement, splitSnapshot, validateBudgetPolicy } from '../../core/budget-gate.mjs';
 import { accountingMission, accountingObservation, recordedAccountObservations, segmentClosingHints, segmentedTotals, windowCompliance, conservativeAccounting, checkHistory, continuityContract, digest, POLICY_ADOPTIONS, evaluateAccountingAdmission, planRenewal, RENEWAL_VERSIONS, requiresDecisionHistory, retainedAccounting, renewalConflicts, renewalEvent, resolveAccounting, segmentedContract } from './renewal.mjs';
 import { budgetSummary } from '../../core/mission-closure.mjs';
 import { SELECTION_REASONS } from '../../core/quota-snapshot.mjs';
@@ -70,7 +70,7 @@ export function validateLifecycleEvents(rows) {
     if (row.type !== 'lifecycle-event' || row.version !== 1 || row.sequence !== i + 1 || row.previous !== previous ||
         fingerprint !== digest(body) || !['advance', 'abandon', 'analysis', 'recovery', 'intervention', 'governance', 'continuity-policy', 'renewal-policy'].includes(row.kind) ||
         (row.kind === 'renewal-policy' && (row.data?.version !== 2 || row.data?.previousVersion !== 1 || row.data?.historyCounts?.renewals !== 0)) ||
-        (['continuity-policy', 'renewal-policy'].includes(row.kind) && (row.data?.version !== 2 || row.data?.authorizedBy !== 'owner' || typeof row.data?.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || !/^[a-f0-9]{64}$/.test(row.data.historicalEvidence ?? '') || !row.data.historyCounts || ['decisions', 'observations', 'renewals'].some(k => !Number.isSafeInteger(row.data.historyCounts[k]) || row.data.historyCounts[k] < 0))) ||
+        (['continuity-policy', 'renewal-policy'].includes(row.kind) && (!(row.kind === 'continuity-policy' ? [2, 3] : [2]).includes(row.data?.version) || row.data?.authorizedBy !== 'owner' || typeof row.data?.reason !== 'string' || !row.data.reason.trim() || row.data.reason.length > 500 || !/^[a-f0-9]{64}$/.test(row.data.historicalEvidence ?? '') || !row.data.historyCounts || ['decisions', 'observations', 'renewals'].some(k => !Number.isSafeInteger(row.data.historyCounts[k]) || row.data.historyCounts[k] < 0))) ||
         !Number.isFinite(Date.parse(row.at)) || (row.actor !== null && !['owner', 'agent'].includes(row.actor)) ||
         !row.data || typeof row.data !== 'object' || Array.isArray(row.data) ||
         (row.data.preparationMs !== undefined && (!Number.isSafeInteger(row.data.preparationMs) || row.data.preparationMs < 0)) ||
@@ -274,7 +274,8 @@ export async function activeContinuityVersion(dir, mission, at = Date.now()) {
 export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => transition(dir, async () => {
   const mission = await readAccountingMission(dir);
   await assertActive(dir);
-  if (version !== 2 || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner continuity adoption required');
+  // INT-09Z-Q.7: contract 3 may be adopted from 1 or 2 (never downgraded); same never-admitted, prospective rules.
+  if (![2, 3].includes(version) || authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('explicit owner continuity adoption required');
   const decisions = await lines(files(dir).decisions);
   checkHistory(mission, decisions, Date.now());
   // Explicit (not only through checkHistory, which permits admissions under renewal contract v2).
@@ -283,10 +284,12 @@ export const adoptContinuity = (dir, { version, reason, authorizedBy } = {}) => 
   const prior = await readRenewals(dir, mission, decisions);
   const conservative = conservativeAccounting(mission, decisions, prior.events, prior.readings, version);
   if (conservative.conflicts.length) throw new Error(conservative.conflicts.join('; '));
-  if (await activeContinuityVersion(dir, mission) === version) return { status: 'unchanged', admission: false };
+  const active = await activeContinuityVersion(dir, mission);
+  if (active === version) return { status: 'unchanged', admission: false };
+  if (active > version) throw new Error(`continuity adoption refused: contract ${active} is active; contracts are never downgraded`);
   // The adoption must follow every record it seals (same resolver rule as replay).
   continuityContract(mission, await continuityAdoptions(dir, mission), await continuityHistory(dir)).adoptable(Date.now());
-  const record = await event(dir, 'continuity-policy', { version, authorizedBy, reason, previousVersion: mission.continuityVersion ?? 1,
+  const record = await event(dir, 'continuity-policy', { version, authorizedBy, reason, previousVersion: active,
     historicalEvidence: digest({ decisions, observations: prior.readings, renewals: prior.events }),
     historyCounts: { decisions: decisions.length, observations: prior.readings.length, renewals: prior.events.length },
     conservativeHigh: conservative.state.fiveHour?.high ?? null }, 'owner');
@@ -394,7 +397,7 @@ async function reconciliationEligibility(dir, mission, decisions, now) {
     const refusedEntry = row.kind === 'advance' && row.data.phase === 'execution' && row.data.outcome === 'refused' &&
       decisions.some(d => d.decision.phase === 'execution' && d.decision.admit === false);
     const approval = row.kind === 'intervention' && row.data.kind === 'native-approval-request';
-    const adoption = row.kind === 'continuity-policy' && row.data.version === 2 && row.data.authorizedBy === 'owner';
+    const adoption = row.kind === 'continuity-policy' && [2, 3].includes(row.data.version) && row.data.authorizedBy === 'owner';
     const governance = row.kind === 'governance' && policyHistory.has(row.data.before);
     // v2 tolerates lifecycle activity, never an unbound governance intent (journal integrity).
     if ((!v2 && !refusedEntry && !approval && !adoption && !governance) || (v2 && row.kind === 'governance' && !governance)) throw new Error('renewal refused: active or ambiguous lifecycle instrumentation');
@@ -614,7 +617,7 @@ const append = async (file, record) => { await lines(file); await appendFile(fil
 // Read-side validation: a truncated, malformed or mis-shaped record fails closed with its file and
 // line; valid records are preserved and nothing is repaired or skipped.
 const SHAPES = {
-  'decisions.jsonl': r => (r.continuityVersion === undefined || [1, 2].includes(r.continuityVersion)) && r.decision && typeof r.decision === 'object' && typeof r.decision.admit === 'boolean',
+  'decisions.jsonl': r => (r.continuityVersion === undefined || CONTINUITY_VERSIONS.includes(r.continuityVersion)) && r.decision && typeof r.decision === 'object' && typeof r.decision.admit === 'boolean',
   'gates.jsonl': r => r.type === 'gate' && ROLES.includes(r.role) && VERDICTS.includes(r.verdict) && typeof r.candidate === 'string',
   'candidates.jsonl': r => r.type === 'candidate' && typeof r.candidate === 'string' && typeof r.structural?.status === 'string' && Array.isArray(r.circular),
 };
@@ -682,7 +685,7 @@ export async function readMission(dir) {
   await privateDir(dir, false);
   await privateRecord(files(dir).mission, true);
   const mission = JSON.parse(await readFile(files(dir).mission, 'utf8'));
-  if (mission.continuityVersion !== undefined && ![1, 2].includes(mission.continuityVersion)) throw new Error('unsupported continuity contract');
+  if (mission.continuityVersion !== undefined && !CONTINUITY_VERSIONS.includes(mission.continuityVersion)) throw new Error('unsupported continuity contract');
   if (mission.mode !== undefined && !['implementation', 'analysis'].includes(mission.mode)) throw new Error('invalid mission mode');
   await lifecycleEvents(dir, mission);
   if (mission.recovery) {
@@ -703,7 +706,7 @@ export async function readMission(dir) {
 // Entry gate: validates the budget, acquires the baseline and records prerequisites. Refuses to restart.
 export async function begin(dir, budget, { task = null, gates, mode = 'implementation', criteriaHash = null, continuityVersion = 1, renewalVersion = 2, telemetry = { status: 'unknown', reason: 'not supplied' }, now = Date.now() } = {}) {
   budget = validateBudgetFile(budget);
-  if (![1, 2].includes(continuityVersion)) throw new Error('unsupported continuity contract');
+  if (!CONTINUITY_VERSIONS.includes(continuityVersion)) throw new Error('unsupported continuity contract');
   // The renewal contract is explicit and immutable per mission record (INT-09Z-Q.2); new missions default to
   // v2 (INT-09Z-Q.3). Existing v1 missions keep v1 unless the owner records a prospective renewal-policy adoption.
   if (!RENEWAL_VERSIONS.includes(renewalVersion)) throw new Error('unsupported renewal contract');
@@ -1352,7 +1355,7 @@ export async function doctor(dir, { projectDir, session = null, env = process.en
 
 const USAGE = `usage: mission.mjs <command> --dir DIR [options]
   advance  --phase execution|correction|validation|closure [--budget B.json --task NAME] [--candidate ID --base REF] [--actor owner|agent] [--preparation-ms N]
-  adopt-continuity --version 2 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
+  adopt-continuity --version 2|3 --reason TEXT --authorized-by owner  (never-admitted only; prospective, no admission)
   adopt-renewal --version 2 --reason TEXT --authorized-by owner     (v1 mission without renewal events; prospective, no admission)
   strategy-recover --reason TEXT --authorized-by owner  (quarantine an invalid strategies.jsonl, preserved and hashed; acquisition returns to the begun command)
   manual-recovery --manual-file ABS --reason TEXT --authorized-by owner  (one audited step: accept manual if needed + prefer-manual)

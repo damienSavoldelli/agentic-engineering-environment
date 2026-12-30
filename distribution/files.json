@@ -359,6 +359,7 @@
   "tests/telemetry-report.test.mjs",
   "tests/temp-root.mjs",
   "tests/verification-plan.test.mjs",
+  "tests/window-identity-q7.test.mjs",
   "tests/workflow-mission-services.test.mjs",
   "tests/z11-z12-a3.test.mjs"
 ]

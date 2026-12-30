@@ -1,6 +1,6 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { acceptedSources, accountingSnapshot, admitDispatch, governanceAt, nextActions, phaseCapacity, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, SLIDE_MARGIN_MS, validateBudgetPolicy, validSegmentedWindow, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
+import { CONTINUITY_VERSIONS, QUANTUM_WINDOWS, acceptedSources, accountingSnapshot, admitDispatch, governanceAt, nextActions, phaseCapacity, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, SLIDE_MARGIN_MS, validateBudgetPolicy, validSegmentedWindow, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -30,11 +30,11 @@ export const POLICY_ADOPTIONS = ['continuity-policy', 'renewal-policy'];
 const recordAt = (kind, row) => Date.parse(kind === 'decisions' ? row.decision?.at : row.at);
 export function continuityContract(mission, adoptions = [], history = null) {
   const base = mission.continuityVersion ?? 1;
-  if (![1, 2].includes(base)) throw new Error('unsupported continuity contract');
+  if (!CONTINUITY_VERSIONS.includes(base)) throw new Error('unsupported continuity contract');
   let previous = null;
   for (const a of adoptions) {
     const counts = a?.data?.historyCounts;
-    if (!POLICY_ADOPTIONS.includes(a?.kind) || ![1, 2].includes(a.data.version) || !Number.isFinite(Date.parse(a.at)) ||
+    if (!POLICY_ADOPTIONS.includes(a?.kind) || !CONTINUITY_VERSIONS.includes(a.data.version) || !Number.isFinite(Date.parse(a.at)) ||
         !CONTINUITY_JOURNALS.every(k => Number.isSafeInteger(counts?.[k]) && counts[k] >= 0) ||
         (previous && (Date.parse(a.at) < Date.parse(previous.at) || CONTINUITY_JOURNALS.some(k => counts[k] < previous.data.historyCounts[k])))) {
       throw new Error('ambiguous continuity adoption history');
@@ -212,7 +212,7 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
   // renewed one) never raise it, so their identity conflicts are irrelevant to the closing value.
   let closing;
   if (segmented && renewed.length) {
-    if (![1, 2].includes(continuityVersion)) refuse('unsupported continuity contract');
+    if (!CONTINUITY_VERSIONS.includes(continuityVersion)) refuse('unsupported continuity contract');
     const conservative = conservativeAccounting(mission, decisions, events, readings, continuityVersion, { segmented }).state;
     closing = Object.fromEntries(renewed.map(name => [name, { high: conservative[name].high, observedAt: conservative[name].segment.observedAt }]));
   }
@@ -230,7 +230,7 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
 
 export function renewalEvent(mission, decisions, events, snapshot, renewed, now, segments, continuityVersion) {
   const v2 = segmentedContract(mission);
-  if (v2 !== (segments !== undefined) || v2 !== [1, 2].includes(continuityVersion)) throw new Error('renewal segments must match the mission renewal contract');
+  if (v2 !== (segments !== undefined) || v2 !== CONTINUITY_VERSIONS.includes(continuityVersion)) throw new Error('renewal segments must match the mission renewal contract');
   const body = { type: 'quota-renewal', version: renewalContract(mission), sequence: events.length + 1, previous: events.at(-1)?.hash ?? null,
     mission: missionIdentity(mission), decisions: { count: decisions.length, hash: digest(decisions) },
     policy: mission.policy, snapshot, renewed, ...(v2 ? { segments, continuityVersion } : {}), at: new Date(now).toISOString() };
@@ -364,7 +364,7 @@ export function renewalConflicts(events, snapshot, mission, decisions = [], read
     for (const name of Object.keys(event.policy.windows)) {
       const before = observed.windows[name], after = current.windows[name];
       // Only the qualified shared predicate may recognize native contract-2 metadata variation.
-      const sameNativeWindow = after && continuityVersion === 2 && before.used > 0 &&
+      const sameNativeWindow = after && QUANTUM_WINDOWS[continuityVersion]?.includes(name) && before.used > 0 &&
         observed.source === 'native' && current.source === 'native' && windowContinuity({
           anchor: observed, current, name, before, after, establishedReset: before.resetsAt,
           minimumUsed: before.used, continuityVersion, now });
@@ -394,7 +394,7 @@ export function resolveRenewals(mission, decisions, events, readings = [], { ado
     if (event.decisions.hash !== digest(prefix)) refuse('admission evidence changed since renewal');
     assertPolicyContinuation(event.policy, mission.policy);
     const priorReadings = readings.filter(r => r.decisions.count <= prefix.length && r.renewals.count <= i);
-    if (segmentedContract(mission) && ![1, 2].includes(event.continuityVersion)) refuse('invalid renewal chain');
+    if (segmentedContract(mission) && !CONTINUITY_VERSIONS.includes(event.continuityVersion)) refuse('invalid renewal chain');
     const plan = planRenewal({ ...mission, policy: event.policy }, prefix, windowBaselines, event.snapshot, Date.parse(event.at), observations, events.slice(0, i), priorReadings,
       segmentedContract(mission) ? event.continuityVersion : undefined);
     if (canonical(plan.renewed) !== canonical(event.renewed)) refuse('renewed windows do not match evidence');
@@ -410,7 +410,7 @@ export function resolveRenewals(mission, decisions, events, readings = [], { ado
 export function resolveAccounting(mission, decisions, events = [], readings = [], { adoptions = [] } = {}) {
   if ((mission.renewalVersion !== undefined && !RENEWAL_VERSIONS.includes(mission.renewalVersion)) ||
       (mission.observationVersion !== undefined && mission.observationVersion !== 1)) throw new Error('unsupported accounting schema');
-  for (const row of decisions) if (row.continuityVersion !== undefined && ![1, 2].includes(row.continuityVersion)) throw new Error('unsupported decision continuity contract');
+  for (const row of decisions) if (row.continuityVersion !== undefined && !CONTINUITY_VERSIONS.includes(row.continuityVersion)) throw new Error('unsupported decision continuity contract');
   let previous = null, decisionCount = 0, renewalCount = 0;
   for (const [i, row] of readings.entries()) {
     const { hash: fingerprint, ...body } = row;
@@ -421,7 +421,7 @@ export function resolveAccounting(mission, decisions, events = [], readings = []
         row.decisions.hash !== digest(decisions.slice(0, row.decisions.count)) || row.renewals.hash !== digest(events.slice(0, row.renewals.count)) ||
         !['admit', 'renew', 'close'].includes(row.transition) || !Array.isArray(row.accepted) || new Set(row.accepted).size !== row.accepted.length ||
         row.accepted.some(n => !Object.hasOwn(mission.policy.windows, n)) || !Number.isFinite(Date.parse(row.at))) throw new Error('invalid observation chain');
-    if (row.continuityVersion !== undefined && ![1, 2].includes(row.continuityVersion)) throw new Error('unsupported observation continuity contract');
+    if (row.continuityVersion !== undefined && !CONTINUITY_VERSIONS.includes(row.continuityVersion)) throw new Error('unsupported observation continuity contract');
     const available = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at));
     if (row.accepted.some(name => !available.windows[name])) throw new Error('invalid accepted observation window');
     previous = fingerprint; decisionCount = row.decisions.count; renewalCount = row.renewals.count;
@@ -441,27 +441,31 @@ export function resolveAccounting(mission, decisions, events = [], readings = []
 // constrain future contract-2 admissions; raw metadata and historical verdicts never change.
 export function conservativeAccounting(mission, decisions, events, readings = [], continuityVersion = mission.continuityVersion ?? 1, options = {}) {
   const state = retainedAccounting(mission, decisions, events, readings, options), conflicts = [];
-  if (continuityVersion !== 2 || mission.baseline.provider !== 'codex' || !state.fiveHour) return { state, conflicts };
-  const before = state.fiveHour, anchor = before.anchor.windows.fiveHour;
-  let high = anchor.used, captured = Date.parse(before.anchor.capturedAt), observed = false;
-  for (const row of readings) {
-    let sample;
-    try { sample = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at)); } catch { continue; }
-    const after = sample.windows.fiveHour;
-    if (!sample.credible || sample.source !== 'native' || !after || Date.parse(sample.capturedAt) < Date.parse(before.anchor.capturedAt)) continue;
-    if (anchor.used === 0 && before.reset !== null && after.used === 0) continue;
-    if (Date.parse(sample.capturedAt) < captured || !windowContinuity({ anchor: before.anchor, current: sample,
-      name: 'fiveHour', before: anchor, after, establishedReset: before.reset, establishedApproximate: before.approximate === true, minimumUsed: 0,
-      continuityVersion, now: Date.parse(row.at) })) {
-      conflicts.push('fiveHour: credible historical observation remains regressive or identity ambiguous');
-      continue;
+  if (mission.baseline.provider !== 'codex') return { state, conflicts };
+  // Contract 2: fiveHour; contract 3 (INT-09Z-Q.7): fiveHour and weekly, with the same rule per window.
+  for (const name of QUANTUM_WINDOWS[continuityVersion] ?? []) {
+    if (!state[name]) continue;
+    const before = state[name], anchor = before.anchor.windows[name];
+    let high = anchor.used, captured = Date.parse(before.anchor.capturedAt), observed = false;
+    for (const row of readings) {
+      let sample;
+      try { sample = accountingSnapshot(row.snapshot, mission.baseline, mission.policy, Date.parse(row.at)); } catch { continue; }
+      const after = sample.windows[name];
+      if (!sample.credible || sample.source !== 'native' || !after || Date.parse(sample.capturedAt) < Date.parse(before.anchor.capturedAt)) continue;
+      if (anchor.used === 0 && before.reset !== null && after.used === 0) continue;
+      if (Date.parse(sample.capturedAt) < captured || !windowContinuity({ anchor: before.anchor, current: sample,
+        name, before: anchor, after, establishedReset: before.reset, establishedApproximate: before.approximate === true, minimumUsed: 0,
+        continuityVersion, now: Date.parse(row.at) })) {
+        conflicts.push(`${name}: credible historical observation remains regressive or identity ambiguous`);
+        continue;
+      }
+      captured = Date.parse(sample.capturedAt); high = Math.max(high, after.used); observed = true;
     }
-    captured = Date.parse(sample.capturedAt); high = Math.max(high, after.used); observed = true;
+    // Segmented (Q.2): a credible native observation also advances the open segment's last observation, so
+    // its unobserved interval never starts before evidence that was counted.
+    state[name] = { ...before, high: Math.max(before.high, high),
+      ...(before.segment && observed ? { segment: { ...before.segment, observedAt: new Date(Math.max(Date.parse(before.segment.observedAt), captured)).toISOString() } } : {}) };
   }
-  // Segmented (Q.2): a credible native observation also advances the open segment's last observation, so
-  // its unobserved interval never starts before evidence that was counted.
-  state.fiveHour = { ...before, high: Math.max(before.high, high),
-    ...(before.segment && observed ? { segment: { ...before.segment, observedAt: new Date(Math.max(Date.parse(before.segment.observedAt), captured)).toISOString() } } : {}) };
   return { state, conflicts };
 }
 

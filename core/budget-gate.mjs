@@ -186,16 +186,20 @@ export function idleSlide(start, name, before, after) {
 }
 
 // Contract 1 is exact native identity. Contract 2 admits one provider-second of
-// Codex fiveHour metadata uncertainty around one fixed positive-use anchor only.
+// Codex fiveHour metadata uncertainty around one fixed positive-use anchor only. Contract 3 (INT-09Z-Q.7) applies
+// the same rule, with the same safeguards, to the Codex weekly window (evidence: both windows' resetsAt reported one
+// second earlier after the baseline, a server-side rounding of the remaining time).
 export const NATIVE_CONTINUITY_VERSION = 2;
+export const CONTINUITY_VERSIONS = Object.freeze([1, 2, 3]);
+export const QUANTUM_WINDOWS = Object.freeze({ 1: [], 2: ['fiveHour'], 3: ['fiveHour', 'weekly'] });
 export function windowContinuity({ anchor, current, name, before, after, establishedReset = null, establishedApproximate = false,
   minimumUsed = before?.used, continuityVersion = 1, now = Date.parse(current?.capturedAt) }) {
-  if (![1, 2].includes(continuityVersion) || !before || !after || !points(after.used) || after.used < minimumUsed) return false;
+  if (!CONTINUITY_VERSIONS.includes(continuityVersion) || !before || !after || !points(after.used) || after.used < minimumUsed) return false;
   if (anchor?.provider && current?.provider && anchor.provider !== current.provider) return false;
   const approximate = establishedApproximate === true || approximateSources(anchor, current);
   const fixed = establishedReset ?? before.resetsAt;
-  const quantum = !approximate && continuityVersion === 2 && anchor?.provider === 'codex' && current?.provider === 'codex' &&
-    anchor.source === 'native' && current.source === 'native' && name === 'fiveHour' &&
+  const quantum = !approximate && QUANTUM_WINDOWS[continuityVersion].includes(name) && anchor?.provider === 'codex' && current?.provider === 'codex' &&
+    anchor.source === 'native' && current.source === 'native' &&
     (before.used > 0 || establishedReset !== null);
   if (quantum) {
     const reset = time(fixed), reported = time(after.resetsAt), captured = time(current.capturedAt);
@@ -290,7 +294,7 @@ export function strictHeadroom(threshold, consumed) {
 // Admit iff every configured window, the deadline and the correction allowance permit `phase`.
 export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {}, continuityVersion = 1, retainedWindows = {}, segmented = false }) {
   validateBudgetPolicy(policy);
-  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || ![1, 2].includes(continuityVersion) || typeof segmented !== 'boolean') throw new Error('invalid admission request');
+  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || !CONTINUITY_VERSIONS.includes(continuityVersion) || typeof segmented !== 'boolean') throw new Error('invalid admission request');
   const capacity = phaseCapacity(policy, phase, now);
   const reasons = [], warnings = [], windows = {};
   let start, snapshot;
