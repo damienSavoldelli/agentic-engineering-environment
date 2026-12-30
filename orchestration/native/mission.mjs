@@ -441,12 +441,15 @@ export const renew = (dir, options = {}) => transition(dir, async () => {
   const account = await missionAccount(mission);
   let accountObservation;
   if (account) {
+    // Same rule as an admission: the retained reading's accepted windows only when it is this capture.
+    const own = retained && digest(retained.snapshot) === digest(snapshot) ? retained.accepted : [];
     accountObservation = await registerObservation({ account, mission, missionDir: path.resolve(dir), snapshot, at: now,
-      accepted: [...new Set([...(retained?.accepted ?? []), ...(result?.renewed ?? [])])] })
-      .then(() => ({ status: 'recorded' }), error => ({ status: 'unavailable', reason: String(error?.message ?? error).slice(0, 300) }));
+      accepted: [...new Set([...own, ...(result?.renewed ?? [])])] })
+      .then(r => ({ status: r?.status ?? 'unknown', ...(r?.sequence !== undefined ? { sequence: r.sequence } : {}) }),
+        error => ({ status: 'unavailable', reason: String(error?.message ?? error).slice(0, 300) }));
   }
   if (refusal) {
-    if (accountObservation?.status === 'unavailable') refusal.message += `; account observation unavailable: ${accountObservation.reason}`;
+    if (accountObservation && accountObservation.status !== 'recorded') refusal.message += `; account observation ${accountObservation.status}${accountObservation.reason ? `: ${accountObservation.reason}` : ''}`;
     throw refusal;
   }
   return { ...result, admission: false, ...(accountObservation ? { accountObservation } : {}) };

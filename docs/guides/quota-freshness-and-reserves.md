@@ -11,7 +11,7 @@ Nothing here changes admission rules or defaults.
 
 | Capability | Documented behaviour | Source |
 |---|---|---|
-| Status line `rate_limits` | `five_hour` and `seven_day`, each with `used_percentage` and `resets_at` (reset time, epoch seconds). Present for Pro/Max only after the first API response. No measurement time, age or last-response time. | https://code.claude.com/docs/en/statusline |
+| Status line `rate_limits` | `five_hour` and `seven_day`, each with `used_percentage` and `resets_at` (reset time, epoch seconds). Present for Pro, Max and Ultra subscribers (or behind a gateway) only after the first API response. No measurement time, age or last-response time. | https://code.claude.com/docs/en/statusline |
 | Status line re-runs | Session start, each new assistant message, `/compact`, permission-mode change, `refreshInterval` timer, a rate-limit window reaching `resets_at`, warm-cache expiry; debounced 300 ms. The docs do not say whether subscriber `rate_limits` are refreshed from every API response. | same |
 | Non-interactive usage read | None documented. `/usage` is interactive and may show last-known usage without a timestamp. No CLI subcommand, SDK call or OpenTelemetry metric reports plan limits. | https://code.claude.com/docs/en/costs, https://code.claude.com/docs/en/cli-reference, https://code.claude.com/docs/en/monitoring-usage |
 | Hook inputs | No rate-limit or usage fields. | https://code.claude.com/docs/en/hooks |
@@ -61,9 +61,10 @@ Data comes from Q.6, A1 and B1 to B8, all with closures verified on both windows
 
 The policies used were:
 
-- five-hour ceiling 28 with reserves correction 5, validation 6, closure 2;
-- weekly ceiling 7 with reserves 1, 2, 1;
-- maximum 2 correction cycles.
+- B1 to B8: five-hour ceiling 28 with reserves correction 5, validation 6, closure 2; weekly ceiling 7 with reserves 1, 2, 1;
+- Q.6: five-hour ceiling 28 with reserves 6, 7, 2; weekly ceiling 8 with reserves 2, 2, 1;
+- A1: five-hour ceiling 30 with reserves 5, 6, 2; weekly ceiling 8 with reserves 2, 2, 1;
+- maximum 2 correction cycles in every mission.
 
 No refusal for capacity occurred during working hours, and no owner override was needed. The only refusal (B1, 01:08 UTC) came at 91% account usage, before a provider reset: the remaining account headroom under the owner ceiling could not cover the phase reserves. After the reset, the next admission was granted with automatic reconciliation. The weekly window moved +10 points over the whole campaign.
 

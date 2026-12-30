@@ -51,5 +51,15 @@ test('A2: an account-registry recording error is reported in the renew result, n
   assert.match(result.accountObservation.reason, /./);
   await chmod(registry, 0o700);
   const ok = await renew(dir, { snapshot: snap(30, 14), now: T + 31 * MIN });
-  assert.deepEqual(ok.accountObservation, { status: 'recorded' });
+  assert.equal(ok.accountObservation.status, 'recorded');
+  assert.ok(Number.isSafeInteger(ok.accountObservation.sequence));
+});
+
+test('A2: the renew result reports the registry outcome exactly (stale capture is not shown as recorded)', async t => {
+  const { dir, registry } = await setup(t);
+  await admit(dir, 'execution', { snapshot: snap(10, 12), now: T + 11 * MIN });
+  const before = (await readRegistry(registry)).lastCapturedAt;
+  const result = await renew(dir, { snapshot: snap(8, 12), now: T + 12 * MIN });   // older than the last account observation
+  assert.notEqual(result.accountObservation.status, 'recorded', JSON.stringify(result));
+  assert.equal((await readRegistry(registry)).lastCapturedAt, before, 'registry unchanged');
 });
