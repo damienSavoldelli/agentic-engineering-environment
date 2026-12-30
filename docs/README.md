@@ -19,6 +19,7 @@ navigation starts at [fr/README.md](fr/README.md). Guides describe the integrate
 | Observability and AI FinOps | [Guide](guides/observability-finops.md) |
 | Troubleshooting, upgrades and maintenance | [Guide](guides/operations.md) |
 | Compatibility and known limitations | [Matrix](compatibility.md) |
+| Glossary and nomenclature (EN/FR) | [Glossary](glossary.md) |
 | Release and maintainer workflow | [Checklist](release-checklist.md) |
 | Contributor workflow | [Contributing](../CONTRIBUTING.md) |
 | Governance and proposed branch protections | [Governance](../governance/README.md) |
