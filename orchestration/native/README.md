@@ -863,7 +863,12 @@ within plus/minus one second only with a positive-use anchor (or an established 
 strictly before the fixed reset minus one second; a 2 s difference, a usage regression, a real renewal (the next
 weekly identity) or a manual reading keep their existing outcomes; zero-use windows keep the idle-slide rule.
 
-Admission and retained accounting use the same `windowContinuity` predicate. Every new native
+Admission, retained accounting and renewal eligibility use the same `windowContinuity` predicate (INT-09Z B9
+convergence fix): during a real renewal, a window that the mission's contract still accepts as the same window
+against its fixed established anchor (`quantumApplies`) is not renewed and keeps its accounting, so a genuine
+fiveHour reset renews alone while the weekly window reported one provider-second off continues. The
+recorded-evidence regression guard applies the same fixed anchor (a tolerated sample never becomes the anchor);
+drift beyond one second, usage regression, expiry and contracts that do not cover the window keep refusing. Every new native
 decision/observation records its continuity version, so historical reads retain their original rules.
 Legacy reporting remains unchanged; version-aware quota reporting retains original raw observations
 and labels counter movement as account-level, never exclusive mission consumption or savings.

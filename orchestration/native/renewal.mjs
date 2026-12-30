@@ -1,6 +1,6 @@
 // Pure native renewal contract. Observations remain intact; per-window anchors reference them.
 import { createHash } from 'node:crypto';
-import { CONTINUITY_VERSIONS, QUANTUM_WINDOWS, acceptedSources, accountingSnapshot, admitDispatch, governanceAt, nextActions, phaseCapacity, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, resetIdentity, SLIDE_MARGIN_MS, validateBudgetPolicy, validSegmentedWindow, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
+import { CONTINUITY_VERSIONS, QUANTUM_WINDOWS, acceptedSources, accountingSnapshot, admitDispatch, governanceAt, nextActions, phaseCapacity, APPROXIMATE_RESET_MS, approximateSources, assertPolicyContinuation, idleSlide, normalizeSnapshot, quantumApplies, resetIdentity, SLIDE_MARGIN_MS, validateBudgetPolicy, validSegmentedWindow, WINDOW_MS, windowContinuity } from '../../core/budget-gate.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -177,11 +177,24 @@ export function planRenewal(mission, decisions, windowBaselines, snapshot, now, 
     const anchor = normalizeSnapshot(windowBaselines[name] ?? mission.baseline);
     const before = anchor.windows[name], after = current.windows[name];
     if (!before || !after || taken < Date.parse(anchor.capturedAt)) refuse(`${name}: missing window or regressing capture`);
+    // INT-09Z B9: under the mission's qualified fixed-anchor contract (Codex native provider-second, contracts 2/3)
+    // a window whose current reading stays within one second of the FIXED established anchor is the same,
+    // continuing window: it is never renewed, its accounting is untouched, and its usage must not regress. The
+    // anchor is the retained one (never a tolerated sample), so chained drift cannot move it.
+    const fixed = retained[name].reset ?? before.resetsAt;
+    const continuityArgs = { anchor, current, name, before, establishedReset: retained[name].reset ?? null,
+      establishedApproximate: retained[name].approximate === true, continuityVersion };
+    const quantum = quantumApplies(continuityArgs);
+    const continuing = quantum && windowContinuity({ ...continuityArgs, after, minimumUsed: retained[name].high ?? before.used, now });
     const recorded = [...decisions.map(row => row.decision.windows[name]), ...observations.map(s => normalizeSnapshot(s).windows[name])];
     for (const observed of recorded) {
-      if (observed && (Date.parse(observed.resetsAt) > Date.parse(after.resetsAt) ||
-          (Date.parse(observed.resetsAt) === Date.parse(after.resetsAt) && observed.used > after.used))) refuse(`${name}: window or usage regressed against recorded evidence`);
+      if (!observed) continue;
+      const sameWindow = Date.parse(observed.resetsAt) === Date.parse(after.resetsAt) ||
+        (continuing && Math.abs(Date.parse(observed.resetsAt) - Date.parse(fixed)) <= 1000);
+      if ((!sameWindow && Date.parse(observed.resetsAt) > Date.parse(after.resetsAt)) ||
+          (sameWindow && observed.used > after.used)) refuse(`${name}: window or usage regressed against recorded evidence`);
     }
+    if (continuing) continue;
     const identity = resetIdentity(before.resetsAt, after.resetsAt, { approximate: approximateSources(anchor, current) });
     if (identity === 'same') {
       if (after.used < before.used || Date.parse(after.resetsAt) <= now) refuse(`${name}: regressing usage or expired unchanged window`);

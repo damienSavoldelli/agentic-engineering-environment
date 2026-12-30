@@ -192,15 +192,22 @@ export function idleSlide(start, name, before, after) {
 export const NATIVE_CONTINUITY_VERSION = 2;
 export const CONTINUITY_VERSIONS = Object.freeze([1, 2, 3]);
 export const QUANTUM_WINDOWS = Object.freeze({ 1: [], 2: ['fiveHour'], 3: ['fiveHour', 'weekly'] });
+// Whether the fixed-anchor provider-second rule of contracts 2/3 governs this window (the window, provider and
+// sources qualify and a positive-use anchor is established). Shared by admission and renewal (INT-09Z B9).
+export function quantumApplies({ anchor, current, name, before, establishedReset = null, establishedApproximate = false, continuityVersion = 1 }) {
+  if (!CONTINUITY_VERSIONS.includes(continuityVersion) || !before) return false;
+  const approximate = establishedApproximate === true || approximateSources(anchor, current);
+  return !approximate && QUANTUM_WINDOWS[continuityVersion].includes(name) && anchor?.provider === 'codex' && current?.provider === 'codex' &&
+    anchor.source === 'native' && current.source === 'native' &&
+    (before.used > 0 || establishedReset !== null);
+}
 export function windowContinuity({ anchor, current, name, before, after, establishedReset = null, establishedApproximate = false,
   minimumUsed = before?.used, continuityVersion = 1, now = Date.parse(current?.capturedAt) }) {
   if (!CONTINUITY_VERSIONS.includes(continuityVersion) || !before || !after || !points(after.used) || after.used < minimumUsed) return false;
   if (anchor?.provider && current?.provider && anchor.provider !== current.provider) return false;
   const approximate = establishedApproximate === true || approximateSources(anchor, current);
   const fixed = establishedReset ?? before.resetsAt;
-  const quantum = !approximate && QUANTUM_WINDOWS[continuityVersion].includes(name) && anchor?.provider === 'codex' && current?.provider === 'codex' &&
-    anchor.source === 'native' && current.source === 'native' &&
-    (before.used > 0 || establishedReset !== null);
+  const quantum = quantumApplies({ anchor, current, name, before, establishedReset, establishedApproximate, continuityVersion });
   if (quantum) {
     const reset = time(fixed), reported = time(after.resetsAt), captured = time(current.capturedAt);
     const earliest = reset - 1000;

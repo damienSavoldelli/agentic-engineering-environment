@@ -354,6 +354,7 @@
   "tests/redaction-b1.test.mjs",
   "tests/registry-management-q9.test.mjs",
   "tests/renew-account-a2.test.mjs",
+  "tests/renewal-b9-coherence.test.mjs",
   "tests/renewal-q3.test.mjs",
   "tests/renewal-q5.test.mjs",
   "tests/renewal-v2.test.mjs",
