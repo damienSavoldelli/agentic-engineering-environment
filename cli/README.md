@@ -98,6 +98,12 @@ Not yet implemented (INT-09D work):
 
 ## Output redaction (INT-09D1)
 
+A successful machine-readable `governance plan` preserves the literal `authorization: owner`
+only at the root of its recognized version-1 governance-plan schema. This business enum lets the
+serialized plan be reapplied; it grants no authority, and apply still requires owner attestation.
+HTTP headers, free text, nested authorization values, unknown schemas and other values remain
+redacted. Use `--json` for machine consumption; human-rendered text retains strict text redaction.
+
 Covered output paths. Everything `runCli` and the entry point's early failures write passes through redaction:
 
 - the JSON envelope, redacted structurally, including nested `error.details`,

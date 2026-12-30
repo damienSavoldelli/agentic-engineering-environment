@@ -212,10 +212,21 @@ export function redact(value, depth = 0) {
  */
 export function envelope(command, result) {
   const exitCode = result.ok ? EXIT.success : exitCodeFor(result.error);
-  return redact({
+  const out = redact({
     schema: ENVELOPE_SCHEMA, command, ok: result.ok, exitCode,
     data: result.data ?? null,
     warnings: result.warnings ?? [], next: result.next ?? [],
     error: result.ok ? null : result.error,
   });
+  // This schema's authorization is a fixed business enum, never an HTTP credential. Restore
+  // only its literal owner value at the successful plan root; generic/text redaction stays strict.
+  const plan = result.data;
+  const fields = ['kind', 'version', 'precondition', 'at', 'changes', 'reason', 'authorization', 'overrides', 'before', 'after', 'admission'];
+  if (command === 'governance.plan' && result.ok === true && isObject(plan) &&
+      Object.keys(plan).length === fields.length && Object.keys(plan).every(k => fields.includes(k)) &&
+      plan.kind === 'aee.governance.plan' && plan.version === 1 && plan.authorization === 'owner' && plan.admission === false &&
+      typeof plan.precondition === 'string' && /^[a-f0-9]{64}$/.test(plan.precondition) &&
+      typeof plan.at === 'string' && Number.isFinite(Date.parse(plan.at)) && typeof plan.reason === 'string' &&
+      isObject(plan.changes) && isObject(plan.before) && isObject(plan.after) && Array.isArray(plan.overrides)) out.data.authorization = 'owner';
+  return out;
 }
