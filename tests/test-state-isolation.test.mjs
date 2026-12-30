@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -171,4 +171,30 @@ test('direct run detection follows the file system case (case-insensitive volume
     execFileSync(process.execPath, [upper], { env: { PATH: process.env.PATH, HOME: fakeHome.root }, encoding: 'utf8' });
     assert.deepEqual(readdirSync(fakeHome.root), []);
   } finally { fakeHome.cleanup(); }
+});
+
+// ---- INT-09Z-FIN-P1c ----
+test('cleanup: activity or replacement detected after the move puts the entry back intact; nothing is replaced', async () => {
+  const { plan, remove } = await import('../scripts/clean-test-state.mjs');
+  const tmp = createTempRoot('aee-fin-p1c-');
+  try {
+    const base = path.join(tmp.root, '.aee', 'test-state');
+    const old = Date.now() / 1000 - 4 * 3600;
+    const make = name => { mkdirSync(path.join(base, name, 'q'), { recursive: true }); writeFileSync(path.join(base, name, 'q', 'x'), name);
+      for (const p of [path.join(base, name, 'q', 'x'), path.join(base, name, 'q'), path.join(base, name)]) utimesSync(p, old, old); };
+    for (const name of ['run-AAAAAA', 'run-BBBBBB', 'run-CCCCCC']) make(name);
+    const planned = plan({ repo: tmp.root, minutes: 120, env: {} });
+    const result = remove(planned, { minutes: 120, afterMove: (name, aside) => {
+      if (name === 'run-AAAAAA') writeFileSync(path.join(aside, 'q', 'fresh'), 'y');                    // activity after the move
+      if (name === 'run-BBBBBB') { writeFileSync(path.join(aside, 'q', 'fresh'), 'y'); mkdirSync(path.join(base, name)); } // name re-created meanwhile
+    } });
+    assert.deepEqual(result.removed, ['run-CCCCCC']);
+    const skipped = Object.fromEntries(result.skipped.map(s => [s.name, s]));
+    assert.equal(skipped['run-AAAAAA'].reason, 'recent');
+    assert.equal(readFileSync(path.join(base, 'run-AAAAAA', 'q', 'x'), 'utf8'), 'run-AAAAAA', 'put back intact at its name');
+    assert.equal(skipped['run-BBBBBB'].reason, 'recent');
+    assert.ok(skipped['run-BBBBBB'].keptAside, 'original name taken: kept aside, nothing replaced');
+    assert.deepEqual(readdirSync(path.join(base, 'run-BBBBBB')), [], 'the re-created directory is untouched');
+    assert.equal(readFileSync(path.join(base, skipped['run-BBBBBB'].keptAside, 'q', 'x'), 'utf8'), 'run-BBBBBB');
+  } finally { tmp.cleanup(); }
 });

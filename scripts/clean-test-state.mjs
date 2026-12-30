@@ -6,7 +6,8 @@
 // newest entry is older than the minimum age (active runs kept) and that are not the current AEE_STATE_DIR (compared
 // by canonical real path, so a symbolic-link alias is recognized). When in doubt nothing is deleted: any inspection
 // error keeps the entry, and deletion re-verifies identity (dev:ino) and age, then moves the directory aside
-// atomically and re-verifies again before removing it.
+// atomically and re-verifies identity and age again before removing it (otherwise it is put back, never replacing
+// anything created meanwhile at the original name).
 // Usage: node scripts/clean-test-state.mjs [--older-than-minutes N (default 120)] [--yes]
 import { lstatSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -81,7 +82,7 @@ export function plan({ repo, minutes, now = Date.now(), env = process.env, uid =
 }
 
 /** Deletes the planned entries, re-verifying each one; anything that changed is kept and reported. */
-export function remove(planned, { minutes, now = Date.now(), beforeRemove } = {}) {
+export function remove(planned, { minutes, now = Date.now(), beforeRemove, afterMove } = {}) {
   const removed = []; const skipped = [];
   for (const name of planned.removable) {
     const p = path.join(planned.root, name);
@@ -92,8 +93,16 @@ export function remove(planned, { minutes, now = Date.now(), beforeRemove } = {}
       if (now - newest(p) < minutes * 60000) { skipped.push({ name, reason: 'recent' }); continue; }
       const aside = path.join(planned.root, `.removing-${name}-${randomBytes(4).toString('hex')}`);
       renameSync(p, aside);
+      afterMove?.(name, aside);  // test seam: concurrent change right after the move
+      // INT-09Z-FIN-P1c: identity and age are both re-verified on the moved tree; any doubt puts it back.
       const moved = lstatSync(aside);
-      if (`${moved.dev}:${moved.ino}` !== planned.identities[name]) { renameSync(aside, p); skipped.push({ name, reason: 'changed' }); continue; }
+      const reason = `${moved.dev}:${moved.ino}` !== planned.identities[name] ? 'changed' : Date.now() - newest(aside) < minutes * 60000 ? 'recent' : null;
+      if (reason) {
+        // Put back only into a free name: never replace something created at the original name meanwhile.
+        if (lstatSync(p, { throwIfNoEntry: false })) skipped.push({ name, reason, keptAside: path.basename(aside) });
+        else { renameSync(aside, p); skipped.push({ name, reason }); }
+        continue;
+      }
       rmSync(aside, { recursive: true });
       removed.push(name);
     } catch (error) { skipped.push({ name, reason: 'error', message: String(error.message).slice(0, 200) }); }
