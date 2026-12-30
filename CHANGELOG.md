@@ -9,8 +9,8 @@ User-facing changes are recorded here. No release has been published.
 - INT-09Z (convergence of three qualified branches, not released): budget and quota hardening (segmented
   per-window accounting, renewal contract v2 with automatic reconciliation, continuity contracts 2/3, local
   inter-mission account registry activated per provider by the owner, `aee quota account` management,
-  owner-adjustable corrections and manual recovery); hook-to-mission designation (`mission select`, owner
-  lock recovery); six mission metrics and Z33b frozen-evidence reuse; diagnostics redaction, process-group
+  owner-adjustable corrections and manual recovery); hook-to-mission designation (`orchestration/native/mission.mjs select`,
+  owner lock recovery); six mission metrics and Z33b frozen-evidence reuse; diagnostics redaction, process-group
   ownership and runner sandbox gate fixes; test-state isolation (`node --test` never reaches the default AEE
   state); legacy global sidecar refusal and `aee harness adopt|unadopt`; no source-only links in the user
   archive and licence evidence; Codex hardening (native approved quota recovery, privileged environment
