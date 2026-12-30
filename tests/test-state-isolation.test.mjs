@@ -44,6 +44,15 @@ test('children inherit the exported isolated root; the parent signal alone is en
 console.log(JSON.stringify(quarantineRoot({ HOME: '/nonexistent' })));`;
   const custom = probe({ NODE_TEST_CONTEXT: 'child-v8' }, code);
   assert.ok(inside(custom, path.join(repo, '.aee', 'test-state')), custom);
+  // An explicit process AEE_STATE_DIR is never overridden by a caller-supplied environment (FIN-P1 correction 1).
+  const fakeHome = createTempRoot('aee-fin-p1-');
+  try {
+    const explicit = path.join(fakeHome.root, 'state');
+    const both = `import { quarantineRoot } from ${JSON.stringify(trustedExec)};
+const custom = quarantineRoot({ HOME: '/nonexistent' });
+console.log(JSON.stringify({ custom, after: quarantineRoot(), exported: process.env.AEE_STATE_DIR }));`;
+    assert.deepEqual(probe({ NODE_TEST_CONTEXT: 'child-v8', AEE_STATE_DIR: explicit }, both), { custom: explicit, after: explicit, exported: explicit });
+  } finally { fakeHome.cleanup(); }
 });
 
 test('outside the test runner the resolution is unchanged; an explicit AEE_STATE_DIR always wins', () => {

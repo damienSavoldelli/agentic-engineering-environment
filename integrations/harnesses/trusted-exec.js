@@ -242,7 +242,12 @@ import { createHash } from 'node:crypto';
 
 export function quarantineRoot(env = process.env) {
   if (env.AEE_STATE_DIR !== undefined) return path.isAbsolute(env.AEE_STATE_DIR) ? path.resolve(env.AEE_STATE_DIR) : null;  // relative refused
-  if (env.NODE_TEST_CONTEXT !== undefined || process.env.NODE_TEST_CONTEXT !== undefined) return testStateRoot();
+  if (env.NODE_TEST_CONTEXT !== undefined || process.env.NODE_TEST_CONTEXT !== undefined) {
+    // A caller-supplied environment without AEE_STATE_DIR keeps the process's explicit state directory.
+    const own = process.env.AEE_STATE_DIR;
+    if (env !== process.env && own !== undefined) return path.isAbsolute(own) ? path.resolve(own) : null;
+    return testStateRoot();
+  }
   return path.join(os.homedir(), '.local', 'state', 'aee');
 }
 
@@ -261,7 +266,7 @@ export function testStateRoot() {
       testStateDir = realpathSync(mkdtempSync(path.join(base, 'run-')));
     } catch { testStateDir = null; }
   }
-  if (testStateDir) process.env.AEE_STATE_DIR = testStateDir;
+  if (testStateDir && process.env.AEE_STATE_DIR === undefined) process.env.AEE_STATE_DIR = testStateDir;  // never overrides an explicit value
   return testStateDir;
 }
 const keyOf = async workspace => createHash('sha256').update(await realPathOf(workspace)).digest('hex');
