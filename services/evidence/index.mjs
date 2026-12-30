@@ -201,7 +201,8 @@ async function verifyMission(root, record, current) {
   const bound = frozen?.binding?.kind === 'commit' && /^[0-9a-f]{40,64}$/.test(frozen.binding.commit ?? '') ? frozen.binding.commit : null;
   let binding = { status: 'not-captured' };
   if (frozen?.binding) {
-    binding = await verifyBinding(frozen.binding, root, frozen.exclude, { candidate: bound ?? undefined, baseline: frozen.baseline }).catch(() => ({ status: 'unverifiable' }));
+    // Historical discovery compares immutable evidence first; the delta below covers the current worktree.
+    binding = await verifyBinding(frozen.binding, root, frozen.exclude, { candidate: bound ?? undefined, baseline: frozen.baseline, worktree: false }).catch(() => ({ status: 'unverifiable' }));
   }
   let recordedName = null;
   if (bound && finalCandidate !== bound) {

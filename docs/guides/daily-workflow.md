@@ -81,6 +81,16 @@ without `--check` is refused too); gates and closure verify that binding.
 After any candidate change, renew its affected gates. Only one bounded correction
 cycle is allowed where the mission specifies it; never erase journals to reset budgets.
 
+Commit candidates are compared against raw Git object bytes at freeze, gates and
+closure, including files hidden by index flags. Tracked and untracked non-ignored
+files are in scope; ignored files and private mission state remain outside it.
+Stable symlink parents are recorded as boundaries without reading through them;
+leaf links remain bound by their target. Malformed binding hashes fail closed.
+These checks are detection, not OS isolation: a process with the same privileges
+can race filesystem checks and reads (TOCTOU). Technical read-only controls do not
+isolate ignored runtime state, environment variables, or another process with
+write access. Independent gates still inspect the same frozen candidate.
+
 ## Quota observation: owner path
 
 `aee quota statusline status --harness claude-code` (legacy facade:

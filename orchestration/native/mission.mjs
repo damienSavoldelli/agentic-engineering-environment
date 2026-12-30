@@ -1167,7 +1167,7 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   const exclude = markers.filter(m => !path.isAbsolute(m));
   // A non-commit candidate is fingerprinted before and after the checks: content edited while the
   // checks ran was not checked, so the freeze fails instead of binding unchecked content.
-  const before = commit ? null : await contentFingerprint(root, { exclude });
+  const before = commit ? await verifyBinding({ kind: 'commit', commit }, root, exclude) : await contentFingerprint(root, { exclude });
   let result;
   const checksStarted = Date.now();   // INT-09Z-Z33a (metric 3): wall-clock duration of the mandatory checks
   // A host check runs without inherited Node preload options (NODE_OPTIONS/NODE_PATH could inject unbound code).
@@ -1183,11 +1183,11 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   const checksMs = Date.now() - checksStarted;
   if (exec?.signal?.aborted) throw new Error('freeze interrupted before any candidate record');
   if (exec && result.timedOut) throw new Error('freeze checks did not finish within the deadline; nothing recorded');
-  const after = commit ? null : await contentFingerprint(root, { exclude });
+  const after = commit ? await verifyBinding({ kind: 'commit', commit }, root, exclude) : await contentFingerprint(root, { exclude });
   // A commit candidate must still be the clean HEAD once the checks finish: output produced while the
   // worktree moved or was modified is not evidence for that commit.
   const moved = (commit
-    ? (await git('rev-parse', 'HEAD')).trim() !== commit || Boolean((await git('status', '--porcelain')).trim())
+    ? before.status !== 'commit' || after.status !== 'commit' || (await git('rev-parse', 'HEAD')).trim() !== commit || Boolean((await git('status', '--porcelain')).trim())
     : before.sha256 !== after.sha256)
     || Boolean(host && hash(await readFile(host.checkFile).catch(() => Buffer.alloc(0))) !== host.sha256);
   // Persistent evidence keeps only status, exit code, a reason code and the output hash; the raw
