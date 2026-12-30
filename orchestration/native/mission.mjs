@@ -722,7 +722,9 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
     try {
       const lastReference = prior.filter(r => r.registry).at(-1)?.registry ?? null;
       const retained = (await lines(files(dir).observations)).at(-1);
-      const accepted = retained && current && digest(retained.snapshot) === digest(current) ? retained.accepted : [];
+      // Accepted windows of the retained reading, plus the windows this admission's reconciliation renewed (the
+      // renewal established their new identity from the same capture).
+      const accepted = retained && current && digest(retained.snapshot) === digest(current) ? [...new Set([...retained.accepted, ...(reconciliation?.renewed ?? [])])] : [];
       registry = await registerAdmission({ account, mission, missionDir: path.resolve(dir), decision, snapshot: current, accepted, phase, at, lastReference, provedTerminal });
       if (registry.reasons.length) { decision.admit = false; decision.reasons.push(...registry.reasons); }
     } catch (error) { decision.admit = false; decision.reasons.push(`account registry unavailable: ${error.message}`); }

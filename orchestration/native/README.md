@@ -437,9 +437,13 @@ begun before activation are never enrolled.
   checkpoint) is trusted only when its sequence and hash are the last record's, the last two records
   re-hash and chain, and the digest of its state equals the last record's sealed digest (bounded read);
   otherwise the state is rebuilt by full replay, which re-checks every sealed digest. So accidental
-  corruption and a falsified checkpoint are detected and never make an admission more permissive; a
-  complete, consistent rewrite of the journal by the local user is not authenticated (same limit as
-  mission journals). Truncated, corrupt, gapped, digest-inconsistent or unknown-version journals refuse
+  corruption and a falsified checkpoint are detected and never make an admission more permissive. Bounded
+  validation does not see tampering in middle records, nor a last record whose sealed digest was resealed
+  to match a falsified checkpoint: the full replay at every new enrolment and `aee quota account verify`
+  detect both (sealed digests no longer match the events). A record rewritten consistently with its events
+  (and, a fortiori, a complete consistent rewrite of the journal by the local user) is indistinguishable
+  from a legitimate one: no authenticity is claimed (same limit as mission journals). Measured on 10 000 records: admission 4.9 ms through
+  the checkpoint (2.8 ms without registry), full replay about 1.0 s. Truncated, corrupt, gapped, digest-inconsistent or unknown-version journals refuse
   (version-1 registries, never activated outside tests, are refused); nothing is repaired.
 - **Reservations** (policy quantities, never consumption): a mission reserves nothing until an admission
   is granted (enrolment and refused attempts carry no claim, so refused missions cannot block others);

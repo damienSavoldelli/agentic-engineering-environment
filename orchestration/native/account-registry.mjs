@@ -195,6 +195,8 @@ async function tailLines(file) {
 function checkpointMatches(head, { last, previous }) {
   const rehash = line => { const { hash, ...body } = line; return hash === digest(body); };
   if (!last || last.version !== REGISTRY_VERSION || last.sequence !== head.sequence || last.hash !== head.hash || !rehash(last)) return false;
+  // An unparseable previous record is never skipped: it forces the full replay, which refuses corruption.
+  if (previous === undefined) return false;
   if (previous && (previous.version !== REGISTRY_VERSION || !rehash(previous) || previous.hash !== last.previous || previous.sequence !== last.sequence - 1)) return false;
   return digest(stateCore(head)) === last.stateDigest;
 }
@@ -276,7 +278,7 @@ export async function registerEnrolment({ account, mission, missionDir, at, env 
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
     const state = await readRegistry(dir);
     if (state.missions[self]) return { status: 'already-enrolled' };
-    const { state: next } = await enrol(dir, state, mission, self, missionDir, at, { rotateEvery });
+    const { state: next } = await enrol(dir, await replayRegistry(dir), mission, self, missionDir, at, { rotateEvery });
     return { status: 'enrolled', sequence: next.sequence };
   });
 }
@@ -313,7 +315,9 @@ export async function registerAdmission({ account, mission, missionDir, decision
   return withAccountLock(dir, account.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS, async () => {
     let state = await readRegistry(dir, counters);
     const atIso = new Date(at).toISOString(), options = { rotateEvery };
-    if (!state.missions[self]) ({ state } = await enrol(dir, state, mission, self, missionDir, at, options));
+    // A new enrolment (once per mission) re-verifies the whole journal: a resealed tail with a matching
+    // checkpoint, invisible to bounded validation, is refused here.
+    if (!state.missions[self]) { state = await replayRegistry(dir); ({ state } = await enrol(dir, state, mission, self, missionDir, at, options)); }
     if (state.missions[self].status !== 'active') fail('mission reservation already released');
     // An earlier registry admission without a matching mission decision (interruption) is recorded, never trusted.
     const previous = state.missions[self].lastAdmission ?? null;
@@ -323,7 +327,8 @@ export async function registerAdmission({ account, mission, missionDir, decision
     const own = reservationClaim(mission.policy, phase, {}, at);
     const protectedPoints = Object.fromEntries(Object.entries(own.claim).map(([name, c]) => [name, c.protected]));
     let constraints = { reasons: [], blocking: [] };
-    if (decision.admit && observation) {
+    // Constraints apply to every granted admission, whatever the recorded observation (which may be partial).
+    if (decision.admit) {
       constraints = accountConstraints(state, self, snapshot, protectedPoints, own.userReserve);
       // Lazy terminal proofs, only for blocking peers: a verified terminal closure releases its reservation.
       const pointers = constraints.blocking.length ? await readPointers(dir) : {};
@@ -354,7 +359,7 @@ export async function registerObservation({ account, mission, missionDir, snapsh
     let state = await readRegistry(dir);
     if (state.lastCapturedAt && Date.parse(observation.capturedAt) < Date.parse(state.lastCapturedAt)) return { status: 'stale' };
     const atIso = new Date(at).toISOString();
-    if (!state.missions[self]) ({ state } = await enrol(dir, state, mission, self, missionDir, at, { rotateEvery }));
+    if (!state.missions[self]) { state = await replayRegistry(dir); ({ state } = await enrol(dir, state, mission, self, missionDir, at, { rotateEvery })); }
     if (state.missions[self].status !== 'active') return { status: 'released' };
     const { line } = await appendRegistry(dir, state, { kind: 'observation', mission: self, at: atIso, data: { observation } }, { rotateEvery });
     return { status: 'recorded', sequence: line.sequence };

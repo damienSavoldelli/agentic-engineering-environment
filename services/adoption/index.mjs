@@ -438,7 +438,7 @@ export function createDailyHandlers({ home, env }) {
 
   Object.assign(table, {
     'quota.status': { run: () => ok(envelopeData('aee.quota.status', quotaStatus({ claudeDir: claudeDir() }))), render: renderJson },
-    // INT-09Z-Q.6 C4: local account registry (read-only status/verify; consent-gated enable/release; confirmed disable).
+    // INT-09Z-Q.6 C4: local account registry (read-only status/verify; enable, disable and release behind the confirmation gate, --yes).
     'quota.account.status': { run: async () => respond('aee.quota.account.status', await accountStatus()), render: renderJson },
     'quota.account.verify': { run: async request => respond('aee.quota.account.verify', await accountVerify({ provider: request.options.provider })), render: renderJson },
     'quota.account.enable': {

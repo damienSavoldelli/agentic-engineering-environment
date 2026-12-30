@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { begin, admit, abandon, adoptRenewal, close, renew, releaseAccountMission, status } from '../orchestration/native/mission.mjs';
 import { windowCompliance } from '../orchestration/native/renewal.mjs';
-import { appendRegistry, missionKey, readRegistry, registryDirectory, replayRegistry, reservationClaim, resolveAccount } from '../orchestration/native/account-registry.mjs';
+import { appendRegistry, missionKey, readRegistry, registerAdmission, registryDirectory, replayRegistry, reservationClaim, resolveAccount } from '../orchestration/native/account-registry.mjs';
 
 const T = Date.parse('2026-12-01T00:00:00Z');
 const MIN = 60000;
@@ -361,4 +361,50 @@ test('Q.6 C5: owner adoption of a v1 mission enrols it without a reservation; it
   assert.ok((await readRegistry(reg)).missions[key].claim, 'the granted admission creates the claim');
   await abandon(dir, { reason: 'synthetic end', authorizedBy: 'owner' });
   assert.equal((await readRegistry(reg)).missions[key].status, 'released');
+});
+
+test('Q.6 correction: constraints apply to every granted admission even without an accepted observation window', async t => {
+  const a = await account(t);
+  const A = await a.mission(), B = await a.mission();
+  assert.equal((await admit(A, 'execution', { snapshot: snap(60, 40), now: T + 61 * MIN })).admit, true);
+  const mission = await json(path.join(B, 'mission.json'));
+  const decision = { admit: true, reasons: [], windows: { fiveHour: { consumed: 0 }, weekly: { consumed: 0 } } };
+  const r = await registerAdmission({ account: { ...mission.account, lockWaitMs: 2000 }, mission, missionDir: B, decision, snapshot: snap(62, 60), accepted: [],
+    phase: 'execution', at: T + 63 * MIN, lastReference: null });
+  assert.match(r.reasons.join(), /account capacity reserved by peer missions/);
+});
+
+test('Q.6 correction: an unparseable previous record forces replay; a resealed tail digest with a matching checkpoint is caught at the next enrolment', async t => {
+  const a = await account(t);
+  const A = await a.mission();
+  await admit(A, 'execution', { snapshot: snap(60, 40), now: T + 61 * MIN });
+  await admit(A, 'execution', { snapshot: snap(62, 41), now: T + 63 * MIN });
+  const { dir: reg } = await registryOf(A);
+  const [segment] = await journal(reg), file = path.join(reg, segment), text = await readFile(file, 'utf8');
+  const lines = text.trim().split('\n');
+  lines[lines.length - 2] = lines[lines.length - 2].slice(0, -5) + 'xxxxx';
+  await writeFile(file, lines.join('\n') + '\n');
+  const counters = { checkpoint: 0, replay: 0 };
+  await assert.rejects(readRegistry(reg, counters), /corrupt/);
+  assert.equal(counters.checkpoint, 0, 'the checkpoint is not trusted over a corrupt previous record');
+  // Resealed last record with a matching checkpoint: bounded validation cannot see it; a new enrolment replays.
+  await writeFile(file, text);
+  const rows = text.trim().split('\n').map(JSON.parse);
+  const { createHash } = await import('node:crypto');
+  const canon = v => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
+  const head = await json(path.join(reg, 'head.json'));
+  const key = Object.keys(head.missions)[0];
+  head.missions[key].claim = { fiveHour: { protected: 0, envelope: 0 }, weekly: { protected: 0, envelope: 0 } };
+  const core = { lastCapturedAt: head.lastCapturedAt, windows: head.windows, missions: head.missions };
+  const last = rows.at(-1); const { hash, ...body } = last;
+  // The record's events are unchanged; only its sealed digest is resealed to match the falsified checkpoint.
+  const forged = { ...body, stateDigest: createHash('sha256').update(canon(core)).digest('hex') };
+  const sealed = { ...forged, hash: createHash('sha256').update(canon(forged)).digest('hex') };
+  rows[rows.length - 1] = sealed;
+  await writeFile(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  await writeFile(path.join(reg, 'head.json'), JSON.stringify({ ...head, hash: sealed.hash }), { mode: 0o600 });
+  const B = await a.mission();
+  const refused = await admit(B, 'execution', { snapshot: snap(64, 41), now: T + 65 * MIN });
+  assert.equal(refused.admit, false);
+  assert.match(refused.reasons.join(), /account registry unavailable: .*(state digest mismatch|corrupt)/);
 });
