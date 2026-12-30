@@ -8,6 +8,8 @@ their upstream terms. The optional Paseo SDK `@getpaseo/client@0.22.4` (observed
 manifest, [INT-06A](qualification/int06a.md)) is resolved from an owner-supplied installation and never bundled. Pea-tracker's general PolyForm Noncommercial license is not
 reapplied to the selected owner-authorized original contributions. Names of tools and frameworks
 identify intended integrations and do not imply endorsement or bundled licensing.
+Licence evidence records under `qualification/` ship in the source archive only; the user archive carries
+LICENSE, this file and the SBOM (`distribution/sbom.cdx.json`, property `aee:licenseEvidence` per component).
 
 Before importing code, prompts, profiles, documentation, examples, datasets or
 other assets, record the source, exact version or revision, upstream license,

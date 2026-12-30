@@ -91,6 +91,24 @@ class ReleaseArchive(unittest.TestCase):
         self.assertEqual(shipped, [])
         with tarfile.open(self.user_archive, 'r:gz') as tar:
             self.assertIn(f'aee-{self.version}/distribution/sbom.cdx.json', tar.getnames())
+        # INT-09Z-FIN-P3 (Z-43): every asserted licence of an optional or excluded component names its evidence,
+        # whose records ship with the source archive only.
+        for c in sbom['components']:
+            if c.get('licenses') and c['scope'] in ('optional', 'excluded'):
+                self.assertTrue(any(p['name'] == 'aee:licenseEvidence' and p['value'].strip() for p in c.get('properties', [])), c['name'])
+        self.assertIn('source archive only', props['aee:licenseEvidenceDistribution'])
+        # aee:runtimeImports: the user-profile JavaScript statically imports or requires Node built-ins and local files only.
+        import re
+        builtins = set(json.loads(subprocess.run([NODE, '-p', 'JSON.stringify(require("module").builtinModules)'], check=True, capture_output=True, text=True).stdout))
+        found = set()
+        for name in build_archive.profile_names(ROOT, self.names, 'user'):
+            if name.endswith(('.mjs', '.js', '.cjs')):
+                text = (ROOT / name).read_text()
+                for m in re.finditer(r'''(?:^|\n)\s*import\s[^'"]*?from\s+['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)''', text):
+                    spec = m.group(1) or m.group(2)
+                    if not (spec.startswith(('node:', '.', '/')) or spec in builtins):
+                        found.add((name, spec))
+        self.assertEqual(found, set())
 
     def test_reproducible_with_checksums(self):
         again = build_archive.build(self.base / 'out two', EPOCH, release=False, profile='source')
@@ -409,7 +427,9 @@ class ReleaseArchive(unittest.TestCase):
         # runtime code may only name the D-owned freeze default and a descriptive evidence label.
         source_docs = {'CHANGELOG.md', 'ROADMAP.md', 'docs/cli-contract.md',
                        'docs/release-checklist.md', 'orchestration/native/README.md',
-                       'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json'}
+                       'core/services/README.md', 'distribution/files.json', 'distribution/profiles.json',
+                       # INT-09Z-FIN-P3: the Z33 guide documents AEE development freezes (scripts/freeze-evidence.mjs, source only).
+                       'docs/guides/orchestration-efficiency.md'}
         # statusline.mjs names scripts/build-archive.py only as an inventory key for program identity (E-11).
         runtime = {'orchestration/native/mission.mjs', 'services/evidence/index.mjs', 'core/services/statusline.mjs'}
         # Markdown links citing tests as executable evidence; governed by the source-only link policy.
@@ -789,7 +809,8 @@ class ReleaseArchive(unittest.TestCase):
         excluded = set(self.names) - set(selected)
         self.assertTrue(all(n.startswith(('tests/', 'qualification/', '.github/')) or n in {
             'CONTRIBUTING.md', 'scripts/build-archive.py', 'scripts/candidate.py', 'scripts/measure-contracts.mjs',
-            'scripts/measure-context.mjs', 'scripts/measure-delegation.mjs'}  # G measurement tools (E/G convergence)
+            'scripts/measure-context.mjs', 'scripts/measure-delegation.mjs',  # G measurement tools (E/G convergence)
+            'scripts/freeze-evidence.mjs'}  # INT-09Z-FIN-P3: AEE development freeze evidence (invokes the excluded checks)
             or (n.startswith('scripts/check-') and n.endswith('.py')) for n in excluded))
         # Repository checks need qualification records and only serve AEE development freezes.
         self.assertFalse([n for n in selected if n.startswith(('qualification/', 'scripts/check-'))])
