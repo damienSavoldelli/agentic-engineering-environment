@@ -184,6 +184,11 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     const isCurrent = async (m, record) => record.inputs
       ? record.key === await keyFor(m, record.inputs) && !(await inputDrift(evidenceRoot, m, record.inputs, record.evidence)).length
       : record.key === await keyFor(m);
+    const verifyBoundContext = async m => {
+      if (!m.context) return;
+      const context = await verifyContextBinding({ directory: cwd, mission: m, now: new Date().toISOString() });
+      if (!context.valid) throw new Error(`context binding refused (${context.reason}); ${context.next}`);
+    };
     const execute = async m => {
       let execution, cancel, acceptingObservations = false;
       const measuredStart = performance.now();
@@ -199,10 +204,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         // INT-09G.6.1: a context-bound mission is consumed or reused only while its G.1 binding verifies now
         // (bound fingerprints, expiry at this instant, carried evidence, Executor role for this mission). An invalid
         // binding allows neither reuse nor dispatch, and is refused before any provider identity, admission or reservation.
-        if (m.context) {
-          const context = await verifyContextBinding({ directory: cwd, mission: m, now: new Date().toISOString() });
-          if (!context.valid) throw new Error(`context binding refused (${context.reason}); ${context.next}`);
-        }
+        await verifyBoundContext(m);
         const started = Date.now();
         const adapter = resolvedAdapters.get(m.id);
         if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: plan.timeoutMs }));
@@ -266,6 +268,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           await emit({ type: 'process-exit', id: m.id, executionId: execution.executionId, exitCode, providerSession }, contextFor(m, execution));
         };
         const verifyInputs = async evidence => {
+          await verifyBoundContext(m);
           if (control.signal.aborted) throw control.signal.reason;
           if (key !== await keyFor(m, inputEvidence) || (await inputDrift(evidenceRoot, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
           if (control.signal.aborted) throw control.signal.reason;
@@ -278,6 +281,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         };
         let result, evidence;
         try {
+          await verifyBoundContext(m);
           const raw = await adapter({ observe, retain, verifyPublication, executionKey: key, mission: m, prompt, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
           if (!retained) {
             // Injected adapters report completion by returning; their return value is the final message.
@@ -344,6 +348,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         try {
           if (!await validEvidence(evidenceRoot, record.evidence)) throw new Error('evidence changed after mission completion');
           const mission = plan.missions.find(m => m.id === record.id);
+          await verifyBoundContext(mission);
           if (!await isCurrent(mission, record)) throw new Error('mission inputs changed after completion');
         } catch (error) {
           status = 'failed'; fatal = { id: record.id, message: error.message }; fatalReason = 'failure'; break;

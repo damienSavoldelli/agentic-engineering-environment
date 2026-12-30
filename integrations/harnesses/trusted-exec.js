@@ -252,7 +252,7 @@ export function traceDeclarations(text) {
 // A pending record is written before every sandboxed exec and removed only after the run is verified and
 // accepted; a rejected, interrupted or failed run leaves it in place. AEE refuses any later workflow run in
 // that workspace until the owner releases it explicitly; AEE never deletes or restores owner files.
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
 export function quarantineRoot(env = process.env) {
@@ -309,9 +309,72 @@ export async function quarantineStatus(stateDir, workspace) {
   try { return { file, ...JSON.parse(text) }; } catch { return { file, status: 'unreadable', workspace: await realPathOf(workspace) }; }
 }
 
+const auditHash = value => createHash('sha256').update(value).digest('hex');
+async function auditChain(stateDir) {
+  const file = path.join(stateDir, 'quarantine', 'audit.jsonl');
+  const text = await readFile(file, 'utf8').catch(error => error.code === 'ENOENT' ? '' : Promise.reject(error));
+  if (Buffer.byteLength(text) > 8 * 1024 * 1024 || (text && !text.endsWith('\n'))) throw new Error('quarantine audit truncated or capacity exceeded; preserve evidence');
+  let previous = null, sequence = 0, legacy = '';
+  for (const line of text.split('\n').slice(0, -1)) {
+    if (!line) {
+      if (sequence) throw new Error('quarantine audit blank row after chain start');
+      legacy += '\n'; continue;
+    }
+    let row;
+    try { row = JSON.parse(line); } catch { throw new Error('quarantine audit malformed; preserve evidence'); }
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('quarantine audit malformed; preserve evidence');
+    if (row.auditVersion !== 2) {
+      if (sequence) throw new Error('quarantine audit legacy row after chain start');
+      legacy += line + '\n'; continue;
+    }
+    const { hash, ...body } = row;
+    const expected = previous ?? auditHash(legacy);
+    if (body.sequence !== sequence + 1 || body.previous !== expected || hash !== auditHash(JSON.stringify(body))) throw new Error('quarantine audit chain invalid; preserve evidence');
+    sequence++; previous = hash;
+  }
+  return { sequence, head: previous ?? auditHash(legacy), legacyFingerprint: auditHash(legacy), legacyUnattested: Boolean(legacy) };
+}
 async function audit(stateDir, entry) {
-  await mkdir(path.join(stateDir, 'quarantine'), { recursive: true, mode: 0o700 });
-  await appendFile(path.join(stateDir, 'quarantine', 'audit.jsonl'), JSON.stringify({ ...entry, at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  const dir = path.join(stateDir, 'quarantine');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const lockFile = path.join(dir, 'audit.lock');
+  const lock = await open(lockFile, 'wx', 0o600).catch(error => { throw new Error(`quarantine audit writer unavailable (${error.code}); preserve state and inspect interrupted writers`); });
+  try {
+    const chain = await auditChain(stateDir);
+    const body = { ...entry, at: new Date().toISOString(), auditVersion: 2, sequence: chain.sequence + 1, previous: chain.head,
+      ...(chain.sequence === 0 ? { legacyFingerprint: chain.legacyFingerprint, legacyUnattested: chain.legacyUnattested } : {}) };
+    const line = JSON.stringify({ ...body, hash: auditHash(JSON.stringify(body)) }) + '\n';
+    const file = path.join(dir, 'audit.jsonl');
+    const size = await lstat(file).then(info => info.size, error => error.code === 'ENOENT' ? 0 : Promise.reject(error));
+    if (size + Buffer.byteLength(line) > 8 * 1024 * 1024) throw new Error('quarantine audit capacity exceeded; preserve evidence');
+    await appendFile(file, line, { mode: 0o600 });
+  } finally { await lock.close(); await unlink(lockFile); }
+}
+
+/** Read-only evidence; the digest binds an owner decision to this exact inspected state. */
+export async function inspectQuarantine(stateDir, workspace) {
+  const canonical = await realPathOf(workspace);
+  const raw = async file => readFile(file, 'utf8').catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
+  const chain = await auditChain(stateDir);
+  const evidence = { version: 1, workspaceKey: await keyOf(canonical), quarantine: auditHash(await raw(await recordPath(stateDir, canonical)) ?? ''),
+    binding: auditHash(await raw(await bindingPath(stateDir, canonical)) ?? ''), trustSet: await trustSet(canonical), auditHead: chain.head };
+  return { evidence, inspectionHash: auditHash(JSON.stringify(evidence)), chain, current: await quarantineStatus(stateDir, canonical) };
+}
+
+/** Explicit rebind of the current path only; moving state/project identity is not inferred. */
+export async function rebindQuarantine(stateDir, workspace, { owner = false, reason, inspectionHash } = {}) {
+  if (!owner || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('quarantine rebind requires owner attestation and a reason');
+  const inspected = await inspectQuarantine(stateDir, workspace);
+  if (!/^[a-f0-9]{64}$/.test(inspectionHash ?? '') || inspectionHash !== inspected.inspectionHash) throw new Error('quarantine rebind requires matching fresh inspection evidence');
+  if (!inspected.current) throw new Error('quarantine rebind requires an existing quarantine record');
+  // Retain the blocking record until binding and audit succeed; archive it after.
+  const binding = { kind: 'owner-rebind', trustSet: inspected.evidence.trustSet, workspaceKey: inspected.evidence.workspaceKey, inspectionHash, at: new Date().toISOString() };
+  await writeFile(await bindingPath(stateDir, workspace), JSON.stringify(binding, null, 1), { mode: 0o600 });
+  await audit(stateDir, { event: 'rebound', phase: 'intent', workspace: await realPathOf(workspace), ownerAttested: true, reason: reason.trim(), inspectionHash, bindingHash: auditHash(JSON.stringify(binding)) });
+  const file = await recordPath(stateDir, workspace);
+  if (auditHash(await readFile(file, 'utf8')) !== inspected.evidence.quarantine || await trustSet(workspace) !== inspected.evidence.trustSet) throw new Error('quarantine changed during rebind; blocking record preserved');
+  await rename(file, `${file}.${Date.now()}.rebound`);
+  return { status: 'rebound', inspectionHash, workspaceKey: inspected.evidence.workspaceKey };
 }
 
 // `pending` is exclusive (another run's record, live or stale, refuses); `rejected` always records.
@@ -333,6 +396,7 @@ export async function quarantineClear(stateDir, workspace, { event, mission, run
   const file = await recordPath(stateDir, workspace);
   const current = await quarantineStatus(stateDir, workspace);
   if (!current) return false;
+  if (event === 'released' && !owner) throw new Error('quarantine release requires owner attestation');
   // Acceptance clears only this run's own pending record.
   if (event === 'accepted' && (current.status !== 'pending' || current.run !== run)) return false;
   if (event === 'published' && (!owner || current.run !== run)) return false;
@@ -389,6 +453,7 @@ export async function gitIndirections(workspace) {
 // quarantine refuses; a trust set changed since the last accepted sandboxed run is quarantined and refuses.
 export async function workspaceGuard(workspace, { stateDir = quarantineRoot(), sandboxed = null, readOnly = false } = {}) {
   if (!stateDir) throw new Error('AEE_STATE_DIR must be absolute; nothing launched');
+  await auditChain(stateDir);
   const current = await quarantineStatus(stateDir, workspace);
   if (current) throw Object.assign(new Error(`workspace quarantined (${current.status}, mission ${current.mission ?? 'unknown'}); inspect it, then release it with aee workflow release --owner-attested; nothing launched`), { code: 'workspace-quarantined' });
   const reasons = [];

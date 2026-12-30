@@ -332,3 +332,11 @@ that the entry never sets.
 - Registry: set `providerContact: 'conditional'` on C's `mission begin`, `admit`
   and `close` entries, and keep `provider: true` (`required`) on `quota read`.
   This is classification only and grants nothing.
+
+
+Generation maintenance uses `aee workflow maintain --owner-attested --writers-stopped --dry-run`.
+Review its exact plan and stop concurrent writers before applying with the returned `--plan-sha256`.
+See [bounded generation maintenance](../docs/generation-maintenance.md).
+`aee workflow quarantine inspect` reports a current inspection fingerprint; an explicit
+`workflow quarantine rebind --owner-attested --why REASON --inspection-hash SHA` refuses stale inspections.
+These operations do not start providers or release unidentified live writers.

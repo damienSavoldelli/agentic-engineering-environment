@@ -9,7 +9,7 @@ import { fileState, runTransaction } from './transaction.mjs';
 
 const MODES = { advisory: 0, adaptive: 1, strict: 2 };
 // requireVerifiedCeiling is valid only for governance schema 3 (validation refuses it otherwise).
-const KEYS = ['budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling', 'windows', 'snapshotSources', 'correctionMaxCycles'];
+const KEYS = ['budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling', 'reserveCalibration', 'windows', 'snapshotSources', 'correctionMaxCycles'];
 const PHASES = ['execution', 'correction', 'validation', 'closure'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const clone = value => structuredClone(value);
@@ -46,6 +46,12 @@ function patchPolicy(policy, patch) {
 function preserveConstraints(before, after) {
   if (MODES[after.budgetMode] < MODES[before.budgetMode]) throw new Error('configuration cannot relax inherited budget mode');
   if (before.deadline !== null && (after.deadline === null || Date.parse(after.deadline) > Date.parse(before.deadline))) throw new Error('configuration cannot relax inherited hard deadline');
+  if (before.reserveCalibration?.mode === 'enforce') {
+    for (const provider of ['codex', 'claude']) {
+      const old = phaseCapacity(before, 'execution', 0, { provider }), next = phaseCapacity(after, 'execution', 0, { provider });
+      for (const name of Object.keys(old.windows)) if (['correction', 'validation', 'closure'].some(phase => next.windows[name].limit.reserve[phase] < old.windows[name].limit.reserve[phase])) throw new Error('configuration cannot lower inherited calibrated reserve');
+    }
+  }
   if (before.allowAdaptiveAllocation !== true && after.allowAdaptiveAllocation === true) throw new Error('configuration cannot add inherited adaptive authority');
   for (const source of after.snapshotSources ?? []) if (!(before.snapshotSources ?? ['native']).includes(source)) throw new Error('configuration cannot broaden inherited observation sources');
   for (const [name, old] of Object.entries(before.windows)) {

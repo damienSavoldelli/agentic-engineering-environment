@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { freezeManifest, main, observe, watchedPaths } from '../scripts/freeze-evidence.mjs';
@@ -102,4 +102,18 @@ test('Z33b: full-tree evidence invalidates new top-level paths and preserves unu
   assert.equal(suiteRequired(await plan(root, next)), false, 'unchanged unusual name is reusable');
   await writeFile(path.join(root, name), 'second\n');
   assert.equal(suiteRequired(await plan(root, next)), true, 'modified unusual name is detected');
+});
+
+
+test('ignored evidence inputs refuse leaf/parent symlinks and oversized files without throwing', async t => {
+  const { root, head } = await repo(t);
+  await writeFile(path.join(root, '.aee', 'real.tap'), PASS);
+  await symlink('real.tap', path.join(root, '.aee', 'linked.tap'));
+  await symlink('.aee', path.join(root, 'linked-parent'));
+  await writeFile(path.join(root, '.aee', 'large.tap'), Buffer.alloc(8 * 1024 * 1024 + 1));
+  for (const file of ['.aee/linked.tap', 'linked-parent/real.tap', '.aee/large.tap']) {
+    const manifest = build(root, head);
+    manifest.evidence[0].inputs[0].path = file;
+    assert.equal(observe({ root, manifest }).files.get(file), 'unknown');
+  }
 });

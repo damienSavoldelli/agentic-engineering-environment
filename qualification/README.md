@@ -91,6 +91,8 @@ reservations remain applicable to selected features; this closure authorizes no 
 sessions, dependency activation or additional research. Direct/native use and the
 existing runner remain independent of Paseo, Effect and AIDD.
 
+<a id="kit-02-initial-real-world-adoption"></a>
+
 ## KIT-02: Initial real-world adoption
 
 KIT-02C checkpoint: 2026-12-24. Version `0.1.0-rc.1` remains an unpublished

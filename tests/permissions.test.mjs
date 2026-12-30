@@ -249,14 +249,14 @@ test('Codex workspace-write runs only when declared and owner-authorized, with p
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, `rollout-test-${Date.now()}-${Math.random()}.jsonl`), traceLines(options));
   };
-  const fake = ({ probeOut = probe(), write = async () => writeFile(path.join(ws, 'out', 'a.md'), 'done\n'), rendered = session, mcp = '[{"name":"node_repl","enabled":true},{"name":"off","enabled":false}]', trace = {} } = {}) => async (cmd, args, opts) => {
+  const fake = ({ probeOut = null, write = async () => writeFile(path.join(ws, 'out', 'a.md'), 'done\n'), rendered = session, mcp = '[{"name":"node_repl","enabled":true},{"name":"off","enabled":false}]', trace = {} } = {}) => async (cmd, args, opts) => {
     calls.push(args);
     cmds.push(cmd);
     if (args[0] === '--version') return { stdout: 'codex-cli 0.180.0', stderr: '' };
     if (args[0] === 'login') return { stdout: 'Logged in using ChatGPT', stderr: '' };
     if (args[0] === 'mcp') return { stdout: mcp, stderr: '' };
     if (args[0] === 'debug') return { stdout: rendered, stderr: '' };
-    if (args[0] === 'sandbox') return { stdout: probeOut, stderr: '' };
+    if (args[0] === 'sandbox') return { stdout: probeOut ?? probe({ protected: Object.fromEntries(args.slice(10).map(p => [p, 'denied:EPERM'])) }), stderr: '' };
     await write();
     if (trace !== null) await writeTrace(trace);
     await writeFile(args[args.indexOf('--output-last-message') + 1], JSON.stringify({ status: 'completed', summary: 's', evidence: ['out/a.md'] }));
@@ -315,7 +315,7 @@ test('Codex workspace-write runs only when declared and owner-authorized, with p
     await assert.rejects(call(nativeAdapter('codex', { run: fake(), ...auth({ protect: [os.tmpdir()] }) })), /inside a root writable/);
     assert.equal(calls.some(a => a[0] === 'sandbox' || a[0] === 'exec'), false);
     // Probe failures: network for sandboxed commands or a writable protected root refuse before generation.
-    for (const over of [{ network: 'allowed' }, { network: 'error:ENETUNREACH' }, { protected: { [journal]: 'allowed' } }, { protected: { [journal]: 'error:ENOTDIR' } }, { home: 'allowed' }]) {
+    for (const over of [{ network: 'allowed' }, { network: 'error:ENETUNREACH' }, { protected: { [journal]: 'allowed' } }, { protected: { [journal]: 'error:ENOTDIR' } }, { home: 'allowed' }, { protected: {} }, { home: 'denied-but-unverified' }, { network: 'denied-but-unverified' }]) {
       calls.length = 0;
       await assert.rejects(call(nativeAdapter('codex', { run: fake({ probeOut: probe(over) }), ...auth() })), /native sandbox probe.*nothing launched/);
       assert.equal(calls.some(a => a[0] === 'exec'), false);
@@ -595,7 +595,7 @@ test('INT-09E E-19-R3: quarantine, Paseo and concurrency refusal, Git metadata a
       if (args[0] === 'login') return { stdout: 'Logged in using ChatGPT', stderr: '' };
       if (args[0] === 'mcp') return { stdout: '[]', stderr: '' };
       if (args[0] === 'debug') return { stdout: rendered, stderr: '' };
-      if (args[0] === 'sandbox') return { stdout: probe, stderr: '' };
+      if (args[0] === 'sandbox') return { stdout: JSON.stringify({ ...JSON.parse(probe), protected: Object.fromEntries(args.slice(10).map(p => [p, 'denied:EPERM'])) }), stderr: '' };
       return execBehavior(args);
     };
     const adapter = (behavior, extra = {}) => nativeAdapter('codex', { run: fake(behavior), authorizedSandbox: 'workspace-write', codexPath: fakeCodex, stateDir, protect: [journal], ...extra });

@@ -5,7 +5,7 @@
 // It records and decides; only a registered native hook (Claude Code PreToolUse) can block.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, link, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -352,15 +352,39 @@ export async function resolveHookDir(dir) {
 // precedes the detachment event and the pointer switch, a commit or abort follows. An interrupted designation is
 // reconciled at the next select from the effective pointer, so no switch is declared that did not happen.
 const HISTORY = 'pointer-history.jsonl';
+// A full journal is preserved for owner archival; never silently truncate evidence.
+const DESIGNATION_LIMIT = 4 * 1024 * 1024;
+async function designationText(hookDir) {
+  let handle;
+  try { handle = await open(path.join(hookDir, HISTORY), constants.O_RDONLY | constants.O_NOFOLLOW); }
+  catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > DESIGNATION_LIMIT) throw new Error('hook designation history limit exceeded or unsafe; preserve it for owner archival');
+    const buffer = Buffer.alloc(DESIGNATION_LIMIT + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    if (bytesRead > DESIGNATION_LIMIT) throw new Error('hook designation history limit exceeded; preserve it for owner archival');
+    return buffer.subarray(0, bytesRead).toString('utf8');
+  } finally { await handle.close(); }
+}
 async function readDesignations(hookDir) {
-  let text;
-  try { text = await readFile(path.join(hookDir, HISTORY), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const text = await designationText(hookDir);
   if (text && !text.endsWith('\n')) throw new Error('hook designation history truncated; preserve pointer-history.jsonl and inspect it with the owner');
   return text.split('\n').filter(Boolean).map((line, i) => {
-    try { return JSON.parse(line); } catch { throw new Error(`hook designation history malformed at line ${i + 1}; preserve it and inspect it with the owner`); }
+    try {
+      const row = JSON.parse(line);
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('invalid row');
+      return row; // Historical untyped designation rows remain evidence, never pending intents.
+    } catch { throw new Error(`hook designation history malformed at line ${i + 1}; preserve it and inspect it with the owner`); }
   });
 }
-const appendDesignation = (hookDir, record) => appendFile(path.join(hookDir, HISTORY), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+async function appendDesignation(hookDir, record) {
+  const line = `${JSON.stringify(record)}\n`;
+  const text = await designationText(hookDir);
+  if (text && !text.endsWith('\n')) throw new Error('hook designation history truncated; preserve pointer-history.jsonl and inspect it with the owner');
+  if (Buffer.byteLength(text) + Buffer.byteLength(line) > DESIGNATION_LIMIT) throw new Error('hook designation history limit exceeded; preserve it for owner archival');
+  await appendFile(path.join(hookDir, HISTORY), line, { mode: 0o600 });
+}
 async function pointedMission(hookDir) {
   try { const r = await resolveHookDir(hookDir); return r.via === 'pointer' ? await realpath(r.dir).catch(() => r.dir) : null; } catch { return null; }
 }
@@ -384,30 +408,55 @@ export async function reconcileDesignations(hookDir, { now = Date.now() } = {}) 
   }
   return out;
 }
-const pidAlive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+// Only ESRCH proves absence. EPERM and all other failures leave ownership unknown/live.
+const pidAlive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };
+const sameInode = (a, b) => a && b && a.dev === b.dev && a.ino === b.ino;
 async function selectLock(hookDir) {
   const lockFile = path.join(hookDir, 'select.lock');
-  const lock = await open(lockFile, 'wx', 0o600).catch(error => {
+  // Publish initialized ownership atomically: a crash before link leaves only a
+  // private staging file, never an ambiguous empty select.lock.
+  const temporary = path.join(hookDir, `.select.${process.pid}.${createHash('sha256').update(String(Math.random())).digest('hex').slice(0, 16)}.tmp`);
+  const lock = await open(temporary, 'wx', 0o600);
+  const info = await lock.stat();
+  try {
+    await lock.writeFile(JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() }));
+    await link(temporary, lockFile);
+  } catch (error) {
+    await lock.close();
     throw new Error(error.code === 'EEXIST' ? 'select refused: select.lock is held or was left by an interrupted select; inspect it, then recover it with select --recover-lock --reason TEXT --authorized-by owner' : error.message);
-  });
-  await lock.writeFile(JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() }));
-  return { release: async () => { await lock.close(); await unlink(lockFile).catch(() => {}); } };
+  } finally { await unlink(temporary).catch(() => {}); }
+  return { release: async () => {
+    await lock.close();
+    if (sameInode(info, await lstat(lockFile).catch(() => null))) await unlink(lockFile).catch(() => {});
+  } };
 }
-/** Explicit owner recovery of an interrupted select.lock: preserved by renaming, refused while its process may be live. */
-export async function recoverSelectLock(hookDir, { reason, authorizedBy, now = Date.now() } = {}) {
+/** Local dead holders only. Unknown/foreign ownership needs external operator evidence, never theft. */
+export async function recoverSelectLock(hookDir, { reason, authorizedBy, now = Date.now(), faults = {} } = {}) {
   hookDir = path.resolve(hookDir);
   if (authorizedBy !== 'owner' || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('lock recovery refused: explicit owner authorization (--authorized-by owner) and a reason are required');
   const lockFile = path.join(hookDir, 'select.lock');
-  const info = await lstat(lockFile).catch(() => null);
-  if (!info) throw new Error('lock recovery refused: no select.lock');
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error('lock recovery refused: select.lock is not a regular file; inspect it manually');
-  let holder = null;
-  try { holder = JSON.parse(await readFile(lockFile, 'utf8')); } catch { holder = null; }
-  if (holder && holder.host === os.hostname() && Number.isSafeInteger(holder.pid) && pidAlive(holder.pid)) throw new Error(`lock recovery refused: select.lock is held by a live process (${holder.pid}) on this host`);
-  const preserved = `select.lock.recovered-${new Date(now).toISOString().replace(/[:.]/g, '-')}`;
-  await rename(lockFile, path.join(hookDir, preserved));
-  await appendDesignation(hookDir, { type: 'lock-recovery', at: new Date(now).toISOString(), preserved, holder: holder ?? 'unreadable', reason: reason.trim(), authorizedBy: 'owner' });
-  return { status: 'recovered', preserved, holder: holder ?? 'unreadable' };
+  const handle = await open(lockFile, constants.O_RDONLY | constants.O_NOFOLLOW).catch(error => {
+    throw new Error(error.code === 'ENOENT' ? 'lock recovery refused: no select.lock' : 'lock recovery refused: unsafe or unreadable select.lock');
+  });
+  let info, holder;
+  try {
+    info = await handle.stat();
+    if (!info.isFile() || info.size > 4096) throw new Error('lock recovery refused: unsafe select.lock');
+    try { holder = JSON.parse(await handle.readFile('utf8')); } catch { holder = null; }
+  } finally { await handle.close(); }
+  if (!holder || holder.host !== os.hostname() || !Number.isSafeInteger(holder.pid) || holder.pid <= 0) throw new Error('lock recovery refused: unknown or foreign ownership; preserve select.lock and obtain operator evidence');
+  if (pidAlive(holder.pid)) throw new Error(`lock recovery refused: select.lock is held by a live process (${holder.pid}) on this host`);
+  // link() preserves the exact inode without overwriting an earlier recovery archive.
+  // Node has no atomic compare-and-unlink: a hostile same-user writer can still race
+  // the final identity check and unlink. This is not a same-privilege isolation boundary.
+  const preserved = `select.lock.recovered-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${createHash('sha256').update(String(Math.random())).digest('hex').slice(0, 16)}`;
+  await link(lockFile, path.join(hookDir, preserved));
+  if (!sameInode(info, await lstat(path.join(hookDir, preserved)))) throw new Error('lock recovery refused: lock changed; preserved evidence requires owner inspection');
+  await appendDesignation(hookDir, { type: 'lock-recovery', phase: 'prepared', at: new Date(now).toISOString(), preserved, holder, reason: reason.trim(), authorizedBy: 'owner' });
+  if (faults.beforeUnlink) await faults.beforeUnlink();
+  if (!sameInode(info, await lstat(lockFile).catch(() => null))) throw new Error('lock recovery refused: lock changed; preserved evidence requires owner inspection');
+  await unlink(lockFile);
+  return { status: 'recovered', preserved, holder };
 }
 export async function selectHookMission(hookDir, { mission, reason, authorizedBy, faults = {} } = {}) {
   hookDir = path.resolve(hookDir);

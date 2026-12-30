@@ -28,16 +28,25 @@ function validReserve(reserve) {
 }
 
 const MODES = ['strict', 'adaptive', 'advisory'];
-const GOV_KEYS = ['schemaVersion', 'budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling'];
+const GOV_KEYS = ['schemaVersion', 'budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling', 'reserveCalibration'];
 // INT-09Z-Q.5 governance schema 3 = schema 2 + the explicit strict-only `requireVerifiedCeiling` (default off).
 export const GOVERNANCE_VERSIONS = [2, 3];
 export const governed = version => GOVERNANCE_VERSIONS.includes(version);
 function validDeadlines(value) {
   return object(value) && Object.keys(value).every(k => PHASES.includes(k) && (value[k] === null || Number.isFinite(time(value[k]))));
 }
+// Explicit historical account-level samples; no acquisition or session attribution.
+function validCalibration(c) {
+  return c === null || (exact(c, ['version', 'mode', 'headroomPoints', 'samples']) && c.version === 1 &&
+    ['recommend', 'enforce'].includes(c.mode) && points(c.headroomPoints) && c.headroomPoints >= 1 && c.headroomPoints <= 100 &&
+    Array.isArray(c.samples) && c.samples.length > 0 && c.samples.length <= 256 && c.samples.every(s =>
+      exact(s, ['provider', 'window', 'phase', 'points', 'evidenceSha256']) && ['codex', 'claude'].includes(s.provider) &&
+      WINDOWS.includes(s.window) && RESERVED.includes(s.phase) && points(s.points) && s.points <= 100 && /^[a-f0-9]{64}$/.test(s.evidenceSha256 ?? '')));
+}
 function validGovernance(g, partial = false) {
   if (!object(g) || Object.keys(g).some(k => !GOV_KEYS.includes(k)) || !governed(g.schemaVersion)) return false;
   if (g.requireVerifiedCeiling !== undefined && (g.schemaVersion !== 3 || typeof g.requireVerifiedCeiling !== 'boolean')) return false;
+  if (g.reserveCalibration !== undefined && !validCalibration(g.reserveCalibration)) return false;
   if (g.budgetMode !== undefined && !MODES.includes(g.budgetMode)) return false;
   if (!partial && !MODES.includes(g.budgetMode)) return false;
   if (g.deadline !== undefined && g.deadline !== null && !Number.isFinite(time(g.deadline))) return false;
@@ -56,7 +65,7 @@ export function defaultBudgetPolicy() {
 export function governanceAt(policy, now = Date.now()) {
   let g = { schemaVersion: policy.schemaVersion ?? 1, budgetMode: policy.budgetMode ?? 'strict', deadline: policy.deadline,
     phaseDeadlines: policy.phaseDeadlines ?? {}, timeTargetsMs: policy.timeTargetsMs ?? {}, userReserve: policy.userReserve ?? {},
-    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true, ...(policy.requireVerifiedCeiling === true ? { requireVerifiedCeiling: true } : {}) };
+    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true, ...(policy.reserveCalibration !== undefined ? { reserveCalibration: policy.reserveCalibration } : {}), ...(policy.requireVerifiedCeiling === true ? { requireVerifiedCeiling: true } : {}) };
   for (const o of policy.overrides ?? []) if (o.governance && time(o.at) <= now) g = { ...g, ...o.governance };
   return g;
 }
@@ -273,7 +282,26 @@ export function phaseWindowCapacity(limit, phase) {
   const protectedPoints = sum(limit.reserve, LATER[phase]);
   return { limit, protectedPoints, threshold: limit.ceiling - protectedPoints, providerUsedExclusiveLimit: 100 - protectedPoints };
 }
-export function phaseCapacity(policy, phase, now = Date.now()) {
+export function reserveRecommendation(policy, name, { provider, correctionsUsed = 0, now = Date.now() } = {}) {
+  validateBudgetPolicy(policy);
+  if (!Object.hasOwn(policy.windows, name) || (provider !== undefined && !['codex', 'claude'].includes(provider)) || !points(correctionsUsed) || !Number.isFinite(now)) throw new Error('invalid reserve calibration request');
+  const calibration = governanceAt(policy, now).reserveCalibration;
+  if (calibration == null) return null;
+  const limit = effective(policy, name, now), remaining = Math.max(0, correctionAllowance(policy, now) - correctionsUsed);
+  const reserve = {}, evidence = {}, rounds = { correction: Math.min(100, remaining), validation: Math.min(100, remaining + 1), closure: 1 };
+  for (const phase of RESERVED) {
+    const samples = calibration.samples.filter(s => s.window === name && s.phase === phase && (provider === undefined || s.provider === provider));
+    const floor = Math.max(policy.windows[name].reserve[phase], limit.reserve[phase]);
+    const maximum = samples.length ? Math.max(...samples.map(s => s.points)) : null;
+    reserve[phase] = maximum === null ? floor : Math.max(floor, Math.min(100, (maximum + calibration.headroomPoints) * rounds[phase]));
+    evidence[phase] = { samples: samples.length, maximumAccountMovementPoints: maximum, rounds: rounds[phase], floor,
+      evidenceSha256: [...new Set(samples.map(s => s.evidenceSha256))] };
+  }
+  return { version: 1, mode: calibration.mode, provider: provider ?? 'conservative-across-providers', window: name, reserve, evidence,
+    headroomPoints: calibration.headroomPoints, correctionsUsed, remainingCorrections: remaining,
+    basis: 'historical-account-movement-upper-bound', missionAttribution: 'not-inferred', humanTime: 'unknown' };
+}
+export function phaseCapacity(policy, phase, now = Date.now(), calibrationContext = {}) {
   validateBudgetPolicy(policy);
   if (!PHASES.includes(phase) || !Number.isFinite(now)) throw new Error('invalid phase capacity request');
   const governance = governanceAt(policy, now);
@@ -283,7 +311,9 @@ export function phaseCapacity(policy, phase, now = Date.now()) {
   return { phase, governance, protectedPhases: [...LATER[phase]], protectedTimeMs: sum(policy.timeReserveMs, LATER[phase]),
     deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null,
     windows: Object.fromEntries(Object.keys(policy.windows).map(name => {
-      const w = phaseWindowCapacity(effective(policy, name, now), phase);
+      const calibration = reserveRecommendation(policy, name, { ...calibrationContext, now });
+      const limit = effective(policy, name, now);
+      const w = { ...phaseWindowCapacity(calibration?.mode === 'enforce' ? { ...limit, reserve: calibration.reserve } : limit, phase), ...(calibration ? { calibration } : {}) };
       return [name, governed(governance.schemaVersion) ? { ...w, thresholdMode: governance.budgetMode === 'strict' ? 'hard' : 'estimate',
         hardThreshold: governance.budgetMode === 'strict' ? w.threshold : w.limit.hardCeiling === undefined ? null : w.limit.hardCeiling - w.protectedPoints,
         userReservedPoints: governance.userReserve[name] ?? 0,
@@ -302,7 +332,9 @@ export function strictHeadroom(threshold, consumed) {
 export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {}, continuityVersion = 1, retainedWindows = {}, segmented = false }) {
   validateBudgetPolicy(policy);
   if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || !CONTINUITY_VERSIONS.includes(continuityVersion) || typeof segmented !== 'boolean') throw new Error('invalid admission request');
-  const capacity = phaseCapacity(policy, phase, now);
+  let provider;
+  try { provider = normalizeSnapshot(baseline).provider; } catch {}
+  const capacity = phaseCapacity(policy, phase, now, { provider, correctionsUsed });
   const reasons = [], warnings = [], windows = {};
   let start, snapshot;
   try { start = normalizeSnapshot(baseline); } catch { reasons.push('missing or invalid baseline snapshot'); }
@@ -339,7 +371,7 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       const consumed = carried + after.used - base;
       // Strict comparison is unchanged; shared preflight exposes the same limit.
       // basis: ceiling/threshold/consumed are points since the baseline; used/baselineUsed/stopAtUsed are absolute.
-      windows[name] = { ...(governed(capacity.governance.schemaVersion) ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: segmented ? SEGMENTED_CEILING_BASIS : CEILING_BASIS, baselineUsed: base, used: after.used, consumed, threshold,
+      windows[name] = { ...(capacity.windows[name].calibration ? { calibration: capacity.windows[name].calibration } : {}), ...(governed(capacity.governance.schemaVersion) ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: segmented ? SEGMENTED_CEILING_BASIS : CEILING_BASIS, baselineUsed: base, used: after.used, consumed, threshold,
         stopAtUsed: Math.max(base, base + threshold - carried), resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}),
         ...(segmented ? { carried, segments: segment.closed.length + 1, measurementBound: segment.closed.length ? 'lower-bound' : 'exact-at-observation' } : {}), ...limit };
       if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });

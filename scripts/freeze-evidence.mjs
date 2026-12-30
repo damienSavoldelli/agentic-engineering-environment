@@ -8,7 +8,7 @@
 //          --check-exit CODE --out DIR
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync, constants, lstatSync, openSync, fstatSync, readSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MANIFEST_KIND, MANIFEST_VERSION, planVerification } from '../core/verification-plan.mjs';
@@ -43,13 +43,37 @@ export function freezeManifest({ candidate, suite, check, environment, watch }) 
   };
 }
 
+// Bounded raw inputs, including ignored run logs; refuse links in every component.
+// This detects observed drift, not hostile same-user filesystem races.
+function evidenceInput(root, relative) {
+  let fd;
+  try {
+    if (!relative || path.isAbsolute(relative) || path.normalize(relative) !== relative || relative === '..' || relative.startsWith('../')) return 'unknown';
+    let file = root;
+    for (const part of relative.split(path.sep)) {
+      file = path.join(file, part);
+      if (lstatSync(file).isSymbolicLink()) return 'unknown';
+    }
+    const before = lstatSync(file, { bigint: true }), max = 8 * 1024 * 1024;
+    if (!before.isFile() || before.size > BigInt(max)) return 'unknown';
+    const signature = v => `${v.dev}:${v.ino}:${v.size}:${v.mtimeNs}:${v.ctimeNs}`;
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (signature(fstatSync(fd, { bigint: true })) !== signature(before)) return 'unknown';
+    const bytes = Buffer.alloc(Number(before.size) + 1); let length = 0, count;
+    while (length < bytes.length && (count = readSync(fd, bytes, length, bytes.length - length, length))) length += count;
+    if (length !== Number(before.size) || signature(fstatSync(fd, { bigint: true })) !== signature(before) || signature(lstatSync(file, { bigint: true })) !== signature(before)) return 'unknown';
+    return bytes.subarray(0, length);
+  } catch (error) { return error.code === 'ENOENT' ? 'missing' : 'unknown'; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
 /** Observations resolved from the repository (paths, change set since the candidate, environment). */
 export function observe({ root, manifest, now = Date.now() }) {
   const git = (...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd: root, encoding: 'utf8' });
   const files = new Map();
   for (const e of manifest.evidence) for (const i of e.inputs ?? []) {
-    const file = path.join(root, i.path);
-    files.set(i.path, existsSync(file) ? sha(readFileSync(file)) : 'missing');
+    const input = evidenceInput(root, i.path);
+    files.set(i.path, Buffer.isBuffer(input) ? sha(input) : input);
   }
   const changes = new Map();
   for (const since of new Set(manifest.evidence.map(e => e.watch?.since).filter(Boolean))) {
@@ -78,11 +102,13 @@ export function main(argv, { cwd = process.cwd() } = {}) {
   for (const k of ['candidate', 'suite-log', 'suite-exit', 'duration-ms', 'check-exit', 'out']) if (o[k] === undefined) throw new Error(`missing --${k}`);
   if (!/^[0-9a-f]{40}$/.test(o.candidate)) throw new Error('--candidate must be a full commit id');
   const root = realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' }).trim());
-  const logPath = path.relative(root, realpathSync(path.resolve(cwd, o['suite-log'])));
+  const logPath = path.relative(root, path.resolve(realpathSync(cwd), o['suite-log']));
   if (logPath.startsWith('..') || path.isAbsolute(logPath)) throw new Error('--suite-log must be inside the repository (for example under .aee/)');
+  const suiteInput = evidenceInput(root, logPath);
+  if (!Buffer.isBuffer(suiteInput)) throw new Error('--suite-log must be a bounded regular input without links');
   const environment = { node: process.version, platform: process.platform, arch: process.arch };
   const manifest = freezeManifest({ candidate: o.candidate, environment, watch: watchedPaths(root, o.candidate),
-    suite: { log: readFileSync(path.join(root, logPath), 'utf8'), logPath, exitCode: integer(o['suite-exit'], 'suite-exit'), durationMs: integer(o['duration-ms'], 'duration-ms') },
+    suite: { log: suiteInput.toString('utf8'), logPath, exitCode: integer(o['suite-exit'], 'suite-exit'), durationMs: integer(o['duration-ms'], 'duration-ms') },
     check: { exitCode: integer(o['check-exit'], 'check-exit') } });
   const plan = planVerification(manifest, observe({ root, manifest }), { gateView: true });
   const out = path.resolve(cwd, o.out);

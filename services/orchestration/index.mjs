@@ -14,9 +14,9 @@ import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
-import { planDelegation, prepareWorkflow, releaseQuarantine, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { planDelegation, prepareWorkflow, releaseQuarantine, inspectQuarantine, rebindQuarantine, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
-import { inspectGeneration, exportProjectGeneration, publishProjectReceipt } from '../../core/services/generation.mjs';
+import { inspectGeneration, exportProjectGeneration, publishProjectReceipt, maintainProjectGeneration } from '../../core/services/generation.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
 import { renderTelemetryReport, telemetryReport } from '../../core/services/telemetry.mjs';
@@ -75,6 +75,12 @@ function runResult(result) {
 export function createOrchestrationHandlers({ freezeRoot } = {}) {
   /** @type {Record<string, { run: Function, render?: Function }>} */
   const table = {
+    'workflow.maintain': { run: async (request, context) => respond('aee.workflow.maintain', await maintainProjectGeneration({ cwd: context.cwd,
+      ownerAttested: request.options['owner-attested'] === true, writersStopped: request.options['writers-stopped'] === true,
+      dryRun: context.dryRun === true, planSha256: request.options['plan-sha256'] }), ['maintained', 'would-maintain']), render: renderJson },
+    'workflow.quarantine.inspect': { run: async (request, context) => respond('aee.workflow.quarantine.inspect', await inspectQuarantine({ cwd: context.cwd }), ['inspected']), render: renderJson },
+    'workflow.quarantine.rebind': { run: async (request, context) => respond('aee.workflow.quarantine.rebind', await rebindQuarantine({ cwd: context.cwd,
+      ownerAttested: request.options['owner-attested'] === true, reason: request.options.why, inspectionHash: request.options['inspection-hash'], dryRun: context.dryRun === true }), ['rebound', 'inspected']), render: renderJson },
     'workflow.generations': { run: async (request, context) => respond('aee.workflow.generations', await inspectGeneration({ cwd: context.cwd }), ['published', 'empty']), render: renderJson },
     'workflow.export': { run: async (request, context) => respond('aee.workflow.export', await exportProjectGeneration({ cwd: context.cwd,
       generation: request.options.generation, outputFile: request.options.output, dryRun: context.dryRun === true }), ['exported', 'would-export']), render: renderJson },

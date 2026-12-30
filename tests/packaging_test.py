@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('build_archive', ROOT / 'scripts/build-archive.py')
 build_archive = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_archive)
+CHECK_SPEC = importlib.util.spec_from_file_location('distribution_checks', ROOT / 'scripts/check-distribution.py')
+distribution_checks = importlib.util.module_from_spec(CHECK_SPEC)
+CHECK_SPEC.loader.exec_module(distribution_checks)
 NODE = shutil.which('node')
 EPOCH = 1798761600
 
@@ -97,26 +100,12 @@ class ReleaseArchive(unittest.TestCase):
             if c.get('licenses') and c['scope'] in ('optional', 'excluded'):
                 self.assertTrue(any(p['name'] == 'aee:licenseEvidence' and p['value'].strip() for p in c.get('properties', [])), c['name'])
         self.assertIn('source archive only', props['aee:licenseEvidenceDistribution'])
-        # aee:runtimeImports (INT-09Z-FIN-P3/P3b): user-profile JavaScript loads only Node built-ins and local files through
-        # static import, export-from, side-effect import, require and literal dynamic import(); a non-literal dynamic
-        # import() is allowed only in the optional adapters that resolve an owner-supplied, excluded package.
-        import re
-        builtins = set(json.loads(subprocess.run([NODE, '-p', 'JSON.stringify(require("module").builtinModules)'], check=True, capture_output=True, text=True).stdout))
-        forms = re.compile(r"""\bimport\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|\bexport\s[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|[;\n])\s*import\s*['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\)|\bimport\(\s*['"]([^'"]+)['"]\s*\)""")
-        dynamic_allowed = {'integrations/harnesses/paseo-adapter.js', 'orchestration/effect/workflow.mjs'}
-        found, dynamic = set(), set()
-        for name in build_archive.profile_names(ROOT, self.names, 'user'):
-            if name.endswith(('.mjs', '.js', '.cjs')):
-                text = (ROOT / name).read_text()
-                for m in forms.finditer(text):
-                    spec = next(g for g in m.groups() if g is not None)
-                    if not (spec.startswith(('node:', '.', '/')) or spec in builtins):
-                        found.add((name, spec))
-                if re.search(r"""\bimport\(\s*(?!['"])""", text):
-                    dynamic.add(name)
-        self.assertEqual(found, set())
-        self.assertEqual(dynamic - dynamic_allowed, set(), 'non-literal dynamic import() outside the optional adapters')
-        self.assertEqual(dynamic, dynamic_allowed, 'stale allowlist')
+        # Reuse the production screen: unknown computed closure is refused, except
+        # unchanged, fully fingerprinted optional adapters with owner-supplied dependencies.
+        builtins = set(json.loads(subprocess.run([NODE, '-p', 'JSON.stringify(require("module").builtinModules)'],
+                                                check=True, capture_output=True, text=True).stdout))
+        selected = set(build_archive.profile_names(ROOT, self.names, 'user'))
+        self.assertEqual(distribution_checks.runtime_errors(ROOT, selected, builtins), [])
 
     def test_reproducible_with_checksums(self):
         again = build_archive.build(self.base / 'out two', EPOCH, release=False, profile='source')
@@ -444,7 +433,7 @@ class ReleaseArchive(unittest.TestCase):
         # agents/validator.md: reworded in INT-09E.3 with a provenance evolution record.
         # INT-09Z-FIN-P3b: the Z33 guide marks its source-only freeze-evidence command as a source checkout step.
         self.assertEqual(marked, {'README.md', 'scripts/README.md', 'agents/validator.md', 'docs/distribution-strategy.md', 'docs/guides/orchestration-efficiency.md',
-                                  'docs/context-engineering.md',
+                                  'docs/context-engineering.md', 'docs/generation-maintenance.md',
                                   'docs/fr/installation-configuration.md', 'docs/guides/installation-configuration.md'})
 
     # ---- INT-09E.3 ----
@@ -630,7 +619,7 @@ class ReleaseArchive(unittest.TestCase):
     @unittest.skipUnless(NODE, 'node required')
     def test_stable_launcher_from_the_user_archive(self):
         # INT-09E.4: install the program as documented (extract + link bin/aee into a PATH directory), Node only.
-        import shutil, signal, time
+        import select, shutil, signal
         prefix, bindir, nodebin, home = (self.base / n for n in ('launcher prefix', 'launcher bin dir', 'launcher node', 'launcher home'))
         for d in (prefix, bindir, nodebin, home):
             d.mkdir()
@@ -660,16 +649,34 @@ class ReleaseArchive(unittest.TestCase):
         refused = aee('quota', 'statusline', 'enable', '--harness', 'claude-code', '--root', str(claude), '--json', '--non-interactive')
         self.assertEqual(refused.returncode, 3, refused.stdout)  # consent refusal passes through unchanged
         self.assertIn('compdef aee', aee('completion', 'zsh').stdout)
-        # Signals reach the canonical CLI in the same process: SIGINT during a provider wait exits 130.
+        # Provider startup proves CLI cancellation listeners and supervision are installed.
+        # A fixed delay races Node startup under load, before the signal contract applies.
         fake = self.base / 'fake codex'
-        fake.write_text('#!/usr/bin/env node\nsetTimeout(() => {}, 20000);\n')
-        fake.chmod(0o755)
-        proc = subprocess.Popen(['aee', 'quota', 'read', '--harness', 'codex', '--codex-bin', str(fake), '--timeout', '30s', '--json'],
-                                cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        time.sleep(1.0)
-        proc.send_signal(signal.SIGINT)
-        proc.communicate(timeout=20)
-        self.assertEqual(proc.returncode, 130)
+        for name, expected in [(signal.SIGINT, 130), (signal.SIGTERM, 143)]:
+            ready = self.base / f'provider-ready-{expected}.fifo'
+            os.mkfifo(ready)
+            ready_fd = os.open(ready, os.O_RDONLY | os.O_NONBLOCK)
+            fake.write_text('#!/usr/bin/env node\n'
+                            "const fs = require('node:fs');\n"
+                            f"fs.writeFileSync({json.dumps(str(ready))}, 'ready');\n"
+                            'setInterval(() => {}, 1000);\n')
+            fake.chmod(0o755)
+            proc = subprocess.Popen(['aee', 'quota', 'read', '--harness', 'codex', '--codex-bin', str(fake), '--timeout', '30s', '--json'],
+                                    cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                self.assertTrue(select.select([ready_fd], [], [], 20)[0], 'provider did not become ready')
+                self.assertEqual(os.read(ready_fd, 5), b'ready')
+                proc.send_signal(name)
+                stdout, stderr = proc.communicate(timeout=20)
+                self.assertEqual(proc.returncode, expected, stdout + stderr)
+                result = json.loads(stdout)
+                self.assertEqual(result['exitCode'], expected)
+                self.assertEqual(result['error']['code'], 'interrupted')
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.communicate(timeout=5)
+                os.close(ready_fd)
         # Program update and rollback are link operations; project resources are never touched.
         newer = prefix / 'aee-0.1.0-rc.2-test'
         shutil.copytree(kit, newer, symlinks=True)
@@ -848,7 +855,7 @@ class ReleaseArchive(unittest.TestCase):
         selected = set(build_archive.profile_names(ROOT, self.names, 'user'))
         source_only, unresolved = set(), []
         for name in sorted(n for n in selected if n.endswith('.md')):
-            for link in re.findall(r'\[[^\]\n]*\]\(([^)\s]+)\)', (ROOT / name).read_text()):
+            for link in distribution_checks.markdown_destinations((ROOT / name).read_text()):
                 parsed = urlsplit(link.strip('<>'))
                 if parsed.scheme or parsed.netloc or not parsed.path:
                     continue
@@ -895,19 +902,11 @@ class ReleaseArchive(unittest.TestCase):
         self.assertFalse((home / '.claude').exists() or (home / '.codex').exists())  # no global writes
 
     def test_user_profile_runtime_imports_are_closed(self):
-        import re
         selected = set(build_archive.profile_names(ROOT, self.names, 'user'))
-        for needed in ['core/services/telemetry.mjs', 'cli/completion.mjs']:  # INT-09D4.4 / D5 runtime
+        for needed in ['core/services/telemetry.mjs', 'cli/completion.mjs']:
             self.assertIn(needed, selected)
-        spec = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['"](\.{1,2}/[^'"]+)['"]""", re.M)
-        missing = []
-        for name in sorted(n for n in selected if n.endswith(('.mjs', '.js', '.cjs'))):
-            for ref in spec.findall((ROOT / name).read_text()):
-                target = (ROOT / name).parent.joinpath(ref).resolve()
-                rel = target.relative_to(ROOT).as_posix() if target.is_relative_to(ROOT) else ref
-                if rel not in selected:
-                    missing.append(f'{name} -> {ref}')
-        self.assertEqual(missing, [])
+        builtins = set(json.loads(subprocess.check_output([NODE, '-p', 'JSON.stringify(require("module").builtinModules)'], text=True)))
+        self.assertEqual(distribution_checks.runtime_errors(ROOT, selected, builtins), [])
 
     @unittest.skipUnless(NODE, 'node required')
     def test_user_kit_freeze_refuses_before_any_candidate_record(self):

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,4 +196,16 @@ test('help exposes conditional gate targets and fixed resource requirements with
   const fixed = renderHelp(helpModel(registry, ['config', 'snapshots', 'unpin']));
   assert.match(fixed, /Target scope: project/);
   assert.match(fixed, /Exact snapshot resource: <id>/);
+});
+
+
+test('path completion preserves spaces in directory operands', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'aee-completion-space-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, 'mission space'));
+  const script = path.join(home, 'completion.bash');
+  await writeFile(script, completionScript(registry, 'bash'));
+  const result = spawnSync('/bin/bash', ['-c', `source "$1"; COMP_WORDS=(aee -C 'mission'); COMP_CWORD=2; _aee; printf '%s\\n' "\${#COMPREPLY[@]}" "\${COMPREPLY[0]}"`, '--', script], { cwd: home, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split('\n'), ['1', 'mission space']);
 });

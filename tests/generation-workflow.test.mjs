@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { existsSync, readFileSync } from 'node:fs';
@@ -144,6 +144,14 @@ test('a cached native preflight rechecks CLI version before authentication or ex
   const adapter = adapterFor(f, transport), context = { mission: m, cwd: f.root, inputRoot: f.view, timeoutMs: 30000 };
   const identity = await adapter.identity(context);
   assert.equal(identity.probe.cliVersion, version);
+  const receipts = await readdir(f.receiptRoot);
+  assert.equal(receipts.length, 1);
+  const proofFile = path.join(f.receiptRoot, receipts[0], 'sandbox-probe.json');
+  const proof = JSON.parse(await readFile(proofFile, 'utf8'));
+  assert.ok(Object.keys(proof.protected).length > 0);
+  assert.ok(Object.values(proof.protected).every(v => v === 'denied:EPERM'));
+  assert.equal((await lstat(proofFile)).mode & 0o777, 0o600);
+
   version = 'codex-cli 0.181.0';
   await assert.rejects(adapter({ ...context, prompt: JSON.stringify({ mission: m }) }), /unqualified Codex version/);
   assert.equal(fake.calls.filter(c => ['login', 'exec'].includes(c.kind)).length, 0);

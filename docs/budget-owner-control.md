@@ -114,3 +114,51 @@ Reporting retains historical verdicts and mode/warnings at decision time, expose
 current effective policy separately, and distinguishes instrumented authorization intents from distinct policy changes verified in retained policy history.
 Unknown preparation, supervision and uninstrumented approvals remain unknown. Manual
 observations remain explicitly manual; they do not establish native measured consumption.
+
+## Optional reserve calibration (Z13/Z32)
+
+Governance schemas 2 and 3 accept an explicit `reserveCalibration` setting. It is
+absent by default. Existing policies and thresholds remain unchanged until the
+owner selects it through the same configuration or exact dated governance plan.
+Changing or disabling this setting requires owner authorization; adaptive window
+allocation authority alone cannot change it. Setting it to null disables future
+calibration without deleting prior policy history or decisions.
+
+The exact setting is `{ version: 1, mode: "recommend" | "enforce",
+headroomPoints: INTEGER, samples: [...] }`. Headroom is 1–100 account percentage
+points. The 1–256 samples each contain exactly `provider` (`codex` or `claude`),
+`window` (`fiveHour` or `weekly`), `phase` (`correction`, `validation` or `closure`),
+`points` (integer 0–100), and `evidenceSha256` (64 lowercase hexadecimal digits).
+The owner supplies reviewed historical account-movement samples and their evidence
+references. A reference records the selected evidence; it does not fetch, verify
+or establish native collection of that evidence. No observation collector is added.
+
+At each admission the existing evaluator selects the provider/window samples and
+uses their maximum plus selected headroom per round. Correction reserves cover
+remaining allowed correction cycles; validation reserves cover one initial freeze
+plus remaining correction cycles; closure covers one round. The existing phase
+rules protect only later phases. Each reserve stays at least the original
+mandatory floor and the currently effective owner reserve. No matching sample
+leaves that floor in place. Reserves saturate at 100 points, which already blocks
+any earlier phase needing that reserve; insufficient capacity is refused rather
+than repaired by raising an allocation or lowering a reserve. Existing user
+reserves, hard ceilings, freshness, continuity and correction controls still apply.
+
+`recommend` exposes the calculation in each admission window's `calibration`
+without changing thresholds. `enforce` preauthorizes the same conservative
+calculation inside existing admission and provider-capacity checks. Nothing writes
+a policy override at admission. Historical decisions retain the calculation that
+was used, including evidence references, selected maxima, headroom, floors,
+remaining correction count, provider and window. `reserveRecommendation` provides
+the same read-only calculation; `phaseCapacity` accepts an optional fourth context
+argument `{ provider, correctionsUsed }`. Without a provider, shared preflight and
+account-reservation callers use the conservative maximum across provider samples.
+
+The [existing night-mission calibration](guides/quota-freshness-and-reserves.md#4-reserve-calibration-from-the-ten-int-09z-night-missions-z-13)
+remains contextual evidence: correction maximum 2, validation maximum 3 and closure
+maximum 0 five-hour points in those short lots. No campaign was rerun and these
+measurements are not installed as defaults or attributed to a session. Account
+competition, future variation and integer rounding prevent a guarantee of future
+capacity or fewer owner interventions. Weekly samples and provider identity must
+be explicitly established by the owner; they are never inferred from five-hour
+results. Human preparation/supervision time remains unknown.

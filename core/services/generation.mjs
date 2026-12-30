@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { canonical } from '../evidence-provenance.mjs';
 import { captureRegularFile } from '../../integrations/harnesses/isolated-workspace.js';
-import { readGeneration, publishGeneration, exportGeneration } from '../../integrations/harnesses/generation-store.js';
+import { readGeneration, publishGeneration, exportGeneration, maintainGeneration } from '../../integrations/harnesses/generation-store.js';
 import { prepareArtifactView, projectGenerationKey } from '../../integrations/harnesses/generation-runtime.js';
 import { quarantineRoot, quarantineStatus, quarantineClear, resolveTrustedGit, trustSet, trustedEnv, writableRoots, untrustedLocation } from '../../integrations/harnesses/trusted-exec.js';
 const failure = error => ({ status: 'refused', errors: [{ code: 'generation-refused', message: String(error.message).slice(0, 300) }] });
@@ -71,5 +71,13 @@ export async function publishProjectReceipt({ cwd, receiptDir, authorizationFile
     if (current && !await quarantineClear(c.stateDir, cwd, { event: 'published', owner: true, run: current.run,
       binding: { kind: 'isolated-generation', projectKey: c.projectKey, generation: published.oid, receiptSha256: receipt.manifestSha256, trustSet: await trustSet(cwd) } })) throw new Error('published generation retained but quarantine ownership changed');
     return { status: 'published', generation: published.oid, receiptSha256: receipt.manifestSha256, executionAuthorized: false };
+  } catch (error) { return failure(error); }
+}
+
+export async function maintainProjectGeneration({ cwd, ownerAttested, writersStopped, dryRun = false, planSha256 }) {
+  try {
+    const c = await context(cwd);
+    const result = await maintainGeneration({ ...c, sandboxRoots: [...c.roots, ...await writableRoots(isolatedRoot())], ownerAttested, writersStopped, dryRun, planSha256 });
+    return { status: dryRun ? 'would-maintain' : 'maintained', ...result };
   } catch (error) { return failure(error); }
 }

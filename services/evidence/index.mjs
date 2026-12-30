@@ -130,16 +130,31 @@ async function targetState(root, t, cache) {
   try {
     if (!safeRelative(t.path)) throw new Error('invalid evidence path');
     const parts = t.path.split('/');
+    if (parts.some(p => !p || p === '.' || p === '..')) throw new Error('non-canonical evidence path');
+    const parents = [];
     for (let i = 1; i < parts.length; i++) {
       const parent = await lstat(path.join(root, ...parts.slice(0, i)));
       if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('unsafe evidence parent');
+      parents.push({ path: path.join(root, ...parts.slice(0, i)), info: parent });
     }
     handle = await open(path.join(root, t.path), constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
     const info = await handle.stat(), max = 1024 * 1024;
     if (info.isFile() && info.size <= max) {
       const bytes = Buffer.alloc(max + 1);
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-      if (bytesRead <= max) state = sha256(bytes.subarray(0, bytesRead));
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+      const after = await handle.stat(), leaf = await lstat(path.join(root, t.path));
+      let stable = same(info, after) && same(info, leaf) && leaf.isFile() && !leaf.isSymbolicLink();
+      for (const p of parents) {
+        const current = await lstat(p.path);
+        if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== p.info.dev || current.ino !== p.info.ino) stable = false;
+      }
+      if (stable && length === info.size && length <= max) state = sha256(bytes.subarray(0, length));
     }
   } catch (error) {
     if (['ENOENT', 'ENOTDIR'].includes(error.code)) state = 'missing';

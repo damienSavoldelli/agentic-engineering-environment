@@ -94,10 +94,18 @@ async function guard(c) {
   let count = 0;
   const walk = async (dir, rel) => {
     for (const e of await readdir(dir, { withFileTypes: true })) {
-      if (++count > MAX_FILES * 8) throw new Error('generation store entry count exceeds limit');
+      if (++count > MAX_FILES * (c.maintenance ? 80 : 8)) throw new Error('generation store entry count exceeds limit');
       const name = `${rel}/${e.name}`, file = path.join(c.repo, name), stat = await lstat(file);
       if (stat.isSymbolicLink() || (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))) throw new Error('unsafe generation store entry');
-      if (name.startsWith('objects/info/') || name.startsWith('objects/pack/')) throw new Error('alternate or packed object metadata is unsupported');
+      if (name.startsWith('objects/info/')) throw new Error('alternate object metadata is unsupported');
+      if (name.startsWith('objects/pack/')) {
+        if (!( /^objects\/pack\/pack-[a-f0-9]{40}\.(pack|idx)$/.test(name) || (c.maintenance && /^objects\/pack\/tmp_(pack|idx)_[A-Za-z0-9]+$/.test(name))) || !stat.isFile()) throw new Error('unexpected packed object metadata');
+        if (stat.size > MAX_BYTES * 8) throw new Error('generation pack exceeds bound');
+        if (c.maintenance) continue;
+        const peer = file.replace(/\.(pack|idx)$/, name.endsWith('.pack') ? '.idx' : '.pack');
+        await noLinks(peer); if (!(await lstat(peer)).isFile()) throw new Error('incomplete generation pack');
+      }
+      if (name === REF + '.lock' && c.maintenanceLock !== undefined && sha(await bytes(file, 4096)) === c.maintenanceLock) continue;
       if (name.startsWith('refs/') && !['refs/aee', 'refs/aee/generations', REF].includes(name)) throw new Error('unexpected generation ref or active/interrupted lock');
       if (stat.isDirectory()) await walk(file, name);
     }
@@ -107,7 +115,7 @@ async function guard(c) {
 async function git(c, command, args = [], input) {
   await guard(c);
   return new Promise((resolve, reject) => {
-    const child = execFile(c.gitPath, ['--git-dir', c.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', command, ...args],
+    const child = execFile(c.gitPath, ['--git-dir', c.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'pack.writeReverseIndex=false', command, ...args],
       { cwd: c.repo, env: c.env, encoding: 'buffer', maxBuffer: MAX_BYTES * 2, timeout: c.timeoutMs ?? 30000, ...(c.signal ? { signal: c.signal } : {}) },
       (error, stdout) => error ? reject(Object.assign(new Error(`generation Git ${command} failed (${error.code ?? 'unknown'})`), { cause: error })) : resolve(stdout));
     child.stdin?.on('error', () => {}); child.stdin?.end(input);
@@ -325,4 +333,86 @@ export async function exportGeneration(options) {
   const data = await git(c, 'diff', ['--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', pinned.baselineTree, pinned.outputsTree]);
   if (options.dryRun !== true) await durable(options.outputFile, data);
   return { ...(options.dryRun === true ? { dryRun: true } : {}), oid: pinned.oid, patchSha256: sha(data), bytes: data.length, baselineTree: pinned.baselineTree, outputsTree: pinned.outputsTree };
+}
+
+// Explicit owner maintenance. No checkout, receipt, quarantine or published ancestry is removed.
+// A Git ref lock has no reliable owner PID: recovery therefore requires stopped writers,
+// an hour-old lock, and the exact dry-run plan, never an automatic age-only unlink.
+export async function maintainGeneration(options) {
+  if (options.ownerAttested !== true || options.writersStopped !== true) throw new Error('maintenance requires owner attestation and stopped writers');
+  const c = { ...await context(options), maintenance: true };
+  const lockFile = path.join(c.repo, REF + '.lock');
+  let staleLock = null;
+  try {
+    const data = await bytes(lockFile, 4096), stat = await lstat(lockFile, { bigint: true });
+    if (Date.now() - Number(stat.mtimeMs) < 3600000) throw new Error('current.lock is recent or live; stop writers and wait before recovery');
+    staleLock = { sha256: sha(data), inode: String(stat.ino), mtimeNs: String(stat.mtimeNs), bytes: data.length };
+    c.maintenanceLock = staleLock.sha256;
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  await guard(c);
+  const current = await currentOid(c), ancestry = [], visited = new Set();
+  let next = current;
+  while (next !== null) {
+    if (visited.has(next) || visited.size >= MAX_FILES) throw new Error('invalid or excessive generation ancestry');
+    visited.add(next); const g = await generation(c, next); ancestry.push(next); next = g.manifest.parent;
+  }
+  const loose = []; let total = 0;
+  for (const dir of (await readdir(path.join(c.repo, 'objects'))).sort(byBytes)) {
+    if (['info', 'pack'].includes(dir)) continue;
+    if (!/^[a-f0-9]{2}$/.test(dir)) throw new Error('unexpected loose object directory');
+    for (const name of (await readdir(path.join(c.repo, 'objects', dir))).sort(byBytes)) {
+      if (!/^[a-f0-9]{38}$/.test(name)) throw new Error('unexpected loose object metadata');
+      const file = path.join(c.repo, 'objects', dir, name), data = await bytes(file);
+      if ((total += data.length) > MAX_BYTES * 2) throw new Error('maintenance loose bytes exceed bound');
+      loose.push({ path: `objects/${dir}/${name}`, sha256: sha(data), bytes: data.length });
+    }
+  }
+  const packs = [];
+  for (const name of (await readdir(path.join(c.repo, 'objects/pack'))).sort(byBytes)) {
+    const file = path.join(c.repo, 'objects/pack', name), stat = await lstat(file, { bigint: true });
+    packs.push({ name, bytes: String(stat.size), inode: String(stat.ino), mtimeNs: String(stat.mtimeNs) });
+  }
+  const plan = { version: 1, operation: 'pack-and-prune-loose', projectKey: c.projectKey ?? null, current, ancestry, staleLock, loose, packs,
+    retention: 'all published ancestry, original baselines and receipt bindings; external receipts and quarantines unchanged' };
+  const planSha256 = sha(canonical(plan));
+  if (options.dryRun === true) return { dryRun: true, planSha256, plan };
+  if (!digest(options.planSha256) || options.planSha256 !== planSha256) throw new Error('maintenance requires an unchanged exact dry-run plan');
+  if (staleLock !== null) {
+    const stat = await lstat(lockFile, { bigint: true });
+    if (String(stat.ino) !== staleLock.inode || String(stat.mtimeNs) !== staleLock.mtimeNs || sha(await bytes(lockFile, 4096)) !== staleLock.sha256) throw new Error('current.lock changed');
+    await unlink(lockFile);
+  }
+  const owned = Buffer.from(`aee owner maintenance ${process.pid} ${planSha256}\n`);
+  await durable(lockFile, owned); c.maintenanceLock = sha(owned);
+  try {
+    await guard(c);
+    if (await currentOid(c) !== current) throw new Error('generation changed before maintenance');
+    // Generation parents are manifest fields, not Git edges: every accepted root is explicit.
+    let packed = null;
+    if (ancestry.length) {
+      packed = (await git(c, 'pack-objects', ['--revs', path.join(c.repo, 'objects/pack/pack')], Buffer.from(ancestry.join('\n') + '\n'))).toString().trim();
+      if (!isOid(packed)) throw new Error('invalid maintenance pack identifier');
+      for (const name of await readdir(path.join(c.repo, 'objects/pack'))) if (name === `pack-${packed}.idx`) await git(c, 'verify-pack', [path.join(c.repo, 'objects/pack', name)]);
+      for (const oid of ancestry) await generation(c, oid);
+    }
+    let pruned = 0;
+    await guard(c);
+    for (const item of loose) {
+      if (await currentOid(c) !== current) throw new Error('generation changed during maintenance');
+      const file = path.join(c.repo, item.path);
+      if (sha(await bytes(file)) !== item.sha256) throw new Error('loose object changed during maintenance');
+      await unlink(file); pruned++;
+    }
+    // The verified new pack contains every retained root. Remove only old snapshotted pairs.
+    const obsolete = packs.filter(p => ![`pack-${packed}.pack`, `pack-${packed}.idx`].includes(p.name));
+    for (const entry of obsolete) {
+      const stat = await lstat(path.join(c.repo, 'objects/pack', entry.name), { bigint: true });
+      if (String(stat.ino) !== entry.inode || String(stat.mtimeNs) !== entry.mtimeNs || String(stat.size) !== entry.bytes) throw new Error('packed object changed during maintenance');
+    }
+    for (const entry of obsolete) await unlink(path.join(c.repo, 'objects/pack', entry.name));
+    for (const oid of ancestry) await generation(c, oid);
+    return { dryRun: false, planSha256, current, retainedGenerations: ancestry.length, prunedLooseObjects: pruned, recoveredLock: staleLock !== null };
+  } finally {
+    if (sha(await bytes(lockFile, 4096)) === c.maintenanceLock) await unlink(lockFile);
+  }
 }

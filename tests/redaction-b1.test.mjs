@@ -166,3 +166,14 @@ child.unref();process.stderr.write('leader-exited\\n');process.exit(3);
   assert.match(result.stderr, /leader-exited/);
   assert.ok(Date.now() - started < 2500, 'orphan stdout does not retain acquisition');
 });
+
+
+test('Z06 correction: quoted and escaped short-password words never leak suffixes', () => {
+  const words = [String.raw`-p"part\"tail-secret"`, String.raw`-ppart\;tail-secret`, String.raw`-ppart\|tail-secret`, String.raw`-ppart\&tail-secret`, String.raw`-p'part;tail-secret'`, String.raw`"-ppart tail-secret"`, String.raw`-p"part\\tail-secret"`, String.raw`-p"unterminated tail-secret`];
+  for (const redact of [redactDiagnostic, redactText]) for (const word of words) {
+    const out = redact(`mysql ${word} db; tool -port=8123`);
+    assert.doesNotMatch(out, /tail-secret|part/);
+    assert.match(out, /mysql -p\[redacted\]/);
+    if (!word.includes('unterminated')) assert.match(out, /tool -port=8123/);
+  }
+});

@@ -401,6 +401,18 @@
     "registry-key": {
       "summary": "Account registry key (64 hex), to manage a registry whatever the current configuration",
       "type": "string"
+    },
+    "writers-stopped": {
+      "summary": "Owner attestation that all generation-store writers are stopped for maintenance",
+      "type": "boolean"
+    },
+    "plan-sha256": {
+      "summary": "Exact SHA-256 returned by the maintenance dry-run",
+      "type": "string"
+    },
+    "inspection-hash": {
+      "summary": "Exact fresh quarantine inspection fingerprint",
+      "type": "string"
     }
   },
   "commands": [
@@ -3250,6 +3262,62 @@
         "owner-attested"
       ],
       "handler": "workflow.publish"
+    },
+    {
+      "path": [
+        "workflow",
+        "maintain"
+      ],
+      "summary": "Maintain protected generations with an exact owner-attested plan",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "owner-attested",
+        "writers-stopped",
+        "plan-sha256"
+      ],
+      "handler": "workflow.maintain"
+    },
+    {
+      "path": [
+        "workflow",
+        "quarantine",
+        "inspect"
+      ],
+      "summary": "Inspect quarantine and chained audit evidence",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [],
+      "handler": "workflow.quarantine.inspect"
+    },
+    {
+      "path": [
+        "workflow",
+        "quarantine",
+        "rebind"
+      ],
+      "summary": "Rebind inspected quarantine under explicit owner attestation",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "owner-attested",
+        "why",
+        "inspection-hash"
+      ],
+      "handler": "workflow.quarantine.rebind"
     }
   ],
   "legacy": [

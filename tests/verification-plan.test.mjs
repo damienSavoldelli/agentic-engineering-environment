@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadRegistry } from '../cli/registry.mjs';
@@ -341,4 +342,28 @@ test('G3 input hashing binds binary bytes and refuses symbolic-link parents', as
   symlinkSync(outside, path.join(r.dir, 'linked-parent'));
   m.evidence[0].inputs[0].path = 'linked-parent/proof.bin';
   assert.equal((await plan(r.dir, m)).evidence[0].status, 'unknown', 'parent symlinks never authorize external input reuse');
+});
+
+
+test('G3 raw reader completes short reads and refuses input drift before reuse', async t => {
+  const r = repo(t), file = path.join(r.dir, 'proof.bin'), bytes = Buffer.from([255, 0, 254, 1]);
+  writeFileSync(file, bytes);
+  const m = manifest(r, { evidence: [{ id: 'proof', kind: 'test', covers: ['AC-A'], result: 'pass', inputs: [{ path: 'proof.bin', sha256: sha(bytes) }] }] });
+  const probe = await open(file, 'r'), proto = Object.getPrototypeOf(probe), original = proto.read;
+  await probe.close();
+  let calls = 0;
+  t.mock.method(proto, 'read', function(buffer, offset, length, position) {
+    calls++;
+    return original.call(this, buffer, offset, Math.min(1, length), position);
+  });
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'reusable');
+  assert.ok(calls >= bytes.length + 1);
+  t.mock.restoreAll();
+  let mutated = false;
+  t.mock.method(proto, 'read', async function(...args) {
+    const result = await original.apply(this, args);
+    if (!mutated) { mutated = true; writeFileSync(file, Buffer.from([255, 0, 254, 2])); }
+    return result;
+  });
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'unknown');
 });

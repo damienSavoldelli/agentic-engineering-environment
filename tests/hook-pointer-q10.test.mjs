@@ -157,3 +157,67 @@ test('Q.10c: a switch whose history commit fails is reported, never masked, and 
   await writeFile(path.join(s.hookDir, 'pointer-history.jsonl'), '{bad\n', { mode: 0o600 });
   await assert.rejects(selectHookMission(s.hookDir, { mission: B }), /history malformed/, 'a malformed history fails closed');
 });
+
+
+test('Q.10c residuals: unknown and foreign locks are preserved; replacement during recovery is refused', async t => {
+  const s = await setup(t);
+  await mkdir(s.hookDir, { recursive: true, mode: 0o700 });
+  const lock = path.join(s.hookDir, 'select.lock');
+  const { recoverSelectLock } = await import('../orchestration/native/mission.mjs');
+  const options = { reason: 'recover interrupted select', authorizedBy: 'owner' };
+  for (const value of ['', '{bad', JSON.stringify({ host: 'different-host', pid: process.pid }), JSON.stringify({ host: os.hostname(), pid: 0 })]) {
+    await writeFile(lock, value, { mode: 0o600 });
+    await assert.rejects(recoverSelectLock(s.hookDir, options), /unknown or foreign ownership/);
+    assert.equal(await readFile(lock, 'utf8'), value);
+  }
+  const { execFileSync } = await import('node:child_process');
+  const dead = Number(execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }));
+  const original = JSON.stringify({ pid: dead, host: os.hostname() });
+  await writeFile(lock, original);
+  const replacement = JSON.stringify({ pid: process.pid, host: os.hostname() });
+  await assert.rejects(recoverSelectLock(s.hookDir, { ...options, faults: { beforeUnlink: async () => {
+    await rm(lock); await writeFile(lock, replacement, { mode: 0o600 });
+  } } }), /lock changed/);
+  assert.equal(await readFile(lock, 'utf8'), replacement, 'new live lock is never removed');
+  const { readdir } = await import('node:fs/promises');
+  const archives = (await readdir(s.hookDir)).filter(n => n.startsWith('select.lock.recovered-'));
+  assert.equal(await readFile(path.join(s.hookDir, archives[0]), 'utf8'), original);
+});
+
+test('Q.10c residuals: legacy rows, cancellation, truncated and oversized histories retain evidence', async t => {
+  const s = await setup(t), A = await s.mission('A'), B = await s.mission('B');
+  await selectHookMission(s.hookDir, { mission: A });
+  const history = path.join(s.hookDir, 'pointer-history.jsonl');
+  const { appendFile } = await import('node:fs/promises');
+  const legacy = JSON.stringify({ mission: A, at: new Date().toISOString() }) + '\n';
+  await appendFile(history, legacy);
+  await selectHookMission(s.hookDir, { mission: A });
+  const cancel = new Error('cancelled'); cancel.name = 'AbortError';
+  await assert.rejects(selectHookMission(s.hookDir, { mission: B, reason: 'switch', authorizedBy: 'owner', faults: { beforeSwitch: () => { throw cancel; } } }), { name: 'AbortError' });
+  assert.equal((await resolveHookDir(s.hookDir)).dir, A);
+  const records = (await readFile(history, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(records.at(-1).type, 'abort');
+  assert.equal((await selectHookMission(s.hookDir, { mission: A })).reconciled, undefined, 'settled cancellation is never committed');
+  for (const [value, pattern] of [['{"type":"intent"}', /history truncated/], [' '.repeat(4 * 1024 * 1024 + 1), /history limit exceeded/]]) {
+    await writeFile(history, value);
+    await assert.rejects(selectHookMission(s.hookDir, { mission: A }), pattern);
+    assert.equal(await readFile(history, 'utf8'), value, 'failed reads preserve exact evidence');
+  }
+});
+
+test('Q.10c residuals: competing selects see fully initialized live ownership', async t => {
+  const s = await setup(t), A = await s.mission('A');
+  let release, entered;
+  const held = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { entered = resolve; });
+  const first = selectHookMission(s.hookDir, { mission: A, faults: { beforeSwitch: async () => { entered(); await held; } } });
+  await started;
+  try {
+    const holder = JSON.parse(await readFile(path.join(s.hookDir, 'select.lock'), 'utf8'));
+    assert.deepEqual([holder.pid, holder.host], [process.pid, os.hostname()]);
+    await assert.rejects(selectHookMission(s.hookDir, { mission: A }), /held or was left/);
+    const { recoverSelectLock } = await import('../orchestration/native/mission.mjs');
+    await assert.rejects(recoverSelectLock(s.hookDir, { authorizedBy: 'owner', reason: 'competing recovery' }), /live process/);
+  } finally { release(); await first; }
+  assert.equal((await resolveHookDir(s.hookDir)).dir, A);
+});

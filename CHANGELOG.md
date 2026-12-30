@@ -2,6 +2,20 @@
 
 User-facing changes are recorded here. No release has been published.
 
+## 0.1.0-rc.3 — local release candidate (unpublished)
+
+### Changed
+
+- Preserve binary evidence hashes and full-tree proof applicability; retain exact private
+  sandbox probes and refuse missing or ambiguous protected-root observations.
+- Correct completion directory operands and whitespace paths, conditional help and
+  diagnostic password masking; bound acquisition pipes inherited by orphaned children.
+- Add owner-attested generation maintenance, inspectable quarantine audit chains and
+  conservative lock recovery. Calibration of phase reserves is explicit and opt-in.
+- Validate reference/title documentation links and conservative runtime loader closure;
+  synchronize signal-test readiness and bound-context acceptance checks.
+- Keep rc.2 archives distinct; no publication or real global installation is implied.
+
 ## 0.1.0-rc.2 — local release candidate (unpublished)
 
 ### Changed

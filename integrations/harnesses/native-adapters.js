@@ -224,11 +224,17 @@ async function sandboxPreflight({ run, codex, cwd, protect, options, mode }) {
   const probe = await run(codex, ['sandbox', '-P', ':workspace', '-C', cwd, '--', process.execPath, '-e', PROBE, cwd, ...[...new Set(guarded)]], options);
   let result;
   try { result = JSON.parse(probe.stdout.trim().split('\n').at(-1)); } catch { throw new Error('native sandbox probe unavailable; nothing launched'); }
-  const denied = value => typeof value === 'string' && value.startsWith('denied');
-  if (result.workspace !== 'allowed') throw new Error('native sandbox probe: the workspace is not writable; nothing launched');
-  if (!denied(result.network)) throw new Error('native sandbox probe: network is not denied to sandboxed commands; nothing launched');
-  if (!denied(result.home)) throw new Error('native sandbox probe: the home directory is writable; nothing launched');
-  if (Object.values(result.protected).some(value => !denied(value))) throw new Error('native sandbox probe: a protected AEE root is writable; nothing launched');
+  const denied = value => value === 'denied:EPERM' || value === 'denied:EACCES';
+  const requireDenied = (label, value) => {
+    if (!denied(value)) throw new Error(`native sandbox probe: ${label} ${value === 'allowed' ? 'is writable' : 'denial evidence unavailable'}; nothing launched`);
+  };
+  if (!result || typeof result !== 'object' || Array.isArray(result) || !result.protected || typeof result.protected !== 'object' || Array.isArray(result.protected)) throw new Error('native sandbox probe: protected evidence unavailable; nothing launched');
+  const expected = [...new Set(guarded)].sort(), observed = Object.keys(result.protected).sort();
+  if (expected.length !== observed.length || expected.some((p, i) => observed[i] !== p)) throw new Error('native sandbox probe: protected evidence incomplete or foreign; nothing launched');
+  if (result.workspace !== 'allowed') throw new Error('native sandbox probe: workspace write evidence unavailable; nothing launched');
+  requireDenied('network', result.network);
+  requireDenied('home directory', result.home);
+  for (const value of Object.values(result.protected)) requireDenied('protected AEE root', value);
   return { profile: ':workspace', cliVersion, session: { approval: 'never', sandbox: mode, network: 'restricted', mcpTools: 0 }, lockdown, writable, ...result };
 }
 
@@ -461,6 +467,9 @@ export function nativeAdapter(kind, options = {}) {
     // view, protected roots) and the parent generation are excluded so a verified journaled result is
     // reused on resume. Its evidence must still match the data view built from the current generation,
     // and its inputs are fingerprinted from that view, so a changed generation still re-runs it.
+    // Exact per-run probe retained privately for inspection, outside the sandbox. Its paths
+    // deliberately stay out of the stable execution identity so valid resume keys stay reusable.
+    await writeFile(path.join(row.unit.receiptDir, 'sandbox-probe.json'), canonical(probe) + '\n', { flag: 'wx', mode: 0o600 });
     const { profile, cliVersion, session, lockdown, workspace, home, network, slashTmp, tmpdir } = probe;
     return { ...identity, isolation: 'private-copy', projectKey: row.projectKey,
       probe: { profile, cliVersion, session, lockdown, workspace, home, network, slashTmp, tmpdir, protected: 'denied' } };

@@ -63,25 +63,35 @@ export function redactAuthorization(text) {
     return `${label}${quote}${scheme ? `${scheme} ` : ''}[redacted]${tail}`;
   });
 }
-// Only MySQL-family command segments own short -p passwords. Shell separators outside
-// quotes end that command; a later tool's -p option must remain a useful diagnostic.
+// Tokenize each MySQL command using the same quote/escape rules for its boundary and
+// its attached -p argument. A second regex parser would disagree on escaped quotes/separators.
 function maskMysqlCommands(text) {
   const clients = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b/g;
   let out = '', at = 0, match;
   while ((match = clients.exec(text))) {
-    let end = clients.lastIndex, quote = null;
-    for (; end < text.length; end++) {
-      const ch = text[end];
-      if (ch === '\\' && quote !== "'") { end++; continue; }
-      if (quote) { if (ch === quote) quote = null; }
-      else if (ch === '"' || ch === "'") quote = ch;
-      else if (';|&\n'.includes(ch)) break;
+    out += text.slice(at, clients.lastIndex);
+    let end = clients.lastIndex;
+    while (end < text.length && !';|&\n'.includes(text[end])) {
+      if (/\s/.test(text[end])) { out += text[end++]; continue; }
+      const start = end; let quote = null, word = '';
+      for (; end < text.length; end++) {
+        const ch = text[end];
+        if (ch === '\\' && quote !== "'") {
+          if (end + 1 < text.length) word += text[++end];
+          continue;
+        }
+        if (quote) { if (ch === quote) quote = null; else word += ch; }
+        else if (ch === '"' || ch === "'") quote = ch;
+        else if (/\s/.test(ch) || ';|&'.includes(ch)) break;
+        else word += ch;
+      }
+      out += word.startsWith('-p') && word.length > 2 ? '-p[redacted]' : text.slice(start, end);
     }
-    out += text.slice(at, match.index) + text.slice(match.index, end).replace(/(\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'";|&]+)/g, '$1[redacted]');
     at = end; clients.lastIndex = end;
   }
   return out + text.slice(at);
 }
+
 export function redactDiagnostic(text, home = process.env.HOME) {
   const cut = String(text ?? '').length > STDERR_TAIL;
   let out = boundedTail(text);

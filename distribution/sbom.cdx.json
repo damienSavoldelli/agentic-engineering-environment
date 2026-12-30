@@ -7,7 +7,7 @@
       "type": "application",
       "bom-ref": "aee",
       "name": "aee",
-      "version": "0.1.0-rc.2",
+      "version": "0.1.0-rc.3",
       "licenses": [
         {
           "license": {
@@ -15,7 +15,7 @@
           }
         }
       ],
-      "description": "Agentic Engineering Environment, local release candidate (unpublished). Distributed as aee-0.1.0-rc.2.tar.gz (user profile) and aee-0.1.0-rc.2-source.tar.gz (source profile); file-level identity is the embedded distribution/files.json and the archive SHA256SUMS."
+      "description": "Agentic Engineering Environment, local release candidate (unpublished). Distributed as aee-0.1.0-rc.3.tar.gz (user profile) and aee-0.1.0-rc.3-source.tar.gz (source profile); file-level identity is the embedded distribution/files.json and the archive SHA256SUMS."
     },
     "properties": [
       {

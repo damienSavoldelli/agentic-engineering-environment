@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { quarantineClear, quarantineStatus, quarantineWrite, realPathOf, trustSet, workspaceGuard } from '../integrations/harnesses/trusted-exec.js';
+import { inspectQuarantine, rebindQuarantine, quarantineClear, quarantineStatus, quarantineWrite, realPathOf, trustSet, workspaceGuard } from '../integrations/harnesses/trusted-exec.js';
 
 async function fixture(fn) {
   const base = await mkdtemp(path.join(os.tmpdir(), 'aee-quarantine-integrity-'));
@@ -62,4 +62,47 @@ test('acceptance binds this run and cannot clear another run', async () => fixtu
   await mkdir(path.join(workspace, '.agents'));
   await writeFile(path.join(workspace, '.agents', 'entry.md'), 'changed');
   await assert.rejects(workspaceGuard(workspace, { stateDir: state }), /trust set changed/);
+}));
+
+
+test('audit hash chain fingerprints legacy history without retro-attestation and detects mutation', async () => fixture(async ({ workspace, state }) => {
+  const log = path.join(state, 'quarantine', 'audit.jsonl');
+  const legacy = JSON.stringify({ event: 'historical-release', at: '2020-01-01' }) + '\n';
+  await writeFile(log, legacy);
+  await quarantineWrite(state, workspace, { status: 'pending', run: 'r' });
+  const text = await readFile(log, 'utf8');
+  assert.ok(text.startsWith(legacy));
+  const rows = text.trim().split('\n').map(JSON.parse);
+  assert.equal(rows[1].auditVersion, 2);
+  assert.equal(rows[1].legacyUnattested, true);
+  assert.equal(rows[1].legacyFingerprint, createHash('sha256').update(legacy).digest('hex'));
+  const inspected = await inspectQuarantine(state, workspace);
+  assert.equal(inspected.chain.sequence, 1);
+  await writeFile(log, text.replace('historical-release', 'altered-release'));
+  await assert.rejects(inspectQuarantine(state, workspace), /chain invalid/);
+  await assert.rejects(workspaceGuard(workspace, { stateDir: state }), /chain invalid/);
+}));
+
+test('inspection-bound owner rebind refuses absent/stale evidence and preserves record until success', async () => fixture(async ({ workspace, state, binding }) => {
+  await quarantineWrite(state, workspace, { status: 'rejected', run: 'r' });
+  const inspected = await inspectQuarantine(state, workspace);
+  await assert.rejects(rebindQuarantine(state, workspace, { owner: false, reason: 'inspected', inspectionHash: inspected.inspectionHash }), /owner attestation/);
+  await assert.rejects(rebindQuarantine(state, workspace, { owner: true, reason: 'inspected' }), /fresh inspection/);
+  await mkdir(path.join(workspace, '.agents'));
+  await writeFile(path.join(workspace, '.agents', 'entry.md'), 'new trust');
+  await assert.rejects(rebindQuarantine(state, workspace, { owner: true, reason: 'inspected', inspectionHash: inspected.inspectionHash }), /fresh inspection/);
+  assert.ok(await quarantineStatus(state, workspace));
+  const fresh = await inspectQuarantine(state, workspace);
+  assert.equal((await rebindQuarantine(state, workspace, { owner: true, reason: 'reviewed changed trust', inspectionHash: fresh.inspectionHash })).status, 'rebound');
+  assert.equal(await quarantineStatus(state, workspace), null);
+  assert.equal(JSON.parse(await readFile(binding, 'utf8')).inspectionHash, fresh.inspectionHash);
+  await assert.doesNotReject(workspaceGuard(workspace, { stateDir: state }));
+}));
+
+test('audit writer collision fails closed and never clears quarantine', async () => fixture(async ({ workspace, state }) => {
+  await quarantineWrite(state, workspace, { status: 'pending', run: 'r' });
+  await writeFile(path.join(state, 'quarantine', 'audit.lock'), 'interrupted writer');
+  await assert.rejects(quarantineClear(state, workspace, { event: 'accepted', run: 'r' }), /audit writer unavailable/);
+  assert.equal((await quarantineStatus(state, workspace)).status, 'pending');
+  await assert.rejects(quarantineClear(state, workspace, { event: 'released', owner: false }), /owner attestation/);
 }));
