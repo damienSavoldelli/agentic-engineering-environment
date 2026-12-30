@@ -4,7 +4,8 @@ The existing [Apache License 2.0](LICENSE) is preserved. KIT-01B imports selecte
 Apache-2.0 redistribution authorization; see [provenance](qualification/provenance.json).
 No third-party implementation is bundled. RTK (observed Apache-2.0), Context Mode
 (observed Elastic-2.0) and AIDD telemetry helpers stay externally installed with
-their upstream terms. Pea-tracker's general PolyForm Noncommercial license is not
+their upstream terms. The optional Paseo SDK `@getpaseo/client@0.22.4` (observed Apache-2.0 in its installed
+manifest, [INT-06A](qualification/int06a.md)) is resolved from an owner-supplied installation and never bundled. Pea-tracker's general PolyForm Noncommercial license is not
 reapplied to the selected owner-authorized original contributions. Names of tools and frameworks
 identify intended integrations and do not imply endorsement or bundled licensing.
 

@@ -45,6 +45,13 @@
       "description": "Runtime prerequisite for every user path; installed separately, not bundled."
     },
     {
+      "type": "platform",
+      "name": "Python",
+      "version": ">=3.11",
+      "scope": "optional",
+      "description": "Only for the optional legacy `python3 aee` facade and maintainer checks (scripts/*.py, standard library); canonical user paths need Node.js only; installed separately, not bundled."
+    },
+    {
       "type": "application",
       "name": "git",
       "scope": "optional",
@@ -74,7 +81,20 @@
       "name": "@getpaseo/client",
       "scope": "excluded",
       "description": "Optional Paseo adapter SDK (exact version required), resolved from an owner-supplied installation only when the adapter is enabled; disabled by default, not bundled.",
-      "version": "0.22.4"
+      "version": "0.22.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Observed in the installed @getpaseo/client 0.22.4 manifest (qualification/int06a.md); not bundled, upstream terms apply."
+        }
+      ]
     },
     {
       "type": "library",
@@ -131,6 +151,12 @@
           }
         }
       ]
+    },
+    {
+      "type": "application",
+      "name": "AIDD resources",
+      "scope": "excluded",
+      "description": "Optional owner-supplied external methodology resources and telemetry helpers (methodology aidd); never bundled; upstream terms apply and are not asserted here."
     }
   ]
 }

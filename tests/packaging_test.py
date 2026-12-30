@@ -77,6 +77,12 @@ class ReleaseArchive(unittest.TestCase):
         props = {p['name']: p['value'] for p in sbom['metadata']['properties']}
         self.assertEqual(props['aee:bundledThirdPartyComponents'], 'none')
         self.assertTrue(all(c['scope'] in ('required', 'optional', 'excluded') for c in sbom['components']))
+        # INT-09Z-B7 (Z-43): optional Python, owner-supplied AIDD resources and the observed Paseo SDK licence are listed.
+        by_name = {c['name']: c for c in sbom['components']}
+        self.assertEqual((by_name['Python']['version'], by_name['Python']['scope']), ('>=3.11', 'optional'))
+        self.assertEqual(by_name['AIDD resources']['scope'], 'excluded')
+        self.assertNotIn('licenses', by_name['AIDD resources'])
+        self.assertEqual(by_name['@getpaseo/client']['licenses'], [{'license': {'id': 'Apache-2.0'}}])
         # No third-party package manifest, lockfile or module tree is distributed.
         shipped = [n for n in self.names if n.endswith(('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock')) or '/node_modules/' in n]
         self.assertEqual(shipped, [])
