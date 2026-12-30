@@ -6,55 +6,82 @@ import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { redactDiagnostic } from '../scripts/quota-snapshot.mjs';
+import { redactDiagnostic, boundedTail } from '../scripts/quota-snapshot.mjs';
 import { redactText } from '../cli/result.mjs';
 
 const SECRET = 'S3cr3tValue_9f8e7d6c5b4a';
+const SCRIPT = new URL('../scripts/quota-snapshot.mjs', import.meta.url).pathname;
+const noFragment = (out, secret, label) => {
+  for (let i = 0; i + 6 <= secret.length; i++) assert.ok(!out.includes(secret.slice(i, i + 6)), `${label}: fragment ${secret.slice(i, i + 6)} in ${out}`);
+};
 
-test('Z-06 diagnostics: authorization schemes, attached password flags and labelled passwords are masked', () => {
+test('Z-06 diagnostics: authorization (any case, quoted, Digest), MySQL attached and labelled passwords are masked', () => {
   const cases = [
-    `Authorization: Basic dXNlcjpwYXNzd29yZA==`, `authorization="Digest username=${SECRET}"`, `Proxy-Authorization: Negotiate ${SECRET}`,
-    `Authorization: Bearer ${SECRET}`, `Authorization: ${SECRET}`, `basic ${SECRET}`, `mysql -u root -p${SECRET} db`, `mysqldump -p'${SECRET}' db`,
-    `password=${SECRET}`, `pwd: ${SECRET}`, `api_key=${SECRET}`,
+    `Authorization: Basic dXNlcjpwYXNzd29yZA==`, `authorization:basic ${SECRET}`, `AUTHORIZATION: BEARER ${SECRET}`, `Authorization = '${SECRET}'`,
+    `Authorization: Digest username="u", realm="r", response="${SECRET}"`, `Digest username="u", response="${SECRET}"`,
+    `Proxy-Authorization: Negotiate ${SECRET}`, `Authorization: ${SECRET}`, `basic ${SECRET}`,
+    `mysql -u root -p${SECRET} db`, `mysqldump -p'a b ${SECRET}' db`, `password="aa bb ${SECRET}"`, `pwd: ${SECRET}`, `api_key=${SECRET}`,
   ];
   for (const input of cases) {
     const out = redactDiagnostic(input, '/Users/someone');
-    assert.doesNotMatch(out, /S3cr3tValue|dXNlcjpwYXNzd29yZA/, input);
+    noFragment(out, SECRET, input);
+    assert.doesNotMatch(out, /dXNlcjpwYXNzd29yZA/, input);
     assert.match(out, /\[redacted\]/, input);
   }
   assert.equal(redactDiagnostic('Authorization: Basic dXNlcjpwYXNzd29yZA== refused'), 'Authorization: Basic [redacted] refused');
+  for (const prose of ['docker run -p8080:80 image', 'cc -pthread x.c', 'find . -print', 'password reset required', 'authorization: required']) {
+    assert.equal(redactDiagnostic(prose, '/nonexistent'), prose, prose);
+  }
 });
 
-test('Z-10 diagnostics: a secret cut by the bounded tail never survives without its label', () => {
-  // The 2048-character tail starts inside the credential; its label is outside the tail.
-  const fragment = 'Q7xk2Lm9Pq4Rt8Vw3Yz6Bn1Cd5Fg0Hj';           // 32 chars: below the generic 40-char rule
-  const text = `Authorization: Bearer ${fragment} ${'y '.repeat(1015)}end`;
-  assert.ok(text.length > 2048);
-  const cut = text.length - 2048;
-  assert.ok(cut > 'Authorization: Bearer '.length && cut < 'Authorization: Bearer '.length + fragment.length, 'fixture cuts inside the secret');
-  const out = redactDiagnostic(text);
-  assert.doesNotMatch(out, new RegExp(fragment.slice(-12)), 'no unlabelled tail of the secret');
+test('Z-10: the bounded tail keeps whole lines only; redaction runs before the final cut', () => {
+  assert.equal(boundedTail('abc\ndef', 5), 'def');
+  assert.equal(boundedTail('abcdef', 3), '');
+  assert.equal(redactDiagnostic('x'.repeat(20000)), '[truncated]');
+  // A secret near the end of a long single line is redacted before the 240-character cut.
+  const out = redactDiagnostic(`${'w '.repeat(500)}password=${SECRET} end`);
+  assert.ok(out.length <= 241);
+  noFragment(out, SECRET, 'final cut');
 });
 
-test('Z-06 CLI text: MySQL-family attached passwords masked; ordinary prose and other tools untouched', () => {
-  assert.equal(redactText(`ran mysql -u root -p${SECRET} shop`), 'ran mysql -u root -p[redacted] shop');
-  assert.equal(redactText(`mariadb-dump -p"${SECRET}" db`), 'mariadb-dump -p[redacted] db');
-  for (const prose of ['use the -p flag to set a password', 'docker run -p8080:80 image', 'Basic setup completed', 'Token counters: 12']) {
-    assert.equal(redactText(prose), prose, prose);
+test('Z-06 CLI text: authorization any case, Digest parameters, MySQL attached passwords; prose untouched; linear', () => {
+  for (const input of [`authorization:basic ${SECRET}`, `AUTHORIZATION: BEARER ${SECRET}`, `Authorization = '${SECRET}'`, `Authorization: Basic ${SECRET}`,
+    `Authorization: Digest username="u", response="${SECRET}"`, `ran mysql -u root -p${SECRET} shop`, `mariadb-dump -p"a b ${SECRET}" db`]) {
+    const out = redactText(input);
+    noFragment(out, SECRET, input);
+    assert.match(out, /\[redacted\]/, input);
   }
   assert.equal(redactText(`Authorization: Basic ${SECRET}`), 'Authorization: Basic [redacted]');
+  for (const prose of ['use the -p flag to set a password', 'docker run -p8080:80 image', 'find . -print', 'Basic setup completed', 'Token counters: 12', 'authorization: required']) {
+    assert.equal(redactText(prose), prose, prose);
+  }
+  const long = 'mysql '.repeat(80000);
+  const started = process.hrtime.bigint();
+  redactText(long);
+  assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 1500, 'bounded MySQL window stays linear on a 480 KB line');
 });
 
-test('Z-10 acquisition: the final stderr chunk of a failing app-server reaches the redacted diagnostic', async t => {
+async function fakeCodex(dir, name, stderrText) {
+  const bin = path.join(dir, name);
+  await writeFile(path.join(dir, `${name}.txt`), stderrText);
+  await writeFile(bin, `#!${process.execPath}\nprocess.stderr.write(require('node:fs').readFileSync(${JSON.stringify(path.join(dir, `${name}.txt`))}, 'utf8'));\nprocess.exitCode = 3;\n`);
+  await chmod(bin, 0o755);
+  const result = await promisify(execFile)(process.execPath, [SCRIPT, 'codex', '--codex-bin', bin]).then(() => null, error => error);
+  assert.ok(result, 'acquisition fails');
+  return `${result.stdout}${result.stderr}`;
+}
+
+test('Z-10 acquisition end to end: a cut anywhere in or before a labelled secret leaks nothing; final chunk drained', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-b1-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const bin = path.join(dir, 'codex');
-  await writeFile(bin, `#!${process.execPath}\nprocess.stderr.write('x'.repeat(3000) + ' final-marker password=${SECRET}\\n');\nprocess.exitCode = 3;\n`);
-  await chmod(bin, 0o755);
-  const script = new URL('../scripts/quota-snapshot.mjs', import.meta.url).pathname;
-  const result = await promisify(execFile)(process.execPath, [script, 'codex', '--codex-bin', bin]).then(() => null, error => error);
-  assert.ok(result, 'acquisition fails');
-  const message = `${result.stdout}${result.stderr}`;
+  const secret = 'Q7xk2Lm9Pq4Rt8Vw3Yz6';
+  const header = `Authorization: Bearer ${secret}\n`;
+  for (const offset of [1, 5, 10, 15, 22, 30, 40]) {     // characters of the header beyond the 16384-character bound
+    const fill = 16384 + offset - header.length;
+    const message = await fakeCodex(dir, `codex${offset}`, header + 'z\n'.repeat(Math.floor(fill / 2)) + (fill % 2 ? 'z' : ''));
+    noFragment(message, secret, `offset ${offset}`);
+  }
+  const message = await fakeCodex(dir, 'codexfinal', `${'x'.repeat(3000)} final-marker password=${SECRET}\n`);
   assert.match(message, /final-marker/);
-  assert.doesNotMatch(message, /S3cr3tValue/);
+  noFragment(message, SECRET, 'final chunk');
 });

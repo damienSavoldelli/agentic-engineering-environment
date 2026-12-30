@@ -15,26 +15,48 @@ const LOCK_STALE_MS = 10000;
 let active;
 // The runner's timeout or interruption terminates this process: never leave the app-server behind.
 
-// Bounded, redacted stderr diagnostics (INT-09D4.3): only the last STDERR_TAIL bytes are kept, home
-// paths, emails, bearer/API tokens and long opaque identifiers are masked, and the result is one line.
+// Bounded, redacted stderr diagnostics (INT-09D4.3, INT-09Z-B1): stderr is kept as a bounded tail of whole lines
+// (STDERR_TAIL characters; a cut drops the partial first line, so a label is never separated from its secret);
+// everything kept is redacted first (home paths, emails, authorization credentials, attached MySQL passwords,
+// labelled secrets, bearer/API tokens, long opaque identifiers) and only then cut to one DIAGNOSTIC_MAX line.
 // The cause is classified from evidence, never assumed: a state-database message is reported as such,
 // anything else keeps its own class. Diagnostics never change the outcome: failure still exits non-zero.
-const STDERR_TAIL = 2048, DIAGNOSTIC_MAX = 240;
+const STDERR_TAIL = 16384, DIAGNOSTIC_MAX = 240;
+/** Last `max` characters on a line boundary (Z-10): a cut never keeps a partial first line. */
+export function boundedTail(text, max = STDERR_TAIL) {
+  const s = String(text ?? '');
+  if (s.length <= max) return s;
+  const tail = s.slice(-max), nl = tail.indexOf('\n');
+  return nl === -1 ? '' : tail.slice(nl + 1);
+}
+const credentialShaped = v => /[0-9._~+/=-]/.test(v) || v.length >= 20;
+// Authorization header values (Z-06), any case: the scheme name stays, the credential never; Digest parameters are
+// masked to the end of the line; a quoted value is masked to its closing quote; an unquoted value without scheme is
+// masked only when credential-shaped (prose such as "authorization: required" stays).
+const AUTH_LINE = /(\b(?:proxy-)?authorization["']?\s*[:=]\s*)(["']?)(?:(bearer|basic|digest|token|negotiate)\s+)?(?!\[redacted\])([^\n]*)/gi;
+export function redactAuthorization(text) {
+  return String(text).replace(AUTH_LINE, (m, label, quote, scheme, rest) => {
+    if (scheme && /^digest$/i.test(scheme)) return `${label}${quote}${scheme} [redacted]`;
+    let value, tail;
+    if (quote) { const i = rest.indexOf(quote); value = i === -1 ? rest : rest.slice(0, i); tail = i === -1 ? '' : rest.slice(i); }
+    else { value = /^[^\s"',;}]*/.exec(rest)[0]; tail = rest.slice(value.length); }
+    if (!value || value.includes('[redacted]') || (!scheme && !quote && !credentialShaped(value))) return m;
+    return `${label}${quote}${scheme ? `${scheme} ` : ''}[redacted]${tail}`;
+  });
+}
 export function redactDiagnostic(text, home = process.env.HOME) {
-  const full = String(text ?? '');
-  let out = full.slice(-STDERR_TAIL);
-  // INT-09Z-B1 (Z-10): a tail cut may start inside a secret whose label was cut away; drop that leading partial
-  // token so no unlabelled fragment survives (redaction still runs on everything kept).
-  if (full.length > STDERR_TAIL) { const space = out.search(/\s/); out = space === -1 ? '' : out.slice(space + 1); }
+  const cut = String(text ?? '').length > STDERR_TAIL;
+  let out = boundedTail(text);
+  if (cut && !out) return '[truncated]';
   if (home && home.length > 1) out = out.split(home).join('~');
-  out = out.replace(/\/(Users|home)\/[^/\s]+/g, '/$1/~')
-    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
-    // INT-09Z-B1 (Z-06): authorization headers keep their scheme name but never their credential.
-    .replace(/\b((?:proxy-)?authorization)\b(\s*[:=]\s*["']?)(?:(bearer|basic|digest|token|negotiate)\s+)?\S+/gi, (m, label, sep, scheme) => `${label}${sep}${scheme ? `${scheme} ` : ''}[redacted]`)
-    .replace(/\b(bearer|basic|digest|negotiate)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [redacted]')
-    // Attached short password flags (mysql -pSECRET) and labelled passwords.
-    .replace(/(^|\s)-p(?=[^\s-])(?!\[redacted\])\S+/g, '$1-p[redacted]')
-    .replace(/\b(bearer|token|api[_-]?key|secret|password|passwd|pwd)\b([\s:="']+)(?!\[redacted\])\S+/gi, '$1$2[redacted]')
+  out = redactAuthorization(out.replace(/\/(Users|home)\/[^/\s]+/g, '/$1/~').replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]'))
+    .replace(/\bDigest\s+(?=[\w-]+=)(?!\[redacted\])[^\n]*/gi, 'Digest [redacted]')
+    .replace(/\b(basic|negotiate)\s+(?!\[redacted\])(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z0-9._~+/=-]{20,})[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [redacted]')
+    // Attached passwords of MySQL-family clients only (other tools' -p flags stay), quoted values included.
+    .replace(/\b((?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n]{0,200}?\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'"]+)/g, '$1[redacted]')
+    // Labelled secrets need an assignment separator (prose such as "password reset required" stays).
+    .replace(/\b(token|api[_-]?key|secret|password|passwd|pwd)\b(\s*[:=]\s*)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, '$1$2[redacted]')
+    .replace(/\b(bearer|token|api[_-]?key|secret)\b(\s+)(?!\[redacted\])\S+/gi, '$1$2[redacted]')
     .replace(/\b(sk|rt|ey)[A-Za-z0-9_-]{16,}/g, '[redacted]')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[id]')
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[redacted]')
@@ -67,7 +89,7 @@ function readCodex(bin) {
   return new Promise((resolve, reject) => {
     const child = active = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'] });
     let buffer = '', stderr = '', done = false;
-    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-STDERR_TAIL); });
+    child.stderr.on('data', chunk => { stderr = boundedTail(stderr + chunk); });
     const finish = (error, value) => {
       if (done) return;
       done = true;
@@ -80,9 +102,13 @@ function readCodex(bin) {
     const timer = setTimeout(() => finish(codexFailure('did not answer in time', stderr)), TIMEOUT_MS);
     const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
     child.on('error', error => finish(codexFailure(`unavailable (${error.code ?? 'spawn error'})`, stderr)));
-    // INT-09Z-B1 (Z-10): 'close' fires after the stdio streams end, so the final stderr chunk is drained (within
-    // the bounded tail) before the diagnostic is built; 'exit' could precede the last data event.
-    child.on('close', code => finish(codexFailure(`exited (${code}) before answering`, stderr)));
+    // INT-09Z-B1 (Z-10): the final stderr chunk may arrive after 'exit'; wait for 'close' (streams drained), bounded
+    // by a short grace so an orphaned descendant holding stderr open does not turn an exit into a timeout.
+    child.on('exit', code => {
+      const report = () => finish(codexFailure(`exited (${code}) before answering`, stderr));
+      const grace = setTimeout(report, 500);
+      child.once('close', () => { clearTimeout(grace); report(); });
+    });
     child.stdin.on('error', () => {});
     child.stdout.on('data', chunk => {
       buffer += chunk;
