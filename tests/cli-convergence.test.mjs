@@ -159,6 +159,7 @@ test('mission freeze: tracked children, structural record bound to the commit, v
   assert.equal(f.acquisitions(), 2, 'begin and one validation acquisition');
   const record = JSON.parse(readFileSync(join(f.dir, 'candidates.jsonl'), 'utf8').trim());
   assert.deepEqual([record.structural.status, record.provenance.binding.kind, record.provenance.binding.commit], ['pass', 'commit', f.head]);
+  assert.ok(Number.isSafeInteger(record.checksMs) && record.checksMs >= 0, 'INT-09Z-Z33a: the candidate records its mandatory check duration');
   const decisions = readFileSync(join(f.dir, 'decisions.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.equal(decisions.at(-1).decision.phase, 'validation');
   // A worktree-content candidate is not offered in tracked mode (its binding spawns untracked children).

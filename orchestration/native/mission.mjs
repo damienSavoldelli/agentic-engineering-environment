@@ -783,6 +783,20 @@ function callerDescriptor(d) {
     && (d.selection === undefined || (d.strategy === 'prefer-manual' && SELECTION_REASONS.includes(d.selection)));
   return valid ? { strategy: d.strategy, origin: d.origin, sequence: d.sequence, hash: d.hash, ...(d.selection !== undefined ? { selection: d.selection } : {}) } : null;
 }
+// INT-09Z-Z33a (metric 2): cumulative native API time of the Claude sessions in the status-line activity record kept
+// beside the delivered store (read-only; only the total and the session count are kept: account-level, all sessions).
+export async function nativeApiObservation(command) {
+  try {
+    const [, script, ...args] = command ?? [];
+    if (path.basename(script ?? '') !== 'quota-snapshot.mjs') return null;
+    const i = args.indexOf('claude');
+    if (i === -1 || args[i + 1] !== '--store' || !path.isAbsolute(args[i + 2] ?? '')) return null;
+    const record = JSON.parse(await readFile(`${args[i + 2]}.activity`, 'utf8'));
+    const values = Object.values(record?.sessions ?? {}).filter(v => Number.isSafeInteger(v) && v >= 0);
+    if (!values.length) return null;
+    return { totalMs: values.reduce((a, b) => a + b, 0), sessions: values.length, source: 'claude-status-line-activity' };
+  } catch { return null; }
+}
 async function admitLocked(dir, phase, { now, snapshot, via = 'command', observation, acquisitionStrategy, capture } = {}) {
   if (!PHASES.includes(phase)) throw new Error(`phase must be one of ${PHASES.join(', ')}`);
   const mission = await readAccountingMission(dir);
@@ -854,7 +868,8 @@ async function admitLocked(dir, phase, { now, snapshot, via = 'command', observa
     if (!decision.admit) decision.next = nextActions(decision.reasons, { segmented: segmentedContract(mission) });
   }
   // `via` is self-reported; hook rows also keep the native input fields verified at closure.
-  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition, continuityVersion,
+  const nativeApi = await nativeApiObservation(await effectiveSnapshotCommand(dir, mission).catch(() => null));
+  await append(files(dir).decisions, { type: 'budget', id: 'native', via, decision, acquisition, continuityVersion, ...(nativeApi ? { nativeApi } : {}),
     ...(renewal.events.length ? { renewal: { sequence: renewal.events.length, hash: renewal.events.at(-1).hash } } : {}),
     ...(reconciliation ? { reconciliation } : {}), ...(registry ? { registry: { ...registry.reference, ...(registry.recovered ? { recovered: registry.recovered } : {}) } } : {}),
     ...(Object.values(accountObservations).some(list => list.length) ? { accountObservations } : {}),
@@ -989,6 +1004,7 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
   // checks ran was not checked, so the freeze fails instead of binding unchecked content.
   const before = commit ? null : await contentFingerprint(root, { exclude });
   let result;
+  const checksStarted = Date.now();   // INT-09Z-Z33a (metric 3): wall-clock duration of the mandatory checks
   // A host check runs without inherited Node preload options (NODE_OPTIONS/NODE_PATH could inject unbound code).
   const checkEnv = host ? Object.fromEntries(Object.entries(process.env).filter(([key]) => !['NODE_OPTIONS', 'NODE_PATH'].includes(key))) : undefined;
   try { result = { code: 0, out: (await spawn(check[0], check.slice(1), { cwd: root, maxBuffer: 1 << 22, ...(checkEnv ? { env: checkEnv } : {}) })).stdout }; }
@@ -997,6 +1013,7 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
       timedOut: error.killed === true && error.signal === 'SIGTERM' && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' };
   }
   // An interrupted or timed-out check is not a check failure of the candidate: nothing is recorded.
+  const checksMs = Date.now() - checksStarted;
   if (exec?.signal?.aborted) throw new Error('freeze interrupted before any candidate record');
   if (exec && result.timedOut) throw new Error('freeze checks did not finish within the deadline; nothing recorded');
   const after = commit ? null : await contentFingerprint(root, { exclude });
@@ -1029,7 +1046,7 @@ async function freezeLocked(dir, { candidate, base = 'main', root = ROOT, admitV
     scope: 'tracked and untracked non-ignored files at freeze; ignored files and the mission state excluded' };
   // The root is stored relative to the private mission directory, not as an absolute path.
   const record = { type: 'candidate', candidate, head, clean, base, structural, circular, root: path.relative(dir, root) || '.', exclude, provenance,
-    at: new Date(now ?? Date.now()).toISOString() };
+    checksMs, at: new Date(now ?? Date.now()).toISOString() };
   await append(files(dir).candidates, record);
   const ready = structural.status === 'pass' && !circular.length;
   // Tracked mode: the validation snapshot is acquired by the caller only now, after a ready

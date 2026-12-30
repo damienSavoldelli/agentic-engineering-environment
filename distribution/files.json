@@ -100,6 +100,7 @@
   "docs/guides/native-adoption.md",
   "docs/guides/observability-finops.md",
   "docs/guides/operations.md",
+  "docs/guides/orchestration-efficiency.md",
   "docs/guides/orchestration.md",
   "docs/guides/quota-admission.md",
   "docs/guides/quota-freshness-and-reserves.md",

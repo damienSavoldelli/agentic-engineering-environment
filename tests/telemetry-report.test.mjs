@@ -7,7 +7,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { admit, begin, changeStrategy, close, recordIntervention } from '../orchestration/native/mission.mjs';
+import { admit, begin, changeStrategy, close, nativeApiObservation, recordIntervention } from '../orchestration/native/mission.mjs';
 import { missionAdmit } from '../core/services/mission.mjs';
 import { telemetryReport, renderTelemetryReport } from '../core/services/telemetry.mjs';
 
@@ -319,4 +319,28 @@ test('INT-09Z-A5 correction: verdicts of several candidates map to their own fre
   await writeFile(path.join(dir, 'gates.jsonl'), [gate(A, 'validator', 1, 30), gate(A, 'validator', 2, 160), gate(A, 'reviewer', 2, 150), gate(B, 'validator', 1, 260), gate(B, 'reviewer', 1, 240)].join('\n') + '\n', { mode: 0o600 });
   const g = (await telemetryReport({ dir })).data.metrics.subagentsAndWaits.gates;
   assert.deepEqual([g.count, g.totalMs, g.maxMs], [5, (30 + 60 + 50 + 60 + 40) * 1000, 60000]);
+});
+
+test('INT-09Z-Z33a: observed account-level native API time and measured mandatory check durations', async t => {
+  const { dir, store } = await nativeMission(t);
+  const activity = sessions => writeFile(`${store}.activity`, JSON.stringify({ schemaVersion: 3, sessions }), { mode: 0o600 });
+  await activity({ a1b2c3d4e5f60718: 1000, ffeeddccbbaa9988: 5000 });
+  assert.deepEqual(await nativeApiObservation([process.execPath, SCRIPT, 'claude', '--store', store]), { totalMs: 6000, sessions: 2, source: 'claude-status-line-activity' });
+  assert.equal(await nativeApiObservation([process.execPath, '-e', 'x']), null, 'custom commands carry no API observation');
+  await admit(dir, 'execution');
+  await activity({ a1b2c3d4e5f60718: 4000, ffeeddccbbaa9988: 9000 });
+  await admit(dir, 'execution');
+  const decisions = await rows(dir);
+  assert.deepEqual(decisions.map(r => r.nativeApi?.totalMs), [6000, 13000]);
+  assert.doesNotMatch(JSON.stringify(decisions.map(r => r.nativeApi)), /a1b2c3d4|ffeedd/, 'no session key persisted');
+  const C = 'c'.repeat(40);
+  await writeFile(path.join(dir, 'candidates.jsonl'), [JSON.stringify({ type: 'candidate', candidate: C, structural: { status: 'pass' }, circular: [], checksMs: 42000, at: iso(Date.now()) }),
+    JSON.stringify({ type: 'candidate', candidate: C, structural: { status: 'pass' }, circular: [], at: iso(Date.now()) })].join('\n') + '\n', { mode: 0o600 });
+  const m = (await telemetryReport({ dir })).data.metrics;
+  assert.deepEqual([m.nativeApiTime.status, m.nativeApiTime.valueMs, m.nativeApiTime.missionAttribution], ['observed-account-level', 7000, 'not-inferred']);
+  assert.deepEqual([m.toolsAndTests.status, m.toolsAndTests.valueMs, m.toolsAndTests.count], ['measured-partial', 42000, 1]);
+  // Eviction or reset (a lower total) infers nothing.
+  await activity({ ffeeddccbbaa9988: 9000 });
+  await admit(dir, 'execution');
+  assert.equal((await telemetryReport({ dir })).data.metrics.nativeApiTime.status, 'unavailable');
 });

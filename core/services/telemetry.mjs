@@ -190,12 +190,21 @@ function standardMetrics({ mission, closedAt, decisions, candidates, gates, even
   }
   const declared = human.filter(e => e.data.preparationMs !== undefined);
   const apiMs = tokens?.measurement?.apiDurationMs;
+  // Observed account-level native API time (INT-09Z-Z33a): first to last decision carrying the activity total.
+  const api = decisions.filter(r => Number.isSafeInteger(r.nativeApi?.totalMs));
+  const monotonic = api.every((r, i) => i === 0 || r.nativeApi.totalMs >= api[i - 1].nativeApi.totalMs);
+  const apiDelta = api.length >= 2 && monotonic ? api.at(-1).nativeApi.totalMs - api[0].nativeApi.totalMs : null;
+  const checks = candidates.filter(c => Number.isSafeInteger(c.checksMs) && c.checksMs >= 0);
   return {
     standard: 'INT-09Z six metrics (duration, native API time, tools and tests, sub-agents and waits, human interventions, observed consumption)',
     missionDuration: closedAt ? { status: 'measured', valueMs: ms(mission.startedAt, closedAt), basis: 'mission begin to recorded closure (wall clock, native journal)' } : unavailable('mission not closed'),
     nativeApiTime: Number.isSafeInteger(apiMs) ? { status: 'from-measurement', valueMs: apiMs, basis: 'supplied native measurement' }
-      : unavailable('no per-mission native API time is exposed (Claude reports cumulative session API time to the status line only)'),
-    toolsAndTests: unavailable('not instrumented: freeze checks record their completion time only; tool and test durations are not journaled'),
+      : apiDelta !== null && apiDelta >= 0 ? { status: 'observed-account-level', valueMs: apiDelta, missionAttribution: 'not-inferred',
+        basis: 'cumulative API time of all Claude sessions in the status-line activity record, first to last decision (bounded to 32 sessions; includes concurrent sessions)' }
+      : unavailable(api.length >= 2 && !monotonic ? 'activity totals not monotonic (session eviction or reset): no value inferred' : 'no per-mission native API time is exposed and fewer than two decisions carry the status-line activity total'),
+    toolsAndTests: checks.length ? { status: 'measured-partial', valueMs: checks.reduce((n, c) => n + c.checksMs, 0), count: checks.length,
+      basis: 'mandatory freeze checks only (wall clock around the check process); other tool and test runs are not journaled' }
+      : unavailable('not instrumented for these freezes: no candidate records a check duration'),
     subagentsAndWaits: {
       gates: latency.length ? { status: 'measured-partial', count: latency.length, totalMs: latency.reduce((a, b) => a + b, 0), maxMs: Math.max(...latency),
         basis: 'freeze record to each verdict record (wall clock; includes queueing and the independent gate run; parallel gates overlap)' } : unavailable('no gate verdict recorded'),
