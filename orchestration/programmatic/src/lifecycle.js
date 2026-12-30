@@ -62,7 +62,7 @@ export async function runMission(plan, { cwd = process.cwd(), journalDir = '.orc
   // state and the native probe before the start event). Without it, refuse here, before session admission: no
   // journal, no start event, nothing to reconcile.
   const unauthorized = plan.missions.filter(m => m.executionConfig?.sandbox !== undefined && (m.executionBackend ?? 'native') === 'native'
-    && typeof options.adapters?.[m.adapter]?.identity !== 'function');
+    && !(options.adapters && Object.hasOwn(options.adapters, m.adapter) && typeof options.adapters[m.adapter]?.identity === 'function'));  // own property: the same rule as resolveAdapter
   if (unauthorized.length) {
     throw new Error(`missions ${unauthorized.map(m => m.id).join(', ')} declare a Codex sandbox that this entry point cannot authorize; use \`aee workflow run --authorize-codex-sandbox\`; nothing launched`);
   }
