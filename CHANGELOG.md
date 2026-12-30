@@ -2,6 +2,18 @@
 
 User-facing changes are recorded here. No release has been published.
 
+## 0.1.0-rc.2 — local release candidate (unpublished)
+
+### Changed
+
+- Converged INT-09Z candidate with B9 integrity checks at freeze, gates and closure:
+  compare raw worktree bytes with Git objects, reject malformed bindings, and avoid
+  reading descendants through stable symbolic-link parents. Historical evidence
+  discovery and independent gates are preserved. Same-privilege filesystem races
+  remain outside the isolation guarantee.
+- Distinct release identity and SBOM for local user/source archives and migration
+  qualification. No publication, real global installation or account-registry activation.
+
 ## 0.1.0-rc.1 — local release candidate (unpublished)
 
 ### Added

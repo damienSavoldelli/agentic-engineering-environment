@@ -22,7 +22,7 @@ def main():
         if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(ROOT):
             raise ValueError('Unsafe package member: ' + name)
     version = (ROOT / 'VERSION').read_text().strip()
-    if version != '0.1.0-rc.1' or version not in (ROOT / 'CHANGELOG.md').read_text():
+    if version != '0.1.0-rc.2' or version not in (ROOT / 'CHANGELOG.md').read_text():
         raise ValueError('Release metadata mismatch')
     # The default selection lives once, in Node (core/services/installation.mjs); validate and inspect it there.
     module = (ROOT / 'core/services/installation.mjs').as_uri()
