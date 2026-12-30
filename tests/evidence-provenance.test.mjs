@@ -1,12 +1,12 @@
 // INT-08D candidate binding, captured provenance and read-side record validation (synthetic only).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, writeFile, rm, symlink } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
-import { contentFingerprint, hookFingerprint } from '../core/evidence-provenance.mjs';
+import { contentFingerprint, hookFingerprint, verifyBinding } from '../core/evidence-provenance.mjs';
 import { begin, close, freeze, recordGate, status } from '../orchestration/native/mission.mjs';
 
 const T0 = Date.parse('2026-12-26T20:00:00Z');
@@ -150,4 +150,56 @@ test('raw structural check output is returned for diagnosis but never persisted'
   const persisted = await readFile(path.join(dir, 'candidates.jsonl'), 'utf8');
   assert.doesNotMatch(persisted, /SYNTHETIC_RAW_OUTPUT_MARKER|"summary"/);
   assert.equal(JSON.parse(persisted).structural.outputSha256, result.structural.outputSha256);
+});
+
+// B9 residuals: commit identity alone does not bind the checked worktree bytes.
+test('B9 commit gates and closure reject worktree drift concealed from Git status', async () => {
+  const r = await repo(), dir = await mission(r.root);
+  const candidate = (await r.git('rev-parse', 'HEAD')).stdout.trim();
+  await freeze(dir, { candidate, root: r.root, check: pass, admitValidation: false, now: T0 + 60000 });
+  await r.git('update-index', '--assume-unchanged', 'a.md');
+  await writeFile(path.join(r.root, 'a.md'), 'concealed drift\n');
+  assert.equal((await r.git('status', '--porcelain')).stdout.trim(), '');
+  await assert.rejects(recordGate(dir, { role: 'reviewer', verdict: 'pass', candidate }), /content changed since freeze/);
+  assert.equal((await close(dir, { candidate, snapshot: null })).candidateChecks.binding.status, 'changed');
+});
+
+test('B9 freeze rejects concealed commit drift before and during checks', async () => {
+  const r = await repo(), dir = await mission(r.root);
+  const candidate = (await r.git('rev-parse', 'HEAD')).stdout.trim();
+  await r.git('update-index', '--skip-worktree', 'a.md');
+  await writeFile(path.join(r.root, 'a.md'), 'concealed\n');
+  const first = await freeze(dir, { candidate, root: r.root, check: pass, admitValidation: false });
+  assert.equal(first.ready, false);
+  await writeFile(path.join(r.root, 'a.md'), 'base\n');
+  const editing = [process.execPath, '-e', 'require("node:fs").writeFileSync("a.md", "during\\n")'];
+  const second = await freeze(dir, { candidate, root: r.root, check: editing, admitValidation: false });
+  assert.equal(second.ready, false);
+});
+
+test('B9 parent symlinks never fingerprint external file bytes; leaf targets stay bound', async () => {
+  const r = await repo();
+  await mkdir(path.join(r.root, 'nested'));
+  await writeFile(path.join(r.root, 'nested', 'tracked'), 'inside');
+  await r.git('add', 'nested'); await r.git('commit', '-qm', 'nested');
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'aee-outside-'));
+  await writeFile(path.join(outside, 'tracked'), 'external one');
+  await rm(path.join(r.root, 'nested'), { recursive: true });
+  await symlink(outside, path.join(r.root, 'nested'));
+  const first = await contentFingerprint(r.root);
+  await writeFile(path.join(outside, 'tracked'), 'external two');
+  assert.equal((await contentFingerprint(r.root)).sha256, first.sha256);
+  await symlink('first', path.join(r.root, 'leaf'));
+  const leaf = await contentFingerprint(r.root);
+  await rm(path.join(r.root, 'leaf')); await symlink('second', path.join(r.root, 'leaf'));
+  assert.notEqual((await contentFingerprint(r.root)).sha256, leaf.sha256);
+});
+
+test('B9 malformed binding hashes and kinds fail closed', async () => {
+  const r = await repo();
+  for (const binding of [{kind:'commit',commit:'invalid'}, {kind:'worktree-content',sha256:'bad'},
+    {kind:'unknown',sha256:'0'.repeat(64)}, {kind:'commit',commit:'0'.repeat(40)},
+    {kind:'worktree-content',sha256:[] }]) {
+    assert.equal((await verifyBinding(binding, r.root, [])).status, 'unverifiable');
+  }
 });

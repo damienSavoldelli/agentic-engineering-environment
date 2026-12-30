@@ -461,6 +461,10 @@ test('INT-09E E-18 correction: identity in both directions, committed bytes with
   await assert.rejects(freezeHost('checks/ident.mjs'), /differs from the committed candidate bytes.*nothing recorded/);
   await assert.rejects(freezeHost('checks/vérif.mjs', { base: 'missing-base' }), /base reference "missing-base" not found.*nothing recorded/);
   await assert.rejects(stat(path.join(mission, 'candidates.jsonl')), { code: 'ENOENT' });
+  // B9 binds all candidate bytes, including files outside the declared host check.
+  // Restore the expanded ident file to its exact committed bytes before a valid freeze.
+  await writeFile(path.join(r.root, 'checks', 'ident.mjs'), 'const id = "$Id$"; process.exit(id.length > 4 ? 0 : 1);\n');
+  await r.git('add', 'checks/ident.mjs');
   assert.equal((await freezeHost('checks/vérif.mjs')).ready, true);
   // Once bound to the host, a freeze without the host check (another root, explicit check) is refused.
   const other = await repo();
