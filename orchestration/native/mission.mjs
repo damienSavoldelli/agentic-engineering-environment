@@ -350,26 +350,35 @@ export async function resolveHookDir(dir) {
 export async function selectHookMission(hookDir, { mission, reason, authorizedBy } = {}) {
   hookDir = path.resolve(hookDir);
   if (typeof mission !== 'string' || !mission) throw new Error('select requires --mission DIR');
-  const target = path.resolve(mission);
   if (await lstat(files(hookDir).mission).then(() => true, () => false)) throw new Error('select refused: the hook directory holds a mission (legacy layout); close it and move it first');
+  // Missions are compared by real path, so an alias (symbolic link) can never stand for another mission.
+  const target = await realpath(path.resolve(mission)).catch(() => { throw new Error('select refused: the designated mission does not exist'); });
   await readMission(target);
   if (await isTerminal(target)) throw new Error('select refused: the designated mission is terminal');
-  let current = null, unreadable = false;
-  try { const r = await resolveHookDir(hookDir); if (r.via === 'pointer') current = r.dir; } catch { unreadable = true; }
-  const owner = authorizedBy === 'owner' && typeof reason === 'string' && reason.trim() && reason.length <= 500;
-  let detached = null;
-  if (unreadable && !owner) throw new Error('select refused: the current hook pointer is unreadable; explicit owner authorization and a reason are required to replace it');
-  if (current && current !== target && !(await isTerminal(current))) {
-    // A still-active mission is detached only by the owner, on the record: it stays active and keeps its refusals.
-    if (!owner) throw new Error('select refused: the currently designated mission is still active; explicit owner authorization (--authorized-by owner) and a reason are required to detach it (it stays active)');
-    await transition(current, () => event(current, 'recovery', { kind: 'hook-detach', reason: reason.trim(), authorizedBy: 'owner', to: hash(target) }, 'owner'));
-    detached = current;
-  }
   await mkdir(hookDir, { recursive: true, mode: 0o700 });
-  const temporary = path.join(hookDir, `.pointer.${process.pid}.${Date.now()}.tmp`);
-  await writeFile(temporary, `${JSON.stringify({ version: 1, mission: target, at: new Date().toISOString() })}\n`, { mode: 0o600, flag: 'wx' });
-  await rename(temporary, path.join(hookDir, POINTER));
-  return { status: 'selected', mission: target, ...(detached ? { detached } : {}), admission: false };
+  // INT-09Z-Q.10b: one select at a time (exclusive lock in the hook directory).
+  const lockFile = path.join(hookDir, 'select.lock');
+  const lock = await open(lockFile, 'wx', 0o600).catch(error => { throw new Error(error.code === 'EEXIST' ? 'select refused: another select is in progress (remove a stale select.lock after checking)' : error.message); });
+  try {
+    let current = null, unreadable = false;
+    try { const r = await resolveHookDir(hookDir); if (r.via === 'pointer') current = await realpath(r.dir).catch(() => r.dir); } catch { unreadable = true; }
+    const owner = authorizedBy === 'owner' && typeof reason === 'string' && reason.trim() && reason.length <= 500;
+    if (unreadable && !owner) throw new Error('select refused: the current hook pointer is unreadable; explicit owner authorization and a reason are required to replace it');
+    const detach = current && current !== target && !(await isTerminal(current));
+    // A still-active mission is detached only by the owner, on the record: it stays active and keeps its refusals.
+    if (detach && !owner) throw new Error('select refused: the currently designated mission is still active; explicit owner authorization (--authorized-by owner) and a reason are required to detach it (it stays active)');
+    const at = new Date().toISOString();
+    const temporary = path.join(hookDir, `.pointer.${process.pid}.${Date.now()}.tmp`);
+    await writeFile(temporary, `${JSON.stringify({ version: 1, mission: target, at })}\n`, { mode: 0o600, flag: 'wx' });
+    try {
+      if (detach) await transition(current, () => event(current, 'recovery', { kind: 'hook-detach', reason: reason.trim(), authorizedBy: 'owner', to: hash(target) }, 'owner'));
+      await rename(temporary, path.join(hookDir, POINTER));
+    } catch (error) { await unlink(temporary).catch(() => {}); throw error; }
+    // Private history of designations in the hook directory (includes an owner replacement of an unreadable pointer).
+    await appendFile(path.join(hookDir, 'pointer-history.jsonl'), `${JSON.stringify({ at, mission: target, previous: current, detached: Boolean(detach),
+      replacedUnreadable: unreadable, ...(owner ? { authorizedBy: 'owner', reason: reason.trim() } : {}) })}\n`, { mode: 0o600 });
+    return { status: 'selected', mission: target, ...(detach ? { detached: current } : {}), ...(unreadable ? { replacedUnreadable: true } : {}), admission: false };
+  } finally { await lock.close(); await unlink(lockFile).catch(() => {}); }
 }
 export async function hook(hookDir, input, options) {
   let resolved;
@@ -380,7 +389,12 @@ export async function hook(hookDir, input, options) {
   const key = path.resolve(dir);
   const pending = (hookQueue.get(key) ?? Promise.resolve()).then(async () => {
     try {
-      try { await lstat(files(dir).mission); } catch (error) { if (error.code === 'ENOENT') return { code: 0, message: '' }; throw error; }
+      // A mission designated by a pointer that disappears before the check fails closed (only an empty legacy
+      // directory passes through).
+      try { await lstat(files(dir).mission); } catch (error) {
+        if (error.code === 'ENOENT') return resolved.via === 'pointer' ? { code: 2, message: 'AEE budget admission unavailable (designated mission disappeared); delegation refused (fail closed).' } : { code: 0, message: '' };
+        throw error;
+      }
       return await transition(dir, () => hookLocked(dir, input, options));
     } catch (error) { return { code: 2, message: `AEE budget admission unavailable (${error.message}); delegation refused (fail closed).` }; }
   });

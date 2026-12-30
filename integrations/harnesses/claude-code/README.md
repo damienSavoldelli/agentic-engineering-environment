@@ -64,6 +64,11 @@ recorded in that mission as a hash-chained `recovery` event (`hook-detach`); the
 refusals and can be designated again later. Without that owner record, a blocked mission's delegated work can never
 run on another mission's budget.
 
+Only one `select` runs at a time, enforced by an exclusive `select.lock` in the hook directory. Missions are
+compared by their real path, so an alias is the same mission. Every designation is appended to a private
+`pointer-history.jsonl`, including an owner replacement of an unreadable pointer. A designated mission that
+disappears after the pointer has been read makes the launch fail closed.
+
 Observed on 2026-12-30: an O1 carrier mission was refused by its weekly envelope while it stayed designated, so
 every sub-agent launch was refused, including other missions' gates. It was resolved by an owner decision; with
 pointers, that decision is a recorded detachment instead of an abandonment. The distinctions seen during that

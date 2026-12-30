@@ -2,7 +2,7 @@
 // Isolated temp dirs; native Claude store fixtures; synthetic hook input; no provider call.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { abandon, begin, hook, resolveHookDir, selectHookMission } from '../orchestration/native/mission.mjs';
@@ -18,7 +18,7 @@ const rows = async dir => (await readFile(path.join(dir, 'decisions.jsonl'), 'ut
 const events = async dir => (await readFile(path.join(dir, 'events.jsonl'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse);
 
 async function setup(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'aee-q10-'));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aee-q10-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = path.join(root, 'claude.json');
   await writeFile(store, JSON.stringify(snapshot(10)), { mode: 0o600 });
@@ -78,4 +78,27 @@ test('Q.10: unsafe, invalid or dangling pointers fail closed; the legacy layout 
   await s.fresh();
   assert.equal((await hook(A, input)).code, 0, 'legacy: the mission directory itself');
   await assert.rejects(selectHookMission(A, { mission: A }), /legacy layout/);
+});
+
+test('Q.10b: unreadable pointer replacement, re-designating a detached mission, aliases and concurrent selects', async t => {
+  const s = await setup(t);
+  const A = await s.mission('A'), B = await s.mission('B');
+  await mkdir(s.hookDir, { recursive: true, mode: 0o700 });
+  await writeFile(path.join(s.hookDir, 'pointer.json'), '{bad', { mode: 0o600 });
+  await assert.rejects(selectHookMission(s.hookDir, { mission: A }), /unreadable; explicit owner authorization/);
+  assert.equal((await selectHookMission(s.hookDir, { mission: A, reason: 'replace a corrupt pointer', authorizedBy: 'owner' })).replacedUnreadable, true);
+  // An alias of the designated mission is the same mission: no detachment, no owner needed.
+  const alias = path.join(s.root, 'alias-A');
+  await symlink(A, alias);
+  const same = await selectHookMission(s.hookDir, { mission: alias });
+  assert.deepEqual([same.mission, same.detached], [A, undefined]);
+  // Detach A (owner), then designate A again later: B is active, so detaching B needs the owner too.
+  await selectHookMission(s.hookDir, { mission: B, reason: 'switch to B', authorizedBy: 'owner' });
+  await assert.rejects(selectHookMission(s.hookDir, { mission: A }), /still active/);
+  assert.equal((await selectHookMission(s.hookDir, { mission: A, reason: 'back to A', authorizedBy: 'owner' })).detached, B);
+  const history = (await readFile(path.join(s.hookDir, 'pointer-history.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(history.map(h => [h.mission === A ? 'A' : 'B', h.detached, h.replacedUnreadable]), [['A', false, true], ['A', false, false], ['B', true, false], ['A', true, false]]);
+  // One select at a time.
+  await writeFile(path.join(s.hookDir, 'select.lock'), '', { mode: 0o600 });
+  await assert.rejects(selectHookMission(s.hookDir, { mission: A }), /another select is in progress/);
 });
