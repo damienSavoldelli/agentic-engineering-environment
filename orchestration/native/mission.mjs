@@ -6,6 +6,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { workspaceGuard } from '../../integrations/harnesses/trusted-exec.js';
@@ -791,7 +792,16 @@ export async function nativeApiObservation(command) {
     if (path.basename(script ?? '') !== 'quota-snapshot.mjs') return null;
     const i = args.indexOf('claude');
     if (i === -1 || args[i + 1] !== '--store' || !path.isAbsolute(args[i + 2] ?? '')) return null;
-    const record = JSON.parse(await readFile(`${args[i + 2]}.activity`, 'utf8'));
+    // Private regular file only, opened without following links or blocking (a FIFO or device never stalls the
+    // admission lock), checked on the descriptor itself, bounded size.
+    const handle = await open(`${args[i + 2]}.activity`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let text;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || (info.mode & 0o077) || info.size > 65536) return null;
+      text = await handle.readFile('utf8');
+    } finally { await handle.close(); }
+    const record = JSON.parse(text);
     const values = Object.values(record?.sessions ?? {}).filter(v => Number.isSafeInteger(v) && v >= 0);
     if (!values.length) return null;
     return { totalMs: values.reduce((a, b) => a + b, 0), sessions: values.length, source: 'claude-status-line-activity' };

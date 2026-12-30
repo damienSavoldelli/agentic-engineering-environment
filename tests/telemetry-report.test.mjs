@@ -344,3 +344,28 @@ test('INT-09Z-Z33a: observed account-level native API time and measured mandator
   await admit(dir, 'execution');
   assert.equal((await telemetryReport({ dir })).data.metrics.nativeApiTime.status, 'unavailable');
 });
+
+test('INT-09Z-Z33a correction: the activity record is read only as a private bounded regular file (no link, FIFO or oversize)', async t => {
+  const { root, store } = await nativeMission(t);
+  const { symlink, chmod: chmodFile } = await import('node:fs/promises');
+  const { execFileSync } = await import('node:child_process');
+  const command = [process.execPath, SCRIPT, 'claude', '--store', store];
+  const target = path.join(root, 'elsewhere.json');
+  await writeFile(target, JSON.stringify({ sessions: { k: 5 } }), { mode: 0o600 });
+  await symlink(target, `${store}.activity`);
+  assert.equal(await nativeApiObservation(command), null, 'symlink refused');
+  await rm(`${store}.activity`);
+  execFileSync('mkfifo', [`${store}.activity`]);
+  const started = Date.now();
+  assert.equal(await nativeApiObservation(command), null, 'FIFO refused without blocking');
+  assert.ok(Date.now() - started < 2000);
+  await rm(`${store}.activity`);
+  await writeFile(`${store}.activity`, JSON.stringify({ sessions: { k: 5 } }), { mode: 0o644 });
+  await chmodFile(`${store}.activity`, 0o644);
+  assert.equal(await nativeApiObservation(command), null, 'group/world-readable refused');
+  await writeFile(`${store}.activity`, JSON.stringify({ sessions: { k: 5 }, pad: 'x'.repeat(70000) }), { mode: 0o600 });
+  await chmodFile(`${store}.activity`, 0o600);
+  assert.equal(await nativeApiObservation(command), null, 'oversize refused');
+  await writeFile(`${store}.activity`, JSON.stringify({ sessions: { k: 5 } }), { mode: 0o600 });
+  assert.deepEqual(await nativeApiObservation(command), { totalMs: 5, sessions: 1, source: 'claude-status-line-activity' });
+});
