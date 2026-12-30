@@ -51,9 +51,11 @@ function bashFunctions(t) {
     `_aee_global_paths=${words(t.globalPaths)}`,
     `_aee_globals=${words(t.globals)}`,
     `_aee() {
-  local cur="\${COMP_WORDS[COMP_CWORD]}" prev="\${COMP_WORDS[COMP_CWORD-1]}" path="" i w kids vals
+  local cur="\${COMP_WORDS[COMP_CWORD]}" prev="\${COMP_WORDS[COMP_CWORD-1]}" path="" i w kids vals skip=0
   for ((i = 1; i < COMP_CWORD; i++)); do
     w="\${COMP_WORDS[i]}"
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case " $_aee_global_paths " in *" $w "*) skip=1; continue ;; esac
     case "$w" in -*) continue ;; esac
     kids=" $(_aee_children "$path") "
     case "$kids" in *" $w "*) path="\${path:+$path }$w" ;; esac

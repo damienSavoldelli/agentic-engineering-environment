@@ -89,6 +89,12 @@ replace them.
    the foundation tests (source archive: `tests/cli-foundation.test.mjs`). Legacy commands keep
    their parsers, raw JSON output and exit codes.
 
+Help includes conditional gates and their exact target requirements (harness, scope,
+root and resource selector). Group listings flag conditional gates; action help and
+its JSON model expose the conditions before any write is invoked. Static bash/zsh
+completion skips the value of `-C`/`--directory` when locating the command, including
+directories named like commands. It does not execute services or edit shell startup files.
+
 Not yet implemented (INT-09D work):
 
 - fish and powershell completion (bash and zsh are implemented, INT-09D5);

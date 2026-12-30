@@ -324,3 +324,21 @@ test('G.3.6: mandatory activities never appear reusable or avoidable', () => {
   assert.equal(p.measurement.reused, 0);
   assert.equal(p.measurement.mandatory, 3);
 });
+
+
+test('G3 input hashing binds binary bytes and refuses symbolic-link parents', async t => {
+  const r = repo(t);
+  const file = 'lib/binary.bin';
+  const first = Buffer.from([0xff, 0x00, 0xfe]);
+  writeFileSync(path.join(r.dir, file), first);
+  const m = manifest(r, { evidence: [{ id: 'binary', kind: 'test', covers: ['AC-A'], result: 'pass', inputs: [{ path: file, sha256: sha(first) }] }] });
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'reusable');
+  writeFileSync(path.join(r.dir, file), Buffer.from([0xfe, 0x00, 0xff]));
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'affected', 'different invalid UTF-8 bytes must not hash alike');
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'aee-g3-outside-')));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(path.join(outside, 'proof.bin'), first);
+  symlinkSync(outside, path.join(r.dir, 'linked-parent'));
+  m.evidence[0].inputs[0].path = 'linked-parent/proof.bin';
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'unknown', 'parent symlinks never authorize external input reuse');
+});

@@ -87,3 +87,19 @@ test('Z33b: CLI from a subdirectory writes plan files; invalid numbers refused; 
   const out = execFileSync(process.execPath, [SCRIPT, '--candidate', head, '--suite-log', '.aee/suite.tap', '--suite-exit', '0', '--duration-ms', '5', '--check-exit', '0', '--out', '.aee/ev2'], { cwd: root, encoding: 'utf8' });
   assert.match(out, /"avoided"/, 'the script runs when invoked directly');
 });
+
+
+test('Z33b: full-tree evidence invalidates new top-level paths and preserves unusual Git names', async t => {
+  const { root, head, git } = await repo(t);
+  await writeFile(path.join(root, 'new-top-level.mjs'), 'export {}\n');
+  assert.equal(suiteRequired(await plan(root, head)), true, 'new top-level dependency must invalidate full-tree evidence');
+  await rm(path.join(root, 'new-top-level.mjs'));
+  const name = 'tab\tand\nnewline.mjs';
+  await writeFile(path.join(root, name), 'first\n');
+  git('add', '--', name); git('commit', '-qm', 'unusual name');
+  const next = git('rev-parse', 'HEAD').trim();
+  assert.ok(watchedPaths(root, next).includes(name), 'Git quoting and line boundaries must not alter paths');
+  assert.equal(suiteRequired(await plan(root, next)), false, 'unchanged unusual name is reusable');
+  await writeFile(path.join(root, name), 'second\n');
+  assert.equal(suiteRequired(await plan(root, next)), true, 'modified unusual name is detected');
+});

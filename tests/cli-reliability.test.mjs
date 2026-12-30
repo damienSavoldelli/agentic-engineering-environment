@@ -12,6 +12,7 @@ import { redactText } from '../cli/result.mjs';
 import { loadRegistry } from '../cli/registry.mjs';
 import { HANDLERS } from '../cli/handlers.mjs';
 import { completionScript, completionTables } from '../cli/completion.mjs';
+import { helpModel, renderHelp } from '../cli/help.mjs';
 import { renderTelemetryReport } from '../core/services/telemetry.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -154,4 +155,45 @@ test('stdout write error other than EPIPE: one diagnostic naming the real code, 
     assert.doesNotMatch(r.stderr, /closed by its consumer/, args.join(' '));
     assert.equal(r.stderr.match(/output not delivered: stdout write error \(EBADF\)/g)?.length, 1, r.stderr);
   }
+});
+
+// Z17: a directory named like a command must remain an option operand.
+test('completion keeps separate and attached directory operands out of command traversal in bash and zsh', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-completion-directory-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const shells = [['/bin/bash', 'bash', 0]];
+  const zsh = spawnSync('/bin/sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).stdout.trim();
+  if (zsh) shells.push([zsh, 'zsh', 1]);
+  for (const [bin, shell, offset] of shells) {
+    const file = path.join(dir, shell);
+    await writeFile(file, completionScript(registry, shell));
+    const init = shell === 'zsh' ? `autoload -U compinit; compinit -u -d '${dir}/dump'; ` : '';
+    for (const [args, current, expected, absent] of [
+      ["aee -C mission ''", 3, 'status', 'admit'],
+      ["aee --directory mission ''", 3, 'status', 'admit'],
+      ["aee --directory=mission ''", 2, 'status', 'admit'],
+      ["aee quota -C read r", 4, 'read', 'codex'],
+      ["aee -C 'mission with spaces' quota r", 4, 'read', 'admit'],
+    ]) {
+      const r = spawnSync(bin, ['-f', '-c', `${init}source '${file}'; COMP_WORDS=(${args}); COMP_CWORD=${current + offset}; _aee; printf '%s\\n' "\${COMPREPLY[@]}"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, ZDOTDIR: dir } });
+      assert.equal(r.status, 0, `${shell} ${args}: ${r.stderr}`);
+      const words = r.stdout.trim().split(/\s+/);
+      assert.ok(words.includes(expected), `${shell} ${args}: ${r.stdout}`);
+      assert.ok(!words.includes(absent), `${shell} ${args}: ${r.stdout}`);
+    }
+  }
+});
+
+test('help exposes conditional gate targets and fixed resource requirements without invoking handlers', () => {
+  const group = renderHelp(helpModel(registry, ['project']));
+  assert.match(group, /recover .*\[[^\]]*conditional gates\]/);
+  const model = helpModel(registry, ['project', 'recover']);
+  assert.deepEqual(model.gateRules[0].target.require, ['harness', 'scope']);
+  const action = renderHelp(model);
+  assert.match(action, /when harness=codex\|claude-code: consent/);
+  assert.match(action, /Requires explicit --harness, --scope/);
+  assert.match(action, /Requires explicit --root when scope=global/);
+  const fixed = renderHelp(helpModel(registry, ['config', 'snapshots', 'unpin']));
+  assert.match(fixed, /Target scope: project/);
+  assert.match(fixed, /Exact snapshot resource: <id>/);
 });

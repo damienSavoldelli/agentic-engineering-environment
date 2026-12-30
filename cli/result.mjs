@@ -145,6 +145,26 @@ function authorizationValue(m, label, quote, scheme, rest) {
   if (!value || value.includes('[redacted]') || (!scheme && !quote && !(/[0-9._~+/=-]/.test(value) || value.length >= 20))) return m;
   return `${label}${quote}${scheme ? `${scheme} ` : ''}[redacted]${tail}`;
 }
+// Only MySQL-family command segments own short -p passwords. Shell separators outside
+// quotes end that command; a later tool's -p option must remain a useful diagnostic.
+function maskMysqlCommands(text) {
+  const clients = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b/g;
+  let out = '', at = 0, match;
+  while ((match = clients.exec(text))) {
+    let end = clients.lastIndex, quote = null;
+    for (; end < text.length; end++) {
+      const ch = text[end];
+      if (ch === '\\' && quote !== "'") { end++; continue; }
+      if (quote) { if (ch === quote) quote = null; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (';|&\n'.includes(ch)) break;
+    }
+    out += text.slice(at, match.index) + text.slice(match.index, end).replace(/(\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'";|&]+)/g, '$1[redacted]');
+    at = end; clients.lastIndex = end;
+  }
+  return out + text.slice(at);
+}
+
 const TEXT_RULES = [
   // PEM private key blocks.
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted private key]'],
@@ -169,7 +189,7 @@ const TEXT_RULES = [
   [new RegExp(String.raw`((?:^|\s)--${KEY_NAME}\s+)${ALREADY}(?!-)${VALUE}`, 'gi'), '$1[redacted]'],
   // INT-09Z-B1 (Z-06): attached short password flags of MySQL-family clients (`mysql -pSECRET`, quoted or not).
   // From the client name to the end of its line (linear on long lines, whatever the argument length).
-  [/\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n]*/g, line => line.replace(/(\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'"]+)/g, '$1[redacted]')],
+  [/[\s\S]*/, maskMysqlCommands],
   // Well-known credential shapes.
   [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
   // JSON Web Tokens.

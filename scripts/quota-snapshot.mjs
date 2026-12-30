@@ -63,7 +63,25 @@ export function redactAuthorization(text) {
     return `${label}${quote}${scheme ? `${scheme} ` : ''}[redacted]${tail}`;
   });
 }
-const maskMysqlPasswords = line => line.replace(/(\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'"]+)/g, '$1[redacted]');
+// Only MySQL-family command segments own short -p passwords. Shell separators outside
+// quotes end that command; a later tool's -p option must remain a useful diagnostic.
+function maskMysqlCommands(text) {
+  const clients = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b/g;
+  let out = '', at = 0, match;
+  while ((match = clients.exec(text))) {
+    let end = clients.lastIndex, quote = null;
+    for (; end < text.length; end++) {
+      const ch = text[end];
+      if (ch === '\\' && quote !== "'") { end++; continue; }
+      if (quote) { if (ch === quote) quote = null; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (';|&\n'.includes(ch)) break;
+    }
+    out += text.slice(at, match.index) + text.slice(match.index, end).replace(/(\s-p)(?!\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s'";|&]+)/g, '$1[redacted]');
+    at = end; clients.lastIndex = end;
+  }
+  return out + text.slice(at);
+}
 export function redactDiagnostic(text, home = process.env.HOME) {
   const cut = String(text ?? '').length > STDERR_TAIL;
   let out = boundedTail(text);
@@ -74,7 +92,7 @@ export function redactDiagnostic(text, home = process.env.HOME) {
     .replace(/\b(basic|negotiate)\s+(?!\[redacted\])(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z0-9._~+/=-]{20,})[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [redacted]')
     // Attached passwords of MySQL-family clients only (other tools' -p flags stay), quoted values included.
     // (From the client name to the end of its line: linear, whatever the length of the arguments.)
-    .replace(/\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b[^\n]*/g, maskMysqlPasswords)
+    .replace(/[\s\S]*/, maskMysqlCommands)
     .replace(/((?:^|\s)--(?:password|passwd|token|secret|api[-_]?key|access[-_]?token)(?:\s+|=))(?!\[redacted\])(?!-)("[^"\n]*"|'[^'\n]*'|\S+)/gi, '$1[redacted]')
     .replace(/\b((?:set-)?cookie)(\s*[:=]\s*)(?!\[redacted\])[^\n]+/gi, '$1$2[redacted]')
     // Labelled secrets need an assignment separator (prose such as "password reset required" stays).
@@ -122,7 +140,9 @@ function readCodex(bin) {
       clearTimeout(timer);
       child.stdin.end();
       child.kill();
-      child.stderr.destroy();   // an orphaned descendant holding stderr open must not keep this process alive
+      child.stderr.destroy();   // an orphaned descendant holding a pipe must not keep acquisition alive
+      child.stdout.destroy();
+      buffer = '';
       setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1000).unref();
       error ? reject(error) : resolve(value);
     };
@@ -138,6 +158,7 @@ function readCodex(bin) {
     });
     child.stdin.on('error', () => {});
     child.stdout.on('data', chunk => {
+      if (done) return;
       buffer += chunk;
       for (let i = buffer.indexOf('\n'); i >= 0; i = buffer.indexOf('\n')) {
         const line = buffer.slice(0, i);

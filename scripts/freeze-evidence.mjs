@@ -18,17 +18,17 @@ const SUITE = 'full test suite (node --test tests/*.test.mjs, isolated AEE_STATE
 
 /** Every top-level entry of the candidate tree: any change anywhere in the tracked tree invalidates the evidence. */
 export function watchedPaths(root, candidate) {
-  const out = execFileSync('git', ['ls-tree', '--name-only', candidate], { cwd: root, encoding: 'utf8' });
-  const types = execFileSync('git', ['ls-tree', candidate], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
-    .map(line => { const [meta, name] = line.split('\t'); return [name, meta.split(' ')[1]]; });
-  const kind = new Map(types);
-  return out.split('\n').filter(Boolean).map(name => (kind.get(name) === 'tree' ? `${name}/` : name));
+  const rows = execFileSync('git', ['-c', 'core.fsmonitor=false', 'ls-tree', '-z', candidate], { cwd: root, encoding: 'utf8' });
+  return rows.split('\0').filter(Boolean).map(row => {
+    const tab = row.indexOf('\t'), name = row.slice(tab + 1), type = row.slice(0, tab).split(' ')[1];
+    return type === 'tree' ? `${name}/` : name;
+  });
 }
 
 /** Pure manifest construction (no I/O). */
 export function freezeManifest({ candidate, suite, check, environment, watch }) {
   const passed = suite.exitCode === 0 && /^# fail 0$/m.test(suite.log) && /^# pass [1-9]\d*$/m.test(suite.log);
-  const scope = { since: candidate, paths: [...watch] };
+  const scope = { since: candidate, paths: [...watch], all: true };
   return {
     kind: MANIFEST_KIND, version: MANIFEST_VERSION, candidate,
     criteria: [{ id: 'no-regression', class: 'mandatory' }],
@@ -45,7 +45,7 @@ export function freezeManifest({ candidate, suite, check, environment, watch }) 
 
 /** Observations resolved from the repository (paths, change set since the candidate, environment). */
 export function observe({ root, manifest, now = Date.now() }) {
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  const git = (...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd: root, encoding: 'utf8' });
   const files = new Map();
   for (const e of manifest.evidence) for (const i of e.inputs ?? []) {
     const file = path.join(root, i.path);
@@ -54,10 +54,12 @@ export function observe({ root, manifest, now = Date.now() }) {
   const changes = new Map();
   for (const since of new Set(manifest.evidence.map(e => e.watch?.since).filter(Boolean))) {
     try {
-      const changed = new Set(git('diff', '--name-only', since).split('\n').filter(Boolean));
-      for (const f of git('ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean)) changed.add(f);
-      const present = git('ls-files').split('\n').filter(Boolean);
-      const concealed = git('ls-files', '-v').split('\n').filter(l => /^[a-zS]/.test(l)).map(l => l.slice(2));
+      const split = text => text.split('\0').filter(Boolean);
+      const changed = new Set(split(git('diff', '--cached', '--name-only', '--no-renames', '-z', since, '--')));
+      for (const f of split(git('diff', '--name-only', '--no-renames', '-z', '--'))) changed.add(f);
+      for (const f of split(git('ls-files', '--others', '--exclude-standard', '-z'))) changed.add(f);
+      const present = [...new Set([...split(git('ls-tree', '-r', '--name-only', '-z', since)), ...split(git('ls-files', '-z'))])];
+      const concealed = split(git('ls-files', '-v', '-z')).filter(l => /^[a-zS] /.test(l)).map(l => l.slice(2));
       changes.set(since, { changed: [...changed], present, concealed });
     } catch { changes.set(since, 'unknown'); }
   }

@@ -29,7 +29,7 @@ function itemProblems(e) {
   if (!strings(e.covers ?? [], c => ID.test(c))) p.push('invalid covers');
   if (!['pass', 'fail', 'blocked'].includes(e.result)) p.push('invalid result');
   if (e.inputs !== undefined && !strings(e.inputs, i => isObject(i) && safePath(i.path) && SHA.test(i.sha256 ?? ''))) p.push('invalid inputs');
-  if (e.watch !== undefined && !(isObject(e.watch) && COMMIT.test(e.watch.since ?? '') && strings(e.watch.paths, safePath) && e.watch.paths.length)) p.push('invalid watch');
+  if (e.watch !== undefined && !(isObject(e.watch) && COMMIT.test(e.watch.since ?? '') && strings(e.watch.paths, safePath) && e.watch.paths.length && (e.watch.all === undefined || typeof e.watch.all === 'boolean'))) p.push('invalid watch');
   if (e.environment !== undefined && !(isObject(e.environment) && Object.values(e.environment).every(v => typeof v === 'string'))) p.push('invalid environment');
   if (e.scope !== undefined && !['content', 'candidate'].includes(e.scope)) p.push('invalid scope');
   if (e.scope === 'candidate' && typeof e.candidate !== 'string') p.push('candidate scope requires candidate');
@@ -107,9 +107,9 @@ export function classifyEvidence(e, ctx) {
       const list = (files, head) => `${head}: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` (+${files.length - 5})` : ''}`;
       const missing = e.watch.paths.filter(s => !obs.present.some(f => underScope(f, s)));
       if (missing.length) unknown.push(list(missing, 'watch scope matches no path'));
-      const concealed = obs.concealed.filter(f => e.watch.paths.some(s => underScope(f, s)));
+      const concealed = obs.concealed.filter(f => e.watch.all === true || e.watch.paths.some(s => underScope(f, s)));
       if (concealed.length) unknown.push(list(concealed, 'index flags may conceal changes'));
-      const hits = obs.changed.filter(f => e.watch.paths.some(s => underScope(f, s)));
+      const hits = obs.changed.filter(f => e.watch.all === true || e.watch.paths.some(s => underScope(f, s)));
       if (hits.length) affected.push(list(hits, 'dependency changed'));
     }
   }

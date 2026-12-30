@@ -136,3 +136,33 @@ test('Z-10 collector: a line longer than the bound is discarded across chunks un
   d.push('short\n');
   assert.equal(d.text, 'short\n');
 });
+
+
+test('Z06 command boundaries preserve another tool short flags while hiding quoted MySQL passwords', () => {
+  for (const redact of [redactDiagnostic, redactText]) {
+    for (const separator of ['; ', ' | ', ' && ', ' || ']) {
+      const text = `mysql -p"a;b|c&d" db${separator}tool -port=8123`;
+      const out = redact(text);
+      assert.doesNotMatch(out, /a;b|c&d/);
+      assert.match(out, /tool -port=8123/);
+      assert.match(out, /mysql -p\[redacted\]/);
+    }
+  }
+});
+
+test('Z06 acquisition closes an inherited stdout pipe after the app-server leader exits', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aee-z06-pipe-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'codex-orphan');
+  await writeFile(bin, `#!${process.execPath}
+const {spawn}=require('node:child_process');
+const child=spawn(process.execPath,['-e','setTimeout(()=>{},8000)'],{stdio:['ignore',1,'ignore']});
+child.unref();process.stderr.write('leader-exited\\n');process.exit(3);
+`);
+  await chmod(bin, 0o700);
+  const started = Date.now();
+  const result = await promisify(execFile)(process.execPath, [SCRIPT, 'codex', '--codex-bin', bin], { timeout: 3000 }).then(() => null, error => error);
+  assert.equal(result.code, 1, 'acquisition fails promptly, rather than external timeout');
+  assert.match(result.stderr, /leader-exited/);
+  assert.ok(Date.now() - started < 2500, 'orphan stdout does not retain acquisition');
+});
