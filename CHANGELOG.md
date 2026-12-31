@@ -1,8 +1,8 @@
 # Changelog
 
-User-facing changes are recorded here. No release has been published.
+User-facing changes are recorded here. Release candidates are not stable releases.
 
-## 0.1.0-rc.3 — local release candidate (unpublished)
+## 0.1.0-rc.3 — 2026-12-31
 
 ### Changed
 
@@ -20,21 +20,22 @@ User-facing changes are recorded here. No release has been published.
   reference with drift checks. Link technical evidence prospectively without transferring gates.
 - Report malformed provenance/candidate inputs without Python tracebacks; qualify combined
   dispatcher/recovery engine behavior with exact resource and consent checks.
-- Keep rc.2 archives distinct; no publication or real global installation is implied.
+- Keep earlier release-candidate archives distinct.
 
-## 0.1.0-rc.2 — local release candidate (unpublished)
+### Fixed
 
-### Changed
+- Correct the integrated test fixture to expose a trusted Git path on Linux without weakening runtime security checks (`5f89f7d`).
 
-- Converged INT-09Z candidate with B9 integrity checks at freeze, gates and closure:
-  compare raw worktree bytes with Git objects, reject malformed bindings, and avoid
-  reading descendants through stable symbolic-link parents. Historical evidence
-  discovery and independent gates are preserved. Same-privilege filesystem races
-  remain outside the isolation guarantee.
-- Distinct release identity and SBOM for local user/source archives and migration
-  qualification. No publication, real global installation or account-registry activation.
+### Qualification
 
-## 0.1.0-rc.1 — local release candidate (unpublished)
+- INT-09Z final candidate `851ba45`: 811 Node.js and 94 Python tests passed, with 145 additional targeted checks.
+- Three autonomous mission resumptions demonstrated within the qualified local scope.
+- Deterministic GitHub CI passed after the fixture correction; this does not establish full Linux operational support.
+- Operational qualification remains scoped to macOS arm64. Real global installation and daily adoption remain separate steps.
+
+## 0.1.0-rc.2 — 2026-12-30
+
+Qualified locally; tagged retrospectively on 2026-12-31. No GitHub Release was published.
 
 ### Added
 
@@ -51,11 +52,27 @@ User-facing changes are recorded here. No release has been published.
   another window. The real account registry stays inactive by default. See
   [glossary](docs/glossary.md) for identifiers.
 
+### Changed
+
+- Converged INT-09Z candidate with B9 integrity checks at freeze, gates and closure:
+  compare raw worktree bytes with Git objects, reject malformed bindings, and avoid
+  reading descendants through stable symbolic-link parents. Historical evidence
+  discovery and independent gates are preserved. Same-privilege filesystem races
+  remain outside the isolation guarantee.
+- Distinct release identity and SBOM for local user/source archives and migration
+  qualification. No publication, real global installation or account-registry activation.
+
+## 0.1.0-rc.1 — 2026-12-29
+
+Qualified locally; tagged retrospectively on 2026-12-31. No GitHub Release was published.
+
+### Added
+
 - INT-09E.7: local daily-use release candidate for macOS arm64. Initial SBOM
   (`distribution/sbom.cdx.json`, CycloneDX 1.5, shipped in both archives: Node.js prerequisite and
   optional externals, no bundled third-party code); documented support scope and limits, reproducible
   user and source archives from the release commit, install/update/rollback/removal procedures.
-  No tag, package or remote release.
+  At initial qualification, no tag, package or remote release existed.
 - INT-09E E-19-R4: sandboxed Codex missions run in private input-only copies; exact output bytes are
   received into protected receipts and published as protected Git generations (one reference updated
   by compare-and-swap, no commit, owner checkout never written) that later missions read pinned.
@@ -72,7 +89,7 @@ User-facing changes are recorded here. No release has been published.
   layout, uniform metadata) and release builds refused from a modified working tree.
 - INT-09E.2: `user` distribution profile (160 of 281 files) derived from the single
   inventory, byte-stream conformance by canonical reconstruction, staged publication,
-  per-segment private exclusion and name policy. Python remains a user prerequisite.
+  per-segment private exclusion and name policy. At this stage, Python was still a user prerequisite; later INT-09E steps removed it from the canonical user runtime.
 - INT-09E E-19: a native Codex mission may declare `executionConfig: {"sandbox":"workspace-write"}`, run only
   with `workflow run --authorize-codex-sandbox workspace-write` and a `--journal-dir` outside the project;
   critical state writable by the sandbox is refused, the native sandbox is probed before generation and only
