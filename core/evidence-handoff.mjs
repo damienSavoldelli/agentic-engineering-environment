@@ -22,7 +22,7 @@ function receiptData(value) {
   if (value.evidence.some(invalidItem) || new Set(value.evidence.map(e => e.id)).size !== value.evidence.length) throw new Error('invalid technical handoff payload');
   const { fingerprint, ...body } = value;
   if (fingerprint !== digest(body)) throw new Error('handoff fingerprint mismatch');
-  if (!Array.isArray(value.lineage) || new Set(value.lineage).size !== value.lineage.length || value.lineage.some(v => !mission(v)) || value.lineage[0] !== value.source.originMission || value.lineage.at(-2) !== value.source.mission || value.lineage.at(-1) !== value.target.mission) throw new Error('invalid or circular handoff lineage');
+  if (!Array.isArray(value.lineage) || value.lineage.length > 100 || new Set(value.lineage).size !== value.lineage.length || value.lineage.some(v => !mission(v)) || value.lineage[0] !== value.source.originMission || value.lineage.at(-2) !== value.source.mission || value.lineage.at(-1) !== value.target.mission) throw new Error('invalid or circular handoff lineage');
   if (value.parentFingerprint === null && (value.lineage.length !== 2 || value.source.originMission !== value.source.mission)) throw new Error('unbound handoff lineage');
   if (value.parentFingerprint !== null && !/^[a-f0-9]{64}$/.test(value.parentFingerprint ?? '')) throw new Error('invalid predecessor fingerprint');
   return value;
@@ -44,6 +44,7 @@ export function createEvidenceHandoff({ sourceMission, targetMission, targetCand
     if (previous.target.mission !== sourceMission || previous.target.candidate !== source.candidate) throw new Error('previous handoff does not bind source');
     lineage = [...previous.lineage]; parentFingerprint = previous.fingerprint;
   }
+  if (lineage.length >= 100) throw new Error('handoff lineage exceeds limit');
   if (lineage.includes(targetMission)) throw new Error('circular evidence handoff');
   lineage.push(targetMission);
   const body = { kind: 'aee.evidence.handoff', version: 1, createdAt: new Date(now).toISOString(),
@@ -53,22 +54,39 @@ export function createEvidenceHandoff({ sourceMission, targetMission, targetCand
   return { ...body, fingerprint: digest(body) };
 }
 /** observations are resolved afresh by the existing G3 readers; absence stays unknown. */
-export function verifyEvidenceHandoff(handoff, { sourceManifest, targetMission, targetCandidate, observations, previous = null } = {}) {
+export function verifyEvidenceHandoff(handoff, { sourceManifest, targetMission, targetCandidate, observations, previous = null, ancestors = [], currentRisks = [] } = {}) {
   try {
     const h = receiptData(handoff), source = manifestData(sourceManifest);
     if (!observations || !(observations.files instanceof Map) || !(observations.changes instanceof Map) || !observations.environment || !Number.isFinite(observations.now)) throw new Error('fresh input/watch/environment observations and clock required');
     if (h.target.mission !== targetMission || h.target.candidate !== targetCandidate) throw new Error('handoff target mismatch');
     if (source.candidate !== h.source.candidate || digest(source) !== h.source.manifestSha256) throw new Error('handoff source manifest changed');
-    if (h.parentFingerprint !== null) {
-      if (!previous || receiptData(previous).fingerprint !== h.parentFingerprint) throw new Error('previous handoff unavailable or changed');
-      if (previous.target.mission !== h.source.mission || previous.target.candidate !== h.source.candidate || canonical(h.lineage) !== canonical([...previous.lineage, h.target.mission])) throw new Error('predecessor does not bind source and lineage');
+    if (!Array.isArray(ancestors) || ancestors.length > 99) throw new Error('bounded ancestor receipts required');
+    const witnesses = new Map();
+    for (const receipt of [...(previous ? [previous] : []), ...ancestors]) {
+      receiptData(receipt);
+      witnesses.set(receipt.fingerprint, receipt);
+    }
+    let cursor = h; const seen = new Set([h.fingerprint]);
+    while (cursor.parentFingerprint !== null) {
+      const parent = witnesses.get(cursor.parentFingerprint);
+      if (!parent || seen.has(parent.fingerprint)) throw new Error('previous handoff unavailable, changed or circular');
+      if (parent.target.mission !== cursor.source.mission || parent.target.candidate !== cursor.source.candidate || canonical(cursor.lineage) !== canonical([...parent.lineage, cursor.target.mission])) throw new Error('predecessor does not bind source and lineage');
+      seen.add(parent.fingerprint); cursor = parent;
     }
     for (const e of h.evidence) {
       const original = source.evidence.find(v => v.id === e.id);
       if (!original || !kinds.has(e.kind) || canonical(original) !== canonical(e)) throw new Error('handoff technical evidence changed');
     }
+    if (!Array.isArray(currentRisks)) throw new Error('current risks must be an array');
+    const risks = new Map();
+    for (const risk of [...(source.risks ?? []), ...currentRisks]) {
+      if (!risk || typeof risk.id !== 'string') throw new Error('invalid current risk');
+      if (risks.has(risk.id) && canonical(risks.get(risk.id)) !== canonical(risk)) throw new Error('conflicting source/current risk');
+      risks.set(risk.id, structuredClone(risk));
+    }
     const manifest = { kind: source.kind, version: source.version, candidate: targetCandidate,
-      criteria: source.criteria.filter(c => h.evidence.some(e => (e.covers ?? []).includes(c.id))), evidence: structuredClone(h.evidence) };
+      criteria: source.criteria.filter(c => h.evidence.some(e => (e.covers ?? []).includes(c.id))),
+      evidence: structuredClone(h.evidence), risks: [...risks.values()] };
     const plan = planVerification(manifest, observations ?? {}, { gateView: true });
     return { status: 'verified', fingerprint: h.fingerprint, source: h.source, target: h.target, plan,
       admission: false, qualificationTransferred: false, limitations: ['Mission association is caller-declared.', 'Native admissions and independent gates are never inherited.', 'Current inputs/environment/watch applicability are resolved by G3, not by this receipt.'] };

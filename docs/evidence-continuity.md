@@ -23,3 +23,11 @@ a full `targetCandidate` commit, `evidenceIds`, a bounded `reason`, and optional
 fresh G3 observations (`files` and `changes` maps, `environment`, and `now`).
 A result of `verified` describes receipt integrity; inspect its `plan` before
 reusing any evidence. No result grants execution or closes a mission.
+
+
+For multi-hop verification, pass the immediate `previous` receipt and all remaining
+`ancestors` through the root; missing or fabricated ancestor references refuse.
+Lineages are bounded to 100 missions. These are integrity links, not retrospective
+native attestations. Source risks are preserved in current G3 planning; additional
+`currentRisks` may tighten applicability, while conflicting risk IDs refuse. A receipt
+cannot remove a risk to make affected evidence reusable.

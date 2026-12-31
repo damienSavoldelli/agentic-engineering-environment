@@ -46,3 +46,24 @@ test('valid content digests cannot substitute foreign predecessors or undocument
  const payload=rehash({...next,source:{...next.source,acceptance:{verdict:'pass'}}});
  assert.equal(verify(payload,{sourceManifest:m,targetMission:'next',targetCandidate:C,observations:obs(),previous:first}).status,'refused');
 });
+
+
+test('source and current risks remain affected through technical continuity', () => {
+ const m=source();m.risks=[{id:'source-risk',reason:'unresolved input risk',evidence:['unit']}];
+ const h=make({sourceManifest:m}),context={sourceManifest:m,targetMission:'target',targetCandidate:B,observations:obs()};
+ const result=verify(h,context);assert.equal(result.status,'verified');assert.equal(result.plan.evidence[0].status,'affected');
+ assert.match(result.plan.evidence[0].affected.join(' '),/source-risk/);
+ const plain=make(),current=verify(plain,{...context,sourceManifest:source(),currentRisks:[{id:'consumer-risk',reason:'current risk',criteria:['input']}]});
+ assert.equal(current.plan.evidence[0].status,'affected');
+ assert.equal(verify(h,{...context,currentRisks:[{id:'source-risk',reason:'silently changed',evidence:['unit']}]}).status,'refused');
+});
+test('every ancestor resolves through the root, never just the immediate parent', () => {
+ const first=make(),mB={...source(),candidate:B},mC={...source(),candidate:C},D='d'.repeat(40);
+ const second=create({sourceMission:'target',targetMission:'third',targetCandidate:C,sourceManifest:mB,evidenceIds:['unit'],previous:first,reason:'second',now:3});
+ const third=create({sourceMission:'third',targetMission:'fourth',targetCandidate:D,sourceManifest:mC,evidenceIds:['unit'],previous:second,reason:'third',now:4});
+ const context={sourceManifest:mC,targetMission:'fourth',targetCandidate:D,observations:obs(),previous:second};
+ assert.equal(verify(third,context).status,'refused');assert.equal(verify(third,{...context,ancestors:[first]}).status,'verified');
+ const {fingerprint,...body}=second;body.parentFingerprint='f'.repeat(64);const fabricated={...body,fingerprint:createHash('sha256').update(canonical(body)).digest('hex')};
+ const fourth=create({sourceMission:'third',targetMission:'fourth',targetCandidate:D,sourceManifest:mC,evidenceIds:['unit'],previous:fabricated,reason:'invalid ancestor',now:4});
+ assert.equal(verify(fourth,{...context,previous:fabricated,ancestors:[first]}).status,'refused');
+});
