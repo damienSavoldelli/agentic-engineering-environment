@@ -71,7 +71,7 @@ export function createHandlers(deps = {}) {
   return Object.freeze({
     ...BUILTIN,
     ...createDailyHandlers({ home, env: { CLAUDE_CONFIG_DIR: source.CLAUDE_CONFIG_DIR } }),
-    ...createOrchestrationHandlers(),
+    ...createOrchestrationHandlers({ telemetryEnv: source }),
     ...createGovernanceHandlers(),
     status: {
       run: async (_request, context) => {

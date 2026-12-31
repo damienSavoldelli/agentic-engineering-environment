@@ -124,8 +124,15 @@ def provenance_errors(provenance, records):
     errors = []
     chain = []
     for name, label, scope in records:
-        targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]
-        evolved = {item["path"]: item for item in targets}
+        try:
+            record = json.loads((ROOT / "qualification" / name).read_text())
+            targets = record["targets"]
+            if not isinstance(targets, list) or not all(isinstance(item, dict) and isinstance(item.get("path"), str) for item in targets):
+                raise ValueError("targets must be objects with paths")
+            evolved = {item["path"]: item for item in targets}
+        except (OSError, ValueError, KeyError, TypeError):
+            errors.append("Malformed " + label + " provenance record: " + name)
+            continue
         if len(evolved) != len(targets) or set(evolved) != scope:
             errors.append("Unexpected " + label + " provenance evolution scope")
         chain.append((name, evolved))
@@ -138,7 +145,7 @@ def provenance_errors(provenance, records):
             # new hash); the fork is accepted only when a later convergence record names exactly the
             # branch tips with the records that produced them and yields a new merged hash, and the final
             # content matches it (INT-09E/G convergence). A step can never close a fork by itself.
-            sha = lambda value: isinstance(value, str) and len(value) == 64
+            sha = lambda value: isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
             seen, tips, producer = {item["sha256"]}, {item["sha256"]}, {}
             for name, evolved in chain:
                 if item["path"] not in evolved:
@@ -242,7 +249,8 @@ def main(argv=None):
                ("int09z-b10-recovery-provenance.json", "INT-09Z-B10 recovery", {"orchestration/programmatic/src/orchestrator.js",
                 "orchestration/programmatic/src/cli.js"}),
                ("int09z-b10-preflight-provenance.json", "INT-09Z-B10 preflight", {"integrations/harnesses/native-adapters.js"}),
-               ("int09z-autonomous-b2-provenance.json", "INT-09Z autonomous batch2", {"integrations/harnesses/native-adapters.js", "orchestration/programmatic/src/orchestrator.js"})]
+               ("int09z-autonomous-b2-provenance.json", "INT-09Z autonomous batch2", {"integrations/harnesses/native-adapters.js", "orchestration/programmatic/src/orchestrator.js"}),
+               ("int09z-autonomous-b3-provenance.json", "INT-09Z autonomous batch3", {"integrations/harnesses/native-adapters.js"})]
     errors += provenance_errors(provenance, records)
     codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
     server = codex["mcp_servers"]["context-mode"]
@@ -265,4 +273,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print("FAIL: invalid or unavailable repository/provenance input (" + type(error).__name__ + "); inspect local Git and JSON/TOML records", file=__import__('sys').stderr)
+        raise SystemExit(1)

@@ -413,6 +413,18 @@
     "inspection-hash": {
       "summary": "Exact fresh quarantine inspection fingerprint",
       "type": "string"
+    },
+    "rollout": {
+      "summary": "Explicit actual-thread Codex rollout file (private local input)",
+      "type": "path"
+    },
+    "worktree": {
+      "summary": "Explicit Git worktree root for native telemetry attribution",
+      "type": "path"
+    },
+    "identity-key": {
+      "summary": "Explicit previously recorded quarantine identity key for owner-reviewed relocation",
+      "type": "string"
     }
   },
   "commands": [
@@ -2593,11 +2605,16 @@
       ],
       "summary": "Telemetry consent, ingestion and ledger availability",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
-      "handler": "telemetry.status"
+      "handler": "telemetry.status",
+      "options": [
+        "rollout",
+        "worktree",
+        "store"
+      ]
     },
     {
       "path": [
@@ -2606,12 +2623,15 @@
       ],
       "summary": "Declare prospective task attribution (no retroactive binding)",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "write",
       "provider": false,
       "gate": "none",
       "options": [
+        "rollout",
+        "worktree",
+        "store",
         "dry-run",
         "task"
       ],
@@ -3295,7 +3315,9 @@
       "stability": "experimental",
       "effect": "read",
       "provider": false,
-      "options": [],
+      "options": [
+        "identity-key"
+      ],
       "handler": "workflow.quarantine.inspect"
     },
     {
@@ -3315,7 +3337,8 @@
         "dry-run",
         "owner-attested",
         "why",
-        "inspection-hash"
+        "inspection-hash",
+        "identity-key"
       ],
       "handler": "workflow.quarantine.rebind"
     }

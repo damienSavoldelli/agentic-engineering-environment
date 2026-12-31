@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile, utimes, readdir } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile, utimes, readdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { canonical } from '../core/evidence-provenance.mjs';
 import { maintainGeneration, assertPublicationAuthorization, exportGeneration, publishGeneration, readGeneration, readGenerationFile, readCurrentGenerationFiles } from '../integrations/harnesses/generation-store.js';
 import { projectGenerationKey } from '../integrations/harnesses/generation-runtime.js';
 import { exportProjectGeneration, inspectGeneration, publishProjectReceipt } from '../core/services/generation.mjs';
-import { resolveTrustedGit, trustedEnv, writableRoots } from '../integrations/harnesses/trusted-exec.js';
+import { inspectQuarantine, rebindQuarantine, workspaceGuard, resolveTrustedGit, trustedEnv, writableRoots } from '../integrations/harnesses/trusted-exec.js';
 
 const run = promisify(execFile);
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -304,4 +304,20 @@ test('owner maintenance packs ancestry, prunes abandoned objects and recovers on
   assert.equal((await readGeneration(f.opts())).oid, third.oid);
   await writeFile(path.join(f.repo, 'objects/info/alternates'), '/untrusted');
   await assert.rejects(maintain({ dryRun: true }), /alternate object metadata/);
+});
+
+
+test('enrolled relocation uses the existing generation key and store without migration', async t => {
+  const f = await fixture(t);
+  const generation = await publishGeneration(f.opts({ expectedOid: null, receipt: await f.receipt([{ path: 'a.txt', data: 'retained' }]) }));
+  const inspection = await inspectQuarantine(f.state, f.project);
+  await rebindQuarantine(f.state, f.project, { owner: true, reason: 'prospective enrolment', inspectionHash: inspection.inspectionHash });
+  const moved = `${f.project}-moved`; await rename(f.project, moved);
+  assert.equal(await projectGenerationKey(moved, { stateDir: f.state }), f.projectKey);
+  await assert.rejects(workspaceGuard(moved, { stateDir: f.state, readOnly: true }), /identity changed/);
+  const fresh = await inspectQuarantine(f.state, moved);
+  await rebindQuarantine(f.state, moved, { owner: true, reason: 'reviewed relocation', inspectionHash: fresh.inspectionHash });
+  const key = await projectGenerationKey(moved, { stateDir: f.state });
+  assert.equal((await readGeneration({ ...f.opts(), projectKey: key })).oid, generation.oid);
+  assert.equal((await readGenerationFile({ ...f.opts(), projectKey: key, oid: generation.oid, path: 'a.txt' })).toString(), 'retained');
 });

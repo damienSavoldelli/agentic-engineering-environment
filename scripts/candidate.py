@@ -40,4 +40,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        message = error.strerror if isinstance(error, OSError) else str(error)
+        print("candidate refused: " + str(message).replace("\n", " ")[:240], file=sys.stderr)
+        raise SystemExit(1)

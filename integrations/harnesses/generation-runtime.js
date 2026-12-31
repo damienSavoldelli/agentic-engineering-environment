@@ -1,15 +1,14 @@
 // Protected data view for the existing runner. No provider or executable uses this as its cwd.
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { captureRegularFile } from './isolated-workspace.js';
 import { readCurrentGenerationFiles } from './generation-store.js';
-import { realPathOf } from './trusted-exec.js';
+import { workspaceIdentityKey } from './trusted-exec.js';
 
-export const projectGenerationKey = async root => createHash('sha256').update(await realPathOf(root)).digest('hex');
+export const projectGenerationKey = (root, options) => workspaceIdentityKey(root, options);
 
-export async function prepareArtifactView({ root, plan, journalDir, repo, gitPath, env, signal, timeoutMs }) {
-  const projectKey = await projectGenerationKey(root);
+export async function prepareArtifactView({ root, plan, journalDir, repo, gitPath, env, signal, timeoutMs, stateDir }) {
+  const projectKey = await projectGenerationKey(root, { stateDir });
   const names = [...new Set(plan.missions.flatMap(m => [...m.inputs, ...m.outputs]))];
   const { generation, files } = await readCurrentGenerationFiles({ repo, paths: names, gitPath, env, projectKey, signal, timeoutMs });
   const parent = path.join(journalDir, 'views');

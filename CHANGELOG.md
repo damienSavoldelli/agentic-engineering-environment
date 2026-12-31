@@ -14,6 +14,12 @@ User-facing changes are recorded here. No release has been published.
   conservative lock recovery. Calibration of phase reserves is explicit and opt-in.
 - Validate reference/title documentation links and conservative runtime loader closure;
   synchronize signal-test readiness and bound-context acceptance checks.
+- Bind stable project identities and explicit relocation rebinds without changing accepted
+  generation keys; refuse ambiguous mixed legacy native-home sidecars.
+- Expose optional consent-preserving telemetry status/declaration and a generated CLI
+  reference with drift checks. Link technical evidence prospectively without transferring gates.
+- Report malformed provenance/candidate inputs without Python tracebacks; qualify combined
+  dispatcher/recovery engine behavior with exact resource and consent checks.
 - Keep rc.2 archives distinct; no publication or real global installation is implied.
 
 ## 0.1.0-rc.2 — local release candidate (unpublished)

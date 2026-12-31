@@ -4,7 +4,7 @@
 // provenance come from the native mission journals (missionEvidence: validated, lock-free, no write);
 // account-level quota comes from the recorded closure (quotaMovement); token usage comes only from the
 // existing mission measurement interface (scripts/telemetry-measure.cjs) over a supplied native ledger.
-// Nothing here ingests, declares, enables telemetry, acquires quota, contacts a provider or writes.
+// Report is read-only. Explicit declaration below delegates solely to the existing native utility.
 //
 // Invariants: unavailable is never zero (`null` + an explicit status/reason); account-level quota is
 // never mission attribution; provider-reported, estimated and not-computed metrics are labelled; no
@@ -263,4 +263,38 @@ export function renderTelemetryReport(report) {
     ...(d.metrics ? metricLines(d.metrics) : []),
     '',
   ].join('\n');
+}
+
+
+// Status executes no installed helper code and never evaluates/grants native consent.
+// A ledger's existence is not consent, ingestion, or a collection receipt.
+export async function telemetryStatus({ rollout, worktree, store, env = {} } = {}) {
+  const utility = require('../../scripts/telemetry-context.cjs');
+  if (!store) return { status: 'unavailable', reason: 'explicit-store-required', consent: 'not-evaluated', ingestion: 'unknown', ledger: 'not-checked', activated: false };
+  const result = await utility.preflight({ rollout, worktree, store, env });
+  return { status: result.state, reason: result.reason, checks: result.checks,
+    consent: 'not-evaluated', ingestion: 'unknown', ledger: 'not-checked', activated: false,
+    limitations: [...result.limitations, 'consent ledger presence does not establish granted native consent or ingestion', 'ready is prerequisite diagnosis only; declaration requires the actual current thread and native consent'] };
+}
+
+// No discovery, installation, consent write, ingestion, parent binding or identity substitution.
+// The explicitly selected owner-trusted helpers retain native consent semantics.
+export async function telemetryDeclare({ rollout, worktree, store, task, env = {}, dryRun = false } = {}) {
+  if (![rollout, worktree, store, task].every(v => typeof v === 'string' && v.trim())) return { status: 'unavailable', reason: 'explicit-inputs-required', recorded: false };
+  const utility = require('../../scripts/telemetry-context.cjs');
+  // Check helpers before touching rollout contents; never substitute a helper implementation.
+  try { utility.helperDirectory(env); }
+  catch (error) { return { status: 'unavailable', reason: error.reason ?? 'permission-denied', recorded: false }; }
+  if (dryRun) {
+    const result = await telemetryStatus({ rollout, worktree, store, env });
+    return { ...result, status: result.status === 'ready' ? 'planned' : 'unavailable', dryRun: true, recorded: false, consent: 'not-evaluated' };
+  }
+  try {
+    const result = await utility.declare({ rollout, worktree, store, task, env });
+    // Never return private thread identifiers, paths, or native metadata through this surface.
+    return { status: 'declared', at: result.at, recorded: true, prospective: true, ingestion: 'unknown', activated: false };
+  } catch (error) {
+    return { status: 'unavailable', reason: error.code === 'TELEMETRY_PERMISSION' ? 'permission-denied'
+      : error.code === 'TELEMETRY_HELPERS' ? error.reason : 'native-declaration-rejected', recorded: false };
+  }
 }

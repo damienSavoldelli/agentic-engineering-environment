@@ -1096,5 +1096,19 @@
   "category": "E",
   "reason": "glossary prose \"What AEE installs\" (canonical harness resources), not a legacy command form",
   "count": 1
+ },
+ {
+  "file": "CHANGELOG.md",
+  "text": "- Report malformed provenance/candidate inputs without Python tracebacks; qualify combined",
+  "category": "D",
+  "reason": "Dated unpublished release history; no canonical Python prerequisite introduced.",
+  "count": 1
+ },
+ {
+  "file": "docs/cli-reference.md",
+  "text": "| claude-quota (legacy) | aee quota statusline <action> --harness claude-code --root DIR |",
+  "category": "B",
+  "reason": "Explicitly labeled legacy alias; canonical mapping uses Node and current 0.x silent compatibility policy.",
+  "count": 1
  }
 ]

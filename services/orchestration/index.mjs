@@ -19,7 +19,7 @@ import { boundedTimeout } from '../../core/services/child.mjs';
 import { inspectGeneration, exportProjectGeneration, publishProjectReceipt, maintainProjectGeneration } from '../../core/services/generation.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
-import { renderTelemetryReport, telemetryReport } from '../../core/services/telemetry.mjs';
+import { renderTelemetryReport, telemetryReport, telemetryStatus, telemetryDeclare } from '../../core/services/telemetry.mjs';
 
 const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
 const USAGE = new Set(['delegation-invalid', 'context-invalid', 'input-path-invalid', 'input-json', 'harness-invalid', 'role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
@@ -72,14 +72,14 @@ function runResult(result) {
  * @param {{ freezeRoot?: string }} [deps]
  * @returns {Record<string, { run: Function, render?: Function }>}
  */
-export function createOrchestrationHandlers({ freezeRoot } = {}) {
+export function createOrchestrationHandlers({ freezeRoot, telemetryEnv = {} } = {}) {
   /** @type {Record<string, { run: Function, render?: Function }>} */
   const table = {
     'workflow.maintain': { run: async (request, context) => respond('aee.workflow.maintain', await maintainProjectGeneration({ cwd: context.cwd,
       ownerAttested: request.options['owner-attested'] === true, writersStopped: request.options['writers-stopped'] === true,
       dryRun: context.dryRun === true, planSha256: request.options['plan-sha256'] }), ['maintained', 'would-maintain']), render: renderJson },
-    'workflow.quarantine.inspect': { run: async (request, context) => respond('aee.workflow.quarantine.inspect', await inspectQuarantine({ cwd: context.cwd }), ['inspected']), render: renderJson },
-    'workflow.quarantine.rebind': { run: async (request, context) => respond('aee.workflow.quarantine.rebind', await rebindQuarantine({ cwd: context.cwd,
+    'workflow.quarantine.inspect': { run: async (request, context) => respond('aee.workflow.quarantine.inspect', await inspectQuarantine({ cwd: context.cwd, identityKey: request.options['identity-key'] }), ['inspected']), render: renderJson },
+    'workflow.quarantine.rebind': { run: async (request, context) => respond('aee.workflow.quarantine.rebind', await rebindQuarantine({ cwd: context.cwd, identityKey: request.options['identity-key'],
       ownerAttested: request.options['owner-attested'] === true, reason: request.options.why, inspectionHash: request.options['inspection-hash'], dryRun: context.dryRun === true }), ['rebound', 'inspected']), render: renderJson },
     'workflow.generations': { run: async (request, context) => respond('aee.workflow.generations', await inspectGeneration({ cwd: context.cwd }), ['published', 'empty']), render: renderJson },
     'workflow.export': { run: async (request, context) => respond('aee.workflow.export', await exportProjectGeneration({ cwd: context.cwd,
@@ -210,6 +210,24 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
         // A recorded refusal is mandatory for this phase (exit 3); the decision is in data.
         if (r.status === 'refused' && r.recorded) return fail('refused', `Admission refused for ${request.options.phase}; recorded and mandatory`, { code: 'admission-refused', reasons: r.decision.reasons }, [], [], envelopeData('aee.mission.admit', r));
         return respond('aee.mission.admit', r, ['admitted']);
+      },
+      render: renderJson,
+    },
+    'telemetry.status': {
+      run: async (request, context) => {
+        const o = request.options, abs = v => v ? path.resolve(context.cwd, v) : undefined;
+        const r = await telemetryStatus({ rollout: abs(o.rollout), worktree: abs(o.worktree), store: abs(o.store), env: telemetryEnv });
+        return ok(envelopeData('aee.telemetry.status', r));
+      },
+      render: renderJson,
+    },
+    'telemetry.declare': {
+      run: async (request, context) => {
+        const o = request.options;
+        if (!o.rollout || !o.worktree || !o.store || !o.task) return fail('usage', 'telemetry declare requires --rollout, --worktree, --store and --task');
+        const r = await telemetryDeclare({ rollout: path.resolve(context.cwd, o.rollout), worktree: path.resolve(context.cwd, o.worktree), store: path.resolve(context.cwd, o.store), task: o.task, env: telemetryEnv, dryRun: context.dryRun });
+        const data = envelopeData('aee.telemetry.declare', r);
+        return ['declared', 'planned'].includes(r.status) ? ok(data) : fail('unavailable', 'Native telemetry declaration unavailable; inspect data.reason', { code: r.reason }, [], [], data);
       },
       render: renderJson,
     },

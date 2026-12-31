@@ -213,3 +213,23 @@ class ProvenanceForks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MalformedProvenance(unittest.TestCase):
+    def test_bad_evolution_records_return_diagnostics_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "qualification").mkdir()
+            check = load(root)
+            for content in ['{bad', '{}', '{"targets":null}', '{"targets":["bad"]}', '{"targets":[{}]}']:
+                (root / "qualification/broken.json").write_text(content)
+                errors = check.provenance_errors({"components": []}, [("broken.json", "fixture", {"x"})])
+                self.assertTrue(any("Malformed fixture provenance record: broken.json" in error for error in errors))
+
+    def test_legacy_candidate_cli_reports_usage_without_python_stack(self):
+        import subprocess, sys
+        script = SCRIPT.parent / "candidate.py"
+        result = subprocess.run([sys.executable, str(script), "invalid"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("candidate refused:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)

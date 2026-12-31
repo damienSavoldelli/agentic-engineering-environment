@@ -12,7 +12,7 @@ const isolatedRoot = () => process.env.AEE_ISOLATION_DIR ?? path.join(homedir(),
 async function context(cwd) {
   const stateDir = quarantineRoot();
   if (!stateDir) throw new Error('an absolute AEE_STATE_DIR is required');
-  const projectKey = await projectGenerationKey(cwd), roots = await writableRoots(cwd);
+  const projectKey = await projectGenerationKey(cwd, { stateDir }), roots = await writableRoots(cwd);
   const env = await trustedEnv(roots), gitPath = await resolveTrustedGit({ roots, env });
   const repo = path.join(stateDir, 'generations', `${projectKey}.git`);
   if (await untrustedLocation(repo, roots)) throw new Error('generation store must remain outside sandbox-writable roots');
@@ -36,7 +36,7 @@ export async function publishedExecutionEvidence({ cwd, directory, plan, mission
     if (!item) throw new Error('published generation omits a declared output');
     return { path: file, sha256: item.sha256 };
   });
-  const view = await prepareArtifactView({ root: cwd, plan, journalDir: directory, repo: c.repo, gitPath: c.gitPath, env: c.env });
+  const view = await prepareArtifactView({ root: cwd, plan, journalDir: directory, repo: c.repo, gitPath: c.gitPath, env: c.env, stateDir: c.stateDir });
   return { artifactRoot: view.artifactRoot, expectedEvidence,
     result: { status: 'completed', summary: 'Recovered verified published outputs', evidence: [...mission.outputs] },
     publication: { oid: g.oid, manifestSha256: g.manifestSha256, receiptSha256: g.manifest.receipt.manifestSha256, projectKey: c.projectKey },

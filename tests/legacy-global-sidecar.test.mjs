@@ -9,8 +9,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createTempRoot } from './temp-root.mjs';
-import { isGlobalSidecar, legacyGlobalSidecar } from '../core/services/scope.mjs';
+import { runCli } from '../cli/run.mjs';
+import { HANDLERS } from '../cli/handlers.mjs';
+import { loadRegistry } from '../cli/registry.mjs';
+import { isGlobalSidecar, legacyGlobalSidecar, PROJECT_STATE } from '../core/services/scope.mjs';
 import { adoptionMarker, applyGlobalAdoption, planGlobalAdoption, readGlobalMarker, rollbackGlobalAdoption } from '../core/services/sidecar.mjs';
+import { planRecovery, planRollback, setPin } from '../core/services/recovery.mjs';
 import { planConfigSet } from '../core/services/configuration.mjs';
 import { registerProject } from '../core/services/project-apply.mjs';
 import { acquireLock } from '../core/services/transaction.mjs';
@@ -50,7 +54,7 @@ function legacyClaudeHome() {
   return { tmp, home, env: { CLAUDE_CONFIG_DIR: home } };
 }
 
-test('identification: only at the native configuration home, for the matching harness, without project state', () => {
+test('identification: native configuration home and harness match; mixed project state remains ambiguous', () => {
   const { tmp, home, env } = legacyClaudeHome();
   try {
     assert.deepEqual(legacyGlobalSidecar(home, env)?.harness, 'claude-code');
@@ -58,7 +62,9 @@ test('identification: only at the native configuration home, for the matching ha
     assert.equal(legacyGlobalSidecar(home, { CODEX_HOME: home, CLAUDE_CONFIG_DIR: join(tmp.root, 'x') }), null, 'another harness home: not legacy for codex');
     assert.equal(legacyGlobalSidecar(home, { CLAUDE_CONFIG_DIR: 'relative' }), null);
     writeFileSync(join(home, '.aee', 'registrations.json'), '{}');
-    assert.equal(legacyGlobalSidecar(home, env), null, 'project state: never classified global');
+    assert.deepEqual(legacyGlobalSidecar(home, env)?.projectState, ['registrations.json'], 'mixed native-home state remains protected and explicit');
+    assert.equal(isGlobalSidecar(home, env), true);
+    assert.equal(planGlobalAdoption({ harness: 'claude-code', root: home, env }).errors[0].code, 'scope-ambiguous');
   } finally { tmp.cleanup(); }
 });
 
@@ -212,4 +218,36 @@ test('rollback re-verifies the exact bytes before removal (in-place rewrite of t
     assert.equal(r.errors[0].code, 'concurrent-change');
     assert.ok(lstatSync(marker), 'changed marker kept');
   } finally { tmp.cleanup(); }
+});
+
+
+test('every mixed native-home project artifact refuses project planning and adoption without writes', async () => {
+  for (const artifact of PROJECT_STATE) {
+    const { tmp, home, env } = legacyClaudeHome();
+    const saved = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      process.env.CLAUDE_CONFIG_DIR = env.CLAUDE_CONFIG_DIR;
+      if (['transactions', 'rules'].includes(artifact)) mkdirSync(join(home, '.aee', artifact));
+      else writeFileSync(join(home, '.aee', artifact), '{}');
+      const before = snapshot(home);
+      assert.deepEqual(legacyGlobalSidecar(home)?.projectState, [artifact]);
+      assert.equal(planGlobalAdoption({ harness: 'claude-code', root: home, env }).errors[0].code, 'scope-ambiguous');
+      assert.equal(planConfigSet({ directory: home, changes: { telemetry: false } }).errors[0].code, 'global-sidecar');
+      assert.equal((await registerProject({ directory: home, expected: 'x', confirmed: true })).errors[0].code, 'global-sidecar');
+      assert.equal((await planProjectLifecycle({ directory: home, operation: 'update' })).errors[0].code, 'global-sidecar');
+      for (const plan of [planRecovery, planRollback]) assert.equal(plan({ directory: home, transaction: 'abcdef-1234abcd' }).errors[0].code, 'global-sidecar');
+      assert.equal(setPin({ directory: home, transaction: 'abcdef-1234abcd', pinned: false, consent: { scope: 'project' } }).errors[0].code, 'global-sidecar');
+      for (const argv of [
+        ['project', 'recover', '--transaction', 'abcdef-1234abcd', '--action', 'revert'],
+        ['config', 'rollback', '--to', 'abcdef-1234abcd'],
+      ]) {
+        let output = '';
+        const code = await runCli(['--json', ...argv, '--yes'], { cwd: home, handlers: HANDLERS, registry: loadRegistry({ handlers: HANDLERS }),
+          io: { stdout: s => { output += s; }, stderr: () => {}, stdinIsTTY: false, stderrIsTTY: false } });
+        assert.notEqual(code, 0);
+        assert.equal(JSON.parse(output).data.errors[0].code, 'global-sidecar');
+      }
+      assert.deepEqual(snapshot(home), before);
+    } finally { if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved; tmp.cleanup(); }
+  }
 });

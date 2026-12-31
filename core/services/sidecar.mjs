@@ -261,6 +261,7 @@ export function planGlobalAdoption({ harness, root, env = process.env }) {
   const marker = readGlobalMarker(home);
   if (marker !== null) return refused(marker === 'invalid' ? 'scope-unverified' : 'already-marked', marker === 'invalid' ? 'Invalid global-scope marker; inspect ROOT/.aee' : 'ROOT/.aee already carries a global-scope marker');
   const legacy = legacyGlobalSidecar(base, env);
+  if (legacy?.projectState?.length) return refused('scope-ambiguous', 'Native configuration home holds an unmarked managed sidecar with project state; owner inspection is required before any adoption or project operation');
   if (!legacy || legacy.harness !== harness) return refused('not-legacy-global', 'ROOT is not the native configuration home of this harness holding its managed legacy sidecar without project state; nothing to adopt');
   const installation = inspectInstallation(home);
   if (installation.status !== 'installed' || installation.drifted.length) return refused('sidecar-not-clean', `Legacy sidecar is ${installation.status}${installation.drifted.length ? ' with drift' : ''}; repair it with the legacy form first`);

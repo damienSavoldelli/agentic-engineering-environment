@@ -389,7 +389,7 @@ export function nativeAdapter(kind, options = {}) {
     const project = options.realProject ?? cwd;
     await workspaceGuard(project, { stateDir: options.stateDir });
     const projectTrust = await trustSet(project);
-    const projectKey = await projectGenerationKey(project);
+    const projectKey = await projectGenerationKey(project, { stateDir: options.stateDir });
     const parent = await readGeneration({ repo: options.generationRoot, gitPath: options.gitPath, env: options.env, projectKey, signal, timeoutMs });
     assertPinned(parent?.oid ?? null);
     const unit = await prepareIsolation({ root: inputRoot, mission, isolationRoot: options.isolationRoot,
@@ -477,7 +477,7 @@ export function nativeAdapter(kind, options = {}) {
   adapter.publication = id => publications.get(id) ?? null;
   adapter.verifyPublication = async ({ mission, key, publication, evidence, cwd, signal, timeoutMs }) => {
     if (!mission?.executionConfig?.sandbox) return;
-    if (!publication || publication.projectKey !== await projectGenerationKey(options.realProject ?? cwd)) throw new Error('publication does not bind this project');
+    if (!publication || publication.projectKey !== await projectGenerationKey(options.realProject ?? cwd, { stateDir: options.stateDir })) throw new Error('publication does not bind this project');
     const g = await readGeneration({ repo: options.generationRoot, oid: publication.oid, gitPath: options.gitPath,
       env: options.env, projectKey: publication.projectKey, signal, timeoutMs });
     if (!g || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) || g.manifest.receipt.executionKey !== key ||

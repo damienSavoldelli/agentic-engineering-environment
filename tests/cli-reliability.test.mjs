@@ -89,7 +89,7 @@ test('completion: generated from the registry, static, offers only runnable comm
     if (c.stability === 'hidden') assert.ok(!top.includes(c.path[0]) || registry.commands.some(o => o.path[0] === c.path[0] && o.stability !== 'hidden'), c.id);
     if (c.availability === 'implemented' && c.stability !== 'hidden') assert.ok(offered, `${c.id} offered`);
   }
-  assert.ok(!(t.children.get('telemetry') ?? []).includes('status'), 'planned telemetry status not offered');
+  assert.ok((t.children.get('telemetry') ?? []).includes('status'), 'implemented telemetry status offered');
   assert.deepEqual(t.argValues.get('completion'), ['bash', 'zsh']);
   for (const shell of ['bash', 'zsh']) {
     const script = completionScript(registry, shell);
@@ -127,13 +127,14 @@ test('completion scripts run under the system bash and zsh without touching shel
 
 test('help reflects registry availability, experimental status and consent/authorization gates', () => {
   const r = spawnSync(process.execPath, [CLI, 'help', 'telemetry'], { cwd: ROOT, encoding: 'utf8' });
-  assert.match(r.stdout, /status .*\[unavailable: planned, experimental\]/);
+  assert.match(r.stdout, /status .*\[experimental\]/);
+  assert.doesNotMatch(r.stdout.split('\n').find(line => /^  status /.test(line)) ?? '', /unavailable: planned/);
   assert.match(r.stdout, /report /);
   const mission = spawnSync(process.execPath, [CLI, 'help', 'mission'], { cwd: ROOT, encoding: 'utf8' }).stdout;
   assert.match(mission, /override .*\[owner authorization\]/);
   const root = spawnSync(process.execPath, [CLI, 'help'], { cwd: ROOT, encoding: 'utf8' }).stdout;
   assert.match(root, /aee completion zsh/);
-  const planned = spawnSync(process.execPath, [CLI, 'telemetry', 'status'], { cwd: ROOT, encoding: 'utf8' });
+  const planned = spawnSync(process.execPath, [CLI, 'harness', 'doctor'], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(planned.status, 5);
   assert.match(planned.stderr, /unavailable/);
 });

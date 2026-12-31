@@ -299,8 +299,51 @@ export function testStateRoot() {
   return testStateDir;
 }
 const keyOf = async workspace => createHash('sha256').update(await realPathOf(workspace)).digest('hex');
-const recordPath = async (stateDir, workspace) => path.join(stateDir, 'quarantine', `${await keyOf(workspace)}.json`);
-const bindingPath = async (stateDir, workspace) => path.join(stateDir, 'quarantine', `${await keyOf(workspace)}.binding.json`);
+// State-owned aliases reserve old paths as well as identifying a relocated directory.
+// Keys deliberately remain the legacy path hash: no generation or quarantine migration.
+async function identityMap(stateDir) {
+  const text = await readFile(path.join(stateDir, 'quarantine', 'identities.json'), 'utf8').catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
+  if (text === null) return { version: 1, entries: [] };
+  const map = JSON.parse(text);
+  if (map?.version !== 1 || !Array.isArray(map.entries) || map.entries.some(e => !/^[a-f0-9]{64}$/.test(e.key) || !Array.isArray(e.paths) || !e.paths.length || e.paths.some(p => !path.isAbsolute(p)) || typeof e.directory !== 'string')) throw new Error('workspace identity map invalid');
+  if (new Set(map.entries.map(e => e.key)).size !== map.entries.length || new Set(map.entries.flatMap(e => e.paths)).size !== map.entries.flatMap(e => e.paths).length) throw new Error('workspace identity map ambiguous');
+  return map;
+}
+async function directoryIdentity(workspace) {
+  const info = await lstat(workspace, { bigint: true });
+  if (!info.isDirectory()) throw new Error('workspace identity requires a directory');
+  return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+}
+async function identityContext(stateDir, workspace, requestedKey) {
+  const canonical = await realPathOf(workspace), directory = await directoryIdentity(canonical), map = await identityMap(stateDir);
+  if (requestedKey !== undefined && !/^[a-f0-9]{64}$/.test(requestedKey)) throw new Error('workspace identity key invalid');
+  const byPath = map.entries.find(e => e.paths.includes(canonical));
+  const byDirectory = map.entries.filter(e => e.directory === directory);
+  if (byDirectory.length > 1 || (byPath && byDirectory.length && byDirectory[0] !== byPath)) throw new Error('workspace identity ambiguous; owner inspection required');
+  const pathKey = await keyOf(canonical);
+  const selected = requestedKey ? map.entries.find(e => e.key === requestedKey) : byPath ?? byDirectory[0] ?? map.entries.find(e => e.key === pathKey);
+  if (requestedKey && byPath && byPath.key !== requestedKey) throw new Error('workspace path already belongs to another identity');
+  const key = requestedKey ?? selected?.key ?? pathKey;
+  const stateRoot = createHash('sha256').update(await realPathOf(stateDir)).digest('hex');
+  return { map, canonical, directory, key, selected, stateRoot, transition: !!selected && (selected.currentPath !== canonical || selected.directory !== directory || selected.stateRoot !== stateRoot) };
+}
+export async function workspaceIdentityKey(workspace, { stateDir = quarantineRoot() } = {}) {
+  if (!stateDir || !path.isAbsolute(stateDir)) throw new Error('AEE_STATE_DIR must be absolute');
+  return (await identityContext(stateDir, workspace)).key;
+}
+async function saveIdentity(stateDir, context) {
+  const { map, canonical, directory, key } = context;
+  let entry = map.entries.find(e => e.key === key);
+  if (!entry) { entry = { key, paths: [], directory }; map.entries.push(entry); }
+  if (!entry.paths.includes(canonical)) entry.paths.push(canonical);
+  entry.directory = directory; entry.currentPath = canonical; entry.stateRoot = context.stateRoot;
+  const file = path.join(stateDir, 'quarantine', 'identities.json'), temporary = `${file}.${process.pid}.tmp`;
+  let created = false;
+  try { await writeFile(temporary, JSON.stringify(map, null, 1), { mode: 0o600, flag: 'wx' }); created = true; await rename(temporary, file); }
+  finally { if (created) await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
+}
+const recordPath = async (stateDir, workspace) => path.join(stateDir, 'quarantine', `${await workspaceIdentityKey(workspace, { stateDir })}.json`);
+const bindingPath = async (stateDir, workspace) => path.join(stateDir, 'quarantine', `${await workspaceIdentityKey(workspace, { stateDir })}.binding.json`);
 
 export async function quarantineStatus(stateDir, workspace) {
   const file = await recordPath(stateDir, workspace);
@@ -362,30 +405,46 @@ async function audit(stateDir, entry) {
 
 
 /** Read-only evidence; the digest binds an owner decision to this exact inspected state. */
-export async function inspectQuarantine(stateDir, workspace) {
+export async function inspectQuarantine(stateDir, workspace, { identityKey } = {}) {
   const canonical = await realPathOf(workspace);
   const raw = async file => readFile(file, 'utf8').catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
   const chain = await auditChain(stateDir);
-  const evidence = { version: 1, workspaceKey: await keyOf(canonical), quarantine: auditHash(await raw(await recordPath(stateDir, canonical)) ?? ''),
-    binding: auditHash(await raw(await bindingPath(stateDir, canonical)) ?? ''), trustSet: await trustSet(canonical), auditHead: chain.head };
-  return { evidence, inspectionHash: auditHash(JSON.stringify(evidence)), chain, current: await quarantineStatus(stateDir, canonical) };
+  const identity = await identityContext(stateDir, canonical, identityKey);
+  const file = path.join(stateDir, 'quarantine', `${identity.key}.json`);
+  const binding = path.join(stateDir, 'quarantine', `${identity.key}.binding.json`);
+  const evidence = { version: 2, workspaceKey: identity.key, workspacePath: auditHash(canonical), directory: identity.directory,
+    stateRoot: auditHash(await realPathOf(stateDir)), identityMap: auditHash(JSON.stringify(identity.map)),
+    quarantine: auditHash(await raw(file) ?? ''), binding: auditHash(await raw(binding) ?? ''), trustSet: await trustSet(canonical), auditHead: chain.head };
+  const currentText = await raw(file);
+  let current = null;
+  if (currentText !== null) { try { current = { ...JSON.parse(currentText), file }; } catch { current = { file, status: 'unreadable' }; } }
+  return { evidence, inspectionHash: auditHash(JSON.stringify(evidence)), chain, current, identityTransition: identity.transition };
 }
 
-/** Explicit rebind of the current path only; moving state/project identity is not inferred. */
+/** Owner-attested prospective enrolment or relocation; retains all reserved old paths. */
 export async function rebindQuarantine(stateDir, workspace, options = {}) {
   return quarantineMutation(stateDir, () => rebindQuarantineLocked(stateDir, workspace, options), options.faults);
 }
-async function rebindQuarantineLocked(stateDir, workspace, { owner = false, reason, inspectionHash } = {}) {
+async function rebindQuarantineLocked(stateDir, workspace, { owner = false, reason, inspectionHash, identityKey } = {}) {
   if (!owner || typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('quarantine rebind requires owner attestation and a reason');
-  const inspected = await inspectQuarantine(stateDir, workspace);
+  const inspected = await inspectQuarantine(stateDir, workspace, { identityKey });
   if (!/^[a-f0-9]{64}$/.test(inspectionHash ?? '') || inspectionHash !== inspected.inspectionHash) throw new Error('quarantine rebind requires matching fresh inspection evidence');
-  if (!inspected.current) throw new Error('quarantine rebind requires an existing quarantine record');
-  // Retain the blocking record until binding and audit succeed; archive it after.
+  const identity = await identityContext(stateDir, workspace, identityKey);
+  const identityFile = path.join(stateDir, 'quarantine', `${identity.key}.binding.json`);
+  // A prospective rebind needs its own blocking record so a failed binding/map/audit
+  // write cannot silently qualify a workspace that had no active record.
+  const file = path.join(stateDir, 'quarantine', `${identity.key}.json`);
+  let expectedQuarantine = inspected.evidence.quarantine;
+  if (!inspected.current) {
+    const pending = JSON.stringify({ status: 'rejected', reason: 'identity-rebind-in-progress', workspace: identity.canonical });
+    await writeFile(file, pending, { flag: 'wx', mode: 0o600 });
+    expectedQuarantine = auditHash(pending);
+  }
   const binding = { kind: 'owner-rebind', trustSet: inspected.evidence.trustSet, workspaceKey: inspected.evidence.workspaceKey, inspectionHash, at: new Date().toISOString() };
-  await writeFile(await bindingPath(stateDir, workspace), JSON.stringify(binding, null, 1), { mode: 0o600 });
+  await writeFile(identityFile, JSON.stringify(binding, null, 1), { mode: 0o600 });
   await audit(stateDir, { event: 'rebound', phase: 'intent', workspace: await realPathOf(workspace), ownerAttested: true, reason: reason.trim(), inspectionHash, bindingHash: auditHash(JSON.stringify(binding)) });
-  const file = await recordPath(stateDir, workspace);
-  if (auditHash(await readFile(file, 'utf8')) !== inspected.evidence.quarantine || await trustSet(workspace) !== inspected.evidence.trustSet) throw new Error('quarantine changed during rebind; blocking record preserved');
+  if (auditHash(await readFile(file, 'utf8').catch(error => error.code === 'ENOENT' ? '' : Promise.reject(error))) !== expectedQuarantine || await trustSet(workspace) !== inspected.evidence.trustSet || await directoryIdentity(await realPathOf(workspace)) !== inspected.evidence.directory) throw new Error('quarantine changed during rebind; blocking record preserved');
+  await saveIdentity(stateDir, identity);
   await rename(file, `${file}.${Date.now()}.rebound`);
   return { status: 'rebound', inspectionHash, workspaceKey: inspected.evidence.workspaceKey };
 }
@@ -395,6 +454,9 @@ export async function quarantineWrite(stateDir, workspace, data, { faults } = {}
   return quarantineMutation(stateDir, () => quarantineWriteLocked(stateDir, workspace, data), faults);
 }
 async function quarantineWriteLocked(stateDir, workspace, data) {
+  const identity = await identityContext(stateDir, workspace);
+  // Enrol only a first path. Relocation/replacement always requires owner rebind.
+  if (!identity.selected) await saveIdentity(stateDir, identity);
   const file = await recordPath(stateDir, workspace);
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const record = { workspace: await realPathOf(workspace), ...data, at: new Date().toISOString() };
@@ -479,10 +541,11 @@ export async function workspaceGuard(workspace, { stateDir = quarantineRoot(), s
   const current = await quarantineStatus(stateDir, workspace);
   if (current) throw Object.assign(new Error(`workspace quarantined (${current.status}, mission ${current.mission ?? 'unknown'}); inspect it, then release it with aee workflow release --owner-attested; nothing launched`), { code: 'workspace-quarantined' });
   const reasons = [];
+  if ((await identityContext(stateDir, workspace)).transition) reasons.push('workspace identity changed; fresh owner inspection and rebind required');
   let binding = null;
   try {
     binding = JSON.parse(await readFile(await bindingPath(stateDir, workspace), 'utf8'));
-    const isolated = binding?.kind === 'isolated-generation' && binding.projectKey === await keyOf(workspace)
+    const isolated = binding?.kind === 'isolated-generation' && binding.projectKey === await workspaceIdentityKey(workspace, { stateDir })
       && /^[a-f0-9]{40,64}$/.test(binding.generation ?? '') && /^[a-f0-9]{64}$/.test(binding.receiptSha256 ?? '');
     if (!isolated && (!binding || typeof binding !== 'object' || Array.isArray(binding) || !/^[a-f0-9]{64}$/.test(binding.trustSet ?? ''))) {
       reasons.push('trust binding invalid');

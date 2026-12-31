@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rename, cp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { inspectQuarantine, rebindQuarantine, quarantineClear, quarantineStatus, quarantineWrite, realPathOf, trustSet, workspaceGuard } from '../integrations/harnesses/trusted-exec.js';
+import { workspaceIdentityKey, inspectQuarantine, rebindQuarantine, quarantineClear, quarantineStatus, quarantineWrite, realPathOf, trustSet, workspaceGuard } from '../integrations/harnesses/trusted-exec.js';
 
 async function fixture(fn) {
   const base = await mkdtemp(path.join(os.tmpdir(), 'aee-quarantine-integrity-'));
@@ -154,4 +154,65 @@ test('acceptance ownership refuses a new rejection before mutation, whose retry 
   assert.equal((await quarantineStatus(state, workspace)).run, 'new');
   const rows = (await readFile(path.join(state, 'quarantine', 'audit.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
   assert.deepEqual(rows.map(row => [row.event, row.run]), [['pending', 'old'], ['accepted', 'old'], ['rejected', 'new']]);
+}));
+
+
+test('enrolled rename preserves legacy keys and quarantine; old path replacement cannot bypass', async () => fixture(async ({ workspace, state }) => {
+  const key = await workspaceIdentityKey(workspace, { stateDir: state });
+  await quarantineWrite(state, workspace, { status: 'pending', run: 'old' });
+  const moved = `${workspace}-moved`;
+  await rename(workspace, moved);
+  assert.equal(await workspaceIdentityKey(moved, { stateDir: state }), key);
+  assert.equal((await quarantineStatus(state, moved)).run, 'old');
+  const before = await inspectQuarantine(state, moved);
+  await mkdir(workspace);
+  assert.equal(await workspaceIdentityKey(workspace, { stateDir: state }), key);
+  await assert.rejects(workspaceGuard(workspace, { stateDir: state, readOnly: true }), /quarantined/);
+  await rebindQuarantine(state, moved, { owner: true, reason: 'reviewed rename', inspectionHash: before.inspectionHash });
+  assert.equal(await quarantineStatus(state, moved), null);
+  await assert.doesNotReject(workspaceGuard(moved, { stateDir: state, readOnly: true }));
+  await assert.rejects(workspaceGuard(workspace, { stateDir: state, readOnly: true }), /identity changed/);
+  assert.equal(await quarantineStatus(state, workspace), null);
+}));
+
+test('prospective opt-in is read-only until exact owner rebind, then replacement requires fresh evidence', async () => fixture(async ({ workspace, state }) => {
+  const first = await inspectQuarantine(state, workspace);
+  assert.deepEqual(await readdir(path.join(state, 'quarantine')), []);
+  await assert.rejects(rebindQuarantine(state, workspace, { owner: false, reason: 'opt in', inspectionHash: first.inspectionHash }), /owner/);
+  await rebindQuarantine(state, workspace, { owner: true, reason: 'opt in', inspectionHash: first.inspectionHash });
+  const old = await inspectQuarantine(state, workspace);
+  await rename(workspace, `${workspace}-old`); await mkdir(workspace);
+  await assert.rejects(workspaceGuard(workspace, { stateDir: state, readOnly: true }), /identity changed/);
+  await assert.rejects(rebindQuarantine(state, workspace, { owner: true, reason: 'replacement', inspectionHash: old.inspectionHash }), /fresh inspection/);
+  const fresh = await inspectQuarantine(state, workspace);
+  await rebindQuarantine(state, workspace, { owner: true, reason: 'replacement reviewed', inspectionHash: fresh.inspectionHash });
+  await assert.doesNotReject(workspaceGuard(workspace, { stateDir: state, readOnly: true }));
+}));
+
+test('explicit legacy key relocation preserves store keys and state-root move invalidates inspection', async () => fixture(async ({ workspace, state, binding }) => {
+  const oldKey = await workspaceIdentityKey(workspace, { stateDir: state });
+  await writeFile(binding, JSON.stringify({ trustSet: await trustSet(workspace) }));
+  const destination = `${workspace}-copy`; await cp(workspace, destination, { recursive: true });
+  const first = await inspectQuarantine(state, destination, { identityKey: oldKey });
+  await rebindQuarantine(state, destination, { identityKey: oldKey, owner: true, reason: 'legacy copy reviewed', inspectionHash: first.inspectionHash });
+  assert.equal(await workspaceIdentityKey(destination, { stateDir: state }), oldKey);
+  await assert.rejects(workspaceGuard(workspace, { stateDir: state, readOnly: true }), /identity changed/);
+  const before = await inspectQuarantine(state, destination);
+  const movedState = `${state}-moved`; await rename(state, movedState);
+  assert.equal(await workspaceIdentityKey(destination, { stateDir: movedState }), oldKey);
+  await assert.rejects(workspaceGuard(destination, { stateDir: movedState, readOnly: true }), /identity changed/);
+  await assert.rejects(rebindQuarantine(movedState, destination, { owner: true, reason: 'moved state', inspectionHash: before.inspectionHash }), /fresh inspection/);
+  const fresh = await inspectQuarantine(movedState, destination);
+  await rebindQuarantine(movedState, destination, { owner: true, reason: 'moved state reviewed', inspectionHash: fresh.inspectionHash });
+}));
+
+test('prospective map failure retains blocking state and original key', async () => fixture(async ({ workspace, state }) => {
+  const fresh = await inspectQuarantine(state, workspace);
+  const temporary = path.join(state, 'quarantine', `identities.json.${process.pid}.tmp`);
+  await writeFile(temporary, 'occupied');
+  await assert.rejects(rebindQuarantine(state, workspace, { owner: true, reason: 'failure', inspectionHash: fresh.inspectionHash }), /EEXIST/);
+  assert.equal(await workspaceIdentityKey(workspace, { stateDir: state }), fresh.evidence.workspaceKey);
+  assert.equal((await quarantineStatus(state, workspace)).reason, 'identity-rebind-in-progress');
+  assert.equal(await readFile(temporary, 'utf8'), 'occupied');
+  await assert.rejects(workspaceGuard(workspace, { stateDir: state, readOnly: true }), /quarantined/);
 }));

@@ -98,8 +98,7 @@ directories named like commands. It does not execute services or edit shell star
 Not yet implemented (INT-09D work):
 
 - fish and powershell completion (bash and zsh are implemented, INT-09D5);
-- generated reference docs and the drift check;
-- NDJSON progress events, ANSI color and deprecation notices (no human output uses color; `--no-color`
+- NDJSON progress events and ANSI color (no human output uses color; `--no-color`
   and `NO_COLOR` are honoured by construction).
 
 ## Output redaction (INT-09D1)
@@ -340,3 +339,26 @@ See [bounded generation maintenance](../docs/generation-maintenance.md).
 `aee workflow quarantine inspect` reports a current inspection fingerprint; an explicit
 `workflow quarantine rebind --owner-attested --why REASON --inspection-hash SHA` refuses stale inspections.
 These operations do not start providers or release unidentified live writers.
+
+
+## Registry reference and compatibility
+
+[CLI reference](../docs/cli-reference.md) is generated deterministically from the
+registry with `node scripts/cli-reference.mjs`. CI/review can detect drift with
+`node scripts/cli-reference.mjs --check`; this does not execute handlers.
+Conditional gate predicates and reasons are included.
+
+The current 0.x release is the silent legacy alias phase. No legacy form is
+removed or newly deprecated here. The future 1.x stderr notice policy in
+[the contract](../docs/cli-contract.md#7-compatibility-deprecation-and-migration)
+is a release requirement, not an implemented current-release notice claim.
+NDJSON remains a separate undecided protocol, not a supported surface.
+
+`telemetry status --store PRIVATE [--rollout FILE --worktree ROOT]` diagnoses
+local prerequisites without executing helper code. It does not evaluate native
+consent, ingestion or collection completeness. `telemetry declare --store PRIVATE
+--rollout FILE --worktree ROOT --task TASK` delegates to the existing native
+utility and requires an explicitly selected authorized helper installation,
+actual current-thread identity and native consent. It writes prospective private
+attribution only. Dry run diagnoses prerequisites and never declares or grants
+consent. Neither command activates or ingests telemetry.
