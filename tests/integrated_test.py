@@ -144,6 +144,11 @@ class IntegratedQualification(unittest.TestCase):
         frozen = self.js('mission', 'freeze', '--dir', str(mission), code=3)  # user kit: freeze is for AEE checkouts
         self.assertIn('freeze unavailable', json.dumps(frozen))
         # ---- C (E-18). Complete native lifecycle on an isolated host Git project, from the user kit ----
+        # Host Git operations require a trusted executable outside temporary roots.
+        # Keep the restricted PATH for the preceding installation checks.
+        git_dir = str(Path(shutil.which('git')).resolve().parent)
+        self.env = dict(self.env)
+        self.env['PATH'] += os.pathsep + git_dir
         host = self.home / 'host project'
         host.mkdir()
         git = lambda *argv, code=0: self.sh('git -c user.name=owner -c user.email=owner@example.invalid -c commit.gpgsign=false '
