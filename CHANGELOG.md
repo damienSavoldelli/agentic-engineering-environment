@@ -2,9 +2,54 @@
 
 User-facing changes are recorded here. No release has been published.
 
+## 0.1.0-rc.3 — local release candidate (unpublished)
+
+### Changed
+
+- Preserve binary evidence hashes and full-tree proof applicability; retain exact private
+  sandbox probes and refuse missing or ambiguous protected-root observations.
+- Correct completion directory operands and whitespace paths, conditional help and
+  diagnostic password masking; bound acquisition pipes inherited by orphaned children.
+- Add owner-attested generation maintenance, inspectable quarantine audit chains and
+  conservative lock recovery. Calibration of phase reserves is explicit and opt-in.
+- Validate reference/title documentation links and conservative runtime loader closure;
+  synchronize signal-test readiness and bound-context acceptance checks.
+- Bind stable project identities and explicit relocation rebinds without changing accepted
+  generation keys; refuse ambiguous mixed legacy native-home sidecars.
+- Expose optional consent-preserving telemetry status/declaration and a generated CLI
+  reference with drift checks. Link technical evidence prospectively without transferring gates.
+- Report malformed provenance/candidate inputs without Python tracebacks; qualify combined
+  dispatcher/recovery engine behavior with exact resource and consent checks.
+- Keep rc.2 archives distinct; no publication or real global installation is implied.
+
+## 0.1.0-rc.2 — local release candidate (unpublished)
+
+### Changed
+
+- Converged INT-09Z candidate with B9 integrity checks at freeze, gates and closure:
+  compare raw worktree bytes with Git objects, reject malformed bindings, and avoid
+  reading descendants through stable symbolic-link parents. Historical evidence
+  discovery and independent gates are preserved. Same-privilege filesystem races
+  remain outside the isolation guarantee.
+- Distinct release identity and SBOM for local user/source archives and migration
+  qualification. No publication, real global installation or account-registry activation.
+
 ## 0.1.0-rc.1 — local release candidate (unpublished)
 
 ### Added
+
+- INT-09Z (convergence of three qualified branches, not released): budget and quota hardening (segmented
+  per-window accounting, renewal contract v2 with automatic reconciliation, continuity contracts 2/3, local
+  inter-mission account registry activated per provider by the owner, `aee quota account` management,
+  owner-adjustable corrections and manual recovery); hook-to-mission designation (`orchestration/native/mission.mjs select`,
+  owner lock recovery); six mission metrics and Z33b frozen-evidence reuse; diagnostics redaction, process-group
+  ownership and runner sandbox gate fixes; test-state isolation (`node --test` never reaches the default AEE
+  state); legacy global sidecar refusal and `aee harness adopt|unadopt`; no source-only links in the user
+  archive and licence evidence; Codex hardening (native approved quota recovery, privileged environment
+  allowlist, generation publication/recovery binding, qualified CLI version pin, verified host-check entry
+  bytes). Convergence fix: renewal keeps a contract-tolerated window continuous during a real reset of
+  another window. The real account registry stays inactive by default. See
+  [glossary](docs/glossary.md) for identifiers.
 
 - INT-09E.7: local daily-use release candidate for macOS arm64. Initial SBOM
   (`distribution/sbom.cdx.json`, CycloneDX 1.5, shipped in both archives: Node.js prerequisite and
@@ -47,7 +92,7 @@ User-facing changes are recorded here. No release has been published.
   restoration, budget refusal) and covers the distributed facade.
 - INT-09E.6: integrated qualification of the distributed user archive on macOS (installation, harness
   adoption, operations, maintenance, Claude status line) in `tests/integrated_test.py`; consolidated register
-  of INT-09E reserves in [qualification/int09e6.md](qualification/int09e6.md).
+  of INT-09E reserves in `qualification/int09e6.md` (source archive).
 - INT-09E.5: the Claude status line capture is always the harness kit's (`<claude-dir>/.aee/kit`), never a
   program version directory: enabling from an extracted program without the Claude Code harness resources
   is refused, removing or rolling back those resources while the status line uses them is refused, and
@@ -79,7 +124,7 @@ User-facing changes are recorded here. No release has been published.
 - INT-09E.2-R1: Unicode `Cc` names refused, bounded verification inflate, cleanup limited
   to directories the build created, shipped maintainer references classified.
 - INT-09C.6E: [French daily-use guide](docs/fr/utilisation-quotidienne.md) and
-  [qualification record](qualification/int09c6e.md).
+  qualification record (source archive: `qualification/int09c6e.md`).
   - Live-qualified: Claude Code profile and hook registration, discovery, invocation
     and use, plus two live workflows.
   - Codex: one admitted native read-only check using the AIDD `05-review` skill.
@@ -209,13 +254,13 @@ User-facing changes are recorded here. No release has been published.
   records the measurement's declared `interface`; mission measurement treats
   reordered-key duplicate ledger rows as exact duplicates while value and array-order
   differences still refuse. Scoped inbound links to removed directories are checked.
-  Owner-reported results and deferred findings in [record](qualification/int08f.md).
+  Owner-reported results and deferred findings in record (source archive: `qualification/int08f.md`).
 
 - INT-08E: portable `python3 aee` entry point, deterministic routing for mission,
   runner/session and quota commands, validated `config` inspection, absolute Claude
   configuration roots and prioritized statusline diagnostics. Consolidated daily
   workflow, isolated installation/update/rollback procedures, G-08 protection gaps
-  and owner-reported final INT-08 integration gates; [scope](qualification/int08e.md).
+  and owner-reported final INT-08 integration gates; scope (source archive: `qualification/int08e.md`).
 
 - INT-08 integration: A–D integrated. Native closure uses the core `quotaMovement`
   (manual ends stay `observed`). Supersedes the INT-08A refreshed-unchanged rule: a
@@ -223,7 +268,7 @@ User-facing changes are recorded here. No release has been published.
   is diagnostic). Hook validation requires an intact freeze binding and is claimed once
   per role, candidate and freeze; commit freezes fail if the worktree changes during the
   checks; unreadable settings or mission state keep `doctor` hook state `undetermined`
-  ([record](qualification/int08-integration.md)).
+  (record (source archive: `qualification/int08-integration.md`)).
 - INT-08A: quota observation reliability and operational manual admission. Claude
   status line captures re-date an unchanged reading only on provider-response evidence
   and never store expired windows; a private activity record exposes last change versus

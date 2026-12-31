@@ -8,9 +8,9 @@
 // never inferred from configuration.
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { admitDispatch, governanceAt, phaseCapacity, strictHeadroom, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
+import { admitDispatch, governanceAt, governed, phaseCapacity, strictHeadroom, PHASES, validateBudgetPolicy } from '../budget-gate.mjs';
 import { validateBudgetFile, validateLifecycleEvents } from '../../orchestration/native/mission.mjs';
-import { digest, evaluateAccountingAdmission, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
+import { digest, evaluateAccountingAdmission, recordedAccountObservations, requiresDecisionHistory, resolveAccounting } from '../../orchestration/native/renewal.mjs';
 import { HOOK_ID, inspectRegistrations } from './project.mjs';
 import { readClaudeQuota } from './quota.mjs';
 import { admissionFromDecisions } from '../delegation-inputs.mjs';
@@ -73,7 +73,7 @@ export function showBudget({ file, now = Date.now() }) {
       reserve: applied.reduce((r, o) => o.reserve ?? r, /** @type {any} */ (w).reserve), overrides: applied.length }];
   }));
   const sources = overrides.filter(o => o.snapshotSources).at(-1)?.snapshotSources ?? policy.snapshotSources ?? 'any';
-  return { status: 'valid', kind: 'budget', deadline: governanceAt(policy, now).deadline, ...(governanceAt(policy, now).schemaVersion === 2 ? { governance: governanceAt(policy, now) } : {}), maxSnapshotAgeMs: policy.maxSnapshotAgeMs, timeReserveMs: policy.timeReserveMs,
+  return { status: 'valid', kind: 'budget', deadline: governanceAt(policy, now).deadline, ...(governed(governanceAt(policy, now).schemaVersion) ? { governance: governanceAt(policy, now) } : {}), maxSnapshotAgeMs: policy.maxSnapshotAgeMs, timeReserveMs: policy.timeReserveMs,
     phases: Object.fromEntries(PHASES.map(phase => [phase, capacityView(phaseCapacity(policy, phase, now))])),
     correction: policy.correction, acceptedSources: sources, windows, snapshotCommand: commandKind(budget.snapshotCommand),
     baseline: budget.baseline === undefined ? 'acquired at mission begin' : 'supplied', errors: [] };
@@ -150,8 +150,8 @@ function readMissionState(dir) {
       if (text && !text.endsWith('\n')) throw new Error('Truncated accounting journal');
       return text.split('\n').filter(Boolean).map(JSON.parse);
     };
-    if (validateLifecycleEvents(journal('events.jsonl', value.reliabilityVersion === 1)).some(e => e.kind === 'continuity-policy')) throw new Error('Prospective continuity adoption requires validated native lifecycle context');
-    const accounting = resolveAccounting(value, decisions, journal('renewals.jsonl', value.renewalVersion === 1), journal('observations.jsonl', value.observationVersion === 1));
+    if (validateLifecycleEvents(journal('events.jsonl', value.reliabilityVersion === 1)).some(e => ['continuity-policy', 'renewal-policy'].includes(e.kind))) throw new Error('Prospective continuity adoption requires validated native lifecycle context');
+    const accounting = resolveAccounting(value, decisions, journal('renewals.jsonl', [1, 2].includes(value.renewalVersion)), journal('observations.jsonl', value.observationVersion === 1));
     if (lstatSync(join(dir, 'transition.lock'), { throwIfNoEntry: false })) throw new Error('Native transition changed during advisory read');
     return { mission: value, decisions, accounting };
   } catch { return { error: diag('mission-invalid', 'Native accounting evidence missing, inconsistent or unavailable') }; }
@@ -208,7 +208,7 @@ export function checkBudget({ phase, budgetFile, missionDir, current, claudeDir,
   }
   if (baseline === undefined) baseline = observation;
   let decision;
-  try { decision = nativeState ? evaluateAccountingAdmission(nativeState.mission, nativeState.decisions, nativeState.accounting, observation, phase, now)
+  try { decision = nativeState ? evaluateAccountingAdmission(nativeState.mission, nativeState.decisions, nativeState.accounting, observation, phase, now, undefined, { accountObservations: recordedAccountObservations(nativeState.decisions) })
     : admitDispatch({ policy, phase, baseline, current: observation, now, correctionsUsed }); } catch (error) {
     return { status: 'invalid', errors: [diag('policy-invalid', String(/** @type {Error} */ (error).message).split('\n')[0])] };
   }

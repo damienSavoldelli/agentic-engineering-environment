@@ -61,11 +61,21 @@ account. Manual readings never become native and never produce a measured consum
 `quotaMovement` in the budget gate reports `measured` deltas only when both ends are
 native, otherwise `observed` with `delta: null`. The native mission closure
 (`mission.mjs close`) delegates to it, so a closure with a manual end reports `observed`.
-`prefer-manual` must be part of the `snapshotCommand` given at `begin`.
+A mission begun without `prefer-manual` does not need to be replaced: one audited
+owner operation, `mission.mjs manual-recovery --manual-file ABS --reason TEXT
+--authorized-by owner`, accepts the manual source (dated owner exception) when the
+policy does not and switches the acquisition strategy (appended to `strategies.jsonl`;
+the begun `snapshotCommand` is unchanged). A correction allowance can likewise be
+adjusted by a dated owner governance record (`correctionMaxCycles`); used corrections
+and refusals are never reset. See the native mission guide
+([Strategy](../../orchestration/native/README.md#acquisition-reliability-strategy-and-window-identity-int-09d43)).
 
 ## Budget semantics retained
 
-Before replacing a declared mission after a reset, use
+New missions use renewal contract v2 (INT-09Z-Q.3): a legitimate provider-window reset is
+reconciled automatically at the next admission (or with `renew`), keeping the cumulative
+consumption; nothing needs replacing. For a mission under contract v1, before replacing
+a declared mission after a reset, use
 `node orchestration/native/mission.mjs renew --dir DIR` if it has **never** been
 admitted. The helper validates eligibility and acquires through the existing
 strategy. Only proven reset windows advance; unchanged-window accounting and the
@@ -88,6 +98,8 @@ deadline or strategy override is implied. See the [event and concurrency contrac
   capacity, undoes a reset or extends a deadline.
 
 ## Claude status line path
+
+What Claude can and cannot prove about freshness, the operational path and the night-mission reserve calibration: [quota freshness and reserves](quota-freshness-and-reserves.md) (INT-09Z-A2).
 
 `aee quota statusline enable --harness claude-code --root "$CLAUDE_DIR" --yes` (legacy facade: `claude-quota enable`) registers the capture from the installed global kit
 (`<claude-dir>/.aee/kit/scripts/quota-snapshot.mjs`, installed by `aee harness install claude-code`) when it

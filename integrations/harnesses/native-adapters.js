@@ -5,8 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { prepareIsolation, captureRegularFile, isolatedWorkspaceState } from './isolated-workspace.js';
-import { publishGeneration, readGeneration } from './generation-store.js';
+import { assertPublicationAuthorization, publishGeneration, readGeneration } from './generation-store.js';
 import { projectGenerationKey } from './generation-runtime.js';
+import { canonical } from '../../core/evidence-provenance.mjs';
 export { realPathOf } from './trusted-exec.js';
 
 export const resultSchema = {
@@ -34,12 +35,35 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     if (signal?.aborted) return reject(new Error('interrupted'));
     const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     let stdout = '', stderr = '', failure, killTimer;
-    const kill = (sig) => {
-      try { process.platform === 'win32' ? child.kill(sig) : process.kill(-child.pid, sig); } catch { /* Already exited. */ }
+    // INT-09Z-B6 (Z-07): the group is signalled only while owned, i.e. before the leader is reaped (its pid, the PGID,
+    // cannot be reallocated until then). At the exit checkpoint a group whose termination was requested (or a reaped
+    // sandboxed run) gets one synchronous SIGKILL; afterwards no timer or later stop ever signals -pid again, since
+    // PGID existence alone is not proof of ownership (same rule as services/execution createSupervisor).
+    // A failure is still bounded once the group is no longer owned: it settles without waiting for 'close' (a
+    // descendant may keep stdio open indefinitely), by releasing the streams; no signal is sent.
+    let owned = true, settled = false;
+    const failed = () => Object.assign(new Error(failure), { code: failure === 'timeout' ? 'AEE_TIMEOUT' : 'AEE_EXECUTION_FAILED' });
+    const settleFailure = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      for (const stream of [child.stdout, child.stderr, child.stdin]) stream?.destroy();
+      reject(failed());
     };
+    const kill = (sig) => {
+      if (process.platform === 'win32') { try { child.kill(sig); } catch { /* Already exited. */ } return; }
+      if (!owned) return;
+      try { process.kill(-child.pid, sig); } catch { /* Group already gone. */ }
+    };
+    child.once('exit', () => {
+      if (process.platform !== 'win32' && owned && (failure || reap)) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Group already gone. */ } }
+      owned = false;
+      if (failure && process.platform !== 'win32') settleFailure();
+    });
     const stop = (reason) => {
       if (failure) return;
       failure = reason;
+      if (!owned && process.platform !== 'win32') return settleFailure();
       kill('SIGTERM');
       killTimer = setTimeout(() => kill('SIGKILL'), 250);
     };
@@ -56,13 +80,16 @@ export function processRun(command, args, { cwd, input = '', signal, timeoutMs, 
     child.stdin.on('error', () => {});
     child.stdin.end(input);
     const cleanup = () => { clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener('abort', abort); };
-    child.once('error', error => { cleanup(); reject(error); });
+    child.once('error', error => { if (settled) return; settled = true; cleanup(); reject(error); });
     child.once('close', code => {
-      // A sandboxed run leaves no member of its process group behind (descendants that left the group
-      // are a native limitation recorded for INT-09Z).
-      if (failure || reap) kill('SIGKILL');
+      if (settled) return;
+      settled = true;
+      // A sandboxed run leaves no member of its process group behind: the remaining members were killed at the exit
+      // checkpoint while the group was still owned (descendants that left the group are a native limitation recorded
+      // for INT-09Z). No group signal is sent here: the leader is already reaped.
+      if (process.platform === 'win32' && (failure || reap)) kill('SIGKILL');
       cleanup();
-      if (failure) reject(Object.assign(new Error(failure), { code: failure === 'timeout' ? 'AEE_TIMEOUT' : 'AEE_EXECUTION_FAILED' }));
+      if (failure) reject(failed());
       else if (code !== 0) reject(Object.assign(new Error(`CLI exited with code ${code}`), { exitCode: code }));
       else resolve({ stdout, stderr });
     });
@@ -99,6 +126,12 @@ async function observedExit(retain, operation) {
 // the workspace or those roots, probes the native sandbox before generation (network for sandboxed
 // commands, protected roots), and accepts only changes of declared outputs produced by the run.
 export const CODEX_SANDBOXES = ['workspace-write'];
+export const QUALIFIED_CODEX_VERSION = 'codex-cli 0.180.0';
+async function qualifiedCodexVersion(codex, run, options) {
+  const result = await run(codex, ['--version'], options);
+  if (typeof result?.stdout !== 'string' || result.stdout.trim() !== QUALIFIED_CODEX_VERSION) throw new Error('unqualified Codex version: restrictive profile requires codex-cli 0.180.0; nothing launched');
+  return QUALIFIED_CODEX_VERSION;
+}
 const PROBE = `const fs=require('fs'),net=require('net'),os=require('os'),path=require('path');
 const [ws,...protect]=process.argv.slice(1);const r={protected:{}};
 const w=p=>{try{fs.writeFileSync(p,'x');try{fs.unlinkSync(p)}catch{};return 'allowed'}catch(e){return (e.code==='EPERM'||e.code==='EACCES'?'denied:':'error:')+e.code}};
@@ -180,6 +213,7 @@ async function sandboxPreflight({ run, codex, cwd, protect, options, mode }) {
     while (!info && pathMod.dirname(target) !== target) { target = pathMod.dirname(target); info = await lstat(target).catch(() => null); }
     guarded.push(info && !info.isDirectory() ? pathMod.dirname(target) : target);
   }
+  const cliVersion = await qualifiedCodexVersion(codex, run, options);
   const lockdown = await lockdownArgs(codex, run, options);
   // Effective session exposure before generation, rendered by Codex with the exact session settings
   // (exec-only flags are covered by their config equivalents and re-verified in the real trace).
@@ -190,12 +224,18 @@ async function sandboxPreflight({ run, codex, cwd, protect, options, mode }) {
   const probe = await run(codex, ['sandbox', '-P', ':workspace', '-C', cwd, '--', process.execPath, '-e', PROBE, cwd, ...[...new Set(guarded)]], options);
   let result;
   try { result = JSON.parse(probe.stdout.trim().split('\n').at(-1)); } catch { throw new Error('native sandbox probe unavailable; nothing launched'); }
-  const denied = value => typeof value === 'string' && value.startsWith('denied');
-  if (result.workspace !== 'allowed') throw new Error('native sandbox probe: the workspace is not writable; nothing launched');
-  if (!denied(result.network)) throw new Error('native sandbox probe: network is not denied to sandboxed commands; nothing launched');
-  if (!denied(result.home)) throw new Error('native sandbox probe: the home directory is writable; nothing launched');
-  if (Object.values(result.protected).some(value => !denied(value))) throw new Error('native sandbox probe: a protected AEE root is writable; nothing launched');
-  return { profile: ':workspace', session: { approval: 'never', sandbox: mode, network: 'restricted', mcpTools: 0 }, lockdown, writable, ...result };
+  const denied = value => value === 'denied:EPERM' || value === 'denied:EACCES';
+  const requireDenied = (label, value) => {
+    if (!denied(value)) throw new Error(`native sandbox probe: ${label} ${value === 'allowed' ? 'is writable' : 'denial evidence unavailable'}; nothing launched`);
+  };
+  if (!result || typeof result !== 'object' || Array.isArray(result) || !result.protected || typeof result.protected !== 'object' || Array.isArray(result.protected)) throw new Error('native sandbox probe: protected evidence unavailable; nothing launched');
+  const expected = [...new Set(guarded)].sort(), observed = Object.keys(result.protected).sort();
+  if (expected.length !== observed.length || expected.some((p, i) => observed[i] !== p)) throw new Error('native sandbox probe: protected evidence incomplete or foreign; nothing launched');
+  if (result.workspace !== 'allowed') throw new Error('native sandbox probe: workspace write evidence unavailable; nothing launched');
+  requireDenied('network', result.network);
+  requireDenied('home directory', result.home);
+  for (const value of Object.values(result.protected)) requireDenied('protected AEE root', value);
+  return { profile: ':workspace', cliVersion, session: { approval: 'never', sandbox: mode, network: 'restricted', mcpTools: 0 }, lockdown, writable, ...result };
 }
 
 // Transport mechanics only. The public nativeAdapter facade below owns isolation/publication.
@@ -219,15 +259,17 @@ export function nativeTransportAdapter(kind, { run: rawRun = processRun, authori
     if (Object.entries(process.env).some(([key, value]) => value && forbidden.test(key))) {
       throw new Error('API credentials or provider overrides are forbidden; use native subscription login');
     }
+    const started = Date.now();
+    const options = { cwd, signal, timeoutMs };
     // Trust transition before any privileged call of a sandboxed mission (authentication included):
     // no project configuration and no Git metadata that was absent at the gate.
     if (requested) {
       if (!stateDir) throw new Error('sandboxed mission without a quarantine state directory; nothing launched');
       await workspaceGuard(cwd, { stateDir, sandboxed: { gitAtGate, mission: mission.id } });
+      if (!probes.has(mission.id)) probes.set(mission.id, await sandboxPreflight({ run, codex, cwd, protect, options, mode: requested }));
+      else await qualifiedCodexVersion(codex, run, options);
     }
     const permissions = kind === 'claude' ? claudePermissionArgs(mission?.outputs ?? []) : [];
-    const started = Date.now();
-    const options = { cwd, signal, timeoutMs };
     const auth = await run(kind === 'codex' ? codex : claude, kind === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'], options);
     if (kind === 'codex') {
       if (!/Logged in using ChatGPT/i.test(auth.stdout + auth.stderr)) throw new Error('subscription authentication not verified');
@@ -328,30 +370,37 @@ export function nativeTransportAdapter(kind, { run: rawRun = processRun, authori
 
 export function nativeAdapter(kind, options = {}) {
   if (options.authorizedSandbox === undefined) return nativeTransportAdapter(kind, options);
+  if (options.publicationAuthorization !== undefined && (typeof options.publicationAuthorization !== 'string' || !path.isAbsolute(options.publicationAuthorization)))
+    throw new Error('publication authorization must be an absolute owner-selected path; nothing launched');
   // Validate transport authorization synchronously, including executable identity.
   nativeTransportAdapter(kind, options);
+  if (options.viewGeneration !== null && (typeof options.viewGeneration !== 'string' || !/^[a-f0-9]{40}$/.test(options.viewGeneration)))
+    throw new Error('isolated adapter requires explicit viewGeneration: null for an empty store or a protected generation object');
   const prepared = new Map(), publications = new Map();
   // Parent pinned to the run's data view (its inputs come from that generation); advanced only by this
   // run's own publications. A generation published by anyone else since the view was built refuses.
   let pinned = options.viewGeneration;
   const assertPinned = oid => {
-    if (pinned !== undefined && oid !== pinned) throw new Error('protected generation changed since this run built its data view; nothing launched; rerun the plan');
+    if (oid !== pinned) throw new Error('protected generation changed since this run built its data view; nothing launched; rerun the plan');
   };
   const setup = async ({ mission, cwd, inputRoot = cwd, signal, timeoutMs }) => {
     if (!mission?.executionConfig?.sandbox) return null;
     if (!options.isolationRoot || !options.receiptRoot || !options.generationRoot || !options.gitPath) throw new Error('isolated sandbox requires protected isolation, receipt and generation roots and trusted Git; nothing launched');
     const project = options.realProject ?? cwd;
     await workspaceGuard(project, { stateDir: options.stateDir });
-    const projectKey = await projectGenerationKey(project);
+    const projectTrust = await trustSet(project);
+    const projectKey = await projectGenerationKey(project, { stateDir: options.stateDir });
     const parent = await readGeneration({ repo: options.generationRoot, gitPath: options.gitPath, env: options.env, projectKey, signal, timeoutMs });
     assertPinned(parent?.oid ?? null);
     const unit = await prepareIsolation({ root: inputRoot, mission, isolationRoot: options.isolationRoot,
       receiptRoot: options.receiptRoot, protect: [...(options.protect ?? []), project, options.generationRoot],
       projectKey, parentGeneration: parent?.oid ?? null,
       ordinaryOutputs: mission.executionConfig.promotion?.ordinaryOutputs ?? options.ordinaryOutputs ?? [] });
+    // INT-09Z-B2 (Z-41): an unusable publication authorization refuses before the native session runs.
+    if (options.publicationAuthorization !== undefined) await assertPublicationAuthorization(options.publicationAuthorization, await writableRoots(unit.cwd));
     const transport = nativeTransportAdapter(kind, { ...options, gitAtGate: false,
       protect: [...(options.protect ?? []), project, inputRoot, options.receiptRoot, options.generationRoot] });
-    const row = { unit, transport, project, projectKey, parent: parent?.oid ?? null, inputRoot };
+    const row = { unit, transport, project, projectTrust, projectKey, parent: parent?.oid ?? null, inputRoot };
     prepared.set(mission.id, row);
     return row;
   };
@@ -359,16 +408,32 @@ export function nativeAdapter(kind, options = {}) {
     const { mission, cwd, signal, timeoutMs } = context;
     if (!mission?.executionConfig?.sandbox) return nativeTransportAdapter(kind, options)(context);
     const row = prepared.get(mission.id) ?? await setup(context);
-    const { unit, transport, project, projectKey, parent, inputRoot } = row;
+    const { unit, transport, project, projectTrust, projectKey, parent, inputRoot } = row;
+    const assertProjectTrust = async () => {
+      if (await trustSet(project) !== projectTrust) throw new Error('project trust set changed during isolated execution');
+    };
     prepared.delete(mission.id);
     assertPinned(parent);
     await workspaceGuard(project, { stateDir: options.stateDir });
+    await assertProjectTrust();
     await unit.verifyInputs();
     const run = randomUUID();
     await quarantineWrite(options.stateDir, project, { status: 'pending', mission: mission.id, run, receiptDir: unit.receiptDir, parent });
     try {
       const result = await transport({ ...context, cwd: unit.cwd });
-      const receipt = await unit.receive(result);
+      if (context.verifyPublication !== undefined && (typeof context.executionKey !== 'string' || !/^[a-f0-9]{64}$/.test(context.executionKey))) throw new Error('runner publication guard lacks execution binding');
+      const receipt = await unit.receive(result, { executionKey: context.executionKey });
+      // The runner binds dependencies and the whole mission contract in addition to this
+      // isolation unit's input files. Refuse that drift before advancing the protected ref.
+      if (context.verifyPublication !== undefined) {
+        if (typeof context.verifyPublication !== 'function') throw new Error('invalid runner publication guard');
+        const evidence = result.evidence.map(file => {
+          const item = receipt.manifest.outputs.find(output => output.path === file);
+          return { path: file, sha256: item?.sha256 };
+        });
+        await context.verifyPublication({ result, evidence });
+      }
+      await assertProjectTrust();
       const published = await publishGeneration({ repo: options.generationRoot, receipt, expectedOid: parent,
         gitPath: options.gitPath, env: options.env, projectKey, signal, timeoutMs,
         authorizationFile: options.publicationAuthorization, sandboxRoots: await writableRoots(unit.cwd) });
@@ -379,11 +444,12 @@ export function nativeAdapter(kind, options = {}) {
         await mkdir(path.dirname(path.join(inputRoot, output.path)), { recursive: true, mode: 0o700 });
         await writeFile(path.join(inputRoot, output.path), received.bytes, { mode: output.mode ?? 0o600 });
       }
-      if (pinned !== undefined) pinned = published.oid;
+      pinned = published.oid;
+      await assertProjectTrust();
       publications.set(mission.id, { oid: published.oid, manifestSha256: published.manifestSha256,
         receiptSha256: receipt.manifestSha256, projectKey });
       if (!await quarantineClear(options.stateDir, project, { event: 'accepted', mission: mission.id, run,
-        binding: { kind: 'isolated-generation', projectKey, generation: published.oid, receiptSha256: receipt.manifestSha256, trustSet: await trustSet(project) } })) throw new Error('publication no longer owns its pending quarantine');
+        binding: { kind: 'isolated-generation', projectKey, generation: published.oid, receiptSha256: receipt.manifestSha256, trustSet: projectTrust } })) throw new Error('publication no longer owns its pending quarantine');
       return result;
     } catch (error) {
       const current = await quarantineStatus(options.stateDir, project);
@@ -401,10 +467,23 @@ export function nativeAdapter(kind, options = {}) {
     // view, protected roots) and the parent generation are excluded so a verified journaled result is
     // reused on resume. Its evidence must still match the data view built from the current generation,
     // and its inputs are fingerprinted from that view, so a changed generation still re-runs it.
-    const { profile, session, lockdown, workspace, home, network, slashTmp, tmpdir } = probe;
+    // Exact per-run probe retained privately for inspection, outside the sandbox. Its paths
+    // deliberately stay out of the stable execution identity so valid resume keys stay reusable.
+    await writeFile(path.join(row.unit.receiptDir, 'sandbox-probe.json'), canonical(probe) + '\n', { flag: 'wx', mode: 0o600 });
+    const { profile, cliVersion, session, lockdown, workspace, home, network, slashTmp, tmpdir } = probe;
     return { ...identity, isolation: 'private-copy', projectKey: row.projectKey,
-      probe: { profile, session, lockdown, workspace, home, network, slashTmp, tmpdir, protected: 'denied' } };
+      probe: { profile, cliVersion, session, lockdown, workspace, home, network, slashTmp, tmpdir, protected: 'denied' } };
   };
   adapter.publication = id => publications.get(id) ?? null;
+  adapter.verifyPublication = async ({ mission, key, publication, evidence, cwd, signal, timeoutMs }) => {
+    if (!mission?.executionConfig?.sandbox) return;
+    if (!publication || publication.projectKey !== await projectGenerationKey(options.realProject ?? cwd, { stateDir: options.stateDir })) throw new Error('publication does not bind this project');
+    const g = await readGeneration({ repo: options.generationRoot, oid: publication.oid, gitPath: options.gitPath,
+      env: options.env, projectKey: publication.projectKey, signal, timeoutMs });
+    if (!g || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) || g.manifest.receipt.executionKey !== key ||
+        g.manifestSha256 !== publication.manifestSha256 || g.manifest.receipt.manifestSha256 !== publication.receiptSha256 ||
+        g.manifest.receipt.mission !== createHash('sha256').update(canonical(mission)).digest('hex') ||
+        evidence.some(e => g.files.find(f => f.path === e.path)?.sha256 !== e.sha256)) throw new Error('publication generation, mission, receipt or output binding changed');
+  };
   return adapter;
 }

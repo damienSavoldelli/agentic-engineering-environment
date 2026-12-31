@@ -50,7 +50,7 @@ snapshot command, and never changes models, effort, permissions or configuration
 | Begin | `begin --budget B.json --task NAME [--gates validator,reviewer] [--telemetry declared\|unavailable\|not-authorized --telemetry-reason TEXT]` | Validates policy, acquires the baseline (unavailable → `blocked`, exit 1), records prerequisites; refuses a restart |
 | Boundary | `admit --phase execution\|correction\|validation\|closure` | Budget gate decision on a fresh snapshot, appended to `decisions.jsonl`; exit 0 admitted, 3 refused |
 | Renewal | `renew` | Fresh acquisition through the recorded strategy; renews only proven reset windows of a never-admitted mission. Exit 0 renewed/unchanged, 3 refused; never grants admission |
-| Candidate | `freeze [--candidate ID] [--base main] [--no-admit]` | Runs the [applicable structural checks](../../scripts/check-applicable.py) (distribution inventory when paths are added or removed) and the circular-evidence check, records the result, then `admit --phase validation`; exit 0 only when ready and admitted. Default candidate: `HEAD` of a clean worktree. A kit without the repository checks (`user` distribution profile) refuses as unavailable before any record |
+| Candidate | `freeze [--candidate ID] [--base main] [--no-admit]` | Runs the applicable structural checks (source archive: `scripts/check-applicable.py`) (distribution inventory when paths are added or removed) and the circular-evidence check, records the result, then `admit --phase validation`; exit 0 only when ready and admitted. Default candidate: `HEAD` of a clean worktree. A kit without the repository checks (`user` distribution profile) refuses as unavailable before any record |
 | Gates | `gate --role validator\|reviewer --verdict pass\|fail\|blocked --candidate ID` | Records each independent verdict |
 | Override | `override --policy P.json` | Owner overrides, appended only |
 | Status | `status` | Deadline remaining, last decision, recent gates, closure status and one `next` action |
@@ -67,6 +67,20 @@ content of the clean HEAD candidate, byte for byte without Git filters, and is r
 (`provenance.hostCheck`) is recorded, candidate and check are re-verified after the run, and a
 host-bound mission refuses any freeze of another root or check, including one without `--check`
 (`candidateChecks` also fails a foreign candidate). Freeze Git calls disable `core.fsmonitor`.
+
+For host `.mjs` checks, freeze reads the committed blob, compares its hash with the verified check,
+and supplies those bytes through a private stdin pipe to an ephemeral Node loader. The entry is
+not reread from its mutable path; its original URL, relative imports and argv remain unchanged.
+Candidate/check drift still invalidates the freeze afterward. Provenance records
+`sourceExecution: committed-memory` for supported `.mjs`, `.cjs` and `.js` entry files. Checks are noninteractive; stdin carries the verified entry.
+This path was checked on Node22.14.0/macOS; source capture is bounded to4MiB. Unsupported loader
+capabilities fail closed. No loader, daemon or configuration is installed globally.
+
+Host Git inspection reuses trusted executable/environment resolution, excludes system/global Git
+configuration and disables the root repository's effective clean/smudge/process filters (including
+required-driver fallback). It does not execute those drivers to establish a clean candidate.
+Submodule-local configuration, imported code and arbitrary same-user host tampering are outside
+this qualification; this is not a general hostile-repository or full dependency-graph guarantee.
 
 C/D convergence retains the native transition lock throughout this tracked freeze;
 its validation admission calls the internal locked path, never reacquiring the lock.
@@ -227,11 +241,30 @@ to refresh a reading.
    different or approximate reset time (for example one copied from `/usage`,
    or `…Z` versus `….000Z`), no lower-bound comparison happens. Copy reset
    times exactly. Broader comparison is an INT-09D4.3 requirement.
-3. If the mission was begun without `prefer-manual`, its acquisition strategy
-   cannot be changed (INT-09D4.3). Two options remain:
-   - wait for a changed reading during normal use;
-   - with owner authorization, begin a new mission whose snapshot command uses
-     `prefer-manual`.
+3. If the mission was begun without `prefer-manual`, one audited owner operation
+   recovers it (INT-09Z-A1): `node orchestration/native/mission.mjs manual-recovery
+   --dir DIR --manual-file M --reason TEXT --authorized-by owner`. Under one lock it
+   appends a dated owner source exception accepting `manual` when the policy does not,
+   and records the `prefer-manual` strategy (see **Strategy** below); the begun
+   `snapshotCommand` is never rewritten, a manual reading stays manual and native
+   observations are preferred when fresher. Then continue with steps 2.1–2.4.
+   (`strategy --to prefer-manual` alone remains available when the policy already
+   accepts `manual`.)
+4. An invalid `strategies.jsonl` (hash chain or semantic check, INT-09Z-B4) keeps every
+   admission fail-closed, even with a supplied snapshot. After inspection, the owner may
+   quarantine it explicitly (INT-09Z-A3): `node orchestration/native/mission.mjs
+   strategy-recover --dir DIR --reason TEXT --authorized-by owner`. Only an invalid,
+   private, regular journal is accepted; it is renamed `strategies.invalid-<time>.jsonl`
+   beside the mission (never deleted or rewritten), hashed into a hash-chained lifecycle
+   `recovery` event, and acquisition returns to the begun command. `missionEvidence` and
+   `status` list the quarantine. A valid journal or a non-owner request is refused.
+
+In `prefer-manual` mode each decision records the configured strategy, the source actually
+used (`decision.source`) and the selection reason (`acquisition.selection`: `manual-absent`,
+`manual-selected`, `manual-not-newer`, `manual-below-native`, `native-limit-reached`,
+`native-unavailable`), emitted by the snapshot script on a tagged stderr line (INT-09Z-A3).
+Lock-free reports re-read a bounded number of times when only the last line of a journal is
+incomplete (an append in flight); a persistent or other defect still fails closed.
 
 ## Acquisition reliability, strategy and window identity (INT-09D4.3)
 
@@ -289,8 +322,9 @@ node orchestration/native/mission.mjs admit --dir DIR --phase execution
 These are separate transitions. `renew` accepts only `--dir`: no new budget,
 baseline, source override or acquisition command. It acquires using the mission's
 existing `snapshotCommand`. A valid unchanged window retains its original anchor
-and consumed points; only a proven reset window receives a new anchor. No admitted
-mission can renew, even if a later decision refused. Every phase counts as admission.
+and consumed points; only a proven reset window receives a new anchor. Under the
+default renewal contract v1, no admitted mission can renew, even if a later decision
+refused. Every phase counts as admission. Contract v2 is described below.
 
 Eligibility requires a valid original mission and decision ledger, no successful
 admission, no closure/freeze/gate/validation-claim or unknown activity evidence,
@@ -308,6 +342,189 @@ Renewal also requires the ordinary execution gate's source, clock, deadline,
 budget and provider-capacity/reserve checks to pass against the proposed anchors.
 It records no successful admission: callers must still run `admit`. Neither quota
 unknowns nor receipt times are converted into zero usage or fresh measurements.
+
+### Renewal contract v2: reconciliation separated from authorization (INT-09Z-Q.2)
+
+`mission.json.renewalVersion` is explicit and immutable per mission: `1` (default,
+the contract above) or `2`. Any other value, or an event whose version or fields do
+not match the mission contract, refuses in every reader. New missions are begun with
+v2 (INT-09Z-Q.3); existing v1 missions keep v1. A v1 mission without renewal events can
+adopt v2 prospectively through one explicit owner event (`adopt-renewal --version 2
+--reason TEXT --authorized-by owner`, lifecycle kind `renewal-policy`, sealed history and
+the common position/date rule; `mission.json` is never rewritten); the advisory C/D
+reader refuses an adopted mission.
+
+- **Automatic reconciliation** (INT-09Z-Q.3): every admission (CLI `admit`, `advance`,
+  freeze validation, closure admission, analysis completion, the PreToolUse hook and the
+  canonical `missionAdmit`) retains its single native acquisition once, reconciles it
+  under the same eligibility and rules as `renew`, then decides on the reconciled state.
+  A renewal is recorded before and independently of the decision, kept when it refuses,
+  and reported in the decision row (`reconciliation`: `renewed`, `unchanged` or `refused`
+  with the evidence reason); history integrity errors abort the admission instead.
+  Every reader (admission, renewal, closure, status, recovery, continuity adoption)
+  replays under the effective contract, so an adopted mission stays replayable.
+  Invalid evidence is never reconciled; the refusal's next
+  action asks for a fresh observation instead of a new mission. `renew` stays available
+  and idempotent with it. `status` and reports only read: they expose the effective
+  contracts and, under v2, the retained cumulative accounting. The closure quota
+  movement is segmented under v2 (`delta` is the cumulative consumption, with `carried`,
+  `segments`, `bound` and declared `unobserved` intervals).
+
+- **Reconciliation** (`renew`) records a legitimate reset as evidence. It validates the
+  evidence only: accepted sources, freshness, provider, reset identity (prior reset
+  elapsed by capture, new reset later and in the future) and no regression against
+  decisions, observations or earlier renewals. It is allowed after successful
+  admissions and with candidates, gates and validation claims present (all preserved,
+  never rewritten); a closure or unknown mission evidence still refuses.
+- **Authorization** (`admit`) is unchanged and remains the only grant. Budget, hard
+  ceilings, reserves, provider capacity, deadlines and the correction allowance are
+  decided there. A renewal may therefore be recorded while admission stays refused;
+  only a dated owner override extends a ceiling.
+- **Accounting** is segmented: a renewal closes the window's current segment at its
+  observed high-water mark (an observed lower bound) and the new segment counts from
+  0. Admission compares the cumulative `carried + used − base` with the unchanged
+  threshold (`basis: consumed-since-baseline-segmented`). Unobserved intervals and
+  possible gaps are declared, never estimated. A segmented state whose `carried` differs
+  from the exact sum of well-formed, ordered closed segments is refused.
+- **Events** carry `version: 2`, the active `continuityVersion` and a `segments`
+  witness per renewed window (`carried`, closed segment); v2 events also bind the
+  contract in their mission identity. A segment closes at the highest observed usage
+  admission already counts (including the conservative Codex continuity-v2 high), so
+  a renewal never lowers counted consumption. Replay recomputes the witness; any
+  difference refuses.
+- **Continuity contracts** of renewal events, admission decisions and accounting
+  observations are resolved by one common rule: the mission contract, or the latest
+  owner adoption whose recorded history counts precede the record. Dates must agree
+  with positions, the adoption must still bind the exact history it sealed, and each
+  declared `continuityVersion` must equal its applicable contract (absent only for
+  legacy contract-1 records and v1 renewal events). Writers apply the same rule
+  before appending: a transition dated before an adoption, or an adoption earlier
+  than a record it seals, is refused without writing. A rehashed record contradicting
+  its applicable contract is refused; a fully rewritable journal is not thereby
+  authenticated.
+- **Resumption** is deterministic: a repeated renewal of the same window is
+  `unchanged`; an interruption after a renewal and before admission grants nothing and
+  never counts a segment twice.
+
+### Uncertainty and governance modes (INT-09Z-Q.5)
+
+Admissions, status and closure separate the **observation** (a provider reading), the
+**counted consumption** (cumulative segmented lower bound), the **authorized envelope**
+(thresholds and limits), the **reserves** and the **uncertainties** (unobserved intervals,
+possible skipped windows, unaccepted readings, account-level scope). Unavailable data is
+`null` or `unavailable`, never zero. Under renewal contract v2:
+
+- **Ceiling compliance** is computed per window, independently (`version: 1`):
+  `verified`; `unverifiable` when a closed segment has no observation of that window
+  captured strictly after its last granted admission (observations are retained, accepted
+  readings dated by their snapshot capture time, never by a decision clock; work admitted
+  later was not observed; nothing is estimated) or no consumption was counted; `exceeded-at-observation` when the observed
+  cumulative consumption is above the mode's limit (strict: the effective ceiling;
+  adaptive: the hard ceiling; advisory: the hard ceiling if any); `not-applicable` in
+  advisory mode without a hard ceiling. A verified weekly window is reported as
+  `coveredBy: weekly` on an unverifiable five-hour window, never as its proof. Admission
+  decisions carry `ceilingCompliance` per window; existing mode semantics are unchanged.
+- **`requireVerifiedCeiling`** (governance `schemaVersion: 3`, strict only, default off):
+  an unverifiable window refuses admission (renewals are still recorded). The owner may
+  enable or disable it through a dated governance override (`requireVerifiedCeiling`) on a
+  schema-3 policy. The governance service does not migrate a schema-2 policy: it emits
+  schema-2 overrides for it, so the option is refused there; only an owner-authored policy
+  may carry a schema-3 override on a schema-2 base (stricter only). Schema-3 policies refuse
+  governance overrides of a lower schema; unknown schemas refuse.
+- **Closure axes** stay independent: technical result (gates, candidate checks), lifecycle
+  (`status`), `budgetCompliance` (per window, or `unavailable` with its reason) and
+  `measurementQuality` (source, bound, unobserved intervals, unaccepted observations,
+  account-level scope). Neither compliance nor uncertainty changes the technical result
+  or the lifecycle status.
+- **Closing observations**: `status` lists `segmentClosing` hints for windows whose open
+  segment holds admitted work without a later observation (take a native observation
+  before the shown reset). No acquisition is scheduled automatically: the native helpers
+  and runner have no scheduler, and polling is excluded; an explicit `renew` in the same
+  window retains such a closing observation.
+- **Journal corruption vs temporal order**: a structurally invalid decision row is
+  `corrupt admission history` and aborts the transition; rows recorded out of order by
+  callers with explicit clocks are accepted history: v1 still refuses renewal (`admission
+  history out of order`), v2 reconciles and records `historyOrder: out-of-order` in the
+  decision's reconciliation, rewriting and dropping nothing.
+
+### Inter-mission account registry (INT-09Z-Q.4)
+
+Concurrent missions on one provider account share a local registry
+(`orchestration/native/account-registry.mjs`) under `quarantineRoot()/quotas/<accountKey>/`
+(`$AEE_STATE_DIR` or `~/.local/state/aee`). It is **activated by the owner** through the CLI
+(`aee quota account enable --provider claude|codex [--alias A] [--lock-wait-ms N] --yes`, which writes the
+user-level `quotas/accounts.json` in 0600; `aee quota account status` and `verify` are read-only;
+`disable --yes` is refused while an enrolled mission is active and never deletes journals). Activation is **per provider**
+(INT-09Z-Q.8): a provider absent from `accounts.json` is not active, so enabling Claude never enrols Codex missions.
+Registries stay manageable whatever the current configuration (INT-09Z-Q.9): each records its provider and
+alias in a private `account.json`; `aee quota account status` also lists registries under `quotas/` whose key is
+not configured (for example a provider removed from `accounts.json` while its missions still reserve, or journals
+kept after `disable`), and `verify` and `release` accept `--registry-key KEY` to manage them without re-enabling
+the provider; `disable` stays refused while any registry holds an active mission. A mission enrolled for a provider later removed
+from `accounts.json` keeps enforcing through its frozen account with the default lock wait (the configured
+`lockWaitMs` no longer applies to it). A configuration naming no provider is reported inactive. Without activation nothing is written. Test processes never reach the default state directory (INT-09Z O3
+incident, fixed in INT-09Z-FIN-P1): under the Node test runner (`NODE_TEST_CONTEXT`, inherited by children) and
+without an explicit `AEE_STATE_DIR`, `quarantineRoot()` resolves one private directory (0700) under the repository's
+git-ignored `.aee/test-state/` (outside the sandbox-writable temporary roots), exported to the children it spawns,
+and fails closed if it cannot be created. A repository test file run directly (`node tests/<name>.test.mjs`) is
+covered too (INT-09Z-FIN-P1b). Old private roots are removed with the source-only maintainer script
+`node scripts/clean-test-state.mjs [--older-than-minutes N] [--yes]` (dry run by default; active and symlinked
+entries and the current `AEE_STATE_DIR` are kept). A v2 mission begun while the registry is active freezes its account
+(`accountRegistryVersion: 1`, `account: { provider, alias, key, enrolment }`); v1 missions and missions
+begun before activation are never enrolled.
+
+- **Identity and privacy**: `accountKey` hashes provider and alias; the mission key hashes a random
+  enrolment identifier with the mission start and baseline. The journal holds no secret, provider
+  identifier or local path; the private `pointers.json` (0600, outside the hashed chain) maps a mission
+  key to its local directory only for terminal proofs.
+- **Journal** (registry version 2, INT-09Z-Q.6): append-only, hash-chained records (`enrol`, `admission`,
+  `observation`, `release`) in `registry-<first sequence>.jsonl` segments rotated every 10 000 records and
+  never deleted automatically. Each record seals the digest of the state it produces. `head.json` (atomic
+  checkpoint) is trusted only when its sequence and hash are the last record's, the last two records
+  re-hash and chain, and the digest of its state equals the last record's sealed digest (bounded read);
+  otherwise the state is rebuilt by full replay, which re-checks every sealed digest. So accidental
+  corruption and a falsified checkpoint are detected and never make an admission more permissive. Bounded
+  validation does not see tampering in middle records, nor a last record whose sealed digest was resealed
+  to match a falsified checkpoint: the full replay at every new enrolment and `aee quota account verify`
+  detect both (sealed digests no longer match the events). A record rewritten consistently with its events
+  (and, a fortiori, a complete consistent rewrite of the journal by the local user) is indistinguishable
+  from a legitimate one: no authenticity is claimed (same limit as mission journals). The enrolment replay
+  runs under the account lock: with very long journals, set `--lock-wait-ms` above the replay time (about
+  1 s per 10 000 records), otherwise concurrent operations waiting for the lock refuse (fail closed). Measured on 10 000 records: admission 4.9 ms through
+  the checkpoint (2.8 ms without registry), full replay about 1.0 s. Truncated, corrupt, gapped, digest-inconsistent or unknown-version journals refuse
+  (version-1 registries, never activated outside tests, are refused); nothing is repaired.
+- **Reservations** (policy quantities, never consumption): a mission reserves nothing until an admission
+  is granted (enrolment and refused attempts carry no claim, so refused missions cannot block others);
+  each admitted mission records its claim:
+  protected later-phase reserves plus its remaining envelope by its own mode (strict soft threshold,
+  adaptive hard threshold, advisory none), so protected + envelope never double counts. An admission
+  is refused when `max(capture, account high-water of the same window identity)` is not below
+  `100 − max owner reserve − own protected reserves − Σ active peers' claims`, or when its capture is
+  older than the latest account observation. Windows are independent; one mission is one peer.
+- **Authorization**: the registry never authorizes; it can only add refusals. Order: mission
+  observation/renewal → registry record + checkpoint → mission decision (with its registry reference).
+  Locks: mission then account, never the reverse; no acquisition under the account lock; bounded wait,
+  never stolen or expired; a busy or invalid registry refuses the admission (`account registry
+  unavailable`). A registry admission left without a mission decision grants nothing and is reported as
+  `recovered` by the next admission.
+- **Release**: terminal closure (`closed`, `completed-analysis`) or recorded abandonment; a terminal peer
+  whose release was not written is proved from its sealed closure when it blocks; otherwise only a
+  motivated owner release (`account-release --provider P --mission KEY --reason TEXT --authorized-by owner`)
+  for a vanished or unreadable mission (without a private pointer the owner must add `--missing-pointer`
+  after checking the mission is not active). A mission whose frozen account key does not match its provider
+  and alias refuses. A v1 mission adopting v2 (`adopt-renewal`) while the registry is active freezes its
+  account in the adoption event and enrols without any reservation. Expiry, inactivity or a vanished process never release. The
+  programmatic runner journal has no link to native missions, so a runner stop cannot reduce a claim.
+- **Observations**: only a capture the mission itself accepts enters the registry (credible: same
+  provider, captured no later than the transition clock, fresh, accepted source, unexpired window; limited
+  to the windows the mission accounted for); a refused or untrusted capture never does. Peers' past
+  observations of the same window identity, captured before its reset, can close another mission's
+  segment under the Q.5 rule; each decision records the account observations it used, and closure,
+  status and the advisory preview replay the union of those recorded observations (filtered by their
+  clock). Admissions and `renew` record the same windows: those the retained reading accepted. Explicit `renew` records an account observation.
+- **Limits**: sessions outside AEE, old controllers, missions not enrolled and other machines are
+  invisible to the registry and covered only by absolute observation; a network-mounted state directory
+  is unsupported (exclusive creation is not reliable there).
 
 ### Private event schema and accounting
 
@@ -638,7 +855,20 @@ At that earliest possible expiry, or for a successor identity, admission refuses
 moves to a subsequent jittered observation; repeated variation cannot accumulate into drift.
 Usage must not regress below the conservative high-water mark. No timestamp is rounded or replaced.
 
-Admission and retained accounting use the same `windowContinuity` predicate. Every new native
+Contract 3 (INT-09Z-Q.7, `begin --continuity-version 3` or adoption) applies exactly the same rule to the native
+Codex `weekly` window. Evidence (Codex mission B9, 2026-12-30): one second after the baseline, both windows'
+`resetsAt` were reported one second earlier (12:27:45 then 12:27:44), the fiveHour identity was accepted by
+contract 2 and the weekly identity refused as an unexpected reset. Contract 3 changes nothing else: same window
+within plus/minus one second only with a positive-use anchor (or an established reset) and capture and decision
+strictly before the fixed reset minus one second; a 2 s difference, a usage regression, a real renewal (the next
+weekly identity) or a manual reading keep their existing outcomes; zero-use windows keep the idle-slide rule.
+
+Admission, retained accounting and renewal eligibility use the same `windowContinuity` predicate (INT-09Z B9
+convergence fix): during a real renewal, a window that the mission's contract still accepts as the same window
+against its fixed established anchor (`quantumApplies`) is not renewed and keeps its accounting, so a genuine
+fiveHour reset renews alone while the weekly window reported one provider-second off continues. The
+recorded-evidence regression guard applies the same fixed anchor (a tolerated sample never becomes the anchor);
+drift beyond one second, usage regression, expiry and contracts that do not cover the window keep refusing. Every new native
 decision/observation records its continuity version, so historical reads retain their original rules.
 Legacy reporting remains unchanged; version-aware quota reporting retains original raw observations
 and labels counter movement as account-level, never exclusive mission consumption or savings.
@@ -648,13 +878,15 @@ and labels counter movement as account-level, never exclusive mission consumptio
 After qualification and separate owner authorization, the native helper supports:
 
 ```sh
-node orchestration/native/mission.mjs adopt-continuity --dir DIR --version 2 --reason TEXT --authorized-by owner
+node orchestration/native/mission.mjs adopt-continuity --dir DIR --version 2|3 --reason TEXT --authorized-by owner
 ```
 
 The flag records explicit owner authorization; it is not an authenticated identity or permission
 bypass. Adoption requires a valid never-admitted mission with no candidate/gate/closure. It appends
 a hash-linked event binding the previous history prefixes, without rewriting the mission baseline,
 observations, acceptance fields or refused decisions. Fresh phase admission remains mandatory.
+Contract 3 may be adopted from 1 or 2 (never downgraded); credible previously rejected weekly readings then
+conservatively constrain the weekly high-water mark, as fiveHour readings do under contract 2.
 Historical prefixes are revalidated on use. A decision clock before adoption uses the original
 contract; no past refusal becomes a pass. Existing credible rejected counter readings conservatively
 raise the future high-water floor without becoming accepted observations. Lower readings never
@@ -680,3 +912,9 @@ owner authorization, a fresh native admission and sufficient time under its exis
 ### Controlled G.4 convergence
 
 Owner governance authorization intents are non-execution instrumentation. Renewal accepts them only through the shared validated event chain and when their before-policy fingerprint belongs to retained policy history; an unapplied intent grants neither admission nor a policy change. Active, malformed and unbound evidence still refuses. Versioned continuity and governance adoption remain distinct, prospective owner decisions. The G.4.4 bootstrap above is historical; combined missions may use a separately qualified G.4.5 controller with explicit hard ceilings, advisory estimates and optional deadlines, preserving mandatory reserves, accounting and independent gates.
+
+INT-09Z host-entry follow-up: committed-memory execution also binds supported `.cjs` and `.js`
+entries. CommonJS relative `require`, `__filename`, `require.main` and argv are checked. For `.js`,
+Node selects the module format and the loader substitutes only the captured committed source;
+package metadata and imported dependencies retain their existing trust boundary. This does not
+bind a dependency graph, submodule-local Git configuration or the executable bytes of Node itself.

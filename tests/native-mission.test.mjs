@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, writeFile, readFile, stat, chmod, symlink, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync, symlinkSync } from 'node:fs';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
@@ -117,7 +117,8 @@ test('closure requires every declared gate on the same frozen candidate and is d
   const measurement = { interface: MEASUREMENT_INTERFACE, status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc', private: 'dropped' };
   c = await close(f.mission, { candidate: 'c1', snapshot: claude(30, 27), measurement, now: T0 + 31 * 60000 });
   assert.equal(c.status, 'closed');
-  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 20, used: 27, delta: 7 });
+  // New missions default to renewal contract v2 (INT-09Z-Q.3): closure reports the segmented cumulative movement.
+  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 20, used: 27, delta: 7, basis: 'consumed-since-baseline-segmented', carried: 0, segments: 1, bound: 'exact-at-observation', unobserved: [] });
   assert.equal(c.quota.missionAttribution, 'not-inferred');
   assert.deepEqual(c.measurement, { schema: MEASUREMENT_INTERFACE, status: 'measured-with-gaps', gaps: ['freshness-unevaluated'], inputFingerprint: 'abc' });
   // F-C01: the identifier comes from the measurement's declared `interface`; an undeclared `schema` field is not trusted.
@@ -264,7 +265,7 @@ test('idle Codex baseline: admission and closure accept the bounded slide withou
   await f.set(codex(20, 3, 312));
   assert.equal((await admit(f.mission, 'validation', { now: T0 + 21 * 60000 })).windows.fiveHour.consumed, 3);
   const c = await close(f.mission, { candidate: 'c1', snapshot: codex(30, 4, 312), now: T0 + 31 * 60000 });
-  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 0, used: 4, delta: 4, baselineWindow: 'idle-slid' });
+  assert.deepEqual(c.quota.windows.fiveHour, { status: 'measured', baselineUsed: 0, used: 4, delta: 4, baselineWindow: 'idle-slid', basis: 'consumed-since-baseline-segmented', carried: 0, segments: 1, bound: 'exact-at-observation', unobserved: [] });
   const reset = await close(f.mission, { candidate: 'c1', snapshot: codex(30, 1, 900), now: T0 + 31 * 60000 });
   assert.equal(reset.quota.windows.fiveHour.status, 'reset');
 });
@@ -300,6 +301,82 @@ async function repo() {
   await git('add', '.'); await git('commit', '-q', '-m', 'base'); await git('checkout', '-q', '-b', 'feature');
   return { root, git };
 }
+
+test('host mjs execution uses verified bytes even when its path is replaced at spawn', async () => {
+  for (const replacement of ['file', 'symlink']) {
+    const f = await fixture(), r = await repo(), mission = path.join(r.root, '.aee/m');
+    const check = path.join(r.root, 'check.mjs'), marker = path.join(f.dir, 'unverified-code-ran');
+    await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+    await writeFile(check, "console.log('verified');\n");
+    await r.git('add', '.'); await r.git('commit', '-qm', 'candidate');
+    await begin(mission, f.budget, { now: T0 });
+    let replaced = false;
+    const result = await freeze(mission, { root: r.root, hostCheck: 'check.mjs', admitValidation: false, now: T0 + 60000,
+      exec: { timeoutMs: 5000, onSpawn: child => {
+        if (!replaced && child.spawnfile === process.execPath && child.spawnargs.some(arg => arg.endsWith('/check.mjs'))) {
+          replaced = true;
+          const evil = `import {writeFileSync} from 'node:fs';writeFileSync(${JSON.stringify(marker)},'unverified');\n`;
+          if (replacement === 'file') writeFileSync(check, evil);
+          else { const target = path.join(f.dir, 'evil.mjs'); writeFileSync(target, evil); unlinkSync(check); symlinkSync(target, check); }
+        }
+      } } });
+    assert(replaced);
+    assert.equal(result.ready, false, 'persistent candidate drift still invalidates freeze');
+    await assert.rejects(stat(marker), { code: 'ENOENT' }, 'unchecked replacement bytes must never execute');
+  }
+});
+
+test('host cjs and js execute verified entry bytes despite replacement and preserve CommonJS relative require', async () => {
+  for (const extension of ['cjs', 'js']) {
+    const f = await fixture(), r = await repo(), mission = path.join(r.root, '.aee/m');
+    const name = `check.${extension}`, check = path.join(r.root, name), marker = path.join(f.dir, 'unchecked-cjs');
+    await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+    await writeFile(path.join(r.root, 'dependency.cjs'), 'module.exports = 42;\n');
+    await writeFile(check, "const assert=require('node:assert/strict');assert.equal(require('./dependency.cjs'),42);assert.equal(__filename,process.argv[1]);assert.equal(require.main,module);console.log('verified');\n");
+    await r.git('add', '.'); await r.git('commit', '-qm', 'candidate');
+    await begin(mission, f.budget, { now: T0 });
+    const good = await freeze(mission, { root: r.root, hostCheck: name, admitValidation: false, now: T0 + 60000 });
+    assert.equal(good.ready, true, JSON.stringify(good));
+    let replaced = false;
+    const changed = await freeze(mission, { root: r.root, hostCheck: name, admitValidation: false, now: T0 + 60000,
+      exec: { timeoutMs: 5000, onSpawn: child => {
+        if (!replaced && child.spawnfile === process.execPath && child.spawnargs.some(arg => arg.endsWith('/' + name))) {
+          replaced = true; writeFileSync(check, `require('node:fs').writeFileSync(${JSON.stringify(marker)},'unchecked');\n`);
+        }
+      } } });
+    assert(replaced); assert.equal(changed.ready, false);
+    await assert.rejects(stat(marker), { code: 'ENOENT' }, 'unchecked CommonJS entry must never execute');
+  }
+});
+
+test('verified host mjs preserves relative imports, module URL and original argv', async () => {
+  const f = await fixture(), r = await repo(), mission = path.join(r.root, '.aee/m');
+  await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+  await writeFile(path.join(r.root, 'dependency.mjs'), 'export const value = 42;\n');
+  await writeFile(path.join(r.root, 'check.mjs'), "import assert from 'node:assert/strict'; import {pathToFileURL} from 'node:url'; import {value} from './dependency.mjs'; assert.equal(value,42); assert.equal(import.meta.url,pathToFileURL(process.argv[1]).href); console.log('verified');\n");
+  await r.git('add', '.'); await r.git('commit', '-qm', 'candidate');
+  await begin(mission, f.budget, { now: T0 });
+  const result = await freeze(mission, { root: r.root, hostCheck: 'check.mjs', admitValidation: false, now: T0 + 60000 });
+  assert.equal(result.ready, true, JSON.stringify(result));
+  assert.equal(result.provenance.hostCheck.sourceExecution, 'committed-memory');
+});
+
+test('host Git inspection never invokes effective root clean filters', async () => {
+  const f = await fixture(), r = await repo(), mission = path.join(r.root, '.aee/m');
+  const marker = path.join(f.dir, 'git-filter-ran'), filter = path.join(f.dir, 'filter.cjs');
+  await writeFile(path.join(r.root, '.gitignore'), '.aee/\n');
+  await writeFile(path.join(r.root, '.gitattributes'), 'a.md filter=hostProbe\n');
+  await writeFile(path.join(r.root, 'check.mjs'), "console.log('verified');\n");
+  await r.git('add', '.'); await r.git('commit', '-qm', 'candidate');
+  await writeFile(filter, `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(marker)},'ran');process.stdout.write(fs.readFileSync(0));\n`);
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  await r.git('config', 'filter.hostProbe.clean', [process.execPath, filter].map(quote).join(' '));
+  await r.git('config', 'filter.hostProbe.required', 'true');
+  await writeFile(path.join(r.root, 'a.md'), 'base\n');
+  await begin(mission, f.budget, { now: T0 });
+  assert.equal((await freeze(mission, { root: r.root, hostCheck: 'check.mjs', admitValidation: false, now: T0 + 60000 })).ready, true);
+  await assert.rejects(stat(marker), { code: 'ENOENT' });
+});
 
 test('freeze from a kit without repository checks refuses before any candidate record (D/E convergence)', async () => {
   const f = await fixture();
@@ -384,6 +461,10 @@ test('INT-09E E-18 correction: identity in both directions, committed bytes with
   await assert.rejects(freezeHost('checks/ident.mjs'), /differs from the committed candidate bytes.*nothing recorded/);
   await assert.rejects(freezeHost('checks/vérif.mjs', { base: 'missing-base' }), /base reference "missing-base" not found.*nothing recorded/);
   await assert.rejects(stat(path.join(mission, 'candidates.jsonl')), { code: 'ENOENT' });
+  // B9 binds all candidate bytes, including files outside the declared host check.
+  // Restore the expanded ident file to its exact committed bytes before a valid freeze.
+  await writeFile(path.join(r.root, 'checks', 'ident.mjs'), 'const id = "$Id$"; process.exit(id.length > 4 ? 0 : 1);\n');
+  await r.git('add', 'checks/ident.mjs');
   assert.equal((await freezeHost('checks/vérif.mjs')).ready, true);
   // Once bound to the host, a freeze without the host check (another root, explicit check) is refused.
   const other = await repo();

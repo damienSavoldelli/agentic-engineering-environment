@@ -314,6 +314,7 @@ test('D2.1/D2.5 session status, wait, recover and reconcile over recorded state'
     writeFileSync(path.join(unresolved.d, 'plan.json'), JSON.stringify({ version: 1, missions: [{ id: 'm1', harness: 'codex', prompt: 'x', outputs: [] }] }));
     assert.equal((await drive(['-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1'], h)).code, 2);
     assert.equal((await drive(['-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1', '--journaled', '--owner-attested'], h)).code, 2);
+    assert.equal((await drive(['-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1', '--failed', '--generation', '0'.repeat(40)], h)).code, 2);
     r = await drive(['--json', '-C', unresolved.d, 'session', 'reconcile', 'plan.json', '--mission', 'm1', '--failed', '--dry-run'], h);
     assert.ok([0, 1, 3].includes(r.code));
     oneJson(r.stdout);
@@ -324,20 +325,44 @@ test('D2.1/D2.5 session status, wait, recover and reconcile over recorded state'
 
 test('D2.2 entry point: real SIGINT/SIGTERM and repeated signals yield one envelope and 130/143', async () => {
   const dir = journal('active');
-  // The lock names this test process (alive), so `session wait` blocks until a signal arrives.
   try {
     for (const [signals, code] of [[['SIGINT'], 130], [['SIGTERM'], 143], [['SIGINT', 'SIGTERM'], 130]]) {
-      const child = spawn(process.execPath, [path.join(ROOT, 'cli/aee.mjs'), '--json', '-C', dir, 'session', 'wait', '--timeout', '10s'], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '';
+      // Instrument only the fixture handler: readiness follows dispatch; a repeated signal
+      // is sent while cancellation is still pending, never after the entry removed listeners.
+      const script = `
+        import { HANDLERS } from ${JSON.stringify(new URL('../cli/handlers.mjs', import.meta.url).href)};
+        const original = HANDLERS['session.wait'].run;
+        HANDLERS['session.wait'].run = async (...args) => {
+          const pending = original(...args);
+          process.send('ready');
+          try { return await pending; }
+          catch (error) {
+            if (${signals.length > 1}) { process.send('stopping'); await new Promise(() => {}); }
+            throw error;
+          }
+        };
+        process.channel.unref();
+        process.argv = ${JSON.stringify([process.execPath, path.join(ROOT, 'cli/aee.mjs'), '--json', '-C', dir, 'session', 'wait', '--timeout', '10s'])};
+        await import(${JSON.stringify(new URL('../cli/aee.mjs', import.meta.url).href)});
+      `;
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+      let out = '', err = '';
       child.stdout.on('data', d => { out += d; });
+      child.stderr.on('data', d => { err += d; });
       const exit = new Promise(resolve => child.on('exit', (c, s) => resolve([c, s])));
-      const guard = setTimeout(() => child.kill('SIGKILL'), 8000);
-      await sleep(600);
-      for (const s of signals) { child.kill(s); await sleep(30); }
-      const [c] = await exit;
-      clearTimeout(guard);
-      assert.equal(c, code, out);
-      assert.equal(oneJson(out).error.code, 'interrupted');
+      const guard = setTimeout(() => child.kill('SIGKILL'), 15000);
+      child.on('message', message => {
+        if (message === 'ready') child.kill(signals[0]);
+        if (message === 'stopping') child.kill(signals[1]);
+      });
+      try {
+        const [c, signal] = await exit;
+        assert.equal(c, code, `${out} ${err} signal=${signal}`);
+        assert.equal(oneJson(out).error.code, 'interrupted');
+      } finally {
+        clearTimeout(guard);
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

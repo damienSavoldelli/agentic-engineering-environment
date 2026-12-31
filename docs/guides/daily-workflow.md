@@ -81,6 +81,16 @@ without `--check` is refused too); gates and closure verify that binding.
 After any candidate change, renew its affected gates. Only one bounded correction
 cycle is allowed where the mission specifies it; never erase journals to reset budgets.
 
+Commit candidates are compared against raw Git object bytes at freeze, gates and
+closure, including files hidden by index flags. Tracked and untracked non-ignored
+files are in scope; ignored files and private mission state remain outside it.
+Stable symlink parents are recorded as boundaries without reading through them;
+leaf links remain bound by their target. Malformed binding hashes fail closed.
+These checks are detection, not OS isolation: a process with the same privileges
+can race filesystem checks and reads (TOCTOU). Technical read-only controls do not
+isolate ignored runtime state, environment variables, or another process with
+write access. Independent gates still inspect the same frozen candidate.
+
 ## Quota observation: owner path
 
 `aee quota statusline status --harness claude-code` (legacy facade:
@@ -133,7 +143,7 @@ use remains included; no mission-specific quota savings are demonstrated.
 ## Canonical daily adoption (INT-09C)
 
 French equivalent: [utilisation quotidienne](../fr/utilisation-quotidienne.md). Evidence
-and limits: [INT-09C.6E record](../../qualification/int09c6e.md). The exact syntax is
+and limits: INT-09C.6E record (source archive: `qualification/int09c6e.md`). The exact syntax is
 in the [CLI contract](../cli-contract.md) and `aee help`. The observed environment
 (Claude Code 2.1.326, codex-cli 0.180.0, AIDD 5.9.0, macOS) is not a universal
 compatibility guarantee.

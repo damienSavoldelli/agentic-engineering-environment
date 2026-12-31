@@ -4,7 +4,7 @@ import { GLOBAL_OPTIONS, providerContactOf, visibleChildren } from './registry.m
 import { EXIT } from './result.mjs';
 
 const GATE_TAG = { consent: 'consent required', authorization: 'owner authorization', refused: 'refused' };
-const tag = c => [c.availability === 'planned' ? 'unavailable: planned' : null, c.stability === 'experimental' ? 'experimental' : null, GATE_TAG[c.gate] ?? null].filter(Boolean);
+const tag = c => [c.availability === 'planned' ? 'unavailable: planned' : null, c.stability === 'experimental' ? 'experimental' : null, GATE_TAG[c.gate] ?? null, c.gateRules?.length ? 'conditional gates' : null].filter(Boolean);
 const label = c => (tag(c).length ? `  [${tag(c).join(', ')}]` : '');
 const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
 
@@ -15,7 +15,7 @@ export function helpModel(registry, path) {
     return {
       kind: 'aee.help', version: 1, level: 'action', path: command.path, summary: command.summary,
       synopsis: synopsis(command), availability: command.availability, stability: command.stability, owner: command.owner,
-      effect: command.effect, gate: command.gate ?? null, gateRules: (command.gateRules ?? []).map(r => ({ when: r.when, gate: r.gate, reason: r.reason })),
+      effect: command.effect, gate: command.gate ?? null, gateRules: (command.gateRules ?? []).map(r => ({ when: r.when, gate: r.gate, reason: r.reason, ...((r.target ?? command.target) ? { target: r.target ?? command.target } : {}) })),
       provider: command.provider, providerContact: providerContactOf(command), target: command.target ?? null,
       arguments: command.arguments.map(a => ({ name: a.name, required: a.required, values: a.values ?? null, summary: a.summary })),
       options: [...command.optionSpecs.values()].map(o => ({ name: o.name, short: o.short ?? null, aliases: o.aliases ?? [], type: o.type, values: o.type === 'enum' ? o.values : null, summary: o.summary })),
@@ -24,7 +24,7 @@ export function helpModel(registry, path) {
   }
   const children = visibleChildren(registry, path).map(c => c.group
     ? { name: c.token, group: true, summary: `${visibleChildren(registry, [...path, c.token]).length} actions` }
-    : { name: c.token, summary: c.command.summary, availability: c.command.availability, stability: c.command.stability, gate: c.command.gate ?? null });
+    : { name: c.token, summary: c.command.summary, availability: c.command.availability, stability: c.command.stability, gate: c.command.gate ?? null, gateRules: c.command.gateRules ?? [] });
   const domains = path.length ? [] : Object.entries(registry.domains).map(([name, d]) => ({ name, summary: d.summary, stability: d.stability }));
   return { kind: 'aee.help', version: 1, level: path.length ? 'group' : 'root', path, summary: path.length === 1 ? registry.domains[path[0]]?.summary ?? null : null, domains, commands: children };
 }
@@ -59,7 +59,11 @@ export function renderHelp(model) {
   lines.push(`Availability: ${model.availability === 'planned' ? `unavailable (planned, ${model.owner})` : 'implemented'}; stability: ${model.stability}`);
   const contact = { required: ' (contacts a provider)', conditional: ' (may contact a provider through an authorized snapshot command)', none: '' }[model.providerContact] ?? '';
   lines.push(`Effect: ${model.effect}${contact}${model.gate ? `; gate: ${model.gate}` : ''}`);
-  for (const r of model.gateRules) lines.push(`  when ${Object.entries(r.when).map(([k, v]) => `${k}=${v.join('|')}`).join(' ')}: ${r.gate} (${r.reason})`);
+  if (model.target) lines.push(...targetLines(model.target));
+  for (const r of model.gateRules) {
+    lines.push(`  when ${condition(r.when)}: ${r.gate} (${r.reason})`);
+    if (r.target) lines.push(...targetLines(r.target, '    '));
+  }
   if (model.arguments.length) {
     lines.push('', 'Arguments:');
     for (const a of model.arguments) lines.push(`  ${pad(a.name, 20)}${a.summary}${a.values ? ` (${a.values.join('|')})` : ''}${a.required ? '' : ' [optional]'}`);
@@ -85,4 +89,16 @@ function globalLines() {
     'non-interactive': 'Never prompt', debug: '-vvv plus stack traces', directory: 'Project resolution root (no chdir)',
   };
   return Object.entries(GLOBAL_OPTIONS).map(([n, o]) => `  ${pad([o.short ? `-${o.short}` : null, `--${n}`].filter(Boolean).join(', ') + (o.type === 'path' ? ' DIR' : ''), 22)}${text[n]}`);
+}
+
+// The same explicit target constraints used by dispatch are visible before invoking a write.
+const condition = when => Object.entries(when).map(([k, v]) => `${k}=${v.join('|')}`).join(' ');
+function targetLines(target, indent = '  ') {
+  const lines = [];
+  if (target.require?.length) lines.push(`${indent}Requires explicit ${target.require.map(n => `--${n}`).join(', ')}`);
+  if (target.root === 'required') lines.push(`${indent}Requires explicit --root`);
+  if (target.rootWhen) lines.push(`${indent}Requires explicit --root when ${condition(target.rootWhen)}`);
+  if (target.scope) lines.push(`${indent}Target scope: ${target.scope}`);
+  if (target.resource) lines.push(`${indent}Exact ${target.resource.kind} resource: ${target.resource.argument ? `<${target.resource.argument}>` : `--${target.resource.option}`}`);
+  return lines;
 }

@@ -14,16 +14,18 @@ navigation starts at [fr/README.md](fr/README.md). Guides describe the integrate
 | Progressive global/local native adoption | [Codex and Claude Code procedure](guides/native-adoption.md) |
 | Usage, methodology and mission lifecycle | [Guide](guides/usage-methodology.md) |
 | Native/programmatic orchestration and harnesses | [Guide](guides/orchestration.md) |
-| Quota observation and budget admission | [Guide](guides/quota-admission.md) |
+| Quota observation and budget admission | [Guide](guides/quota-admission.md), [freshness and reserves](guides/quota-freshness-and-reserves.md) |
+| Orchestration efficiency and frozen-evidence reuse (maintainers) | [Guide](guides/orchestration-efficiency.md) |
 | Security and quality engineering | [Guide](guides/security-quality.md) |
 | Observability and AI FinOps | [Guide](guides/observability-finops.md) |
 | Troubleshooting, upgrades and maintenance | [Guide](guides/operations.md) |
 | Compatibility and known limitations | [Matrix](compatibility.md) |
+| Glossary and nomenclature (EN/FR) | [Glossary](glossary.md) |
 | Release and maintainer workflow | [Checklist](release-checklist.md) |
-| Contributor workflow | [Contributing](../CONTRIBUTING.md) |
+| Contributor workflow | Contributing (source archive: `CONTRIBUTING.md`) |
 | Governance and proposed branch protections | [Governance](../governance/README.md) |
 | Licensing and attribution | [Third-party policy](../THIRD_PARTY.md) |
-| Qualification evidence | [Qualification](../qualification/README.md) |
+| Qualification evidence | Qualification (source archive: `qualification/README.md`) |
 
 Agent instructions deliberately link to human documentation on demand. Do not
 include this entire documentation tree in every agent's initial context.

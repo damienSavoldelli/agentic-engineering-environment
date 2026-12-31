@@ -15,7 +15,7 @@ import { fail, ok } from '../../cli/result.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
 import { CONFIG_KEYS, inspectInstallation, validateConfig } from '../../core/services/installation.mjs';
 import { discoverProject, inspectRegistrations, planConfigChange, planProjectRegistration, resolveConfiguration, HOOK_ID } from '../../core/services/project.mjs';
-import { applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalHarness, planProjectLifecycle, readGlobalMarker } from '../../core/services/sidecar.mjs';
+import { applyGlobalAdoption, applyGlobalHarness, applyProjectLifecycle, inspectGlobalHarness, planGlobalAdoption, planGlobalHarness, planGlobalUnadoption, planProjectLifecycle, readGlobalMarker, rollbackGlobalAdoption } from '../../core/services/sidecar.mjs';
 // INT-09D2.2 shared resource contracts (D-owned): reused exactly, never duplicated.
 import { authorizeResourcePlan, createRecoveryHandler, snapshotUnpinInput } from '../../cli/resource-contracts.mjs';
 import { registerProject } from '../../core/services/project-apply.mjs';
@@ -25,7 +25,9 @@ import { applyIntegrationChange, applyProjectRollback, listIntegrations, planInt
 import { applyPrune, applyRecovery, applyRollback, listSnapshots, planPrune, planRecovery, planRollback, setPin, setRetention } from '../../core/services/recovery.mjs';
 import { applyConfigSet, applyKeyRollback, diffConfiguration, listConfigSnapshots, planConfigSet, planKeyRollback } from '../../core/services/configuration.mjs';
 import { quotaStatus, readClaudeQuota, readCodexQuota, validateManualObservation } from '../../core/services/quota.mjs';
+import { accountDisable, accountEnable, accountRelease, accountStatus, accountVerify } from '../../core/services/quota-account.mjs';
 import { checkBudget, showBudget, validateBudget } from '../../core/services/budget.mjs';
+import { isGlobalSidecar } from '../../core/services/scope.mjs';
 
 const KIT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const STATUSLINE = path.join(KIT_ROOT, 'scripts/statusline.mjs');
@@ -164,7 +166,7 @@ export function createDailyHandlers({ home, env }) {
     'project.init': {
       run: async (request, context) => {
         if (request.options.config || request.options['migrate-from']) return unsupported('--config/--migrate-from', 'install --project DIR --config FILE');
-        const plan = planProjectRegistration({ directory: context.cwd });
+        const plan = planProjectRegistration({ directory: context.cwd, isGlobal: isGlobalSidecar });
         if (!context.dryRun && plan.status === 'registered') return respond('aee.project.init', { ...plan, status: 'unchanged' });
         if (context.dryRun || plan.status !== 'ready') return respond('aee.project.init', { ...plan, dryRun: context.dryRun }, ['ready', 'registered']);
         return respond('aee.project.init', await registerProject({ directory: context.cwd, expected: plan.precondition, confirmed: gateSatisfied(context), ...exec(context, 60000) }));
@@ -437,6 +439,20 @@ export function createDailyHandlers({ home, env }) {
 
   Object.assign(table, {
     'quota.status': { run: () => ok(envelopeData('aee.quota.status', quotaStatus({ claudeDir: claudeDir() }))), render: renderJson },
+    // INT-09Z-Q.6 C4: local account registry (read-only status/verify; enable, disable and release behind the confirmation gate, --yes).
+    'quota.account.status': { run: async () => respond('aee.quota.account.status', await accountStatus()), render: renderJson },
+    'quota.account.verify': { run: async request => respond('aee.quota.account.verify', await accountVerify({ provider: request.options.provider, key: request.options['registry-key'] })), render: renderJson },
+    'quota.account.enable': {
+      run: async (request, context) => respond('aee.quota.account.enable', await accountEnable({ provider: request.options.provider, alias: request.options.alias ?? 'default',
+        lockWaitMs: request.options['lock-wait-ms'], dryRun: context.dryRun || !gateSatisfied(context) })),
+      render: renderJson,
+    },
+    'quota.account.disable': { run: async (request, context) => respond('aee.quota.account.disable', await accountDisable({ dryRun: context.dryRun || !gateSatisfied(context) })), render: renderJson },
+    'quota.account.release': {
+      run: async (request, context) => respond('aee.quota.account.release', await accountRelease({ provider: request.options.provider, key: request.options['registry-key'], mission: request.options.mission,
+        reason: request.options.reason, missingPointer: request.options['missing-pointer'] === true, dryRun: context.dryRun || !gateSatisfied(context) })),
+      render: renderJson,
+    },
     'quota.read': {
       run: async (request, context) => {
         if (request.options['prefer-manual']) return unsupported('--prefer-manual', 'quota prefer-manual --file FILE -- codex|claude');
@@ -507,6 +523,29 @@ export function createDailyHandlers({ home, env }) {
       render: renderJson,
     };
   }
+  // INT-09Z-FIN-P2b (Z-24): adoption of a legacy global sidecar (marker only) and its exact rollback; consent-gated.
+  table['harness.adopt'] = {
+    run: (request, context) => {
+      if (!context.root) return fail('usage', 'harness adopt requires an explicit --root');
+      const input = { harness: request.arguments.harness, root: context.root.real ?? context.root.path };
+      const plan = planGlobalAdoption(input);
+      if (context.dryRun || plan.status !== 'ready') return respond('aee.harness.adopt', { ...plan, dryRun: context.dryRun }, ['ready']);
+      const consent = gateSatisfied(context) ? { harness: input.harness, root: plan.root } : undefined;
+      return respond('aee.harness.adopt', applyGlobalAdoption({ ...input, expected: plan.precondition, consent }), ['applied']);
+    },
+    render: renderJson,
+  };
+  table['harness.unadopt'] = {
+    run: (request, context) => {
+      if (!context.root) return fail('usage', 'harness unadopt requires an explicit --root');
+      const harness = request.arguments.harness; const root = context.root.real ?? context.root.path;
+      const plan = planGlobalUnadoption({ harness, root });
+      if (context.dryRun || plan.status !== 'ready') return respond('aee.harness.unadopt', { ...plan, dryRun: context.dryRun }, ['ready']);
+      const consent = gateSatisfied(context) ? { harness, root } : undefined;
+      return respond('aee.harness.unadopt', rollbackGlobalAdoption({ harness, root, consent }), ['rolled-back']);
+    },
+    render: renderJson,
+  };
   for (const action of ['status', 'preview', 'enable', 'disable', 'decline']) {
     table[`quota.statusline.${action}`] = {
       run: async (request, context) => {

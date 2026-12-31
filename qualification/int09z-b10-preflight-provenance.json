@@ -1,0 +1,13 @@
+{
+  "mission": "INT-09Z B10 explicit generation view and qualified native CLI version",
+  "baseline": "4b1212c771f1be8bfbba60b2b44135f17125bdc3",
+  "status": "candidate: accepted only after independent Validator/Reviewer gates PASS and native closure",
+  "scope": "Require an explicit protected generation pin for isolated adapter construction. Restrictive profile limited to the actually qualified Codex CLI0.180.0, checked before authentication/execution including cached preflight reuse and bound in execution identity. Existing anchored render/trace checks, environment, publication/reconciliation and B3/B6 controls preserved. Same-user executable replacement and escaped descendants remain outside this qualification; no install, model or global configuration change.",
+  "targets": [
+    {
+      "path": "integrations/harnesses/native-adapters.js",
+      "previousSha256": "f1269f40d6aac04505b67077dc6c7c3c2d98c65320bc66b91fe6fdbcb9cd5b40",
+      "sha256": "ffe1066c84933eb482c7f49c60a0946da681049d0f582889a8cb214b16840181"
+    }
+  ]
+}

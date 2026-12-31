@@ -22,7 +22,7 @@ import { bindRunnerContext, deriveDelegationTask } from '../delegation-inputs.mj
 import { verifyContextHandoff } from './context.mjs';
 import { runChild } from './child.mjs';
 import { CODEX_SANDBOXES, nativeAdapter } from '../../integrations/harnesses/native-adapters.js';
-import { assertTrustedExecutable, gitIndirections, projectConfigPresent, quarantineClear, quarantineRoot, quarantineStatus, realPathOf, resolveTrusted, resolveTrustedGit, trustedEnv, untrustedLocation, workspaceGuard, writableRoots } from '../../integrations/harnesses/trusted-exec.js';
+import { assertTrustedExecutable, gitIndirections, projectConfigPresent, inspectQuarantine as inspectQuarantineState, rebindQuarantine as rebindQuarantineState, quarantineClear, quarantineRoot, quarantineStatus, realPathOf, resolveTrusted, resolveTrustedGit, trustedEnv, untrustedLocation, workspaceGuard, writableRoots } from '../../integrations/harnesses/trusted-exec.js';
 import { isolationTopology } from '../../integrations/harnesses/isolated-workspace.js';
 import { prepareArtifactView, projectGenerationKey } from '../../integrations/harnesses/generation-runtime.js';
 
@@ -185,7 +185,7 @@ async function sandboxGate({ plan, root, journalDir, budgetFile, codexSandbox, p
   const journal = resolve(root, journalDir);
   const isolationRoot = process.env.AEE_ISOLATION_DIR ?? join(homedir(), '.local', 'share', 'aee-workspaces');
   const receiptRoot = join(journal, 'receipts');
-  const generationRoot = join(stateDir, 'generations', `${await projectGenerationKey(root)}.git`);
+  const generationRoot = join(stateDir, 'generations', `${await projectGenerationKey(root, { stateDir })}.git`);
   let git;
   try { git = await resolveTrustedGit({ roots, env }); }
   catch (error) { return refuse('git-unavailable', `No trusted Git executable: ${error.message}`); }
@@ -338,7 +338,7 @@ export async function runWorkflow({ planFile, cwd, engine, journalDir = DEFAULT_
     tempRoot = join(resolve(root, journalDir), 'tmp');
     mkdirSync(tempRoot, { recursive: true, mode: 0o700 });
     mkdirSync(gate.receiptRoot, { recursive: true, mode: 0o700 });
-    const view = await prepareArtifactView({ root, plan, journalDir: resolve(root, journalDir), repo: gate.generationRoot,
+    const view = await prepareArtifactView({ root, plan, journalDir: resolve(root, journalDir), repo: gate.generationRoot, stateDir: gate.stateDir,
       gitPath: gate.git, env: gate.env, signal, timeoutMs: plan.timeoutMs });
     artifactRoot = view.artifactRoot;
     adapters = { ...(adapters ?? {}), codex: nativeAdapter('codex', { authorizedSandbox: codexSandbox,
@@ -463,4 +463,21 @@ export async function releaseQuarantine({ cwd, ownerAttested, reason, dryRun = f
   if (!current) return { status: 'unchanged', released: false, errors: [] };
   await quarantineClear(stateDir, root, { event: 'released', reason: reason ?? null, owner: true });
   return { status: 'released', released: true, previous, errors: [] };
+}
+
+
+/** Read-only quarantine evidence for an owner decision. */
+export async function inspectQuarantine({ cwd, identityKey }) {
+  const root = workspace(cwd), stateDir = quarantineRoot(process.env);
+  if (!root || !stateDir) return { status: 'invalid', errors: [diag('quarantine-location-invalid', 'Explicit workspace and absolute state directory required')] };
+  return { status: 'inspected', ...await inspectQuarantineState(stateDir, root, { identityKey }), errors: [] };
+}
+
+/** Owner rebind requires evidence from a current inspect operation. */
+export async function rebindQuarantine({ cwd, ownerAttested, reason, inspectionHash, identityKey, dryRun = false }) {
+  const root = workspace(cwd), stateDir = quarantineRoot(process.env);
+  if (!root || !stateDir) return { status: 'invalid', errors: [diag('quarantine-location-invalid', 'Explicit workspace and absolute state directory required')] };
+  if (dryRun) return { status: 'inspected', dryRun: true, ...await inspectQuarantineState(stateDir, root, { identityKey }), errors: [] };
+  try { return { ...await rebindQuarantineState(stateDir, root, { owner: ownerAttested === true, reason, inspectionHash, identityKey }), errors: [] }; }
+  catch (error) { return { status: 'refused', errors: [diag('quarantine-rebind-refused', error.message)] }; }
 }

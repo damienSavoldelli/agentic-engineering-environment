@@ -4,6 +4,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inspectSession, reconcileExecution, recoverSession, waitForSession } from '../../orchestration/programmatic/src/session.js';
+import { publishedExecutionEvidence } from '../../core/services/generation.mjs';
 
 export const JOURNAL_DIR = '.orchestration';
 
@@ -17,7 +18,7 @@ const NEXT = {
   wait: { command: 'aee session wait', reason: 'A runner owns the journal' },
   'verify-owner': { command: 'aee session status', reason: 'Verify the recorded owner manually before any action' },
   recover: { command: 'aee session recover --stopped-confirmed', reason: 'Only after verifying the runner and its children stopped' },
-  reconcile: { command: 'aee session reconcile PLAN.json --mission ID (--failed|--journaled|--result FILE)', reason: 'Reconcile uncertain executions before any retry' },
+  reconcile: { command: 'aee session reconcile PLAN.json --mission ID (--failed|--journaled|--result FILE|--generation OID)', reason: 'Reconcile uncertain executions before any retry' },
   rerun: { command: 'aee workflow run PLAN.json', reason: 'The last run ended without closure' },
   'owner-review': { command: 'owner review', reason: 'Closure blocked; review the recorded reasons' },
 };
@@ -58,10 +59,12 @@ async function json(file, cwd) {
 }
 
 /** Reconcile one uncertain execution from recorded evidence; refuses anything ambiguous. */
-export async function reconcile({ cwd, planFile, missionId, outcome, resultFile, ownerAttested, dryRun, journalDir = JOURNAL_DIR }) {
+export async function reconcile({ cwd, planFile, missionId, outcome, resultFile, generation, ownerAttested, dryRun, journalDir = JOURNAL_DIR }) {
+  if (outcome === 'published' && (typeof generation !== 'string' || !/^[a-f0-9]{40}$/.test(generation))) return { reconciled: false, dryRun: Boolean(dryRun), reason: 'an explicit published generation identifier is required' };
   const plan = await json(planFile, cwd);
   const result = outcome === 'succeeded' ? await json(resultFile, cwd) : undefined;
-  if (!dryRun) return reconcileExecution({ cwd, journalDir, plan, missionId, outcome, result, ownerAttested });
+  if (!dryRun) return reconcileExecution({ cwd, journalDir, plan, missionId, outcome, result, ownerAttested,
+    ...(outcome === 'published' ? { publishedEvidence: args => publishedExecutionEvidence({ ...args, generation }) } : {}) });
   const s = await inspectSession({ cwd, journalDir });
   const execution = (s.executions ?? []).find(e => e.mission === missionId);
   if (s.state !== 'reconciliation-required' || !execution) return { reconciled: false, dryRun: true, reason: `no outstanding execution of ${missionId}`, state: s.state, next: s.next };

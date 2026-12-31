@@ -21,7 +21,7 @@ process.on('SIGINT', interrupt);
 process.on('SIGTERM', interrupt);
 try {
   const args = process.argv.slice(2);
-  const usage = 'usage: node src/cli.js <plan.json> [--budget <budget.json>] [--require-gates] [--recover-abandoned] | status | wait [--timeout-ms <n>] | recover [--stopped-confirmed] | reconcile <plan.json> --mission <id> (--failed [--owner-attested] | --journaled | --result <result.json>) (current working directory)';
+  const usage = 'usage: node src/cli.js <plan.json> [--budget <budget.json>] [--require-gates] [--recover-abandoned] | status | wait [--timeout-ms <n>] | recover [--stopped-confirmed] | reconcile <plan.json> --mission <id> (--failed [--owner-attested] | --journaled | --result <result.json> | --generation <oid>) (current working directory)';
   // Session commands operate on the existing private journal; none dispatches work.
   if (args[0] === 'status' && args.length === 1) {
     console.log(JSON.stringify(await inspectSession(), null, 2));
@@ -36,12 +36,14 @@ try {
   } else if (args[0] === 'reconcile') {
     const valid = args[2] === '--mission' && typeof args[3] === 'string' &&
       ((args.length === 5 && ['--failed', '--journaled'].includes(args[4])) || (args.length === 6 && args[4] === '--failed' && args[5] === '--owner-attested') ||
-       (args.length === 6 && args[4] === '--result'));
+       (args.length === 6 && ['--result', '--generation'].includes(args[4])));
     if (!valid) throw new Error(usage);
     const plan = JSON.parse(await readFile(args[1], 'utf8'));
-    const outcome = { '--failed': 'failed', '--journaled': 'journaled', '--result': 'succeeded' }[args[4]];
-    const result = await reconcileExecution({ plan, missionId: args[3], outcome, ownerAttested: args[5] === '--owner-attested',
-      ...(outcome === 'succeeded' ? { result: JSON.parse(await readFile(args[5], 'utf8')) } : {}) });
+    const outcome = { '--failed': 'failed', '--journaled': 'journaled', '--result': 'succeeded', '--generation': 'published' }[args[4]];
+    const result = outcome === 'published'
+      ? await (await import('../../../services/session/index.mjs')).reconcile({ cwd: process.cwd(), planFile: args[1], missionId: args[3], outcome, generation: args[5] })
+      : await reconcileExecution({ plan, missionId: args[3], outcome, ownerAttested: args[5] === '--owner-attested',
+        ...(outcome === 'succeeded' ? { result: JSON.parse(await readFile(args[5], 'utf8')) } : {}) });
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.reconciled ? 0 : 1;
   } else {

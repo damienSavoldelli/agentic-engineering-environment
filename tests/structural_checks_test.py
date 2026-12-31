@@ -46,6 +46,13 @@ class AffectedChecks(unittest.TestCase):
         errors, _, _ = self.check.artifact_errors([source], {source})
         self.assertTrue(any("target.md" in e for e in errors), "unpackaged target is reported")
 
+    def test_reference_and_titled_links_are_checked(self):
+        source = self.write("guide.md", '[a](gone.md "title") [b][ref] [short] [collapsed][]\n[ref]: other.md "title"\n[short]: <space%20name.md>\n[collapsed]: final.md\n')
+        errors, links, _ = self.check.artifact_errors([source], {source})
+        self.assertEqual(links, 4)
+        self.assertEqual(len(errors), 4)
+        self.assertEqual(self.check.inbound([source], {self.root / "other.md"}), [source])
+
     def test_inbound_links_to_deleted_paths_select_unchanged_files(self):
         linking = self.write("guide.md", "[removed](docs/removed.md)\n")
         other = self.write("other.md", "[guide](guide.md)\n")
@@ -67,6 +74,65 @@ class AffectedChecks(unittest.TestCase):
         self.assertEqual(len(errors), 3)
         self.assertTrue(all("Broken/escaping/unpackaged local link:" in error for error in errors))
 
+
+
+class RuntimeImports(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('distribution', SCRIPT.with_name('check-distribution.py'))
+        cls.check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.check)
+
+    def test_computed_require_and_create_require_are_unknown(self):
+        for text in ["require(name)", "require ('fs' + suffix)",
+                     "import {createRequire as make} from 'node:module'; const load = make(import.meta.url); load(name)"]:
+            _, unknown = self.check.runtime_imports(text)
+            self.assertTrue(unknown, text)
+
+    def test_evaluation_and_bound_loader_aliases_refuse_closure(self):
+        cases = [
+            'eval("import(\'missing-package\')")',
+            '(0, eval)("require(\'missing-package\')")',
+            'const evaluate = eval; evaluate(source)',
+            'new Function("return import(\'missing-package\')")()',
+            'const build = Function; build(source)()',
+            'const load = module.require.bind(module); load("missing-package")',
+            'const load = module["require"].bind(module); load("missing-package")',
+            'const load = require.bind(null); load("missing-package")',
+            'require.call(null, "missing-package")',
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'fixture.cjs'
+            for text in cases:
+                with self.subTest(text=text):
+                    source.write_text(text)
+                    errors = self.check.runtime_errors(root, {'fixture.cjs'}, set())
+                    self.assertTrue(any('Unknown runtime import closure' in error for error in errors))
+
+    def test_literal_forms_and_comments(self):
+        refs, unknown = self.check.runtime_imports("// require(variable)\nimport 'node:fs'; const fs = require ('fs'); import('./local.mjs')")
+        self.assertEqual(set(refs), {'node:fs', 'fs', './local.mjs'})
+        self.assertEqual(unknown, [])
+
+    def test_literal_create_require_uses_local_closure(self):
+        refs, unknown = self.check.runtime_imports("import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); require('./helper.cjs')")
+        self.assertIn('./helper.cjs', refs)
+        self.assertEqual(unknown, [])
+
+    def test_unknown_optional_file_changes_require_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            name = 'integrations/harnesses/paseo-adapter.js'
+            source = root / name
+            source.parent.mkdir(parents=True)
+            source.write_text('require(variable)')
+            errors = self.check.runtime_errors(root, {name}, set())
+            self.assertTrue(any('Unknown runtime import closure' in error for error in errors))
+
+    def test_published_adoption_anchor_is_explicit(self):
+        readme = SCRIPT.parents[1] / 'qualification/README.md'
+        self.assertIn('<a id="kit-02-initial-real-world-adoption"></a>', readme.read_text())
 
 
 class ProvenanceForks(unittest.TestCase):
@@ -147,3 +213,23 @@ class ProvenanceForks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MalformedProvenance(unittest.TestCase):
+    def test_bad_evolution_records_return_diagnostics_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "qualification").mkdir()
+            check = load(root)
+            for content in ['{bad', '{}', '{"targets":null}', '{"targets":["bad"]}', '{"targets":[{}]}']:
+                (root / "qualification/broken.json").write_text(content)
+                errors = check.provenance_errors({"components": []}, [("broken.json", "fixture", {"x"})])
+                self.assertTrue(any("Malformed fixture provenance record: broken.json" in error for error in errors))
+
+    def test_legacy_candidate_cli_reports_usage_without_python_stack(self):
+        import subprocess, sys
+        script = SCRIPT.parent / "candidate.py"
+        result = subprocess.run([sys.executable, str(script), "invalid"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("candidate refused:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)

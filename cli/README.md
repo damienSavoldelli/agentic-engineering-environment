@@ -86,17 +86,31 @@ replace them.
    - `interrupted` with `{reason: 'deadline'}` → 3. This is the
      `workflow run --timeout` deadline (contract §4.6): no retry, never success.
 5. **Tests.** Add the canonical/legacy pair tests next to
-   [the foundation tests](../tests/cli-foundation.test.mjs). Legacy commands keep
+   the foundation tests (source archive: `tests/cli-foundation.test.mjs`). Legacy commands keep
    their parsers, raw JSON output and exit codes.
+
+Help includes conditional gates and their exact target requirements (harness, scope,
+root and resource selector). Group listings flag conditional gates; action help and
+its JSON model expose the conditions before any write is invoked. Static bash/zsh
+completion skips the value of `-C`/`--directory` when locating the command, including
+directories named like commands. It does not execute services or edit shell startup files.
 
 Not yet implemented (INT-09D work):
 
 - fish and powershell completion (bash and zsh are implemented, INT-09D5);
-- generated reference docs and the drift check;
-- NDJSON progress events, ANSI color and deprecation notices (no human output uses color; `--no-color`
+- NDJSON progress events and ANSI color (no human output uses color; `--no-color`
   and `NO_COLOR` are honoured by construction).
 
 ## Output redaction (INT-09D1)
+
+A successful machine-readable `governance plan` preserves the literal `authorization: owner`, or
+`authorization: preauthorized-adaptive` for a delegable plan (window ceilings only, no hard ceiling),
+only at the root of its recognized version-1 governance-plan schema. This business enum lets the
+serialized plan be reapplied; it grants no authority: apply recomputes the plan and refuses any
+difference, an owner plan still requires owner attestation, and only a recomputed delegated adaptive
+plan applies without it.
+HTTP headers, free text, nested authorization values, unknown schemas and other values remain
+redacted. Use `--json` for machine consumption; human-rendered text retains strict text redaction.
 
 Covered output paths. Everything `runCli` and the entry point's early failures write passes through redaction:
 
@@ -317,3 +331,34 @@ that the entry never sets.
 - Registry: set `providerContact: 'conditional'` on C's `mission begin`, `admit`
   and `close` entries, and keep `provider: true` (`required`) on `quota read`.
   This is classification only and grants nothing.
+
+
+Generation maintenance uses `aee workflow maintain --owner-attested --writers-stopped --dry-run`.
+Review its exact plan and stop concurrent writers before applying with the returned `--plan-sha256`.
+See [bounded generation maintenance](../docs/generation-maintenance.md).
+`aee workflow quarantine inspect` reports a current inspection fingerprint; an explicit
+`workflow quarantine rebind --owner-attested --why REASON --inspection-hash SHA` refuses stale inspections.
+These operations do not start providers or release unidentified live writers.
+
+
+## Registry reference and compatibility
+
+[CLI reference](../docs/cli-reference.md) is generated deterministically from the
+registry with `node scripts/cli-reference.mjs`. CI/review can detect drift with
+`node scripts/cli-reference.mjs --check`; this does not execute handlers.
+Conditional gate predicates and reasons are included.
+
+The current 0.x release is the silent legacy alias phase. No legacy form is
+removed or newly deprecated here. The future 1.x stderr notice policy in
+[the contract](../docs/cli-contract.md#7-compatibility-deprecation-and-migration)
+is a release requirement, not an implemented current-release notice claim.
+NDJSON remains a separate undecided protocol, not a supported surface.
+
+`telemetry status --store PRIVATE [--rollout FILE --worktree ROOT]` diagnoses
+local prerequisites without executing helper code. It does not evaluate native
+consent, ingestion or collection completeness. `telemetry declare --store PRIVATE
+--rollout FILE --worktree ROOT --task TASK` delegates to the existing native
+utility and requires an explicitly selected authorized helper installation,
+actual current-thread identity and native consent. It writes prospective private
+attribution only. Dry run diagnoses prerequisites and never declares or grants
+consent. Neither command activates or ingests telemetry.

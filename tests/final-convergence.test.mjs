@@ -408,3 +408,16 @@ test('G.6.1 correction 1: a bound mission may not overwrite evidence its handoff
   assert.equal(g.status, 'completed', JSON.stringify({ e: g.error?.message, s: g.stopReason, calls }));
   assert.deepEqual(calls, ['a', 'validator', 'a', 'validator'], 'bound deliver re-verified and re-dispatched by the correction cycle');
 });
+
+
+test('G.6.1: context drift during execution refuses result acceptance', async t => {
+  const b = await boundRun(t);
+  const adapter = async ({ mission }) => {
+    for (const out of mission.outputs) put(b.dir, out, 'synthetic result');
+    if (mission.context) put(b.dir, b.c.handoffRef.path, JSON.stringify({ ...b.c.handoff, expiresAt: iso(Date.now() + 7200e3) }));
+    return { status: 'completed', summary: 'Synthetic drift', evidence: mission.outputs };
+  };
+  const report = await orchestrate(b.plan, { cwd: b.dir, adapters: { claude: adapter } });
+  assert.notEqual(report.status, 'completed');
+  assert.match(report.error?.message ?? '', /context binding refused/);
+});

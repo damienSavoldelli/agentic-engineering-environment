@@ -1,0 +1,18 @@
+{
+  "mission": "INT-09Z-B10 recovery of verified published generation results",
+  "baseline": "ac4c5e44d59fe8515a2348dfb6b07a141bd61b68",
+  "status": "candidate: accepted only after independent Validator/Reviewer gates PASS and native closure",
+  "scope": "Explicit session reconciliation from a protected published generation, original execution/mission/input/dependency binding and recorded process completion. Existing lock, durable append and lifecycle reconciliation; no provider dispatch, privilege grant or checkout write. Canonical and low-level CLI generation mode and recovery hints. Legacy unbound proof refuses; same-user cross-resource TOCTOU and escaped-descendant containment remain outside this qualification. Historical provenance unchanged.",
+  "targets": [
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "1bc34fff4f09d5e21608616dbbb48dbdb4bce76644ce89312f9b3bd0a88b8a3c",
+      "sha256": "dce09460437b0755ef876992f907f9672a2619567f1cef0019afb6f8935e5d14"
+    },
+    {
+      "path": "orchestration/programmatic/src/cli.js",
+      "previousSha256": "8ea646f22e8f7ce45e1ee3f1f97e16a4785b5be322a1b04445450c34436ed43d",
+      "sha256": "752f2d7f5a75fe83fef6fa5f310cc7b5bf6c1dd171084e4ad0222e18000faf6e"
+    }
+  ]
+}

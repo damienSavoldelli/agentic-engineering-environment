@@ -5,7 +5,7 @@ scope. Native execution uses Node.js 22+ standard library only. No package insta
 is required. INT-06A structural integration is accepted; its optional Paseo SDK
 binding remains operationally unqualified and fail-closed, with effective
 subscription verification transferred to INT-06B; see
-[current evidence and closure](../../qualification/int06a.md).
+current evidence and closure (source archive: `qualification/int06a.md`).
 
 The imported engine is in `src/orchestrator.js`; the CLI is `src/cli.js`. Harness
 mechanics live in `integrations/harnesses/`. Core scheduling has no required external
@@ -87,6 +87,13 @@ authorizes execution outside the sandbox. Later missions read the pinned generat
 parent of each publication is the generation of the run's data view, advanced only by the run's own
 publications, so a generation published meanwhile by another writer refuses the next mission before
 launch (rerun the plan). An accepted isolated run binds the project trust set.
+Output paths (INT-09Z-B2) must be NFC and must not collide under case folding or Unicode normalization,
+within a receipt or against the cumulative generation; control names (`.claude`, `CLAUDE.md`, `.mcp.json`,
+...) are recognized whatever their case; manifests use a locale-independent byte ordering; an unusable
+`--publication-authorization` (relative, unreadable or sandbox-writable) is refused before the native
+session runs. A generation published before these rules that violates them is refused fail-closed (a
+non-NFC path makes it unreadable for inspection, export and use as a parent; colliding paths refuse any new
+publication on top of it) until the owner resolves it explicitly; nothing is rewritten automatically.
 Owner commands: `workflow generations` (inspect), `workflow publish --receipt DIR --owner-attested`
 (deferred publication, `--dry-run` supported) and `workflow export --output ABS.patch [--generation OID]`
 (binary Git patch of an accepted generation or its ancestry, never overwriting a file). The owner inspects
@@ -174,12 +181,11 @@ to undeclared missions and never changes the global Codex configuration.
 - After the run (exit recorded first) only declared outputs may have changed in the workspace and
   reported evidence must have changed during that run (rewriting identical content does not count);
   FIFOs and other special files are recorded, never opened.
-- Limits: writes to `/tmp` or `$TMPDIR` are not observable by AEE; a process that outlives Codex is not
-  observed after the check; run one sandboxed mission at a time per workspace (concurrent missions see
-  each other's outputs as undeclared); `session reconcile --result` cannot reuse a sandboxed mission result
-  (its key includes the adapter identity), use `--failed`; the low-level runner CLI
-  (`orchestration/programmatic/src/cli.js`) has no early refusal: the adapter refuses after the `start`
-  event, which then needs reconciliation.
+- Limits: writes to `/tmp` or `$TMPDIR` are not observable by AEE; descendants that leave their process
+  group are not contained. Run one sandboxed mission at a time per workspace. Manual `session reconcile
+  --result` alone cannot establish isolated publication proof; use `--generation OID` for a verified
+  published result, or `--failed` after inspection. The common `runMission` entry refuses unauthorized
+  sandbox adapters before `start` (INT-09Z-B3); group ownership protection remains INT-09Z-B6.
 - `session status|wait|recover|reconcile --journal-dir ABS` read the same journal.
 
 Programmatic callers may supply `paseo: { sdkRoot, verifySubscription }` to
@@ -217,7 +223,7 @@ A future authorized launcher must use it as the entire child environment, with
 owner-reviewed paths and native settings; merging it over `process.env` defeats
 the control. It does not inspect files, permissions, executable identity or auth
 stores and cannot establish effective subscription use. The dedicated daemon
-remains a candidate; see [trust model and evidence](../../qualification/int06b1.md).
+remains a candidate; see trust model and evidence (source archive: `qualification/int06b1.md`).
 
 Further preconditions reject daemon provider command/env/options overrides,
 auxiliary metadata providers, injected MCP, enabled plugins/tools, pending turns,
@@ -440,6 +446,17 @@ longer exists is provably dead; foreign hosts, unparsable or legacy journal lock
 a lifecycle lock without a journal lock remain unverified. A reused pid reads as alive
 (safe direction). Truncated metadata is never interpreted.
 
+`session reconcile PLAN.json --mission ID --generation OID --journal-dir DIR` recovers an isolated
+execution whose outputs were published but whose result was not journaled. It requires one recorded
+process completion, the original contract and execution key in the protected published receipt,
+matching current input/dependency evidence and an unchanged generation view at the final check.
+It appends a result and reconciliation under the existing lock before completing lifecycle state;
+a repeated interrupted reconciliation never appends them twice. Publication may have happened in
+the run or through owner-attested `workflow publish`; an unpublished or legacy unbound receipt
+refuses. No model is dispatched and owner files are not changed. `--generation` is mutually exclusive
+with `--failed`, `--journaled` and `--result`; dry-run does not acquire a data view or write evidence.
+The low-level runner CLI accepts the same mode in its current-directory journal.
+
 `wait` re-inspects only on directory change events and returns at the first non-active
 state; a heartbeat (default 30 s) covers owners killed without any file event. Exit 0
 means `closed`, 3 timeout (default one hour), 1 any other stop. `recover` acts only on
@@ -484,7 +501,7 @@ the workspace concurrently.
 Verify a previous runner and its children are stopped before manually removing a
 stale lock. Corrupt/truncated journals fail closed; preserve a private copy and
 recover only a reviewed complete prefix. Do not delete journals or edit correction
-policies to evade exhausted budgets. See [reused evidence](../../qualification/orchestration.md).
+policies to evade exhausted budgets. See reused evidence (source archive: `qualification/orchestration.md`).
 
 ## Rejected results and reconciliation
 

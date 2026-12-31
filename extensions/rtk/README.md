@@ -5,7 +5,7 @@ Status: Experimental, optional, dormant. No RTK code is distributed or activated
 RTK 1.4.0 was observed in the existing local laboratory environment under Apache-2.0.
 AEE supplies an opt-in [policy template](policy.example.json), not a hook or installer.
 The lab's evidence/security policy is adapted with the owner's Apache-2.0 permission;
-see the [curated evidence](../../qualification/extensions.md). RTK remains an external
+see the curated evidence (source archive: `qualification/extensions.md`). RTK remains an external
 installation managed separately by the owner. Its license is separate from this
 AEE integration policy.
 

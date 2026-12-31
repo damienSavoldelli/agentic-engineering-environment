@@ -34,7 +34,7 @@ INT-06A adds explicit execution backend selection and an optional Paseo 0.22.4 S
 binding behind the existing adapter contract. Its structural integration is accepted;
 operational qualification, including effective subscription verification, transfers
 to INT-06B. Operational execution remains unqualified and fail-closed with the
-`verifySubscription` guard preserved; see [closure](../qualification/int06a.md).
+`verifySubscription` guard preserved; see closure (source archive: `qualification/int06a.md`).
 INT-06D adds an experimental [optional Effect workflow](../orchestration/effect/README.md)
 for one synthetic mission, reusing core policy/evidence, lifecycle and telemetry.
 Each private journal store has one engine owner; native operation remains independent.
@@ -66,7 +66,7 @@ states; see the [README status definitions](../README.md#current-capabilities).
 KIT-01B implementation: runner under `orchestration/programmatic/src/`; native
 adapters under `integrations/harnesses/`; optional telemetry under `observability/`
 and `scripts/`; dormant external extensions under `extensions/`. See
-[provenance](../qualification/provenance.json) and [integration evidence](../qualification/kit-01b.md).
+provenance (source archive: `qualification/provenance.json`) and integration evidence (source archive: `qualification/kit-01b.md`).
 
 KIT-01C distribution: `scripts/aee.py` copies the explicit `distribution/files.json`
 inventory into a private project-local `.aee/kit/`. Declarative configuration and

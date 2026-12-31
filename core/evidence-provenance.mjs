@@ -23,15 +23,58 @@ export async function contentFingerprint(root, { exclude = [] } = {}) {
   const names = [...new Set(stdout.split('\0').filter(Boolean))].filter(name => !skip(name)).sort();
   const hash = createHash('sha256');
   for (const name of names) {
-    const file = path.join(root, name);
-    let digest;
-    try {
-      const info = await lstat(file);
-      digest = info.isSymbolicLink() ? `link:${sha256(await readlink(file))}` : info.isFile() ? sha256(await readFile(file)) : 'other';
-    } catch (error) { if (error.code !== 'ENOENT') throw error; digest = 'deleted'; }
+    const { digest } = await fileContent(root, name);
     hash.update(`${Buffer.byteLength(name)}:${name}${digest.length}:${digest}`);
   }
   return { method: 'git-tracked-and-untracked-non-ignored', files: names.length, sha256: hash.digest('hex') };
+}
+
+// Inspect every parent before opening a leaf. A stable symlink parent is recorded as
+// a boundary, never traversed. This does not provide same-privilege TOCTOU isolation.
+async function fileContent(root, name) {
+  const parts = name.split('/');
+  if (path.isAbsolute(name) || parts.some(p => !p || p === '.' || p === '..')) throw new Error('invalid candidate path');
+  try {
+    for (let i = 1; i < parts.length; i++) {
+      const parent = path.join(root, ...parts.slice(0, i));
+      const info = await lstat(parent);
+      if (info.isSymbolicLink()) return { digest: `parent-link:${sha256(await readlink(parent))}` };
+      if (!info.isDirectory()) return { digest: 'parent-not-directory' };
+    }
+    const file = path.join(root, name), info = await lstat(file);
+    if (info.isSymbolicLink()) {
+      const bytes = Buffer.from(await readlink(file));
+      return { digest: `link:${sha256(bytes)}`, bytes, mode: '120000' };
+    }
+    if (!info.isFile()) return { digest: 'other' };
+    const bytes = await readFile(file);
+    return { digest: sha256(bytes), bytes, mode: info.mode & 0o111 ? '100755' : '100644' };
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+    return { digest: 'deleted' };
+  }
+}
+
+// Compare raw worktree bytes with Git objects, without trusting the index, stat
+// cache, assume-unchanged/skip-worktree flags, clean filters or Git status.
+async function matchesCommit(root, commit, exclude) {
+  const { stdout } = await run('git', [...SAFE, 'ls-tree', '-rz', '--full-tree', commit], { cwd: root, maxBuffer: 1 << 26 });
+  const expected = new Set();
+  for (const row of stdout.split('\0').filter(Boolean)) {
+    const tab = row.indexOf('\t'), name = row.slice(tab + 1);
+    const [mode, type, oid] = row.slice(0, tab).split(' ');
+    expected.add(name);
+    // Submodule contents have never been included in this file-byte scope.
+    if (type === 'commit' && mode === '160000') continue;
+    const current = await fileContent(root, name);
+    if (!current.bytes || current.mode !== mode) return false;
+    const object = createHash(oid.length === 64 ? 'sha256' : 'sha1')
+      .update(`blob ${current.bytes.length}\0`).update(current.bytes).digest('hex');
+    if (object !== oid) return false;
+  }
+  const { stdout: names } = await run('git', [...SAFE, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, maxBuffer: 1 << 26 });
+  return names.split('\0').filter(Boolean).every(name => expected.has(name)
+    || exclude.some(dir => name === dir || name.startsWith(`${dir}/`)));
 }
 
 // Effective project-level Claude Code hook configuration, hashed. User, managed and command-line
@@ -57,15 +100,25 @@ export const UNBOUND = { changed: 'content changed', unverifiable: 'content unve
 
 // Re-verifies a recorded binding. Mutable Git names are re-resolved: a commit candidate label must
 // still name the frozen commit, and the recorded baseline ref must still give the recorded merge base
-// (the structural selection scope). Commits are immutable, so their content is not rehashed.
-export async function verifyBinding(binding, root, exclude, { candidate, baseline } = {}) {
-  if (!binding) return { status: 'not-captured' };
+// (the structural selection scope). Commit bindings also verify the actual worktree bytes.
+export async function verifyBinding(binding, root, exclude, { candidate, baseline, worktree = true } = {}) {
+  if (binding === undefined || binding === null) return { status: 'not-captured' };
+  const commitHash = value => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+  if (!['commit', 'worktree-content'].includes(binding.kind)
+    || (binding.kind === 'commit' ? !commitHash(binding.commit)
+      : typeof binding.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(binding.sha256))
+    || (baseline?.mergeBase !== undefined && !commitHash(baseline.mergeBase))) return { status: 'unverifiable' };
   const git = async (...args) => (await run('git', [...SAFE, ...args], { cwd: root })).stdout.trim();
   let result;
   if (binding.kind === 'commit') {
+    const exists = await git('rev-parse', '--verify', '--quiet', `${binding.commit}^{commit}`).catch(() => null);
+    if (exists !== binding.commit) return { status: 'unverifiable' };
     const resolved = candidate === undefined ? binding.commit
       : await git('rev-parse', '--verify', '--quiet', `${candidate}^{commit}`).catch(() => null);
     if (resolved !== binding.commit) return { status: 'reference-changed', commit: binding.commit };
+    try {
+      if (worktree && !await matchesCommit(root, binding.commit, exclude ?? [])) return { status: 'changed', commit: binding.commit };
+    } catch { return { status: 'unverifiable' }; }
     result = { status: 'commit', commit: binding.commit };
   } else {
     let current;

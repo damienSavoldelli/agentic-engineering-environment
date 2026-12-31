@@ -184,6 +184,11 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
     const isCurrent = async (m, record) => record.inputs
       ? record.key === await keyFor(m, record.inputs) && !(await inputDrift(evidenceRoot, m, record.inputs, record.evidence)).length
       : record.key === await keyFor(m);
+    const verifyBoundContext = async m => {
+      if (!m.context) return;
+      const context = await verifyContextBinding({ directory: cwd, mission: m, now: new Date().toISOString() });
+      if (!context.valid) throw new Error(`context binding refused (${context.reason}); ${context.next}`);
+    };
     const execute = async m => {
       let execution, cancel, acceptingObservations = false;
       const measuredStart = performance.now();
@@ -199,10 +204,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         // INT-09G.6.1: a context-bound mission is consumed or reused only while its G.1 binding verifies now
         // (bound fingerprints, expiry at this instant, carried evidence, Executor role for this mission). An invalid
         // binding allows neither reuse nor dispatch, and is refused before any provider identity, admission or reservation.
-        if (m.context) {
-          const context = await verifyContextBinding({ directory: cwd, mission: m, now: new Date().toISOString() });
-          if (!context.valid) throw new Error(`context binding refused (${context.reason}); ${context.next}`);
-        }
+        await verifyBoundContext(m);
         const started = Date.now();
         const adapter = resolvedAdapters.get(m.id);
         if (typeof adapter.identity === 'function') identities.set(m.id, await adapter.identity({ mission: m, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: plan.timeoutMs }));
@@ -217,6 +219,8 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         const key = await keyFor(m, inputEvidence);
         const provenance = editedInputs(m).length ? { inputs: inputEvidence } : {};
         const cached = latest.get(m.id);
+        if (cached && typeof adapter.verifyPublication === 'function') await adapter.verifyPublication({ mission: m,
+          key: cached.key, publication: cached.publication, evidence: cached.evidence, cwd, signal: control.signal, timeoutMs: plan.timeoutMs });
         if (cached && cached.result.status === 'completed' && await validEvidence(evidenceRoot, cached.evidence) && await isCurrent(m, cached)) {
           validateResult(cached.result, m);
           done.set(m.id, cached);
@@ -232,7 +236,13 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         cancel = () => { void lifecycle.requestCancellation(execution.executionId).catch(() => {}); };
         control.signal.addEventListener('abort', cancel, { once: true });
         if (control.signal.aborted) { cancel(); throw control.signal.reason; }
-        await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)), ...provenance }, contextFor(m, execution));
+        // Keep the original identity-bearing key unchanged. A second content-only key allows
+        // stopped-execution reconciliation to verify all other inputs without persisting raw
+        // adapter identity/configuration or launching a new provider probe.
+        const reconciliationKey = identities.has(m.id) ? await missionKey(evidenceRoot, m, done, undefined, inputEvidence) : undefined;
+        await emit({ type: 'start', id: m.id, executionId: execution.executionId, key, contractHash: hash(JSON.stringify(m)), ...provenance,
+          ...(m.executionConfig?.sandbox ? { publicationMode: 'isolated-generation' } : {}),
+          ...(reconciliationKey === undefined ? {} : { reconciliationKey }) }, contextFor(m, execution));
         latest.delete(m.id);
         const feedback = plan.correction?.deliver === m.id
           ? correctionFeedback : [];
@@ -257,9 +267,22 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
           retained = { finalMessage, completion: 'process-exit' };
           await emit({ type: 'process-exit', id: m.id, executionId: execution.executionId, exitCode, providerSession }, contextFor(m, execution));
         };
+        const verifyInputs = async evidence => {
+          await verifyBoundContext(m);
+          if (control.signal.aborted) throw control.signal.reason;
+          if (key !== await keyFor(m, inputEvidence) || (await inputDrift(evidenceRoot, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
+          if (control.signal.aborted) throw control.signal.reason;
+        };
+        // The built-in isolated adapter calls this before protected publication, while evidence
+        // still lives in its verified receipt. This guard never travels in the model's envelope.
+        const verifyPublication = async ({ result, evidence }) => {
+          validateEvidenceRecord({ key, result, evidence }, m);
+          await verifyInputs(evidence);
+        };
         let result, evidence;
         try {
-          const raw = await adapter({ observe, retain, mission: m, prompt, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
+          await verifyBoundContext(m);
+          const raw = await adapter({ observe, retain, verifyPublication, executionKey: key, mission: m, prompt, cwd, ...(artifactRoot ? { inputRoot: evidenceRoot } : {}), signal: control.signal, timeoutMs: remaining, schemaPath: schemaPaths.get(m.id), outputPath: path.join(temp, `${m.id}-${randomUUID()}.json`) });
           if (!retained) {
             // Injected adapters report completion by returning; their return value is the final message.
             retained = { finalMessage: JSON.stringify(raw) ?? 'undefined', completion: 'adapter-return' };
@@ -276,8 +299,11 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         acceptingObservations = false;
         if (control.signal.aborted) throw control.signal.reason;
         // Original identity stays fixed; only declared outputs evidenced by this result may have changed.
-        if (key !== await keyFor(m, inputEvidence) || (await inputDrift(evidenceRoot, m, inputEvidence, evidence)).length) throw new Error('mission inputs changed during execution');
+        await verifyInputs(evidence);
         const record = { type: 'result', id: m.id, key, contractHash: hash(JSON.stringify(m)), ...provenance, result, evidence, ...(typeof adapter.publication === 'function' ? { publication: adapter.publication(m.id) } : {}) };
+        validateEvidenceRecord(record, m);
+        if (typeof adapter.verifyPublication === 'function') await adapter.verifyPublication({ mission: m, key,
+          publication: record.publication, evidence, cwd, signal: control.signal, timeoutMs: remaining });
         await emit(record, contextFor(m, execution), { durationMs: Math.max(0, Math.round(performance.now() - measuredStart)) });
         await lifecycle.complete(execution.executionId);
         latest.set(m.id, record); done.set(m.id, record);
@@ -322,6 +348,7 @@ export async function orchestrate(plan, { cwd = process.cwd(), journalDir = '.or
         try {
           if (!await validEvidence(evidenceRoot, record.evidence)) throw new Error('evidence changed after mission completion');
           const mission = plan.missions.find(m => m.id === record.id);
+          await verifyBoundContext(mission);
           if (!await isCurrent(mission, record)) throw new Error('mission inputs changed after completion');
         } catch (error) {
           status = 'failed'; fatal = { id: record.id, message: error.message }; fatalReason = 'failure'; break;

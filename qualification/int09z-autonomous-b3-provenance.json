@@ -1,0 +1,13 @@
+{
+  "mission": "INT-09Z autonomous final batch3",
+  "baseline": "38d57ec68e44fcfdbcb2615755424633fa116ac0",
+  "status": "candidate; accepted only within subsequently recorded independent qualification",
+  "scope": "Resolve protected stable project identity using the explicitly selected state directory at adapter boundaries; prior qualified code/evidence retained.",
+  "targets": [
+    {
+      "path": "integrations/harnesses/native-adapters.js",
+      "previousSha256": "842cf8b10ea04907e3569619449df2779d679609213075ba6fc07d06ed97659b",
+      "sha256": "039af9662ac52f020f6d8cab7b78b1fb468a304dd17a1f8e3eba61c244dbc93b"
+    }
+  ]
+}

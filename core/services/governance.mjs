@@ -2,13 +2,14 @@
 // mutations stay under the native mission lock or existing configuration transaction.
 import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
-import { defaultBudgetPolicy, governanceAt, phaseCapacity, validateBudgetPolicy } from '../budget-gate.mjs';
+import { defaultBudgetPolicy, governanceAt, governed, phaseCapacity, validateBudgetPolicy } from '../budget-gate.mjs';
 import { digest } from '../../orchestration/native/renewal.mjs';
 import { readMission, applyGovernanceOverride } from '../../orchestration/native/mission.mjs';
 import { fileState, runTransaction } from './transaction.mjs';
 
 const MODES = { advisory: 0, adaptive: 1, strict: 2 };
-const KEYS = ['budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'windows', 'snapshotSources'];
+// requireVerifiedCeiling is valid only for governance schema 3 (validation refuses it otherwise).
+const KEYS = ['budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling', 'reserveCalibration', 'windows', 'snapshotSources', 'correctionMaxCycles'];
 const PHASES = ['execution', 'correction', 'validation', 'closure'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const clone = value => structuredClone(value);
@@ -45,6 +46,12 @@ function patchPolicy(policy, patch) {
 function preserveConstraints(before, after) {
   if (MODES[after.budgetMode] < MODES[before.budgetMode]) throw new Error('configuration cannot relax inherited budget mode');
   if (before.deadline !== null && (after.deadline === null || Date.parse(after.deadline) > Date.parse(before.deadline))) throw new Error('configuration cannot relax inherited hard deadline');
+  if (before.reserveCalibration?.mode === 'enforce') {
+    for (const provider of ['codex', 'claude']) {
+      const old = phaseCapacity(before, 'execution', 0, { provider }), next = phaseCapacity(after, 'execution', 0, { provider });
+      for (const name of Object.keys(old.windows)) if (['correction', 'validation', 'closure'].some(phase => next.windows[name].limit.reserve[phase] < old.windows[name].limit.reserve[phase])) throw new Error('configuration cannot lower inherited calibrated reserve');
+    }
+  }
   if (before.allowAdaptiveAllocation !== true && after.allowAdaptiveAllocation === true) throw new Error('configuration cannot add inherited adaptive authority');
   for (const source of after.snapshotSources ?? []) if (!(before.snapshotSources ?? ['native']).includes(source)) throw new Error('configuration cannot broaden inherited observation sources');
   for (const [name, old] of Object.entries(before.windows)) {
@@ -82,10 +89,15 @@ export function planGovernanceChange({ policy, changes, reason, now = Date.now()
   if (!object(changes) || !Object.keys(changes).length || Object.keys(changes).some(k => !KEYS.includes(k)) || typeof reason !== 'string' || !reason.trim() || reason.length > 500 || !Number.isFinite(now)) throw new Error('invalid governance adjustment');
   const at = new Date(now).toISOString(), overrides = [];
   const effective = governanceAt(policy, now);
-  const governance = { schemaVersion: 2 };
-  for (const key of KEYS.filter(k => !['windows', 'snapshotSources'].includes(k))) if (Object.hasOwn(changes, key)) governance[key] = ['phaseDeadlines', 'timeTargetsMs', 'userReserve'].includes(key) ? { ...effective[key], ...clone(changes[key]) } : clone(changes[key]);
-  if (Object.keys(governance).length > 1 || policy.schemaVersion !== 2) overrides.push({ at, governance, authorizedBy: 'owner', reason: reason.trim() });
+  const governance = { schemaVersion: policy.schemaVersion === 3 ? 3 : 2 };
+  for (const key of KEYS.filter(k => !['windows', 'snapshotSources', 'correctionMaxCycles'].includes(k))) if (Object.hasOwn(changes, key)) governance[key] = ['phaseDeadlines', 'timeTargetsMs', 'userReserve'].includes(key) ? { ...effective[key], ...clone(changes[key]) } : clone(changes[key]);
+  if (Object.keys(governance).length > 1 || !governed(policy.schemaVersion)) overrides.push({ at, governance, authorizedBy: 'owner', reason: reason.trim() });
   if (changes.snapshotSources) overrides.push({ at, snapshotSources: clone(changes.snapshotSources), reason: reason.trim() });
+  // INT-09Z-A1 (Z-32): owner correction allowance adjustment (dated, reasoned; used corrections are never reset).
+  if (Object.hasOwn(changes, 'correctionMaxCycles')) {
+    if (!Number.isSafeInteger(changes.correctionMaxCycles) || changes.correctionMaxCycles < 0) throw new Error('invalid correction allowance');
+    overrides.push({ at, correction: { maxCycles: changes.correctionMaxCycles }, reason: reason.trim(), authorizedBy: 'owner' });
+  }
   const current = phaseCapacity(policy, 'closure', now);
   for (const [window, patch] of Object.entries(changes.windows ?? {})) {
     if (!object(patch) || Object.keys(patch).some(k => !['ceiling', 'reserve', 'hardCeiling'].includes(k)) || !current.windows[window]) throw new Error('invalid window adjustment');

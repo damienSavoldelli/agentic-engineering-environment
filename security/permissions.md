@@ -4,7 +4,7 @@ Status: INT-06B.2 closed at its validated local scope. Local decisions are
 deterministically validated; the Paseo denial binding is synthetically verified.
 Remote enforcement, live permission handling, filesystem confinement and
 authentication qualification are not claimed. See
-[closure, evidence and limitations](../qualification/int06b2.md).
+closure, evidence and limitations (source archive: `qualification/int06b2.md`).
 
 The [decision module](permissions.mjs) is standard-library-independent JavaScript.
 It performs no execution, SDK loading, filesystem access, network access, logging

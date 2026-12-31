@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadRegistry } from '../cli/registry.mjs';
@@ -323,4 +324,46 @@ test('G.3.6: mandatory activities never appear reusable or avoidable', () => {
   assert.deepEqual(p.activities.required.map(a => a.activity), ['gate', 'security', 'structural']);
   assert.equal(p.measurement.reused, 0);
   assert.equal(p.measurement.mandatory, 3);
+});
+
+
+test('G3 input hashing binds binary bytes and refuses symbolic-link parents', async t => {
+  const r = repo(t);
+  const file = 'lib/binary.bin';
+  const first = Buffer.from([0xff, 0x00, 0xfe]);
+  writeFileSync(path.join(r.dir, file), first);
+  const m = manifest(r, { evidence: [{ id: 'binary', kind: 'test', covers: ['AC-A'], result: 'pass', inputs: [{ path: file, sha256: sha(first) }] }] });
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'reusable');
+  writeFileSync(path.join(r.dir, file), Buffer.from([0xfe, 0x00, 0xff]));
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'affected', 'different invalid UTF-8 bytes must not hash alike');
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'aee-g3-outside-')));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(path.join(outside, 'proof.bin'), first);
+  symlinkSync(outside, path.join(r.dir, 'linked-parent'));
+  m.evidence[0].inputs[0].path = 'linked-parent/proof.bin';
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'unknown', 'parent symlinks never authorize external input reuse');
+});
+
+
+test('G3 raw reader completes short reads and refuses input drift before reuse', async t => {
+  const r = repo(t), file = path.join(r.dir, 'proof.bin'), bytes = Buffer.from([255, 0, 254, 1]);
+  writeFileSync(file, bytes);
+  const m = manifest(r, { evidence: [{ id: 'proof', kind: 'test', covers: ['AC-A'], result: 'pass', inputs: [{ path: 'proof.bin', sha256: sha(bytes) }] }] });
+  const probe = await open(file, 'r'), proto = Object.getPrototypeOf(probe), original = proto.read;
+  await probe.close();
+  let calls = 0;
+  t.mock.method(proto, 'read', function(buffer, offset, length, position) {
+    calls++;
+    return original.call(this, buffer, offset, Math.min(1, length), position);
+  });
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'reusable');
+  assert.ok(calls >= bytes.length + 1);
+  t.mock.restoreAll();
+  let mutated = false;
+  t.mock.method(proto, 'read', async function(...args) {
+    const result = await original.apply(this, args);
+    if (!mutated) { mutated = true; writeFileSync(file, Buffer.from([255, 0, 254, 2])); }
+    return result;
+  });
+  assert.equal((await plan(r.dir, m)).evidence[0].status, 'unknown');
 });

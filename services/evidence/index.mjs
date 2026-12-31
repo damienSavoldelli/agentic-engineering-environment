@@ -6,7 +6,8 @@
 // Read-only: bounded reads (O_NOFOLLOW, 1 MiB), fixed directories, no report bodies loaded, no tests/agents launched.
 // Integrity, applicability and historical verdicts are reported separately; unknown stays explicit.
 import { execFile } from 'node:child_process';
-import { lstat, readdir } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -121,11 +122,43 @@ export async function show(root, record) {
     report: report ? { path: report, state, bytes: state === 'present' ? info.size : null } : null };
 }
 
-// Current content hash of a target (bounded, symlink refused at the final component).
+// Raw-byte evidence hashes, bounded to 1 MiB. Parent links are not traversed; the
+// opened leaf uses O_NOFOLLOW. Same-user concurrent parent replacement remains an OS trust limit.
 async function targetState(root, t, cache) {
   if (cache.has(t.path)) return cache.get(t.path);
-  const r = await readBounded(path.join(root, t.path));
-  const state = r.state === 'present' ? sha256(r.text ?? '') : r.state === 'absent' ? 'missing' : 'unknown';
+  let handle, state = 'unknown';
+  try {
+    if (!safeRelative(t.path)) throw new Error('invalid evidence path');
+    const parts = t.path.split('/');
+    if (parts.some(p => !p || p === '.' || p === '..')) throw new Error('non-canonical evidence path');
+    const parents = [];
+    for (let i = 1; i < parts.length; i++) {
+      const parent = await lstat(path.join(root, ...parts.slice(0, i)));
+      if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error('unsafe evidence parent');
+      parents.push({ path: path.join(root, ...parts.slice(0, i)), info: parent });
+    }
+    handle = await open(path.join(root, t.path), constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
+    const info = await handle.stat(), max = 1024 * 1024;
+    if (info.isFile() && info.size <= max) {
+      const bytes = Buffer.alloc(max + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+      const after = await handle.stat(), leaf = await lstat(path.join(root, t.path));
+      let stable = same(info, after) && same(info, leaf) && leaf.isFile() && !leaf.isSymbolicLink();
+      for (const p of parents) {
+        const current = await lstat(p.path);
+        if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== p.info.dev || current.ino !== p.info.ino) stable = false;
+      }
+      if (stable && length === info.size && length <= max) state = sha256(bytes.subarray(0, length));
+    }
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) state = 'missing';
+  } finally { await handle?.close().catch(() => {}); }
   cache.set(t.path, state);
   return state;
 }
@@ -201,7 +234,8 @@ async function verifyMission(root, record, current) {
   const bound = frozen?.binding?.kind === 'commit' && /^[0-9a-f]{40,64}$/.test(frozen.binding.commit ?? '') ? frozen.binding.commit : null;
   let binding = { status: 'not-captured' };
   if (frozen?.binding) {
-    binding = await verifyBinding(frozen.binding, root, frozen.exclude, { candidate: bound ?? undefined, baseline: frozen.baseline }).catch(() => ({ status: 'unverifiable' }));
+    // Historical discovery compares immutable evidence first; the delta below covers the current worktree.
+    binding = await verifyBinding(frozen.binding, root, frozen.exclude, { candidate: bound ?? undefined, baseline: frozen.baseline, worktree: false }).catch(() => ({ status: 'unverifiable' }));
   }
   let recordedName = null;
   if (bound && finalCandidate !== bound) {
@@ -298,7 +332,7 @@ export async function provenance(root, record) {
 
 /**
  * Verification plan (INT-09G.3) over a mission-supplied manifest: resolves the declared input hashes
- * (bounded, UTF-8 content as `verify`), change sets since each recorded commit (tracked changes plus
+ * (bounded raw bytes as `verify`), change sets since each recorded commit (tracked changes plus
  * untracked non-ignored files; any Git failure → unknown) and the observable runtime environment, then
  * classifies deterministically. Read-only; nothing is executed or recorded. `gateView` omits the
  * acceptance section so independent gates never see peer verdicts or principal findings.

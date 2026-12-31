@@ -1,7 +1,7 @@
 # Optional Effect workflow
 
 Status: Experimental INT-06D implementation; qualified only by the synthetic
-checks in [INT-06D evidence](../../qualification/int06d.md). Uses externally
+checks in INT-06D evidence (source archive: `qualification/int06d.md`). Uses externally
 installed `effect@4.2.2` and `@effect/sql-sqlite-node@4.2.2` (both MIT). No upstream
 code, dependency tree or lockfile is bundled. Installed package metadata declares
 no runtime dependencies beyond the SQLite package's Effect peer. Nothing is
@@ -23,7 +23,7 @@ canonical `cwd`, an abort `signal`, `executionId` and `inputEvidence`, and retur
 the strict AEE structured result. For example, an activity can write the declared
 synthetic receipt and return `{ status: 'completed', summary: 'Synthetic receipt',
 evidence: mission.outputs }`. Callers supply their own temporary workspace and
-plan; the [tests](../../tests/effect-workflow.test.mjs) provide executable examples.
+plan; the tests (source archive: `tests/effect-workflow.test.mjs`) provide executable examples.
 No CLI, live adapter, session launcher or permission responder is provided.
 `adapter` remains a required shared-contract field but does not select a harness
 in this synthetic increment. Paseo configuration and non-native backend fields

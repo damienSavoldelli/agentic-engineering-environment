@@ -14,12 +14,12 @@ import { fail, ok } from '../../cli/result.mjs';
 import { listAgents, showAgent, validateAgents, ROLES } from '../../core/services/agent.mjs';
 import { applyHarnessChange, listHarnesses, planHarnessChange } from '../../core/services/harness.mjs';
 import { missionAdmit, missionBegin, missionClose, missionFreeze, missionGate, missionRenew, missionStatus } from '../../core/services/mission.mjs';
-import { planDelegation, prepareWorkflow, releaseQuarantine, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
+import { planDelegation, prepareWorkflow, releaseQuarantine, inspectQuarantine, rebindQuarantine, runWorkflow, sanitize, showWorkflow, validateWorkflow } from '../../core/services/workflow.mjs';
 import { boundedTimeout } from '../../core/services/child.mjs';
-import { inspectGeneration, exportProjectGeneration, publishProjectReceipt } from '../../core/services/generation.mjs';
+import { inspectGeneration, exportProjectGeneration, publishProjectReceipt, maintainProjectGeneration } from '../../core/services/generation.mjs';
 import { registrationOptions } from '../adoption/index.mjs';
 import { checkBudget, validateBudget } from '../../core/services/budget.mjs';
-import { renderTelemetryReport, telemetryReport } from '../../core/services/telemetry.mjs';
+import { renderTelemetryReport, telemetryReport, telemetryStatus, telemetryDeclare } from '../../core/services/telemetry.mjs';
 
 const renderJson = data => `${JSON.stringify(data, null, 2)}\n`;
 const USAGE = new Set(['delegation-invalid', 'context-invalid', 'input-path-invalid', 'input-json', 'harness-invalid', 'role-unknown', 'plan-path-invalid', 'plan-json', 'plan-invalid', 'unknown-entry', 'ids-required', 'phase-invalid', 'path-invalid', 'cwd-invalid']);
@@ -72,9 +72,15 @@ function runResult(result) {
  * @param {{ freezeRoot?: string }} [deps]
  * @returns {Record<string, { run: Function, render?: Function }>}
  */
-export function createOrchestrationHandlers({ freezeRoot } = {}) {
+export function createOrchestrationHandlers({ freezeRoot, telemetryEnv = {} } = {}) {
   /** @type {Record<string, { run: Function, render?: Function }>} */
   const table = {
+    'workflow.maintain': { run: async (request, context) => respond('aee.workflow.maintain', await maintainProjectGeneration({ cwd: context.cwd,
+      ownerAttested: request.options['owner-attested'] === true, writersStopped: request.options['writers-stopped'] === true,
+      dryRun: context.dryRun === true, planSha256: request.options['plan-sha256'] }), ['maintained', 'would-maintain']), render: renderJson },
+    'workflow.quarantine.inspect': { run: async (request, context) => respond('aee.workflow.quarantine.inspect', await inspectQuarantine({ cwd: context.cwd, identityKey: request.options['identity-key'] }), ['inspected']), render: renderJson },
+    'workflow.quarantine.rebind': { run: async (request, context) => respond('aee.workflow.quarantine.rebind', await rebindQuarantine({ cwd: context.cwd, identityKey: request.options['identity-key'],
+      ownerAttested: request.options['owner-attested'] === true, reason: request.options.why, inspectionHash: request.options['inspection-hash'], dryRun: context.dryRun === true }), ['rebound', 'inspected']), render: renderJson },
     'workflow.generations': { run: async (request, context) => respond('aee.workflow.generations', await inspectGeneration({ cwd: context.cwd }), ['published', 'empty']), render: renderJson },
     'workflow.export': { run: async (request, context) => respond('aee.workflow.export', await exportProjectGeneration({ cwd: context.cwd,
       generation: request.options.generation, outputFile: request.options.output, dryRun: context.dryRun === true }), ['exported', 'would-export']), render: renderJson },
@@ -138,7 +144,7 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
           requireGates: request.options['require-gates'] === true, ...(request.options.budget ? { budgetFile: path.resolve(context.cwd, request.options.budget) } : {}),
           ...(request.options['journal-dir'] ? { journalDir: path.resolve(context.cwd, request.options['journal-dir']) } : {}),
           ...(request.options['authorize-codex-sandbox'] !== undefined ? { codexSandbox: request.options['authorize-codex-sandbox'] } : {}) };
-        if (request.options['publication-authorization']) input.publicationAuthorization = request.options['publication-authorization'];
+        if (request.options['publication-authorization']) input.publicationAuthorization = path.resolve(context.cwd, request.options['publication-authorization']);  // INT-09Z-B2
         if (context.dryRun) return respond('aee.workflow.run', { ...(await prepareWorkflow(input)), dryRun: true }, ['ready']);  // input carries journalDir and codexSandbox
         // Runner-managed native sessions are outside the dispatcher's observation: their
         // descendants stay unobserved and an interrupted run requires reconciliation.
@@ -204,6 +210,24 @@ export function createOrchestrationHandlers({ freezeRoot } = {}) {
         // A recorded refusal is mandatory for this phase (exit 3); the decision is in data.
         if (r.status === 'refused' && r.recorded) return fail('refused', `Admission refused for ${request.options.phase}; recorded and mandatory`, { code: 'admission-refused', reasons: r.decision.reasons }, [], [], envelopeData('aee.mission.admit', r));
         return respond('aee.mission.admit', r, ['admitted']);
+      },
+      render: renderJson,
+    },
+    'telemetry.status': {
+      run: async (request, context) => {
+        const o = request.options, abs = v => v ? path.resolve(context.cwd, v) : undefined;
+        const r = await telemetryStatus({ rollout: abs(o.rollout), worktree: abs(o.worktree), store: abs(o.store), env: telemetryEnv });
+        return ok(envelopeData('aee.telemetry.status', r));
+      },
+      render: renderJson,
+    },
+    'telemetry.declare': {
+      run: async (request, context) => {
+        const o = request.options;
+        if (!o.rollout || !o.worktree || !o.store || !o.task) return fail('usage', 'telemetry declare requires --rollout, --worktree, --store and --task');
+        const r = await telemetryDeclare({ rollout: path.resolve(context.cwd, o.rollout), worktree: path.resolve(context.cwd, o.worktree), store: path.resolve(context.cwd, o.store), task: o.task, env: telemetryEnv, dryRun: context.dryRun });
+        const data = envelopeData('aee.telemetry.declare', r);
+        return ['declared', 'planned'].includes(r.status) ? ok(data) : fail('unavailable', 'Native telemetry declaration unavailable; inspect data.reason', { code: r.reason }, [], [], data);
       },
       render: renderJson,
     },

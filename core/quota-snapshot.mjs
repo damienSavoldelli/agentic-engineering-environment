@@ -71,18 +71,22 @@ export function manualSnapshot(snapshot) {
 // accepted) only when it is for the same provider, not in the future, and newer than the native
 // capture and not below the native reading of the same window (and native reports no reached limit), or
 // when native acquisition failed. It is never converted into a native observation.
-export function preferManual({ native, manual, now }) {
+// INT-09Z-A3 (Z-12): the selection reason is part of the provenance (closed set, recorded in decisions).
+export const SELECTION_REASONS = Object.freeze(['manual-absent', 'manual-selected', 'manual-not-newer', 'manual-below-native', 'native-limit-reached', 'native-unavailable']);
+export function preferManualSelection({ native, manual, now }) {
   if (manual.capturedAt === undefined || Date.parse(manual.capturedAt) > now) throw new Error('invalid manual observation: capturedAt missing or in the future');
   if (native && native.provider !== manual.provider) throw new Error(`invalid manual observation: provider ${manual.provider} does not match native ${native.provider}`);
-  if (!native) return manual;
-  if (!(Date.parse(manual.capturedAt) > Date.parse(native.capturedAt)) || native.limitReached === true) return native;
+  if (!native) return { snapshot: manual, reason: 'native-unavailable' };
+  if (!(Date.parse(manual.capturedAt) > Date.parse(native.capturedAt))) return { snapshot: native, reason: 'manual-not-newer' };
+  if (native.limitReached === true) return { snapshot: native, reason: 'native-limit-reached' };
   // Conservative: a newer owner reading below the native reading of the same window is not used.
   const under = Object.entries(normalizeSnapshot(manual).windows).some(([name, w]) => {
     const n = normalizeSnapshot(native).windows[name];
     return n && resetIdentity(n.resetsAt, w.resetsAt, { approximate: true }) === 'same' && w.used < n.used;
   });
-  return under ? native : manual;
+  return under ? { snapshot: native, reason: 'manual-below-native' } : { snapshot: manual, reason: 'manual-selected' };
 }
+export function preferManual(options) { return preferManualSelection(options).snapshot; }
 
 const sameWindows =(a, b) => JSON.stringify(Object.keys(a).sort()) === JSON.stringify(Object.keys(b).sort());
 

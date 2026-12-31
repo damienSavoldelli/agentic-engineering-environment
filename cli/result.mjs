@@ -135,9 +135,52 @@ export function sensitiveKey(key) {
 const KEY_NAME = String.raw`(?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|passphrase|pwd|credentials?|cookie|api[-_]?key|private[-_]?key|secret[-_]?key|access[-_]?key|client[-_]?secret|signature|dsn)|[A-Za-z0-9.]*[_-](?:pass|pat|key))`;
 const VALUE = String.raw`(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:Bearer|Basic|Token)\s+)?[^\s,;"'}]+)`;
 const ALREADY = String.raw`(?!(?:(?:Bearer|Basic|Token|Digest)\s+)?\[redacted\](?:[\s,;"'}\]&]|$))`;
+// Same semantics as redactAuthorization in scripts/quota-snapshot.mjs (kept local: CLI modules import no scripts).
+function authorizationValue(m, label, quote, scheme, rest) {
+  if (scheme && /^digest$/i.test(scheme)) return `${label}${quote}${scheme} [redacted]`;
+  if (scheme && !quote && (rest[0] === '"' || rest[0] === "'")) { const i = rest.indexOf(rest[0], 1); return `${label}${scheme} ${rest[0]}[redacted]${i === -1 ? '' : rest.slice(i)}`; }
+  let value, tail;
+  if (quote) { const i = rest.indexOf(quote); value = i === -1 ? rest : rest.slice(0, i); tail = i === -1 ? '' : rest.slice(i); }
+  else { value = /^[^\s"',;}]*/.exec(rest)[0]; tail = rest.slice(value.length); }
+  if (!value || value.includes('[redacted]') || (!scheme && !quote && !(/[0-9._~+/=-]/.test(value) || value.length >= 20))) return m;
+  return `${label}${quote}${scheme ? `${scheme} ` : ''}[redacted]${tail}`;
+}
+// Tokenize each MySQL command using the same quote/escape rules for its boundary and
+// its attached -p argument. A second regex parser would disagree on escaped quotes/separators.
+function maskMysqlCommands(text) {
+  const clients = /\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump)\b/g;
+  let out = '', at = 0, match;
+  while ((match = clients.exec(text))) {
+    out += text.slice(at, clients.lastIndex);
+    let end = clients.lastIndex;
+    while (end < text.length && !';|&\n'.includes(text[end])) {
+      if (/\s/.test(text[end])) { out += text[end++]; continue; }
+      const start = end; let quote = null, word = '';
+      for (; end < text.length; end++) {
+        const ch = text[end];
+        if (ch === '\\' && quote !== "'") {
+          if (end + 1 < text.length) word += text[++end];
+          continue;
+        }
+        if (quote) { if (ch === quote) quote = null; else word += ch; }
+        else if (ch === '"' || ch === "'") quote = ch;
+        else if (/\s/.test(ch) || ';|&'.includes(ch)) break;
+        else word += ch;
+      }
+      out += word.startsWith('-p') && word.length > 2 ? '-p[redacted]' : text.slice(start, end);
+    }
+    at = end; clients.lastIndex = end;
+  }
+  return out + text.slice(at);
+}
+
 const TEXT_RULES = [
   // PEM private key blocks.
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted private key]'],
+  // INT-09Z-B1: authorization header values in any case (scheme kept; Digest parameters to end of line; quoted value
+  // to its closing quote; an unquoted schemeless value only when credential-shaped, so prose stays).
+  [/(\b(?:proxy-)?authorization["']?\s*[:=]\s*)(["']?)(?:(bearer|basic|digest|token|negotiate)\s+)?(?!\[redacted\])([^\n]*)/gi, authorizationValue],
+  [/\bDigest\s+(?=[\w-]+=)(?!\[redacted\])[^\n]*/g, 'Digest [redacted]'],
   // HTTP authorization schemes. `Token` is also an ordinary English word ("Token counters"), so its value
   // must look like a credential: at least one digit or token symbol, or 20+ characters (INT-09D5).
   // Bearer, Basic and Digest values keep the unconditional rule.
@@ -153,6 +196,9 @@ const TEXT_RULES = [
   [new RegExp(String.raw`(["']?\b${KEY_NAME}["']?\s*[:=]\s*)${ALREADY}${VALUE}`, 'gi'), '$1[redacted]'],
   // Command-line flags: --token VALUE, --api-key VALUE, --password VALUE.
   [new RegExp(String.raw`((?:^|\s)--${KEY_NAME}\s+)${ALREADY}(?!-)${VALUE}`, 'gi'), '$1[redacted]'],
+  // INT-09Z-B1 (Z-06): attached short password flags of MySQL-family clients (`mysql -pSECRET`, quoted or not).
+  // From the client name to the end of its line (linear on long lines, whatever the argument length).
+  [/[\s\S]*/, maskMysqlCommands],
   // Well-known credential shapes.
   [/\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g, '[redacted]'],
   // JSON Web Tokens.
@@ -195,10 +241,26 @@ export function redact(value, depth = 0) {
  */
 export function envelope(command, result) {
   const exitCode = result.ok ? EXIT.success : exitCodeFor(result.error);
-  return redact({
+  const out = redact({
     schema: ENVELOPE_SCHEMA, command, ok: result.ok, exitCode,
     data: result.data ?? null,
     warnings: result.warnings ?? [], next: result.next ?? [],
     error: result.ok ? null : result.error,
   });
+  // This schema's authorization is a fixed business enum, never an HTTP credential. Restore only
+  // its two literal values at the successful plan root; generic/text redaction stays strict.
+  // 'preauthorized-adaptive' is restored only for a delegable shape (window ceilings only, no
+  // hardCeiling); apply still recomputes the plan and refuses any digest difference (INT-09Z).
+  const plan = result.data;
+  const fields = ['kind', 'version', 'precondition', 'at', 'changes', 'reason', 'authorization', 'overrides', 'before', 'after', 'admission'];
+  const delegable = p => isObject(p.changes) && Object.keys(p.changes).length === 1 && isObject(p.changes.windows) &&
+    Object.values(p.changes.windows).every(w => isObject(w) && !Object.hasOwn(w, 'hardCeiling'));
+  const authorization = isObject(plan) && (plan.authorization === 'owner' || (plan.authorization === 'preauthorized-adaptive' && delegable(plan))) ? plan.authorization : null;
+  if (command === 'governance.plan' && result.ok === true && isObject(plan) &&
+      Object.keys(plan).length === fields.length && Object.keys(plan).every(k => fields.includes(k)) &&
+      plan.kind === 'aee.governance.plan' && plan.version === 1 && authorization !== null && plan.admission === false &&
+      typeof plan.precondition === 'string' && /^[a-f0-9]{64}$/.test(plan.precondition) &&
+      typeof plan.at === 'string' && Number.isFinite(Date.parse(plan.at)) && typeof plan.reason === 'string' &&
+      isObject(plan.changes) && isObject(plan.before) && isObject(plan.after) && Array.isArray(plan.overrides)) out.data.authorization = authorization;
+  return out;
 }

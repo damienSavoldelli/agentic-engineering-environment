@@ -7,7 +7,7 @@
       "type": "application",
       "bom-ref": "aee",
       "name": "aee",
-      "version": "0.1.0-rc.1",
+      "version": "0.1.0-rc.3",
       "licenses": [
         {
           "license": {
@@ -15,7 +15,7 @@
           }
         }
       ],
-      "description": "Agentic Engineering Environment, local release candidate (unpublished). Distributed as aee-0.1.0-rc.1.tar.gz (user profile) and aee-0.1.0-rc.1-source.tar.gz (source profile); file-level identity is the embedded distribution/files.json and the archive SHA256SUMS."
+      "description": "Agentic Engineering Environment, local release candidate (unpublished). Distributed as aee-0.1.0-rc.3.tar.gz (user profile) and aee-0.1.0-rc.3-source.tar.gz (source profile); file-level identity is the embedded distribution/files.json and the archive SHA256SUMS."
     },
     "properties": [
       {
@@ -24,7 +24,7 @@
       },
       {
         "name": "aee:runtimeImports",
-        "value": "Node.js built-in modules only (node:*)"
+        "value": "Node.js built-in modules only (node: specifiers, or bare built-in names in integrations/harnesses/native-adapters.js) through static import, export-from, side-effect import, require and literal dynamic import(); non-literal dynamic import() only in the optional Paseo and Effect adapters, which load owner-supplied excluded packages"
       },
       {
         "name": "aee:supportedPlatform",
@@ -32,7 +32,11 @@
       },
       {
         "name": "aee:sbomScope",
-        "value": "Initial handwritten SBOM: components listed with scope required are prerequisites installed separately; scope excluded are optional externals never bundled. No transitive dependency tree is distributed."
+        "value": "Initial handwritten SBOM: components listed with scope required are prerequisites installed separately; scope optional are separately installed tools used only by optional paths; scope excluded are optional externals never bundled. No transitive dependency tree is distributed."
+      },
+      {
+        "name": "aee:licenseEvidenceDistribution",
+        "value": "Licence evidence records (qualification/) ship in the source archive only; the user archive carries LICENSE, THIRD_PARTY.md and this SBOM."
       }
     ]
   },
@@ -45,15 +49,28 @@
       "description": "Runtime prerequisite for every user path; installed separately, not bundled."
     },
     {
+      "type": "platform",
+      "name": "Python",
+      "version": ">=3.11",
+      "scope": "optional",
+      "description": "Only for the optional legacy `python3 aee` facade and maintainer checks (scripts/*.py, standard library); canonical user paths need Node.js only; installed separately, not bundled."
+    },
+    {
       "type": "application",
       "name": "git",
       "scope": "optional",
-      "description": "Used by mission freeze and protected generations (trusted system Git); installed separately, not bundled.",
+      "description": "External tool executed as a separate process by mission freeze and protected generations (trusted system Git); required only on those paths; never bundled, linked or distributed by AEE.",
       "licenses": [
         {
           "license": {
             "id": "GPL-2.0-only"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Upstream Git licence per the Git project (https://git-scm.com/about; COPYING in git/git: GPL v2 only), recorded in THIRD_PARTY.md; applies to upstream Git; a vendor build carries its distributor terms; not distributed by AEE."
         }
       ]
     },
@@ -74,7 +91,20 @@
       "name": "@getpaseo/client",
       "scope": "excluded",
       "description": "Optional Paseo adapter SDK (exact version required), resolved from an owner-supplied installation only when the adapter is enabled; disabled by default, not bundled.",
-      "version": "0.22.4"
+      "version": "0.22.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Observed in the installed @getpaseo/client 0.22.4 manifest (qualification/int06a.md); not bundled, upstream terms apply."
+        }
+      ]
     },
     {
       "type": "library",
@@ -87,6 +117,12 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Inspected installed package metadata (THIRD_PARTY.md, INT-06D; orchestration/effect/README.md); not bundled."
         }
       ]
     },
@@ -102,6 +138,12 @@
             "id": "MIT"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Inspected installed package metadata (THIRD_PARTY.md, INT-06D; orchestration/effect/README.md); not bundled."
+        }
       ]
     },
     {
@@ -115,6 +157,12 @@
           "license": {
             "id": "Apache-2.0"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Local version, help and package licence inspected (qualification/extensions.md); not bundled."
         }
       ]
     },
@@ -130,7 +178,19 @@
             "id": "Elastic-2.0"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "aee:licenseEvidence",
+          "value": "Package 2.2.24 licence observed (qualification/extensions.md, extensions/context-mode/README.md); not bundled."
+        }
       ]
+    },
+    {
+      "type": "application",
+      "name": "AIDD resources",
+      "scope": "excluded",
+      "description": "Optional owner-supplied external methodology resources and telemetry helpers (methodology aidd); never bundled; upstream terms apply and are not asserted here."
     }
   ]
 }

@@ -5,7 +5,7 @@ synthetic execution-metrics qualification and partial inherited OPT qualificatio
 The runner reuses its operational journal; external telemetry ingestion remains
 opt-in. Core and orchestration do not depend on the optional AIDD-ledger utility.
 See [execution metrics and explicit receipts](metrics.md) and
-[INT-06B.4 qualification](../qualification/int06b4.md).
+INT-06B.4 qualification (source archive: `qualification/int06b4.md`).
 
 [Telemetry integration](telemetry/README.md) adapts the existing local Codex context
 attribution extension without changing its attribution algorithm. Native ledger
@@ -28,10 +28,10 @@ The runner enforces concurrency, deadlines, mission timeouts and correction coun
 within its documented boundaries. Token, quota, cost and human-attention budgets are
 advisory until a concrete enforcement mechanism exists. No automatic model or effort
 selection is permitted. Raw ledger, rollout and sidecar data remain private; publish
-only sanitized summaries. See [reused evidence](../qualification/opt-telemetry.md).
+only sanitized summaries. See reused evidence (source archive: `qualification/opt-telemetry.md`).
 
 The [INT-07 benchmark protocol](benchmark-protocol.md) defines equivalent native,
 AIDD and AIDD+AEE runs with telemetry as a primary readiness gate.
-[Current evidence](../qualification/int07-readiness.md) covers a partial post-consent
+Current evidence (source archive: `qualification/int07-readiness.md`) covers a partial post-consent
 Codex window and the existing utility's new missing-response coverage summary; it
 does not establish full mission consumption or subscription savings.

@@ -8,6 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isGlobalSidecar } from './scope.mjs';
 import { fileURLToPath } from 'node:url';
 import { inspectInstallation, safePath, sha256 } from './installation.mjs';
 import { planConfigChange } from './project.mjs';
@@ -116,7 +117,7 @@ function changesFor(config, operation, name, experimental) {
 export function planIntegrationChange({ directory, operation, name, experimental = false }) {
   const base = projectBase(directory);
   if (!base) return refused('directory-invalid', 'Invalid project directory');
-  if (lstatSync(join(base, '.aee', 'global-scope.json'), { throwIfNoEntry: false })) return refused('global-sidecar', 'This is a global harness sidecar; project commands do not modify it');
+  if (isGlobalSidecar(base)) return refused('global-sidecar', 'This is a global harness sidecar; project commands do not modify it');
   const installation = inspectInstallation(join(base, '.aee'));
   if (installation.status !== 'installed' || !installation.config) return refused('not-installed', 'Integration changes require an installed project');
   // `update --config` also rewrites the kit from the running source; an integration

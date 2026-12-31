@@ -24,9 +24,61 @@ def repository_files():
     return sorted({ROOT / p.decode() for p in output.split(b"\0") if p})
 
 
+def markdown_destinations(content):
+    """Local packaging subset: inline links (titles/balanced paths), full,
+    collapsed and shortcut references. Definitions are case/whitespace normalized.
+    This is not a complete CommonMark renderer (HTML links are outside its scope).
+    """
+    content = re.sub(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[^\n]*$", "", content)
+    content = re.sub(r"`+[^`\n]*`+", "", content)
+    normalize = lambda label: " ".join(label.split()).casefold()
+
+    def destination(text):
+        text = text.lstrip()
+        if text.startswith("<"):
+            end = text.find(">")
+            return text[1:end] if end > 0 else None
+        depth, result, escaped = 0, [], False
+        for char in text:
+            if escaped:
+                result.append(char)
+                escaped = False
+                continue
+            if char == "\\":
+                escaped = True
+                continue
+            if char.isspace() and depth == 0:
+                break
+            if char == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif char == "(":
+                depth += 1
+            result.append(char)
+        return "".join(result) or None
+
+    definitions = {}
+    def definition(match):
+        ref = destination(match.group(2))
+        if ref:
+            definitions.setdefault(normalize(match.group(1)), ref)
+        return ""
+    content = re.sub(r"(?m)^ {0,3}\[([^]\n]+)\]:[ \t]*(.*)$", definition, content)
+    pattern = re.compile(r"!?\[([^]\n]*)\](?:\[([^]\n]*)\]|\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\))?")
+    for match in pattern.finditer(content):
+        label, reference, inline = match.groups()
+        if inline is not None:
+            ref = destination(inline)
+        else:
+            ref = definitions.get(normalize(reference or label))
+        if ref:
+            yield ref
+
+
 def links_of(content):
-    for destination in re.findall(r"\[[^\]\n]*\]\(([^)\s]+)\)", content):
-        parsed = urlsplit(destination.strip("<>"))
+    for destination in markdown_destinations(content):
+        parsed = urlsplit(destination)
         if not (parsed.scheme or parsed.netloc or not parsed.path):
             yield destination, unquote(parsed.path)
 
@@ -72,8 +124,15 @@ def provenance_errors(provenance, records):
     errors = []
     chain = []
     for name, label, scope in records:
-        targets = json.loads((ROOT / "qualification" / name).read_text())["targets"]
-        evolved = {item["path"]: item for item in targets}
+        try:
+            record = json.loads((ROOT / "qualification" / name).read_text())
+            targets = record["targets"]
+            if not isinstance(targets, list) or not all(isinstance(item, dict) and isinstance(item.get("path"), str) for item in targets):
+                raise ValueError("targets must be objects with paths")
+            evolved = {item["path"]: item for item in targets}
+        except (OSError, ValueError, KeyError, TypeError):
+            errors.append("Malformed " + label + " provenance record: " + name)
+            continue
         if len(evolved) != len(targets) or set(evolved) != scope:
             errors.append("Unexpected " + label + " provenance evolution scope")
         chain.append((name, evolved))
@@ -86,7 +145,7 @@ def provenance_errors(provenance, records):
             # new hash); the fork is accepted only when a later convergence record names exactly the
             # branch tips with the records that produced them and yields a new merged hash, and the final
             # content matches it (INT-09E/G convergence). A step can never close a fork by itself.
-            sha = lambda value: isinstance(value, str) and len(value) == 64
+            sha = lambda value: isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
             seen, tips, producer = {item["sha256"]}, {item["sha256"]}, {}
             for name, evolved in chain:
                 if item["path"] not in evolved:
@@ -180,8 +239,18 @@ def main(argv=None):
                ("int09eg-convergence-provenance.json", "INT-09E/G convergence", {"agents/validator.md"}),
                ("int09e19-provenance.json", "INT-09E E-19", {"integrations/harnesses/native-adapters.js",
                 "orchestration/programmatic/src/orchestrator.js"}),
+               ("int09z-fin-p3b-provenance.json", "INT-09Z-FIN-P3b", {"extensions/context-mode/README.md", "extensions/rtk/README.md"}),
                ("int09e19-r4-provenance.json", "INT-09E E-19-R4", {"integrations/harnesses/native-adapters.js",
-                "orchestration/programmatic/src/orchestrator.js"})]
+                "orchestration/programmatic/src/orchestrator.js"}),
+               ("int09z-b2-provenance.json", "INT-09Z-B2", {"integrations/harnesses/native-adapters.js"}),
+               ("int09z-b6-provenance.json", "INT-09Z-B6", {"integrations/harnesses/native-adapters.js"}),
+               ("int09z-b10-publication-provenance.json", "INT-09Z-B10 publication", {"integrations/harnesses/native-adapters.js",
+                "orchestration/programmatic/src/orchestrator.js"}),
+               ("int09z-b10-recovery-provenance.json", "INT-09Z-B10 recovery", {"orchestration/programmatic/src/orchestrator.js",
+                "orchestration/programmatic/src/cli.js"}),
+               ("int09z-b10-preflight-provenance.json", "INT-09Z-B10 preflight", {"integrations/harnesses/native-adapters.js"}),
+               ("int09z-autonomous-b2-provenance.json", "INT-09Z autonomous batch2", {"integrations/harnesses/native-adapters.js", "orchestration/programmatic/src/orchestrator.js"}),
+               ("int09z-autonomous-b3-provenance.json", "INT-09Z autonomous batch3", {"integrations/harnesses/native-adapters.js"})]
     errors += provenance_errors(provenance, records)
     codex = tomllib.loads((ROOT / "extensions/context-mode/codex.example.toml").read_text())
     server = codex["mcp_servers"]["context-mode"]
@@ -204,4 +273,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print("FAIL: invalid or unavailable repository/provenance input (" + type(error).__name__ + "); inspect local Git and JSON/TOML records", file=__import__('sys').stderr)
+        raise SystemExit(1)

@@ -1,0 +1,18 @@
+{
+  "mission": "INT-09Z autonomous final batch2",
+  "baseline": "1bc6a2a7ccdda68377c84736b5f4b013227721a4",
+  "status": "candidate; qualification requires independent gates on the frozen candidate",
+  "scope": "Exact native protected-root probe evidence, conservative error diagnostics and private per-run proof retention; no expansion of sandbox authority. Prior provenance remains unchanged. Context bindings are also rechecked before adapter/publication/result acceptance and at integrated run end.",
+  "targets": [
+    {
+      "path": "integrations/harnesses/native-adapters.js",
+      "previousSha256": "ffe1066c84933eb482c7f49c60a0946da681049d0f582889a8cb214b16840181",
+      "sha256": "842cf8b10ea04907e3569619449df2779d679609213075ba6fc07d06ed97659b"
+    },
+    {
+      "path": "orchestration/programmatic/src/orchestrator.js",
+      "previousSha256": "dce09460437b0755ef876992f907f9672a2619567f1cef0019afb6f8935e5d14",
+      "sha256": "07fb8a8ba0b05a0e32ea45afc910ca146894e2f77e8cd230f9f80004a0db346a"
+    }
+  ]
+}

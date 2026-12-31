@@ -15,7 +15,7 @@ covers installation, configuration, mission admission, execution, recovery and e
 commands; `aee help` lists them. The installed kit resolves its own resources without a
 development checkout. The legacy `python3 aee` facade remains supported (optional).
 
-INT-08E targets operational use by January 4, 2027; [qualification and live gaps](qualification/int08e.md)
+INT-08E targets operational use by January 4, 2027; qualification and live gaps (source archive: `qualification/int08e.md`)
 remain explicit. INT-08A–D integration candidate `b9d211e` passed both independent gates
 as reported by the owner; the historical INT-08A missing Validator reservation remains.
 No demonstrated quota savings or production qualification is claimed.
@@ -38,13 +38,13 @@ No demonstrated quota savings or production qualification is claimed.
 
 Implemented means present for its stated scope. Qualified means named checks passed
 for a defined version/environment, not blanket maturity. Experimental means usable
-for evaluation with explicit limits; planned means unavailable. [KIT-01B evidence](qualification/kit-01b.md)
+for evaluation with explicit limits; planned means unavailable. KIT-01B evidence (source archive: `qualification/kit-01b.md`)
 separates reused qualifications from new packaging checks. The 23 ORCH-03 simulated
 tests, 8 ORCH-04 deterministic tests and both successful read-only native adapter
 qualifications are reused, not repeated. No live AIDD end-to-end qualification,
 complete native permission/model/effort verification or causal quota saving is claimed.
 
-[Initial real-world adoption](qualification/README.md#kit-02-initial-real-world-adoption)
+Initial real-world adoption (source archive: `qualification/README.md`)
 established successful local installation and preservation of native configurations.
 Behavioral qualification is partial; complete development workflows, effective AIDD
 skills, reliable mission/agent telemetry attribution and comparative efficiency
@@ -57,7 +57,7 @@ INT-06A–E are consolidated at their recorded scopes: structural backend integr
 local security/session/observability controls, shared policy/evidence contracts,
 experimental synthetic-only Effect workflow and locally validated installation
 lifecycle. INT-06E is closed with its 17 recorded isolated tests; no tests were rerun
-for closure. See the [consolidated status and reservations](qualification/README.md#int-06ae-consolidated-closure).
+for closure. See the consolidated status and reservations (source archive: `qualification/README.md`).
 Paseo remains inactive and operationally unqualified, with `verifySubscription`
 preserved and execution fail-closed. Effect remains experimental; live composition,
 graphs and corrections are unqualified. Global configuration resources stay dormant,
@@ -109,6 +109,6 @@ node --test tests/integration.test.mjs
 
 [Installation/configuration](docs/guides/installation-configuration.md),
 [documentation index](docs/README.md), [architecture](docs/architecture.md),
-[French entry point](docs/fr/README.md), [contributing](CONTRIBUTING.md),
+[French entry point](docs/fr/README.md), contributing (source archive: `CONTRIBUTING.md`),
 [security](SECURITY.md), [third-party policy](THIRD_PARTY.md) and [roadmap](ROADMAP.md).
 Agent entry points: [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md); human guides stay on demand.

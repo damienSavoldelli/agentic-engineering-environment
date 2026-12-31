@@ -9,7 +9,9 @@
 // ownership ledger, transaction journals, rules backups and mission state stay. It is
 // refused while AEE still owns native registrations (remove them first), while a lock
 // is held or a transaction is interrupted. It never deletes the project directory.
-import { lstatSync, readFileSync } from 'node:fs';
+import { linkSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { legacyGlobalSidecar } from './scope.mjs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { inspectInstallation, sha256 } from './installation.mjs';
 import { lifecycle } from './integration.mjs';
@@ -90,7 +92,7 @@ export async function planProjectLifecycle({ directory, operation, configFile, e
   if (configFile !== undefined && (typeof configFile !== 'string' || !isAbsolute(configFile))) return refused('path-invalid', '--config must resolve to an absolute file');
   if (operation === 'remove' && configFile) return refused('option-invalid', '--config applies to update only');
   const home = join(base, '.aee');
-  if (readGlobalMarker(home) !== null) return refused('global-sidecar', 'This directory holds a global harness sidecar; use harness update|rollback|remove with --root');
+  if (readGlobalMarker(home) !== null || legacyGlobalSidecar(base) !== null) return refused('global-sidecar', 'This directory holds a global harness sidecar; use harness update|rollback|remove with --root');
   const installation = inspectInstallation(home);
   if (installation.status !== 'installed') return refused(installation.status === 'absent' ? 'not-installed' : installation.status === 'uninstalled' ? 'not-installed' : (installation.errors[0]?.code ?? 'invalid'), 'Requires an installed, managed project sidecar');
   if (installation.drifted.length) return refused('managed-drift', 'Managed files changed: ' + installation.drifted.join(', '));
@@ -180,7 +182,7 @@ export async function planGlobalHarness({ operation, harness, root, configFile, 
   const marker = readGlobalMarker(home);
   if (marker === 'invalid') return refused('scope-unverified', 'Invalid global-scope marker; inspect ROOT/.aee before any global operation');
   if (installation.status !== 'absent' && (marker === null || marker.harness !== harness)) {
-    return refused('scope-unverified', 'Cannot establish that ROOT/.aee is a global sidecar for this harness; use the legacy form `install|update|rollback|uninstall --global-harness HARNESS --global-root ROOT`');
+    return refused('scope-unverified', 'Cannot establish that ROOT/.aee is a global sidecar for this harness; use the legacy form `install|update|rollback|uninstall --global-harness HARNESS --global-root ROOT`' + (legacyGlobalSidecar(base)?.harness === harness ? ', or adopt this legacy global sidecar first (planGlobalAdoption)' : ''));
   }
   const lifecyclePlan = await dryRun(globalArgs(operation, harness, base, { configFile, migrateFrom }), exec);
   if (lifecyclePlan.error) return { status: 'refused', errors: [lifecyclePlan.error] };
@@ -222,4 +224,120 @@ export async function applyGlobalHarness(input) {
     return { ...plan, status: 'failed', errors: [diag('verification-failed', `Sidecar is ${after.status} after ${input.operation}`)] };
   }
   return { ...plan, status: 'applied', installation: after.status, installedVersion: after.version };
+}
+
+// ---- INT-09Z-FIN-P2 (Z-24): prepared migration of a legacy global sidecar (adoption of the scope marker) ----
+// Adoption writes one file, ROOT/.aee/global-scope.json (0600, atomic), flagged `adopted`; nothing else in ROOT or
+// ROOT/.aee changes (configuration, permissions, rules, native files and history stay byte-identical). It needs the
+// legacy-global classification (scope.mjs), the plan precondition and consent naming the harness and the root.
+// Rollback removes only an adopted marker whose bytes are unchanged, returning ROOT to its exact previous state.
+export const ADOPTION = 'legacy-global-harness';
+/** @param {string} harness */
+export const adoptionMarker = harness => Buffer.from(JSON.stringify({ schemaVersion: 1, harness, adopted: ADOPTION }) + '\n');
+
+/** Digest of every entry under ROOT/.aee except the marker (paths, types, bytes, modes). @param {string} home */
+export function sidecarTreeDigest(home) {
+  const entries = [];
+  const walk = rel => {
+    for (const name of readdirSync(join(home, rel)).sort()) {
+      const path = rel ? join(rel, name) : name;
+      if (path === GLOBAL_MARKER) continue;
+      const stat = lstatSync(join(home, path));
+      if (stat.isDirectory()) { entries.push([path, 'dir', stat.mode & 0o7777]); walk(path); }
+      else if (stat.isFile()) entries.push([path, 'file', stat.mode & 0o7777, sha256(readFileSync(join(home, path)))]);
+      else entries.push([path, stat.isSymbolicLink() ? 'link' : 'other', stat.mode & 0o7777]);
+    }
+  };
+  walk('');
+  return sha256(JSON.stringify(entries));
+}
+
+/** @param {{ harness: string, root: string, env?: NodeJS.ProcessEnv }} input */
+export function planGlobalAdoption({ harness, root, env = process.env }) {
+  if (!GLOBAL_HARNESSES.includes(harness)) return refused('harness-unsupported', 'Unsupported harness');
+  const base = realDirectory(root);
+  if (!base) return refused('root-invalid', 'An explicit absolute, non-symlinked existing root is required');
+  const home = join(base, '.aee');
+  const marker = readGlobalMarker(home);
+  if (marker !== null) return refused(marker === 'invalid' ? 'scope-unverified' : 'already-marked', marker === 'invalid' ? 'Invalid global-scope marker; inspect ROOT/.aee' : 'ROOT/.aee already carries a global-scope marker');
+  const legacy = legacyGlobalSidecar(base, env);
+  if (legacy?.projectState?.length) return refused('scope-ambiguous', 'Native configuration home holds an unmarked managed sidecar with project state; owner inspection is required before any adoption or project operation');
+  if (!legacy || legacy.harness !== harness) return refused('not-legacy-global', 'ROOT is not the native configuration home of this harness holding its managed legacy sidecar without project state; nothing to adopt');
+  const installation = inspectInstallation(home);
+  if (installation.status !== 'installed' || installation.drifted.length) return refused('sidecar-not-clean', `Legacy sidecar is ${installation.status}${installation.drifted.length ? ' with drift' : ''}; repair it with the legacy form first`);
+  const tree = sidecarTreeDigest(home);
+  const precondition = sha256(JSON.stringify(['adopt', harness, base, installation.fingerprint, tree]));
+  return { status: 'ready', gate: 'consent', operation: 'adopt', harness, root: base, write: [join('.aee', GLOBAL_MARKER)], remove: [],
+    marker: sha256(adoptionMarker(harness)), tree, precondition, native: { registration: 'unchanged', activation: 'unchanged' }, errors: [] };
+}
+
+/** @param {Parameters<typeof planGlobalAdoption>[0] & { expected: string, consent?: { harness: string, root: string } }} input */
+export function applyGlobalAdoption(input) {
+  const plan = planGlobalAdoption(input);
+  if (plan.status !== 'ready') return plan;
+  if (input.expected !== plan.precondition) return { ...plan, ...refused('stale-plan', 'Root state changed since the plan; re-plan') };
+  if (input.consent?.harness !== input.harness || input.consent?.root !== plan.root) return { ...plan, ...refused('consent-required', 'Adoption requires consent naming the explicit harness and root') };
+  const home = join(plan.root, '.aee');
+  const file = join(home, GLOBAL_MARKER);
+  const bytes = adoptionMarker(input.harness);
+  if (sha256(bytes) !== plan.marker) return { ...plan, ...refused('stale-plan', 'Marker content differs from the plan; re-plan') };
+  input.beforeWrite?.();  // test seam: simulates a concurrent change between the final re-plan and the write
+  // INT-09Z-FIN-P2b: no-clobber creation (hard link of a private temporary file): a marker that appeared
+  // concurrently makes the apply fail instead of being replaced.
+  const temp = join(home, `.global-scope.${randomBytes(6).toString('hex')}.tmp`);
+  let own;
+  try {
+    try {
+      writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
+      const t = lstatSync(temp); own = `${t.dev}:${t.ino}`;
+      linkSync(temp, file);
+    } finally { try { unlinkSync(temp); } catch { /* absent */ } }
+  } catch (error) {
+    const code = /** @type {any} */ (error).code;
+    return { ...plan, status: 'failed', errors: [diag(code === 'EEXIST' ? 'concurrent-change' : 'marker-failed', code === 'EEXIST' ? 'A global-scope marker appeared after the plan; nothing replaced' : 'Global-scope marker not written: ' + /** @type {Error} */ (error).message)] };
+  }
+  const identity = () => { const m = lstatSync(file, { throwIfNoEntry: false }); return m ? `${m.dev}:${m.ino}` : null; };
+  const written = (() => { try { return readFileSync(file); } catch { return null; } })();
+  if (identity() !== own || !written?.equals(bytes) || sidecarTreeDigest(home) !== plan.tree) {
+    // Concurrent change detected after the write: remove only our own (same inode), unchanged marker.
+    // Bytes re-read immediately before the removal (INT-09Z-FIN-P1b correction, P2b reserve).
+    const current = (() => { try { return readFileSync(file); } catch { return null; } })();
+    if (identity() === own && current?.equals(bytes)) { try { unlinkSync(file); } catch { /* reported below */ } }
+    return { ...plan, status: 'failed', errors: [diag('concurrent-change', 'ROOT/.aee changed during adoption; own marker removed when unchanged, nothing else touched; re-plan')] };
+  }
+  return { ...plan, status: 'applied' };
+}
+
+/** Read-only rollback plan (dry run and apply share it). @param {{ harness: string, root: string }} input */
+export function planGlobalUnadoption({ harness, root }) {
+  if (!GLOBAL_HARNESSES.includes(harness)) return refused('harness-unsupported', 'Unsupported harness');
+  const base = realDirectory(root);
+  if (!base) return refused('root-invalid', 'An explicit absolute, non-symlinked existing root is required');
+  const file = join(base, '.aee', GLOBAL_MARKER);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return refused('not-adopted', 'No global-scope marker to roll back');
+  if (!stat.isFile() || stat.isSymbolicLink() || sha256(readFileSync(file)) !== sha256(adoptionMarker(harness))) {
+    return refused('not-adopted', 'The marker was not written by adoption for this harness or has changed; it is left in place');
+  }
+  return { status: 'ready', gate: 'consent', operation: 'unadopt', harness, root: base, write: [], remove: [join('.aee', GLOBAL_MARKER)],
+    marker: sha256(adoptionMarker(harness)), identity: `${stat.dev}:${stat.ino}`, errors: [] };
+}
+
+/** Removes an adopted, unchanged marker. @param {{ harness: string, root: string, consent?: { harness: string, root: string }, env?: NodeJS.ProcessEnv }} input */
+export function rollbackGlobalAdoption({ harness, root, consent, env = process.env, beforeRemove }) {
+  const plan = planGlobalUnadoption({ harness, root });
+  if (plan.status !== 'ready') return plan;
+  const base = plan.root;
+  if (consent?.harness !== harness || consent?.root !== base) return refused('consent-required', 'Rollback requires consent naming the explicit harness and root');
+  const file = join(base, '.aee', GLOBAL_MARKER);
+  beforeRemove?.();  // test seam: concurrent change between the rollback plan and the removal
+  // Identity and exact bytes are both re-verified immediately before the removal (INT-09Z-FIN-P1b correction, P2b
+  // reserve); the remaining lstat-to-unlink gap is inherent to POSIX (no unlink-if-unchanged).
+  const now = lstatSync(file, { throwIfNoEntry: false });
+  const bytes = (() => { try { return readFileSync(file); } catch { return null; } })();
+  if (!now || `${now.dev}:${now.ino}` !== plan.identity || !bytes || sha256(bytes) !== plan.marker) return refused('concurrent-change', 'The marker changed since the rollback plan; nothing removed');
+  unlinkSync(file);
+  const legacy = legacyGlobalSidecar(base, env);
+  return legacy?.harness === harness ? { status: 'rolled-back', harness, root: base, errors: [] }
+    : { status: 'failed', harness, root: base, errors: [diag('verification-failed', 'Marker removed but ROOT is no longer classified legacy-global')] };
 }

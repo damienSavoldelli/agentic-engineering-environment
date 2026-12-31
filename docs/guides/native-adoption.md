@@ -3,7 +3,7 @@
 Use the existing [INT-06E lifecycle](installation-configuration.md), without a shared
 runtime or automatic native configuration merge. The same procedure distributes
 Codex and Claude Code resources. Isolated installation checks do not demonstrate
-Claude Code operational compatibility. See [INT-07C/D evidence](../../qualification/int07cd.md).
+Claude Code operational compatibility. See INT-07C/D evidence (source archive: `qualification/int07cd.md`).
 
 ## States and authority
 
@@ -162,7 +162,7 @@ and interrupted writes; there is no force overwrite or automatic repair.
    equivalent operational windows before claiming quota improvements.
 
 RTK and Context Mode remain optional and disabled by default; their
-[existing evidence](../../qualification/extensions.md) is unchanged. Paseo remains
+existing evidence (source archive: `qualification/extensions.md`) is unchanged. Paseo remains
 inactive and fail-closed. Effect remains experimental with only its recorded
 synthetic scope. A Node `doctor` probe is needed only for a selected optional path;
 it proves capabilities, not operational qualification. No adoption step here

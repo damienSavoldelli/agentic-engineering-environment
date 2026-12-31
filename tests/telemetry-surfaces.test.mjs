@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { telemetryStatus, telemetryDeclare } from '../core/services/telemetry.mjs';
+import { createHandlers } from '../cli/handlers.mjs';
+import { loadRegistry } from '../cli/registry.mjs';
+import { renderReference } from '../scripts/cli-reference.mjs';
+
+test('registry reference is deterministic and includes conditional gates and legacy policy', () => {
+  const registry = loadRegistry({ handlers: createHandlers() });
+  const text = renderReference(registry);
+  assert.equal(text, renderReference(registry));
+  assert.match(text, /→/);
+  assert.match(text, /0.x alias phase/);
+  assert.doesNotMatch(text, /undefined|\[object Object\]/);
+});
+test('wired optional surfaces fail closed without helper installation', async () => {
+  const handlers = createHandlers({ env: {} });
+  const result = await handlers['telemetry.declare'].run({ options: { rollout: 'missing', worktree: '.', store: 'private', task: 'SYNTH' } }, { cwd: process.cwd(), dryRun: false });
+  assert.equal(result.error.code, 'unavailable');
+  assert.equal(result.data.reason, 'helper-directory-not-configured');
+  assert.equal((await telemetryStatus()).activated, false);
+});
+test('synthetic native consent and actual-thread checks guard declaration; dry run never loads helpers', async t => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aee-surfaces-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const lib = path.join(root, 'lib'), repo = path.join(root, 'repo'), home = path.join(root, 'codex'), ledger = path.join(root, 'telemetry', 'ledger');
+  for (const dir of [lib, repo, path.join(home, 'sessions'), ledger]) mkdirSync(dir, { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, '-c', 'user.email=s@example.invalid', '-c', 'user.name=synthetic', 'commit', '-q', '--allow-empty', '-m', 'fixture']);
+  const marker = path.join(root, 'loaded');
+  writeFileSync(path.join(lib, 'telemetry-dir.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(marker)},'yes'); module.exports={telemetryDir:()=>${JSON.stringify(path.dirname(ledger))}};`);
+  writeFileSync(path.join(lib, 'git.cjs'), `const {spawnSync}=require('node:child_process');module.exports={git:(cwd,args)=>spawnSync('git',args,{cwd,encoding:'utf8'}),headOf:()=>({branch:'synthetic'})};`);
+  writeFileSync(path.join(lib, 'consent.cjs'), `module.exports={decideConsent:()=>({granted:true}),parseConsentLog:()=>[],identityFromStat:()=>null};`);
+  writeFileSync(path.join(ledger, 'consents.jsonl'), '');
+  const rollout = path.join(home, 'sessions', 'rollout-synthetic-thread.jsonl'), store = path.join(repo, 'private', 'bindings.jsonl');
+  writeFileSync(rollout, JSON.stringify({ type: 'session_meta', payload: { id: 'synthetic-thread', timestamp: '2020-01-01T00:00:00Z' } }) + '\n');
+  const env = { AEE_AIDD_TELEMETRY_LIB: lib, CODEX_HOME: home, CODEX_THREAD_ID: 'synthetic-thread', AIDD_TELEMETRY_DIR: path.dirname(ledger) };
+  const args = { rollout, store, worktree: repo, task: 'SYNTH', env };
+  assert.equal((await telemetryDeclare({ ...args, dryRun: true })).status, 'planned');
+  assert.equal(existsSync(marker), false);
+  assert.equal(existsSync(store), false);
+  assert.equal((await telemetryDeclare({ ...args, env: { ...env, CODEX_THREAD_ID: 'different' } })).status, 'unavailable');
+  assert.equal((await telemetryDeclare({ ...args, env: { ...env, AIDD_TELEMETRY: '0' } })).status, 'unavailable');
+  assert.equal(existsSync(store), false);
+  const declared = await telemetryDeclare(args);
+  assert.equal(declared.status, 'declared');
+  assert.equal(declared.prospective, true);
+  assert.equal(declared.ingestion, 'unknown');
+  assert.equal(existsSync(store), true);
+  assert.doesNotMatch(JSON.stringify(declared), /synthetic-thread|bindings|common_dir/);
+});

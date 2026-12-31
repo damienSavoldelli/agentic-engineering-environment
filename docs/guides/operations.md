@@ -107,7 +107,7 @@ initial absent installation. To exercise update rollback, supply a reviewed chan
 configuration with `--config "$PWD/requested.json"` on both update commands, or invoke the
 update from a reviewed newer distribution. Inspect the dry-run, then apply rollback
 and validate. Preserve this distinction rather than assuming every command creates
-a snapshot. The automated [CLI tests](../../tests/cli_test.py) check source removal,
+a snapshot. The automated CLI tests (source archive: `tests/cli_test.py`) check source removal,
 relocation, replication, changed-configuration update and rollback in temporary roots.
 
 Moving the kit preserves its internal resource lookup. Owner-authored budget commands,

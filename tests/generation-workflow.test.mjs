@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { nativeAdapter } from '../integrations/harnesses/native-adapters.js';
 import { orchestrate } from '../orchestration/programmatic/src/orchestrator.js';
 import { quarantineClear, quarantineStatus, workspaceGuard } from '../integrations/harnesses/trusted-exec.js';
+import { reconcile as reconcileSession } from '../services/session/index.mjs';
+import { publishProjectReceipt } from '../core/services/generation.mjs';
 
 const run = promisify(execFile);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -48,12 +51,13 @@ async function declarations(cwd, approval = 'never') {
   return { roots, text };
 }
 
-function fakeTransport(f, { execute, approval = 'never', traceApproval = 'never', malformed = false } = {}) {
+function fakeTransport(f, { execute, approval = 'never', traceApproval = 'never', malformed = false, cliVersion = 'codex-cli 0.180.0' } = {}) {
   const calls = [];
   const transport = async (command, args, options) => {
     const kind = args[0];
     const cwd = args.includes('-C') ? args[args.indexOf('-C') + 1] : options.cwd;
     calls.push({ kind, cwd, args: [...args], hostCwd: options.cwd });
+    if (kind === '--version') return { stdout: cliVersion, stderr: '' };
     if (kind === 'login') return { stdout: 'Logged in using ChatGPT', stderr: '' };
     if (kind === 'mcp') return { stdout: '[]', stderr: '' };
     if (kind === 'debug') {
@@ -95,7 +99,9 @@ function mission(id, inputs, output, dependsOn = []) {
     prompt: 'Write the declared fixture data.', acceptance: ['Produce the exact declared data.'], dependsOn, inputs, outputs: [output] };
 }
 function adapterFor(f, transport, extra = {}) {
-  return nativeAdapter('codex', { ...extra, authorizedSandbox: 'workspace-write', codexPath: '/usr/bin/false', run: transport,
+  const ref = path.join(f.generationRoot, 'refs/aee/generations/current');
+  return nativeAdapter('codex', { viewGeneration: existsSync(ref) ? readFileSync(ref, 'utf8').trim() : null,
+    ...extra, authorizedSandbox: 'workspace-write', codexPath: '/usr/bin/false', run: transport,
     env: { ...process.env, CODEX_HOME: f.codexHome, PATH: `${path.dirname(f.gitPath)}:/usr/bin:/bin` }, stateDir: f.stateDir,
     realProject: f.root, isolationRoot: f.isolationRoot, receiptRoot: f.receiptRoot, generationRoot: f.generationRoot, gitPath: f.gitPath,
     protect: [f.root, f.view, f.journal, f.receiptRoot, f.generationRoot, f.stateDir, f.codexHome] });
@@ -109,6 +115,47 @@ async function output(cwd, name, bytes) {
   await mkdir(path.dirname(path.join(cwd, name)), { recursive: true, mode: 0o700 });
   await writeFile(path.join(cwd, name), bytes, { mode: 0o600 });
 }
+
+test('isolated adapter requires an explicit valid data-view generation before setup', () => {
+  const options = { authorizedSandbox: 'workspace-write', codexPath: '/usr/bin/false' };
+  for (const viewGeneration of [undefined, '', 'HEAD', '0'.repeat(39), 0]) {
+    assert.throws(() => nativeAdapter('codex', { ...options, viewGeneration }), /viewGeneration/);
+  }
+  assert.doesNotThrow(() => nativeAdapter('codex', { ...options, viewGeneration: null }));
+});
+
+test('an unqualified native CLI version refuses before sandbox execution', async t => {
+  for (const cliVersion of ['codex-cli 0.181.0', '', 'malformed version', 'codex-cli 0.180.0\nextra']) {
+    const f = await fixture(t);
+    const fake = fakeTransport(f, { cliVersion, execute: async ({ cwd }) => output(cwd, 'out/first.data', 'must not run\n') });
+    const report = await executePlan(f, adapterFor(f, fake.transport), [mission('first', ['seed.txt'], 'out/first.data')]);
+    assert.equal(report.status, 'failed');
+    assert.match(report.error.message, /unqualified Codex version/);
+    assert.equal(fake.calls.filter(c => c.kind === 'exec').length, 0);
+    await assert.rejects(access(path.join(f.generationRoot, 'refs/aee/generations/current')), { code: 'ENOENT' });
+  }
+});
+
+test('a cached native preflight rechecks CLI version before authentication or execution', async t => {
+  const f = await fixture(t), m = mission('first', ['seed.txt'], 'out/first.data');
+  let version = 'codex-cli 0.180.0';
+  const fake = fakeTransport(f);
+  const transport = (file, args, options) => args[0] === '--version' ? Promise.resolve({ stdout: version, stderr: '' }) : fake.transport(file, args, options);
+  const adapter = adapterFor(f, transport), context = { mission: m, cwd: f.root, inputRoot: f.view, timeoutMs: 30000 };
+  const identity = await adapter.identity(context);
+  assert.equal(identity.probe.cliVersion, version);
+  const receipts = await readdir(f.receiptRoot);
+  assert.equal(receipts.length, 1);
+  const proofFile = path.join(f.receiptRoot, receipts[0], 'sandbox-probe.json');
+  const proof = JSON.parse(await readFile(proofFile, 'utf8'));
+  assert.ok(Object.keys(proof.protected).length > 0);
+  assert.ok(Object.values(proof.protected).every(v => v === 'denied:EPERM'));
+  assert.equal((await lstat(proofFile)).mode & 0o777, 0o600);
+
+  version = 'codex-cli 0.181.0';
+  await assert.rejects(adapter({ ...context, prompt: JSON.stringify({ mission: m }) }), /unqualified Codex version/);
+  assert.equal(fake.calls.filter(c => ['login', 'exec'].includes(c.kind)).length, 0);
+});
 
 test('isolated generations chain exact pinned outputs without changing owner configuration, HEAD or index', async t => {
   const f = await fixture(t);
@@ -144,6 +191,58 @@ test('isolated generations chain exact pinned outputs without changing owner con
   assert.equal(results.length, 2);
   assert.equal(results[0].publication.oid, first.oid);
   assert.equal(results[1].publication.oid, second.oid);
+});
+
+test('dependency drift is refused before publishing a dependent generation', async t => {
+  const f = await fixture(t);
+  const fake = fakeTransport(f, { execute: async ({ cwd, envelope }) => {
+    if (envelope.mission.id === 'first') return output(cwd, 'out/first.data', 'generation one\n');
+    // This dependency is deliberately not a declared input of the second mission. The runner
+    // still binds its evidence; the isolated copy's own input check alone cannot cover it.
+    await writeFile(path.join(f.view, 'out/first.data'), 'concurrent dependency change\n');
+    await output(cwd, 'out/second.data', 'must not publish\n');
+  } });
+  const adapter = adapterFor(f, fake.transport);
+  const report = await executePlan(f, adapter, [mission('first', ['seed.txt'], 'out/first.data'),
+    mission('second', ['seed.txt'], 'out/second.data', ['first'])]);
+  assert.equal(report.status, 'failed');
+  assert.match(report.error.message, /dependency evidence changed/);
+  assert.equal(adapter.publication('second'), null);
+  assert.equal((await readFile(path.join(f.generationRoot, 'refs/aee/generations/current'), 'utf8')).trim(), adapter.publication('first').oid);
+  assert.equal((await quarantineStatus(f.stateDir, f.root))?.status, 'rejected');
+  await f.assertOwnerUnchanged();
+});
+
+test('mission contract drift is refused before publishing its receipt', async t => {
+  const f = await fixture(t), m = mission('first', ['seed.txt'], 'out/first.data');
+  const fake = fakeTransport(f, { execute: async ({ cwd }) => {
+    m.prompt = 'Changed after dispatch';
+    await output(cwd, 'out/first.data', 'must not publish\n');
+  } });
+  const adapter = adapterFor(f, fake.transport);
+  const report = await executePlan(f, adapter, [m]);
+  assert.equal(report.status, 'failed');
+  assert.match(report.error.message, /mission inputs changed/);
+  assert.equal(adapter.publication('first'), null);
+  await assert.rejects(access(path.join(f.generationRoot, 'refs/aee/generations/current')), { code: 'ENOENT' });
+  await f.assertOwnerUnchanged();
+});
+
+test('concurrent project trust changes refuse publication without rebinding them as accepted', async t => {
+  const f = await fixture(t);
+  const config = path.join(f.root, '.codex/config.toml');
+  const fake = fakeTransport(f, { execute: async ({ cwd }) => {
+    await writeFile(config, 'concurrent_setting = "unreviewed"\n');
+    await output(cwd, 'out/first.data', 'must not publish\n');
+  } });
+  const adapter = adapterFor(f, fake.transport);
+  const report = await executePlan(f, adapter, [mission('first', ['seed.txt'], 'out/first.data')]);
+  assert.equal(report.status, 'failed');
+  assert.match(report.error.message, /project trust set changed/);
+  assert.equal(adapter.publication('first'), null);
+  await assert.rejects(access(path.join(f.generationRoot, 'refs/aee/generations/current')), { code: 'ENOENT' });
+  assert.equal((await quarantineStatus(f.stateDir, f.root))?.status, 'rejected');
+  assert.equal(await readFile(config, 'utf8'), 'concurrent_setting = "unreviewed"\n', 'no automatic restoration of concurrent owner files');
 });
 
 test('a runtime permission-profile mismatch quarantines the real project and publishes no generation', async t => {
@@ -262,6 +361,138 @@ test('rerunning a published plan reuses verified journal results without a new d
   assert.equal(execs(), before, 'no second Codex dispatch');
   assert.equal(await readFile(ref, 'utf8'), published, 'generation reference unchanged');
   await f.assertOwnerUnchanged();
+});
+
+test('altered publication evidence refuses resume without reuse, dispatch or ref movement', async t => {
+  for (const change of ['malformed', 'manifest', 'receipt', 'project', 'generation', 'missing', 'key']) {
+    const f = await fixture(t);
+    const fake = fakeTransport(f, { execute: async ({ cwd }) => output(cwd, 'out/first.data', 'generation one\n') });
+    const missions = [mission('first', ['seed.txt'], 'out/first.data')];
+    const initial = await executePlan(f, adapterFor(f, fake.transport), missions);
+    assert.equal(initial.status, 'completed', JSON.stringify(initial));
+    const ref = path.join(f.generationRoot, 'refs/aee/generations/current'), before = await readFile(ref, 'utf8');
+    const records = (await readFile(initial.journal, 'utf8')).trim().split('\n').map(JSON.parse);
+    const record = records.find(r => r.type === 'result');
+    if (change === 'malformed') record.publication.oid = 'unbound';
+    else if (change === 'missing') delete record.publication;
+    else if (change === 'key') record.key = '0'.repeat(64);
+    else record.publication[{ manifest: 'manifestSha256', receipt: 'receiptSha256', project: 'projectKey', generation: 'oid' }[change]] = '0'.repeat(change === 'generation' ? 40 : 64);
+    await writeFile(initial.journal, records.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const calls = fake.calls.filter(c => c.kind === 'exec').length;
+    if (change === 'malformed') await assert.rejects(executePlan(f, adapterFor(f, fake.transport), missions), /invalid journal publication evidence/);
+    else {
+      const resumed = await executePlan(f, adapterFor(f, fake.transport), missions);
+      assert.equal(resumed.status, 'failed', `${change}: ${JSON.stringify(resumed)}`);
+      assert.match(resumed.error.message, /publication|generation/, change);
+    }
+    assert.equal(fake.calls.filter(c => c.kind === 'exec').length, calls, change);
+    assert.equal(await readFile(ref, 'utf8'), before, change);
+  }
+});
+
+test('a published generation recovers an interrupted result without upstream redispatch', async t => {
+  const f = await fixture(t);
+  f.generationRoot = path.join(f.stateDir, 'generations', `${digest(await realpath(f.root))}.git`);
+  const previous = process.env.AEE_STATE_DIR;
+  process.env.AEE_STATE_DIR = f.stateDir;
+  t.after(() => previous === undefined ? delete process.env.AEE_STATE_DIR : process.env.AEE_STATE_DIR = previous);
+  const fake = fakeTransport(f, { execute: async ({ cwd }) => output(cwd, 'out/first.data', 'published before interruption\n') });
+  const base = adapterFor(f, fake.transport);
+  const interrupted = Object.assign(async context => {
+    await base(context);
+    throw new Error('simulated interruption after publication, before result journal');
+  }, { identity: base.identity, publication: base.publication, verifyPublication: base.verifyPublication });
+  const missions = [mission('first', ['seed.txt'], 'out/first.data')];
+  const failed = await executePlan(f, interrupted, missions);
+  assert.equal(failed.status, 'failed');
+  const publication = base.publication('first');
+  assert(publication?.oid);
+  const planFile = path.join(f.base, 'recovery-plan.json');
+  await writeFile(planFile, JSON.stringify({ concurrency: 1, deadlineMs: 60000, timeoutMs: 30000, missions }));
+  const args = { cwd: f.root, journalDir: f.journal, planFile, missionId: 'first', outcome: 'published', generation: publication.oid };
+  const journalBefore = await readFile(failed.journal, 'utf8');
+  assert.equal(journalBefore.split('\n').filter(Boolean).map(JSON.parse).filter(r => r.type === 'result').length, 0);
+  const dry = await reconcileSession({ ...args, dryRun: true });
+  assert.equal(dry.wouldAttempt, 'published');
+  assert.equal(await readFile(failed.journal, 'utf8'), journalBefore);
+  await assert.rejects(access(path.join(f.journal, 'views')), { code: 'ENOENT' });
+  assert.equal((await reconcileSession({ ...args, generation: '0'.repeat(40) })).reconciled, false);
+  const missingExit = journalBefore.split('\n').filter(Boolean).map(JSON.parse).filter(r => r.type !== 'process-exit');
+  await writeFile(failed.journal, missingExit.map(r => JSON.stringify(r)).join('\n') + '\n');
+  assert.match((await reconcileSession(args)).reason, /no single recorded process completion/);
+  await writeFile(failed.journal, journalBefore);
+  const changedPlan = path.join(f.base, 'changed-plan.json');
+  const changed = JSON.parse(await readFile(planFile, 'utf8'));
+  changed.missions[0].prompt = 'Changed after execution';
+  await writeFile(changedPlan, JSON.stringify(changed));
+  assert.match((await reconcileSession({ ...args, planFile: changedPlan })).reason, /contract changed/);
+  await writeFile(path.join(f.root, 'seed.txt'), 'concurrent input change\n');
+  const drift = await reconcileSession(args);
+  assert.equal(drift.reconciled, false);
+  assert.match(drift.reason, /inputs or dependencies changed/);
+  await writeFile(path.join(f.root, 'seed.txt'), 'owner seed\n');
+  assert.equal(await readFile(failed.journal, 'utf8'), journalBefore, 'refusals never append accepted results');
+  const ledger = path.join(f.journal, 'lifecycle/sessions.jsonl'), beforeLedger = await readFile(ledger, 'utf8');
+  const recovered = await reconcileSession(args);
+  assert.equal(recovered.reconciled, true, JSON.stringify(recovered));
+  const acceptedJournal = await readFile(failed.journal, 'utf8');
+  await writeFile(ledger, beforeLedger); // Crash after durable result/reconciliation, before lifecycle completion.
+  const cli = await run(process.execPath, [path.resolve('cli/aee.mjs'), '--json', '-C', f.root, 'session', 'reconcile', planFile,
+    '--mission', 'first', '--generation', publication.oid, '--journal-dir', f.journal]);
+  assert.equal(JSON.parse(cli.stdout).data.reconciled, true);
+  assert.equal(await readFile(failed.journal, 'utf8'), acceptedJournal, 'restarted reconciliation is idempotent');
+  const calls = fake.calls.filter(c => c.kind === 'exec').length;
+  const resumed = await executePlan(f, adapterFor(f, fake.transport), missions);
+  assert.equal(resumed.status, 'completed', JSON.stringify(resumed));
+  assert.equal(fake.calls.filter(c => c.kind === 'exec').length, calls);
+  await f.assertOwnerUnchanged();
+});
+
+test('owner-deferred publication recovers its stopped execution without upstream redispatch', async t => {
+  const previous = process.env.AEE_STATE_DIR;
+  t.after(() => previous === undefined ? delete process.env.AEE_STATE_DIR : process.env.AEE_STATE_DIR = previous);
+  for (const bound of [true, false]) {
+    const f = await fixture(t);
+    f.generationRoot = path.join(f.stateDir, 'generations', `${digest(await realpath(f.root))}.git`);
+    process.env.AEE_STATE_DIR = f.stateDir;
+    const file = 'scripts/build.sh', m = mission('first', ['seed.txt'], file);
+    const fake = fakeTransport(f, { execute: async ({ cwd }) => output(cwd, file, '#!/bin/sh\necho fixture\n') });
+    const failed = await executePlan(f, adapterFor(f, fake.transport), [m]);
+    assert.equal(failed.status, 'failed');
+    assert.match(failed.error.message, /batch authorization/);
+    const pending = await quarantineStatus(f.stateDir, f.root);
+    assert.equal(pending.status, 'rejected');
+    let manifestBytes = await readFile(path.join(pending.receiptDir, 'manifest.json'));
+    if (!bound) {
+      const legacy = JSON.parse(manifestBytes);
+      delete legacy.executionKey;
+      manifestBytes = Buffer.from(JSON.stringify(legacy) + '\n');
+      await writeFile(path.join(pending.receiptDir, 'manifest.json'), manifestBytes);
+    }
+    const review = path.join(f.base, 'review.md'), authorization = path.join(f.base, 'authorization.json');
+    await writeFile(review, 'Reviewed fixture output.\n');
+    await writeFile(authorization, JSON.stringify({ manifestSha256: digest(manifestBytes), ownerAttested: true,
+      review: { path: review, sha256: digest('Reviewed fixture output.\n') } }));
+    const published = await publishProjectReceipt({ cwd: f.root, receiptDir: pending.receiptDir, authorizationFile: authorization, ownerAttested: true });
+    assert.equal(published.status, 'published', JSON.stringify(published));
+    const planFile = path.join(f.base, 'deferred-plan.json');
+    await writeFile(planFile, JSON.stringify({ concurrency: 1, deadlineMs: 60000, timeoutMs: 30000, missions: [m] }));
+    const recovered = await reconcileSession({ cwd: f.root, journalDir: f.journal, planFile, missionId: 'first', outcome: 'published', generation: published.generation });
+    if (!bound) {
+      assert.equal(recovered.reconciled, false);
+      assert.match(recovered.reason, /does not bind this execution/);
+      assert.equal(fake.calls.filter(c => c.kind === 'exec').length, 1);
+      continue;
+    }
+    assert.equal(recovered.reconciled, true, JSON.stringify(recovered));
+    // The actual workflow builds a fresh protected data view after deferred publication.
+    await output(f.view, file, '#!/bin/sh\necho fixture\n');
+    const calls = fake.calls.filter(c => c.kind === 'exec').length;
+    const resumed = await executePlan(f, adapterFor(f, fake.transport), [m]);
+    assert.equal(resumed.status, 'completed', JSON.stringify(resumed));
+    assert.equal(fake.calls.filter(c => c.kind === 'exec').length, calls);
+    await f.assertOwnerUnchanged();
+  }
 });
 
 test('after a failed dependent mission and owner release, resume reuses the published mission and dispatches only the failed one', async t => {

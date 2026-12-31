@@ -12,12 +12,15 @@ const exact = (value, keys, optional = []) => object(value) && keys.every(k => O
 const points = value => Number.isSafeInteger(value) && value >= 0;
 const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : NaN;
 const sum = (reserve, phases) => phases.reduce((total, p) => total + reserve[p], 0);
-// Provider window lengths, used only to bound an idle-baseline reset-time slide.
-const WINDOW_MS = { fiveHour: 5 * 3600000, weekly: 7 * 86400000 };
+// Provider window lengths: bound an idle-baseline reset-time slide and declare segment gaps (Q.1).
+export const WINDOW_MS = { fiveHour: 5 * 3600000, weekly: 7 * 86400000 };
 // Timestamp rounding allowance; it only narrows the accepted slide.
-const SLIDE_MARGIN_MS = 60000;
+export const SLIDE_MARGIN_MS = 60000;
 // Ceilings are increments since the mission baseline, never absolute provider usage.
 export const CEILING_BASIS = 'consumed-since-baseline';
+// INT-09Z-Q.1: cumulative consumption since the baseline across renewal segments (closed segments are
+// observed lower bounds). Selected only by an explicit `segmented` admission request.
+export const SEGMENTED_CEILING_BASIS = 'consumed-since-baseline-segmented';
 const sources = value => Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(s => SOURCES.includes(s));
 
 function validReserve(reserve) {
@@ -25,12 +28,25 @@ function validReserve(reserve) {
 }
 
 const MODES = ['strict', 'adaptive', 'advisory'];
-const GOV_KEYS = ['schemaVersion', 'budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation'];
+const GOV_KEYS = ['schemaVersion', 'budgetMode', 'deadline', 'phaseDeadlines', 'timeTargetsMs', 'userReserve', 'allowAdaptiveAllocation', 'requireVerifiedCeiling', 'reserveCalibration'];
+// INT-09Z-Q.5 governance schema 3 = schema 2 + the explicit strict-only `requireVerifiedCeiling` (default off).
+export const GOVERNANCE_VERSIONS = [2, 3];
+export const governed = version => GOVERNANCE_VERSIONS.includes(version);
 function validDeadlines(value) {
   return object(value) && Object.keys(value).every(k => PHASES.includes(k) && (value[k] === null || Number.isFinite(time(value[k]))));
 }
+// Explicit historical account-level samples; no acquisition or session attribution.
+function validCalibration(c) {
+  return c === null || (exact(c, ['version', 'mode', 'headroomPoints', 'samples']) && c.version === 1 &&
+    ['recommend', 'enforce'].includes(c.mode) && points(c.headroomPoints) && c.headroomPoints >= 1 && c.headroomPoints <= 100 &&
+    Array.isArray(c.samples) && c.samples.length > 0 && c.samples.length <= 256 && c.samples.every(s =>
+      exact(s, ['provider', 'window', 'phase', 'points', 'evidenceSha256']) && ['codex', 'claude'].includes(s.provider) &&
+      WINDOWS.includes(s.window) && RESERVED.includes(s.phase) && points(s.points) && s.points <= 100 && /^[a-f0-9]{64}$/.test(s.evidenceSha256 ?? '')));
+}
 function validGovernance(g, partial = false) {
-  if (!object(g) || Object.keys(g).some(k => !GOV_KEYS.includes(k)) || g.schemaVersion !== 2) return false;
+  if (!object(g) || Object.keys(g).some(k => !GOV_KEYS.includes(k)) || !governed(g.schemaVersion)) return false;
+  if (g.requireVerifiedCeiling !== undefined && (g.schemaVersion !== 3 || typeof g.requireVerifiedCeiling !== 'boolean')) return false;
+  if (g.reserveCalibration !== undefined && !validCalibration(g.reserveCalibration)) return false;
   if (g.budgetMode !== undefined && !MODES.includes(g.budgetMode)) return false;
   if (!partial && !MODES.includes(g.budgetMode)) return false;
   if (g.deadline !== undefined && g.deadline !== null && !Number.isFinite(time(g.deadline))) return false;
@@ -49,7 +65,7 @@ export function defaultBudgetPolicy() {
 export function governanceAt(policy, now = Date.now()) {
   let g = { schemaVersion: policy.schemaVersion ?? 1, budgetMode: policy.budgetMode ?? 'strict', deadline: policy.deadline,
     phaseDeadlines: policy.phaseDeadlines ?? {}, timeTargetsMs: policy.timeTargetsMs ?? {}, userReserve: policy.userReserve ?? {},
-    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true };
+    allowAdaptiveAllocation: policy.allowAdaptiveAllocation === true, ...(policy.reserveCalibration !== undefined ? { reserveCalibration: policy.reserveCalibration } : {}), ...(policy.requireVerifiedCeiling === true ? { requireVerifiedCeiling: true } : {}) };
   for (const o of policy.overrides ?? []) if (o.governance && time(o.at) <= now) g = { ...g, ...o.governance };
   return g;
 }
@@ -57,12 +73,12 @@ export function governanceAt(policy, now = Date.now()) {
 export function validateBudgetPolicy(policy) {
   if (!exact(policy, ['deadline', 'timeReserveMs', 'maxSnapshotAgeMs', 'correction', 'windows'], ['overrides', 'snapshotSources', ...GOV_KEYS.filter(k => k !== 'deadline')]) ||
       (policy.snapshotSources !== undefined && !sources(policy.snapshotSources)) ||
-      !((policy.schemaVersion === 2 && policy.deadline === null) || Number.isFinite(time(policy.deadline))) || !exact(policy.timeReserveMs, RESERVED) ||
+      !((governed(policy.schemaVersion) && policy.deadline === null) || Number.isFinite(time(policy.deadline))) || !exact(policy.timeReserveMs, RESERVED) ||
       !RESERVED.every(p => points(policy.timeReserveMs[p])) || !Number.isSafeInteger(policy.maxSnapshotAgeMs) || policy.maxSnapshotAgeMs <= 0 ||
       !exact(policy.correction, ['maxCycles']) || !points(policy.correction.maxCycles) ||
       !exact(policy.windows, Object.keys(policy.windows)) || !Object.keys(policy.windows).length ||
       Object.keys(policy.windows).some(w => !WINDOWS.includes(w))) throw new Error('invalid budget policy');
-  if (policy.schemaVersion !== undefined && (policy.schemaVersion !== 2 || !validGovernance(Object.fromEntries(GOV_KEYS.filter(k => Object.hasOwn(policy, k)).map(k => [k, policy[k]]))))) throw new Error('invalid governance policy');
+  if (policy.schemaVersion !== undefined && (!governed(policy.schemaVersion) || !validGovernance(Object.fromEntries(GOV_KEYS.filter(k => Object.hasOwn(policy, k)).map(k => [k, policy[k]]))))) throw new Error('invalid governance policy');
   if (policy.schemaVersion === undefined && GOV_KEYS.filter(k => k !== 'deadline').some(k => Object.hasOwn(policy, k))) throw new Error('versioned governance fields require schemaVersion 2');
   for (const window of Object.values(policy.windows)) {
     if (window?.basis !== undefined && window.basis !== CEILING_BASIS) {
@@ -76,7 +92,14 @@ export function validateBudgetPolicy(policy) {
   const reserves = Object.fromEntries(Object.entries(policy.windows).map(([name, w]) => [name, w.reserve]));
   for (const o of policy.overrides ?? []) {
     if (exact(o, ['at', 'governance', 'reason', 'authorizedBy'])) {
-      if (!validGovernance(o.governance, true) || o.authorizedBy !== 'owner' || typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous)) throw new Error('invalid owner governance override');
+      // A governance override never lowers the policy's governance schema.
+      if (!validGovernance(o.governance, true) || (policy.schemaVersion === 3 && o.governance.schemaVersion !== 3) || o.authorizedBy !== 'owner' || typeof o.reason !== 'string' || !o.reason.trim() || !(time(o.at) >= previous)) throw new Error('invalid owner governance override');
+      previous = time(o.at); continue;
+    }
+    // INT-09Z-A1 (Z-32): dated owner adjustment of the correction allowance; history and used corrections stay.
+    if (exact(o, ['at', 'correction', 'reason', 'authorizedBy'])) {
+      if (!exact(o.correction, ['maxCycles']) || !points(o.correction.maxCycles) || o.authorizedBy !== 'owner' || typeof o.reason !== 'string' || !o.reason.trim() ||
+          o.reason.length > 500 || !(time(o.at) >= previous)) throw new Error('invalid owner correction allowance override');
       previous = time(o.at); continue;
     }
     // Source exceptions (for example an explicit manual fallback) are appended owner records too.
@@ -101,6 +124,7 @@ export function validateBudgetPolicy(policy) {
     const g = governanceAt(policy, point);
     if (Object.keys(policy.windows).some(n => { const w = effective(policy, n, point); return w.hardCeiling !== undefined && w.hardCeiling < w.ceiling; })) throw new Error('allocation exceeds hard ceiling');
     if (g.budgetMode === 'adaptive' && Object.keys(policy.windows).some(n => effective(policy, n, point).hardCeiling === undefined)) throw new Error('adaptive policy requires explicit hard ceilings');
+    if (g.requireVerifiedCeiling && g.budgetMode !== 'strict') throw new Error('requireVerifiedCeiling requires the strict budget mode');
   }
   return policy;
 }
@@ -171,17 +195,28 @@ export function idleSlide(start, name, before, after) {
 }
 
 // Contract 1 is exact native identity. Contract 2 admits one provider-second of
-// Codex fiveHour metadata uncertainty around one fixed positive-use anchor only.
+// Codex fiveHour metadata uncertainty around one fixed positive-use anchor only. Contract 3 (INT-09Z-Q.7) applies
+// the same rule, with the same safeguards, to the Codex weekly window (evidence: both windows' resetsAt reported one
+// second earlier after the baseline, a server-side rounding of the remaining time).
 export const NATIVE_CONTINUITY_VERSION = 2;
+export const CONTINUITY_VERSIONS = Object.freeze([1, 2, 3]);
+export const QUANTUM_WINDOWS = Object.freeze({ 1: [], 2: ['fiveHour'], 3: ['fiveHour', 'weekly'] });
+// Whether the fixed-anchor provider-second rule of contracts 2/3 governs this window (the window, provider and
+// sources qualify and a positive-use anchor is established). Shared by admission and renewal (INT-09Z B9).
+export function quantumApplies({ anchor, current, name, before, establishedReset = null, establishedApproximate = false, continuityVersion = 1 }) {
+  if (!CONTINUITY_VERSIONS.includes(continuityVersion) || !before) return false;
+  const approximate = establishedApproximate === true || approximateSources(anchor, current);
+  return !approximate && QUANTUM_WINDOWS[continuityVersion].includes(name) && anchor?.provider === 'codex' && current?.provider === 'codex' &&
+    anchor.source === 'native' && current.source === 'native' &&
+    (before.used > 0 || establishedReset !== null);
+}
 export function windowContinuity({ anchor, current, name, before, after, establishedReset = null, establishedApproximate = false,
   minimumUsed = before?.used, continuityVersion = 1, now = Date.parse(current?.capturedAt) }) {
-  if (![1, 2].includes(continuityVersion) || !before || !after || !points(after.used) || after.used < minimumUsed) return false;
+  if (!CONTINUITY_VERSIONS.includes(continuityVersion) || !before || !after || !points(after.used) || after.used < minimumUsed) return false;
   if (anchor?.provider && current?.provider && anchor.provider !== current.provider) return false;
   const approximate = establishedApproximate === true || approximateSources(anchor, current);
   const fixed = establishedReset ?? before.resetsAt;
-  const quantum = !approximate && continuityVersion === 2 && anchor?.provider === 'codex' && current?.provider === 'codex' &&
-    anchor.source === 'native' && current.source === 'native' && name === 'fiveHour' &&
-    (before.used > 0 || establishedReset !== null);
+  const quantum = quantumApplies({ anchor, current, name, before, establishedReset, establishedApproximate, continuityVersion });
   if (quantum) {
     const reset = time(fixed), reported = time(after.resetsAt), captured = time(current.capturedAt);
     const earliest = reset - 1000;
@@ -193,9 +228,29 @@ export function windowContinuity({ anchor, current, name, before, after, establi
 }
 
 // Accepted sources at `now`: the latest applied source exception, else the policy (absent means any).
-function acceptedSources(policy, now) {
+export function acceptedSources(policy, now) {
   const last = (policy.overrides ?? []).filter(o => o.snapshotSources && time(o.at) <= now).at(-1);
   return last ? last.snapshotSources : policy.snapshotSources;
+}
+
+// INT-09Z-Q.2 strict integrity of a segmented window state (P0 before activation): every closed segment is
+// well formed and ordered, `carried` equals the exact sum of closed consumption, and the open segment is
+// consistent with the retained high-water mark. Anything else is refused, never repaired.
+const instant = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+export function validSegmentedWindow(w) {
+  if (!object(w) || !points(w.high) || !object(w.segment) || !points(w.segment.base) || w.segment.base > w.high ||
+      typeof w.segment.measured !== 'boolean' || !instant(w.segment.observedAt) || !points(w.carried) || !Array.isArray(w.closed)) return false;
+  let total = 0, reset = -Infinity, renewed = -Infinity;
+  for (const s of w.closed) {
+    if (!object(s) || !points(s.base) || !points(s.high) || s.high < s.base || s.consumed !== s.high - s.base ||
+        ![s.reset, s.lastObservedAt, s.renewedAt].every(instant) || !['measured', 'observed'].includes(s.measurement) ||
+        !object(s.unobserved) || !instant(s.unobserved.from) || !instant(s.unobserved.to) || time(s.unobserved.from) > time(s.lastObservedAt) ||
+        time(s.unobserved.from) > time(s.unobserved.to) || time(s.unobserved.to) > time(s.renewedAt) ||
+        (s.gap !== undefined && !(object(s.gap) && s.gap.windows === 'possible' && s.gap.from === s.reset && instant(s.gap.to) && time(s.gap.to) > time(s.gap.from))) ||
+        !(time(s.reset) > reset) || time(s.renewedAt) < renewed || time(s.renewedAt) > time(w.segment.observedAt)) return false;
+    total += s.consumed; reset = time(s.reset); renewed = time(s.renewedAt);
+  }
+  return Number.isSafeInteger(total) && total === w.carried;
 }
 
 // Header/provenance and individual windows are separate validation domains.
@@ -227,7 +282,26 @@ export function phaseWindowCapacity(limit, phase) {
   const protectedPoints = sum(limit.reserve, LATER[phase]);
   return { limit, protectedPoints, threshold: limit.ceiling - protectedPoints, providerUsedExclusiveLimit: 100 - protectedPoints };
 }
-export function phaseCapacity(policy, phase, now = Date.now()) {
+export function reserveRecommendation(policy, name, { provider, correctionsUsed = 0, now = Date.now() } = {}) {
+  validateBudgetPolicy(policy);
+  if (!Object.hasOwn(policy.windows, name) || (provider !== undefined && !['codex', 'claude'].includes(provider)) || !points(correctionsUsed) || !Number.isFinite(now)) throw new Error('invalid reserve calibration request');
+  const calibration = governanceAt(policy, now).reserveCalibration;
+  if (calibration == null) return null;
+  const limit = effective(policy, name, now), remaining = Math.max(0, correctionAllowance(policy, now) - correctionsUsed);
+  const reserve = {}, evidence = {}, rounds = { correction: Math.min(100, remaining), validation: Math.min(100, remaining + 1), closure: 1 };
+  for (const phase of RESERVED) {
+    const samples = calibration.samples.filter(s => s.window === name && s.phase === phase && (provider === undefined || s.provider === provider));
+    const floor = Math.max(policy.windows[name].reserve[phase], limit.reserve[phase]);
+    const maximum = samples.length ? Math.max(...samples.map(s => s.points)) : null;
+    reserve[phase] = maximum === null ? floor : Math.max(floor, Math.min(100, (maximum + calibration.headroomPoints) * rounds[phase]));
+    evidence[phase] = { samples: samples.length, maximumAccountMovementPoints: maximum, rounds: rounds[phase], floor,
+      evidenceSha256: [...new Set(samples.map(s => s.evidenceSha256))] };
+  }
+  return { version: 1, mode: calibration.mode, provider: provider ?? 'conservative-across-providers', window: name, reserve, evidence,
+    headroomPoints: calibration.headroomPoints, correctionsUsed, remainingCorrections: remaining,
+    basis: 'historical-account-movement-upper-bound', missionAttribution: 'not-inferred', humanTime: 'unknown' };
+}
+export function phaseCapacity(policy, phase, now = Date.now(), calibrationContext = {}) {
   validateBudgetPolicy(policy);
   if (!PHASES.includes(phase) || !Number.isFinite(now)) throw new Error('invalid phase capacity request');
   const governance = governanceAt(policy, now);
@@ -237,8 +311,10 @@ export function phaseCapacity(policy, phase, now = Date.now()) {
   return { phase, governance, protectedPhases: [...LATER[phase]], protectedTimeMs: sum(policy.timeReserveMs, LATER[phase]),
     deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null,
     windows: Object.fromEntries(Object.keys(policy.windows).map(name => {
-      const w = phaseWindowCapacity(effective(policy, name, now), phase);
-      return [name, governance.schemaVersion === 2 ? { ...w, thresholdMode: governance.budgetMode === 'strict' ? 'hard' : 'estimate',
+      const calibration = reserveRecommendation(policy, name, { ...calibrationContext, now });
+      const limit = effective(policy, name, now);
+      const w = { ...phaseWindowCapacity(calibration?.mode === 'enforce' ? { ...limit, reserve: calibration.reserve } : limit, phase), ...(calibration ? { calibration } : {}) };
+      return [name, governed(governance.schemaVersion) ? { ...w, thresholdMode: governance.budgetMode === 'strict' ? 'hard' : 'estimate',
         hardThreshold: governance.budgetMode === 'strict' ? w.threshold : w.limit.hardCeiling === undefined ? null : w.limit.hardCeiling - w.protectedPoints,
         userReservedPoints: governance.userReserve[name] ?? 0,
         providerUsedExclusiveLimit: w.providerUsedExclusiveLimit - (governance.userReserve[name] ?? 0) } : w];
@@ -253,10 +329,12 @@ export function strictHeadroom(threshold, consumed) {
 }
 
 // Admit iff every configured window, the deadline and the correction allowance permit `phase`.
-export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {}, continuityVersion = 1, retainedWindows = {} }) {
+export function admitDispatch({ policy, phase, baseline, current, now = Date.now(), correctionsUsed = 0, windowBaselines = {}, continuityVersion = 1, retainedWindows = {}, segmented = false }) {
   validateBudgetPolicy(policy);
-  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || ![1, 2].includes(continuityVersion)) throw new Error('invalid admission request');
-  const capacity = phaseCapacity(policy, phase, now);
+  if (!PHASES.includes(phase) || !Number.isFinite(now) || !points(correctionsUsed) || !CONTINUITY_VERSIONS.includes(continuityVersion) || typeof segmented !== 'boolean') throw new Error('invalid admission request');
+  let provider;
+  try { provider = normalizeSnapshot(baseline).provider; } catch {}
+  const capacity = phaseCapacity(policy, phase, now, { provider, correctionsUsed });
   const reasons = [], warnings = [], windows = {};
   let start, snapshot;
   try { start = normalizeSnapshot(baseline); } catch { reasons.push('missing or invalid baseline snapshot'); }
@@ -285,11 +363,17 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
       if (!windowContinuity({ anchor, current: snapshot, name, before, after, establishedReset: retainedWindows[name]?.reset ?? null, establishedApproximate: retainedWindows[name]?.approximate === true, minimumUsed: retainedWindows[name]?.high ?? before.used, continuityVersion, now })) { reasons.push(`${name}: unexpected reset`); continue; }
       if (!(time(after.resetsAt) > now)) { reasons.push(`${name}: reset time passed`); continue; }
       const { limit, protectedPoints: later, threshold } = capacity.windows[name];
-      const consumed = after.used - before.used;
+      // Segmented (Q.1): closed segments carry their observed consumption; the current segment counts from
+      // its own base. A missing or malformed segmented state fails closed instead of falling back.
+      const segment = segmented ? retainedWindows[name] : null;
+      if (segmented && !(validSegmentedWindow(segment) && segment.segment.base <= after.used)) { reasons.push(`${name}: segmented accounting state missing or invalid`); continue; }
+      const base = segmented ? segment.segment.base : before.used, carried = segmented ? segment.carried : 0;
+      const consumed = carried + after.used - base;
       // Strict comparison is unchanged; shared preflight exposes the same limit.
       // basis: ceiling/threshold/consumed are points since the baseline; used/baselineUsed/stopAtUsed are absolute.
-      windows[name] = { ...(capacity.governance.schemaVersion === 2 ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: CEILING_BASIS, baselineUsed: before.used, used: after.used, consumed, threshold,
-        stopAtUsed: before.used + threshold, resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}), ...limit };
+      windows[name] = { ...(capacity.windows[name].calibration ? { calibration: capacity.windows[name].calibration } : {}), ...(governed(capacity.governance.schemaVersion) ? { thresholdMode: capacity.windows[name].thresholdMode, hardThreshold: capacity.windows[name].hardThreshold, providerUsedExclusiveLimit: capacity.windows[name].providerUsedExclusiveLimit } : {}), basis: segmented ? SEGMENTED_CEILING_BASIS : CEILING_BASIS, baselineUsed: base, used: after.used, consumed, threshold,
+        stopAtUsed: Math.max(base, base + threshold - carried), resetsAt: after.resetsAt, ...(slid ? { baselineWindow: 'idle-slid' } : {}),
+        ...(segmented ? { carried, segments: segment.closed.length + 1, measurementBound: segment.closed.length ? 'lower-bound' : 'exact-at-observation' } : {}), ...limit };
       if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
       const mode = capacity.governance.budgetMode;
       if (!(consumed < threshold)) (mode === 'strict' ? reasons : warnings).push(`${name}: ${phase} budget exhausted (${consumed}/${threshold})`);
@@ -301,9 +385,9 @@ export function admitDispatch({ policy, phase, baseline, current, now = Date.now
   }
   const deadline = capacity.deadline === null ? Infinity : time(capacity.deadline);
   if (!(now < deadline)) reasons.push(`${phase} deadline expired`);
-  if (phase === 'correction' && !(correctionsUsed < policy.correction.maxCycles)) reasons.push('correction allowance exhausted');
-  return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null, ...(capacity.governance.schemaVersion === 2 ? { governance: { schemaVersion: 2, budgetMode: capacity.governance.budgetMode }, warnings } : {}), at: new Date(now).toISOString(),
-    ...(reasons.length ? { next: nextActions(reasons) } : {}) };
+  if (phase === 'correction' && !(correctionsUsed < correctionAllowance(policy, now))) reasons.push('correction allowance exhausted');
+  return { admit: reasons.length === 0, phase, reasons, source: snapshot?.source ?? null, windows, deadline: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null, ...(governed(capacity.governance.schemaVersion) ? { governance: { schemaVersion: capacity.governance.schemaVersion, budgetMode: capacity.governance.budgetMode, ...(capacity.governance.requireVerifiedCeiling ? { requireVerifiedCeiling: true } : {}) }, warnings } : {}), at: new Date(now).toISOString(),
+    ...(reasons.length ? { next: nextActions(reasons, { segmented }) } : {}) };
 }
 
 // One concise owner action per refusal class. None weakens a control: provider capacity, resets and
@@ -317,16 +401,32 @@ const NEXT = [
   [/usage limit reached|provider capacity exhausted/, 'wait for the provider window reset shown in windows[].resetsAt; no override creates provider capacity'],
   [/budget exhausted/, 'stop, or append a dated owner ceiling override with a reason (reserves stay mandatory)'],
   [/deadline expired/, 'stop; prepare an explicit owner-authorized governance deadline adjustment, then obtain fresh admission (historical refusals remain)'],
-  [/correction allowance exhausted/, 'owner review: corrections beyond the policy allowance are not admitted'],
+  [/correction allowance exhausted/, 'owner review: corrections beyond the allowance are not admitted; the owner may record a dated correction allowance adjustment (governance correctionMaxCycles) with a reason'],
+  [/account capacity reserved by peer missions/, 'other active missions on the same provider account hold reservations (protected reserves and remaining envelopes); wait for their closure or abandonment, or have the owner record a motivated release for a vanished mission — nothing is reset'],
+  [/older than the latest account observation/, 'obtain a fresh native observation: another mission on the account has already observed a later state'],
+  [/account registry unavailable/, 'inspect the account registry (busy lock, truncated, corrupt or unknown version); it fails closed and is never repaired automatically'],
+  [/ceiling compliance unverifiable/, 'strict requireVerifiedCeiling: a closed segment lacks an observation after its last admission; nothing is estimated — the owner may record a dated governance override disabling the option, or stop'],
 ];
-export function nextActions(reasons) {
-  return [...new Set(reasons.flatMap(r => NEXT.filter(([pattern]) => pattern.test(r)).map(([, action]) => action)))];
+// INT-09Z-Q.3: under the segmented renewal contract v2 an unexpected reset is reconciled automatically at the
+// next admission once its evidence is valid; no new mission or baseline is needed.
+const NEXT_V2 = [[/unexpected reset|reset time passed/, 'renewal contract v2: the window reset could not yet be reconciled from valid evidence (stale, premature or ambiguous); obtain a fresh native observation after the reset and admit again (reconciliation is automatic), or run renew; nothing is reset or granted']];
+/** Effective correction allowance at `now`: the latest applied owner adjustment, else the policy. */
+export function correctionAllowance(policy, now = Date.now()) {
+  const last = (policy.overrides ?? []).filter(o => o.correction && time(o.at) <= now).at(-1);
+  return last ? last.correction.maxCycles : policy.correction.maxCycles;
+}
+export function nextActions(reasons, { segmented = false } = {}) {
+  const table = segmented ? [...NEXT_V2, ...NEXT.filter(([pattern]) => !NEXT_V2.some(([v2]) => String(v2) === String(pattern)))] : NEXT;
+  return [...new Set(reasons.flatMap(r => table.filter(([pattern]) => pattern.test(r)).map(([, action]) => action)))];
 }
 
 // Account-level window movement between two snapshots. A delta is `measured` only when both ends are
 // native observations; any manual or unspecified end yields `observed` (owner readings, not a measured
 // consumption), and identical manual readings are never reported as zero consumption.
-export function quotaMovement(baseline, current, { windowBaselines = {}, continuityVersion = 1, retainedWindows = {} } = {}) {
+// Segmented (INT-09Z-Q.3, renewal contract v2): a window's movement is its cumulative consumption across
+// segments (carried closed segments + the current segment from its base), reported with its bound and
+// declared unobserved intervals; an invalid segmented state is reported invalid, never recomputed.
+export function quotaMovement(baseline, current, { windowBaselines = {}, continuityVersion = 1, retainedWindows = {}, segmented = false } = {}) {
   if (!current) return { status: 'unavailable' };
   const before = normalizeSnapshot(baseline), after = normalizeSnapshot(current);
   const measured = before.source === 'native' && after.source === 'native' && Object.values(windowBaselines).every(s => normalizeSnapshot(s).source === 'native');
@@ -339,7 +439,14 @@ export function quotaMovement(baseline, current, { windowBaselines = {}, continu
     windows[name] = !b ? { status: 'missing-baseline' } : (continuityVersion === 1 ? slid && !idleSlide(anchor, name, b, w) : !windowContinuity({ anchor, current: after, name, before: b, after: w, establishedReset: retainedWindows[name]?.reset ?? null, establishedApproximate: retainedWindows[name]?.approximate === true, minimumUsed: retainedWindows[name]?.high ?? b.used, continuityVersion })) ? { status: 'reset', used: w.used }
       : { status: measured ? 'measured' : 'observed', baselineUsed: b.used, used: w.used, delta: measured ? w.used - b.used : null, ...(slid ? { baselineWindow: 'idle-slid' } : {}) };
     if (Object.hasOwn(windowBaselines, name)) Object.assign(windows[name], { baselineSource: anchor.source, baselineCapturedAt: anchor.capturedAt });
+    if (segmented && b && windows[name].status !== 'reset') {
+      const s = retainedWindows[name];
+      if (!validSegmentedWindow(s) || s.segment.base > w.used) { windows[name] = { status: 'invalid', reason: 'segmented accounting state missing or invalid' }; continue; }
+      Object.assign(windows[name], { basis: SEGMENTED_CEILING_BASIS, baselineUsed: s.segment.base, carried: s.carried, segments: s.closed.length + 1,
+        delta: measured ? s.carried + w.used - s.segment.base : null, bound: s.closed.length ? 'lower-bound' : 'exact-at-observation',
+        unobserved: s.closed.map(c => ({ ...c.unobserved, ...(c.gap ? { gap: c.gap } : {}) })) });
+    }
   }
   return { status: measured ? 'measured' : 'observed', source: after.source, baselineSource: before.source, capturedAt: after.capturedAt, windows,
-    missionAttribution: 'not-inferred' };
+    ...(segmented ? { basis: SEGMENTED_CEILING_BASIS } : {}), missionAttribution: 'not-inferred' };
 }

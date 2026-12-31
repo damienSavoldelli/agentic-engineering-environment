@@ -1,0 +1,13 @@
+{
+  "mission": "INT-09Z-B6 process-group ownership in native processRun",
+  "baseline": "20d52c93500fee38df7a184b73fb40838e23b2b5",
+  "status": "candidate: accepted only after independent Validator/Reviewer gates PASS and native closure of mission int09z-b6-1",
+  "scope": "processRun signals its process group only while the leader is not reaped; one synchronous SIGKILL at the exit checkpoint when a termination was requested or the run reaps; no group signal afterwards (reused PGID never targeted). Other behaviour and previous provenance unchanged. A failure after the leader is reaped settles without waiting for close (streams released, no signal), so timeout and interruption stay bounded.",
+  "targets": [
+    {
+      "path": "integrations/harnesses/native-adapters.js",
+      "previousSha256": "46a9daaba26e8d19ec40813d9a41c29bccf6d37641806f3e61e843947a631ca2",
+      "sha256": "89adf5137121a8f0be3fbbb74bd3845ec5086069cd8d6e019e2db2b8594f8975"
+    }
+  ]
+}

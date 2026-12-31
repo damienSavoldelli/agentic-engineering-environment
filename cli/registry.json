@@ -373,6 +373,58 @@
       "summary": "Protected owner batch authorization bound to received fingerprints",
       "type": "path",
       "absolute": true
+    },
+    "provider": {
+      "summary": "Quota provider account (claude or codex)",
+      "type": "string",
+      "values": [
+        "claude",
+        "codex"
+      ]
+    },
+    "alias": {
+      "summary": "User-level account alias (lowercase; default: default)",
+      "type": "string"
+    },
+    "lock-wait-ms": {
+      "summary": "Bounded account lock wait in milliseconds (500-10000)",
+      "type": "integer"
+    },
+    "reason": {
+      "summary": "Owner reason recorded with the operation",
+      "type": "string"
+    },
+    "missing-pointer": {
+      "summary": "Confirm a release when the private mission pointer is missing",
+      "type": "boolean"
+    },
+    "registry-key": {
+      "summary": "Account registry key (64 hex), to manage a registry whatever the current configuration",
+      "type": "string"
+    },
+    "writers-stopped": {
+      "summary": "Owner attestation that all generation-store writers are stopped for maintenance",
+      "type": "boolean"
+    },
+    "plan-sha256": {
+      "summary": "Exact SHA-256 returned by the maintenance dry-run",
+      "type": "string"
+    },
+    "inspection-hash": {
+      "summary": "Exact fresh quarantine inspection fingerprint",
+      "type": "string"
+    },
+    "rollout": {
+      "summary": "Explicit actual-thread Codex rollout file (private local input)",
+      "type": "path"
+    },
+    "worktree": {
+      "summary": "Explicit Git worktree root for native telemetry attribution",
+      "type": "path"
+    },
+    "identity-key": {
+      "summary": "Explicit previously recorded quarantine identity key for owner-reviewed relocation",
+      "type": "string"
     }
   },
   "commands": [
@@ -807,6 +859,77 @@
       },
       "legacy": "uninstall --global-harness H --global-root R",
       "handler": "harness.remove"
+    },
+    {
+      "path": [
+        "harness",
+        "adopt"
+      ],
+      "summary": "Adopt a legacy global sidecar at the harness native home (writes only the global-scope marker)",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "examples": [
+        "aee harness adopt claude-code --root ~/.claude --dry-run"
+      ],
+      "handler": "harness.adopt"
+    },
+    {
+      "path": [
+        "harness",
+        "unadopt"
+      ],
+      "summary": "Roll back an adoption: remove an unchanged adopted global-scope marker",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "consent",
+      "arguments": [
+        {
+          "name": "harness",
+          "summary": "Harness name",
+          "required": true,
+          "values": [
+            "codex",
+            "claude-code"
+          ]
+        }
+      ],
+      "options": [
+        "dry-run",
+        "yes",
+        "root"
+      ],
+      "target": {
+        "root": "required",
+        "scope": "global"
+      },
+      "handler": "harness.unadopt"
     },
     {
       "path": [
@@ -1365,6 +1488,7 @@
         "owner-attested",
         "journaled",
         "result",
+        "generation",
         "journal-dir"
       ],
       "handler": "session.reconcile"
@@ -2233,6 +2357,107 @@
     },
     {
       "path": [
+        "quota",
+        "account",
+        "status"
+      ],
+      "summary": "Show the local account registry (activation, accounts, reservations); read-only",
+      "effect": "read",
+      "options": [],
+      "handler": "quota.account.status",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "verify"
+      ],
+      "summary": "Replay an account registry journal and compare it with its checkpoint; read-only",
+      "effect": "read",
+      "options": [
+        "provider",
+        "registry-key"
+      ],
+      "handler": "quota.account.verify",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "enable"
+      ],
+      "summary": "Activate the local account registry or update an alias (user-level owner configuration)",
+      "effect": "write",
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes",
+        "provider",
+        "alias",
+        "lock-wait-ms"
+      ],
+      "examples": [
+        "aee quota account enable --provider claude --yes"
+      ],
+      "handler": "quota.account.enable",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "disable"
+      ],
+      "summary": "Remove the registry activation when no enrolled mission is active (journals preserved)",
+      "effect": "write",
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes"
+      ],
+      "handler": "quota.account.disable",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
+        "quota",
+        "account",
+        "release"
+      ],
+      "summary": "Owner release of a vanished or unreadable mission's reservation (anomaly only)",
+      "effect": "write",
+      "gate": "confirmation",
+      "options": [
+        "dry-run",
+        "yes",
+        "provider",
+        "mission",
+        "reason",
+        "missing-pointer",
+        "registry-key"
+      ],
+      "handler": "quota.account.release",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "provider": false
+    },
+    {
+      "path": [
         "budget",
         "show"
       ],
@@ -2380,11 +2605,16 @@
       ],
       "summary": "Telemetry consent, ingestion and ledger availability",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "read",
       "provider": false,
-      "handler": "telemetry.status"
+      "handler": "telemetry.status",
+      "options": [
+        "rollout",
+        "worktree",
+        "store"
+      ]
     },
     {
       "path": [
@@ -2393,12 +2623,15 @@
       ],
       "summary": "Declare prospective task attribution (no retroactive binding)",
       "owner": "INT-09D",
-      "availability": "planned",
+      "availability": "implemented",
       "stability": "experimental",
       "effect": "write",
       "provider": false,
       "gate": "none",
       "options": [
+        "rollout",
+        "worktree",
+        "store",
         "dry-run",
         "task"
       ],
@@ -3049,6 +3282,65 @@
         "owner-attested"
       ],
       "handler": "workflow.publish"
+    },
+    {
+      "path": [
+        "workflow",
+        "maintain"
+      ],
+      "summary": "Maintain protected generations with an exact owner-attested plan",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "owner-attested",
+        "writers-stopped",
+        "plan-sha256"
+      ],
+      "handler": "workflow.maintain"
+    },
+    {
+      "path": [
+        "workflow",
+        "quarantine",
+        "inspect"
+      ],
+      "summary": "Inspect quarantine and chained audit evidence",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "read",
+      "provider": false,
+      "options": [
+        "identity-key"
+      ],
+      "handler": "workflow.quarantine.inspect"
+    },
+    {
+      "path": [
+        "workflow",
+        "quarantine",
+        "rebind"
+      ],
+      "summary": "Rebind inspected quarantine under explicit owner attestation",
+      "owner": "INT-09Z",
+      "availability": "implemented",
+      "stability": "experimental",
+      "effect": "write",
+      "provider": false,
+      "gate": "none",
+      "options": [
+        "dry-run",
+        "owner-attested",
+        "why",
+        "inspection-hash",
+        "identity-key"
+      ],
+      "handler": "workflow.quarantine.rebind"
     }
   ],
   "legacy": [
@@ -3177,6 +3469,8 @@
       "--kind",
       "--manual-file",
       "--measurement",
+      "--missing-pointer",
+      "--mission",
       "--mode",
       "--no-admit",
       "--no-quota",
@@ -3184,7 +3478,9 @@
       "--policy",
       "--preparation-ms",
       "--project",
+      "--provider",
       "--reason",
+      "--recover-lock",
       "--role",
       "--session",
       "--task",
@@ -3197,6 +3493,7 @@
     "runner": [
       "--budget",
       "--failed",
+      "--generation",
       "--journaled",
       "--mission",
       "--owner-attested",

@@ -19,7 +19,7 @@
 
 Apply [delegation/context policy](core/policies/delegation.md) when coordinating roles.
 
-Human references when needed: [contributing](CONTRIBUTING.md),
+Human references when needed: contributing (source archive: `CONTRIBUTING.md`),
 [security](SECURITY.md), [architecture](docs/architecture.md).
 
 ### Git attribution

@@ -12,28 +12,37 @@ import { EXIT, envelope, fail, redactText } from './result.mjs';
 // further stdout writes are dropped instead of raising an unhandled error or stack trace. The result was
 // not delivered, so a would-be success exits 1 (`failed`) with one stderr diagnostic; a non-zero result
 // keeps its own exit code (interruption 130/143 included). A closed stderr is ignored silently.
+// INT-09Z-B5 (Z-16): the cause of a lost stdout is remembered and reported once, at settlement, with the real code
+// (consumer closure for EPIPE/destroyed streams, the write error otherwise); never two diagnostics.
 const closed = { stdout: false, stderr: false };
+const cause = { stdout: null };
+const consumerClosed = code => code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED';
 for (const [name, stream] of [['stdout', process.stdout], ['stderr', process.stderr]]) {
   stream.on('error', error => {
-    if (error?.code === 'EPIPE' || error?.code === 'ERR_STREAM_DESTROYED') { closed[name] = true; return; }
     closed[name] = true;
-    if (name === 'stdout' && !closed.stderr) process.stderr.write(`aee: failed: stdout write error (${error?.code ?? 'unknown'})\n`);
+    if (name === 'stdout' && cause.stdout === null) cause.stdout = error?.code ?? 'unknown';
   });
 }
 const write = stream => text => {
   const name = stream === process.stdout ? 'stdout' : 'stderr';
   if (closed[name] || stream.destroyed) { closed[name] = true; return; }
-  try { stream.write(text); } catch (error) { closed[name] = true; if (error?.code !== 'EPIPE') throw error; }
+  try { stream.write(text); } catch (error) {
+    closed[name] = true;
+    if (name === 'stdout' && cause.stdout === null) cause.stdout = error?.code ?? 'unknown';
+    if (!consumerClosed(error?.code) && name !== 'stdout') throw error;
+  }
 };
 // Resolves after pending stdout data is flushed (or the consumer is gone). Returns whether stdout was lost.
 const flushStdout = () => new Promise(resolve => {
   if (closed.stdout || process.stdout.destroyed) return resolve(true);
-  process.stdout.write('', error => resolve(Boolean(error) || closed.stdout));
+  process.stdout.write('', error => { if (error && cause.stdout === null) cause.stdout = error.code ?? 'unknown'; resolve(Boolean(error) || closed.stdout); });
 });
 async function settleDelivery(code) {
   const lost = await flushStdout();
   if (!lost) return code;
-  if (!closed.stderr) write(process.stderr)('aee: output not delivered: stdout was closed by its consumer (EPIPE)\n');
+  const code_ = cause.stdout ?? 'EPIPE';
+  if (!closed.stderr) write(process.stderr)(consumerClosed(code_) ? 'aee: output not delivered: stdout was closed by its consumer (EPIPE)\n'
+    : `aee: failed: output not delivered: stdout write error (${code_})\n`);
   return code === EXIT.success ? EXIT.failed : code;
 }
 const argv = process.argv.slice(2);
@@ -70,6 +79,7 @@ function earlyFailure(code, message, exitCode) {
 
 if (!Number.isInteger(major) || major < 22) {
   earlyFailure('unavailable', `Node.js 22+ is required (found ${process.versions.node})`, EXIT.unavailable);
+  process.exitCode = await settleDelivery(Number(process.exitCode));  // INT-09Z-B8: same delivery rule as every path
 } else {
   let registry = null;
   try {
@@ -77,6 +87,7 @@ if (!Number.isInteger(major) || major < 22) {
   } catch (error) {
     if (error instanceof RegistryError) earlyFailure('conflict', error.message, EXIT.conflict);
     else earlyFailure('failed', `cannot load the CLI: ${error?.message ?? error}`, EXIT.failed);
+    process.exitCode = await settleDelivery(Number(process.exitCode));  // INT-09Z-B8: same delivery rule as every path
   }
   if (registry) {
     // Every SIGINT/SIGTERM is forwarded (the second one forces immediate child termination); listeners

@@ -18,4 +18,4 @@ Native configuration may contact its provider; local-first is not network isolat
 Independent checks receive the same candidate hashes and no peer report in supplied
 context. Their shared filesystem is not immutable or an enforcement boundary.
 Fresh context and restrictive prompts preserve intent, not proven access isolation.
-See [reused evidence and limitations](../../qualification/orchestration.md).
+See reused evidence and limitations (source archive: `qualification/orchestration.md`).

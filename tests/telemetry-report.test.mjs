@@ -7,7 +7,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { admit, begin, changeStrategy, close, recordIntervention } from '../orchestration/native/mission.mjs';
+import { admit, begin, changeStrategy, close, nativeApiObservation, recordIntervention } from '../orchestration/native/mission.mjs';
 import { missionAdmit } from '../core/services/mission.mjs';
 import { telemetryReport, renderTelemetryReport } from '../core/services/telemetry.mjs';
 
@@ -39,7 +39,8 @@ test('new decisions record the effective strategy; changes are traced by sequenc
   await admit(dir, 'execution');
   const [first, second] = await rows(dir);
   assert.deepEqual(first.acquisition, { strategy: 'native', origin: 'begun', sequence: null, hash: null, acquiredBy: 'native-helper' });
-  assert.deepEqual(second.acquisition, { strategy: 'prefer-manual', origin: 'strategy-journal', sequence: 1, hash: changed.hash, acquiredBy: 'native-helper' });
+  // INT-09Z-A3 (Z-12): the selection reason (manual file absent: native used) is part of the provenance.
+  assert.deepEqual(second.acquisition, { strategy: 'prefer-manual', origin: 'strategy-journal', sequence: 1, hash: changed.hash, acquiredBy: 'native-helper', selection: 'manual-absent' });
   assert.doesNotMatch(JSON.stringify(second.acquisition), /\//);
 });
 
@@ -47,7 +48,7 @@ test('caller-acquired snapshots carry the caller strategy; superseded and missin
   const { dir } = await nativeMission(t);
   const r = await missionAdmit({ dir, phase: 'execution', exec: { timeoutMs: 10000, onSpawn: () => {} } });
   assert.equal(r.status, 'admitted');
-  await admit(dir, 'execution', { snapshot: snapshot(13), acquisitionStrategy: { strategy: 'native', origin: 'begun', sequence: null, hash: 'stale-head' } });
+  await admit(dir, 'execution', { snapshot: snapshot(13), acquisitionStrategy: { strategy: 'native', origin: 'strategy-journal', sequence: 1, hash: 'a'.repeat(64) } });  // a valid but stale journal head (INT-09Z-B4 validates descriptor values)
   await admit(dir, 'execution', { snapshot: snapshot(13) });
   const [canonical, superseded, bare] = await rows(dir);
   assert.deepEqual(canonical.acquisition, { strategy: 'native', origin: 'begun', sequence: null, hash: null, acquiredBy: 'caller' });
@@ -263,4 +264,108 @@ test('historical budget headroom exposes integer margin and validation correctio
   const legacy = (await telemetryReport({ dir })).data.budget.windows.fiveHour;
   assert.equal(legacy.headroom.status, 'unavailable');
   assert.equal(legacy.correctionAfterValidation.status, 'unavailable');
+});
+
+test('INT-09Z-A4 (Z-14): six standardized metrics, measured with a basis or unavailable with a reason, never a fabricated zero', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'execution');
+  // Synthetic freeze and verdict records (shapes accepted by the native readers) to measure gate latency.
+  const C = 'a'.repeat(40), t0 = Date.now();
+  await writeFile(path.join(dir, 'candidates.jsonl'), JSON.stringify({ type: 'candidate', candidate: C, structural: { status: 'pass' }, circular: [], at: iso(t0) }) + '\n', { mode: 0o600 });
+  await writeFile(path.join(dir, 'gates.jsonl'), [JSON.stringify({ type: 'gate', role: 'validator', verdict: 'pass', candidate: C, freeze: 1, at: iso(t0 + 90000) }),
+    JSON.stringify({ type: 'gate', role: 'reviewer', verdict: 'pass', candidate: C, freeze: 1, at: iso(t0 + 60000) })].join('\n') + '\n', { mode: 0o600 });
+  await recordIntervention(dir, { kind: 'manual-terminal-intervention', actor: 'owner', preparationMs: 120000 });
+  const report = await telemetryReport({ dir });
+  const m = report.data.metrics;
+  assert.equal(m.missionDuration.status, 'unavailable');            // open mission: no clock read
+  assert.equal(m.nativeApiTime.status, 'unavailable');
+  assert.equal(m.toolsAndTests.status, 'unavailable');
+  assert.deepEqual([m.subagentsAndWaits.gates.count, m.subagentsAndWaits.gates.totalMs, m.subagentsAndWaits.gates.maxMs], [2, 150000, 90000]);
+  assert.deepEqual([m.subagentsAndWaits.waits.status, m.subagentsAndWaits.waits.count], ['measured', 0]);
+  assert.deepEqual([m.humanInterventions.count, m.humanInterventions.byNature, m.humanInterventions.durationMs.valueMs], [1, { 'manual-terminal-intervention': 1 }, 120000]);
+  assert.equal(m.observedConsumption.scope, 'account-level');
+  assert.equal(m.observedConsumption.missionAttribution, 'not-inferred');
+  const text = renderTelemetryReport(report);
+  assert.match(text, /six metrics \(INT-09Z\):/);
+  assert.match(text, /4 sub-agents and waits: gates 2 verdicts, 150s total, max 90s/);
+  // Without lifecycle events, interventions are unknown, not zero.
+  const { dir: bare } = await nativeMission(t);
+  await admit(bare, 'execution');
+  assert.equal((await telemetryReport({ dir: bare })).data.metrics.humanInterventions.status, 'unavailable');
+});
+
+test('INT-09Z-A5: waits per refusal run with unresolved runs, interventions by actor, consumption status per window', async t => {
+  const { dir } = await nativeMission(t);
+  const rows = [
+    { phase: 'execution', admit: false, at: iso(1000) }, { phase: 'execution', admit: false, at: iso(5000) }, { phase: 'execution', admit: true, at: iso(11000) },
+    { phase: 'validation', admit: false, at: iso(20000) },
+  ].map(d => JSON.stringify({ type: 'budget', id: 'native', via: 'command', decision: { reasons: [], windows: {}, ...d } }));
+  await writeFile(path.join(dir, 'decisions.jsonl'), rows.join('\n') + '\n', { mode: 0o600 });
+  await recordIntervention(dir, { kind: 'manual-terminal-intervention', actor: 'owner' });
+  await recordIntervention(dir, { kind: 'native-approval-request', actor: 'agent' });
+  const m = (await telemetryReport({ dir })).data.metrics;
+  assert.deepEqual([m.subagentsAndWaits.waits.count, m.subagentsAndWaits.waits.totalMs, m.subagentsAndWaits.waits.unresolved], [1, 10000, 1]);
+  assert.deepEqual(m.humanInterventions.byActor, { owner: 1, agent: 1 });
+});
+
+test('INT-09Z-A5 correction: verdicts of several candidates map to their own freeze (per-candidate freeze stamp)', async t => {
+  const { dir } = await nativeMission(t);
+  await admit(dir, 'execution');
+  const A = 'a'.repeat(40), B = 'b'.repeat(40), t0 = Date.now();
+  const cand = (c, s) => JSON.stringify({ type: 'candidate', candidate: c, structural: { status: 'pass' }, circular: [], at: iso(t0 + s * 1000) });
+  const gate = (c, role, freeze, s) => JSON.stringify({ type: 'gate', role, verdict: 'pass', candidate: c, freeze, at: iso(t0 + s * 1000) });
+  // A frozen twice (refreeze), then B once (correction cycle): every verdict names its own candidate's freeze count.
+  await writeFile(path.join(dir, 'candidates.jsonl'), [cand(A, 0), cand(A, 100), cand(B, 200)].join('\n') + '\n', { mode: 0o600 });
+  await writeFile(path.join(dir, 'gates.jsonl'), [gate(A, 'validator', 1, 30), gate(A, 'validator', 2, 160), gate(A, 'reviewer', 2, 150), gate(B, 'validator', 1, 260), gate(B, 'reviewer', 1, 240)].join('\n') + '\n', { mode: 0o600 });
+  const g = (await telemetryReport({ dir })).data.metrics.subagentsAndWaits.gates;
+  assert.deepEqual([g.count, g.totalMs, g.maxMs], [5, (30 + 60 + 50 + 60 + 40) * 1000, 60000]);
+});
+
+test('INT-09Z-Z33a: observed account-level native API time and measured mandatory check durations', async t => {
+  const { dir, store } = await nativeMission(t);
+  const activity = sessions => writeFile(`${store}.activity`, JSON.stringify({ schemaVersion: 3, sessions }), { mode: 0o600 });
+  await activity({ a1b2c3d4e5f60718: 1000, ffeeddccbbaa9988: 5000 });
+  assert.deepEqual(await nativeApiObservation([process.execPath, SCRIPT, 'claude', '--store', store]), { totalMs: 6000, sessions: 2, source: 'claude-status-line-activity' });
+  assert.equal(await nativeApiObservation([process.execPath, '-e', 'x']), null, 'custom commands carry no API observation');
+  await admit(dir, 'execution');
+  await activity({ a1b2c3d4e5f60718: 4000, ffeeddccbbaa9988: 9000 });
+  await admit(dir, 'execution');
+  const decisions = await rows(dir);
+  assert.deepEqual(decisions.map(r => r.nativeApi?.totalMs), [6000, 13000]);
+  assert.doesNotMatch(JSON.stringify(decisions.map(r => r.nativeApi)), /a1b2c3d4|ffeedd/, 'no session key persisted');
+  const C = 'c'.repeat(40);
+  await writeFile(path.join(dir, 'candidates.jsonl'), [JSON.stringify({ type: 'candidate', candidate: C, structural: { status: 'pass' }, circular: [], checksMs: 42000, at: iso(Date.now()) }),
+    JSON.stringify({ type: 'candidate', candidate: C, structural: { status: 'pass' }, circular: [], at: iso(Date.now()) })].join('\n') + '\n', { mode: 0o600 });
+  const m = (await telemetryReport({ dir })).data.metrics;
+  assert.deepEqual([m.nativeApiTime.status, m.nativeApiTime.valueMs, m.nativeApiTime.missionAttribution], ['observed-account-level', 7000, 'not-inferred']);
+  assert.deepEqual([m.toolsAndTests.status, m.toolsAndTests.valueMs, m.toolsAndTests.count], ['measured-partial', 42000, 1]);
+  // Eviction or reset (a lower total) infers nothing.
+  await activity({ ffeeddccbbaa9988: 9000 });
+  await admit(dir, 'execution');
+  assert.equal((await telemetryReport({ dir })).data.metrics.nativeApiTime.status, 'unavailable');
+});
+
+test('INT-09Z-Z33a correction: the activity record is read only as a private bounded regular file (no link, FIFO or oversize)', async t => {
+  const { root, store } = await nativeMission(t);
+  const { symlink, chmod: chmodFile } = await import('node:fs/promises');
+  const { execFileSync } = await import('node:child_process');
+  const command = [process.execPath, SCRIPT, 'claude', '--store', store];
+  const target = path.join(root, 'elsewhere.json');
+  await writeFile(target, JSON.stringify({ sessions: { k: 5 } }), { mode: 0o600 });
+  await symlink(target, `${store}.activity`);
+  assert.equal(await nativeApiObservation(command), null, 'symlink refused');
+  await rm(`${store}.activity`);
+  execFileSync('mkfifo', [`${store}.activity`]);
+  const started = Date.now();
+  assert.equal(await nativeApiObservation(command), null, 'FIFO refused without blocking');
+  assert.ok(Date.now() - started < 2000);
+  await rm(`${store}.activity`);
+  await writeFile(`${store}.activity`, JSON.stringify({ sessions: { k: 5 } }), { mode: 0o644 });
+  await chmodFile(`${store}.activity`, 0o644);
+  assert.equal(await nativeApiObservation(command), null, 'group/world-readable refused');
+  await writeFile(`${store}.activity`, JSON.stringify({ sessions: { k: 5 }, pad: 'x'.repeat(70000) }), { mode: 0o600 });
+  await chmodFile(`${store}.activity`, 0o600);
+  assert.equal(await nativeApiObservation(command), null, 'oversize refused');
+  await writeFile(`${store}.activity`, JSON.stringify({ sessions: { k: 5 } }), { mode: 0o600 });
+  assert.deepEqual(await nativeApiObservation(command), { totalMs: 5, sessions: 1, source: 'claude-status-line-activity' });
 });
